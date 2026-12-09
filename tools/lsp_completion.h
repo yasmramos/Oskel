@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace lsp_completion {
@@ -35,9 +36,47 @@ enum Kind : int {
 };
 
 struct Item {
+  Item() = default;
+  Item(std::string name, std::string type, int itemKind)
+      : label(std::move(name)), detail(std::move(type)), kind(itemKind) {}
+
   std::string label;
   std::string detail;
   int kind = Text;
+  // Declaration position, 1-based, or 0 when the item has no source location
+  // (a built-in method, a keyword). `role` is "local", "parameter", "field",
+  // "method" or "enum member"; hover uses it to name the declaration kind.
+  int line = 0;
+  int col = 0;
+  std::string role;
+  std::string owner;
+};
+
+// A zero-based LSP range.
+struct Location {
+  int line = 0;
+  int col = 0;
+  int endLine = 0;
+  int endCol = 0;
+  bool valid = false;
+};
+
+struct Hover {
+  bool found = false;
+  std::string contents;
+  Location range;
+};
+
+struct RenameTarget {
+  bool valid = false;
+  std::string placeholder;
+  Location range;
+};
+
+struct RenameResult {
+  bool valid = false;
+  std::string error;
+  std::vector<Location> locations;
 };
 
 // Completion candidates at `line`/`character`, both zero-based and `character`
@@ -48,5 +87,15 @@ struct Item {
 // while the user is typing.
 std::vector<Item> complete(const std::string& source, const std::string& name, int line,
                            int character);
+
+// The declaration under the cursor, or an empty result when the cursor is not
+// on a name this server can resolve. `line`/`character` are zero-based and
+// `character` is in UTF-16 code units, like every LSP position.
+Hover hover(const std::string& source, const std::string& name, int line, int character);
+Location definition(const std::string& source, const std::string& name, int line, int character);
+RenameTarget prepareRename(const std::string& source, const std::string& name, int line,
+                           int character);
+RenameResult rename(const std::string& source, const std::string& name, int line, int character,
+                    const std::string& newName);
 
 }  // namespace lsp_completion

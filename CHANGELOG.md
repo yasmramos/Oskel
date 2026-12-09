@@ -259,6 +259,15 @@ may change between minor versions.
   parse error, a clean buffer, a `@MustUse` warning, a formatting edit,
   `shutdown` and `exit`. See `docs/oskel-lsp.md`.
 
+- **`oskel-lsp` hover, definition and rename.** `textDocument/hover` shows the
+  signature or type under the cursor, `textDocument/definition` jumps to the
+  declaration, and `textDocument/prepareRename`/`rename` renames a function,
+  type, local, parameter, field, method or enum member across the document,
+  including the field names of struct literals. A builtin, keyword, `self`, a
+  shadowed local or a receiver whose type is unknown is refused rather than
+  partially renamed. The VS Code client registers the three providers. See
+  `docs/oskel-lsp.md`.
+
 - **`oskel-lsp` completion.** `textDocument/completion` offers the document's
   top-level declarations, the locals and parameters in scope, the members of a
   typed receiver after `.` (struct, class, enum, `array`, `string`, `map` and

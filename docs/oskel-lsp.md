@@ -20,10 +20,11 @@ the only transport; `--version` prints the version.
 | `textDocument/publishDiagnostics` | Parse errors, compile errors and compiler warnings, from the same `checkProgram` the `oskel --check` path uses. |
 | `textDocument/formatting` | One full-document edit from the `oskel-fmt` core, or `[]` when the buffer is already canonical or does not lex. |
 | `textDocument/completion` | Top-level declarations, locals and parameters in scope, members after `.`, keywords, builtins, annotations after `@`. |
+| `textDocument/hover` | A Markdown signature or type for the name under the cursor: functions, methods, fields, enum members, locals, parameters, types, keywords and builtins. |
+| `textDocument/definition` | The declaration of a top-level name, local, parameter, member or struct-literal field. |
+| `textDocument/prepareRename` / `textDocument/rename` | A same-document rename of a function, type, local, parameter, field, method or enum member. |
 
-Hover, go-to-definition, rename and signature help are not implemented yet;
-they need the parser's symbol table to be exposed more deeply, which is a later
-slice (BACKLOG §20 #22).
+Signature help and cross-file navigation are later slices (BACKLOG §20 #22).
 
 ## Completion
 
@@ -53,6 +54,43 @@ before the cursor, and the editor is free to re-rank it. The extension's client
 (`editors/vscode/src/lsp-client.js`) registers a completion provider with `.`
 and `@` triggers, and translates the LSP kinds (numbered from 1) to VS Code's
 (numbered from 0).
+
+## Hover, definition and rename
+
+The three share one resolver, so the name under the cursor means the same thing
+to all of them. It parses the buffer with the compiler's `Parser`, indexes the
+top-level declarations and the locals and parameters of the enclosing function,
+and resolves an identifier in this order:
+
+- a member after `.` (or `?.`), from the receiver's type (`self` inside a class
+  body is the enclosing class);
+- a member declaration inside a struct, class, enum or `@interface` body;
+- a field name in a struct literal (`Point { x: 1 }`), from the type before
+  `{`; a map key is not a reference and answers nothing;
+- a local or parameter in scope (the nearest declaration at or before the
+  cursor);
+- a top-level function, type, global or import;
+- a bare enum member, when exactly one enum declares it;
+- a builtin or a keyword.
+
+**Hover** renders the resolved signature or type as Markdown in an `oskel`
+code fence: `fn helper(value: int): int`, `field x: int`,
+`local total: int`, `self: Counter`, `struct Point`, `keyword \`fn\`` or
+`builtin \`print\``.
+
+**Definition** returns the declaration's location. A builtin, a keyword, `self`
+and a map key have no declaration and answer `null`.
+
+**Rename** returns a `WorkspaceEdit` with every occurrence that resolves to the
+same declaration. A field rename follows `obj.x`, `self.x` and the field name in
+a `Point { x: ... }` literal; a map key with the same spelling is left alone
+because it is a literal key, not a reference. The rename is deliberately
+conservative: it refuses a builtin, a keyword, a compiler-private name, `self`,
+a local shadowed by another declaration in the same function, and a member
+reached through a receiver whose type is unknown (including `any`). Those
+refusals are errors rather than a partial edit, because a rename that misses a
+reference produces a program that no longer compiles. Cross-file renames and
+renames of import aliases are not supported yet.
 
 ## Diagnostics
 
@@ -103,9 +141,14 @@ as the fallback when the server is not installed.
 - `tests/lsp_session.py` (CTest `oskel.lsp_cli`) drives the real executable:
   `initialize`, a parse error, a clean buffer, a `@MustUse` warning, a
   formatting edit, the four completion shapes (local, member, top-level,
-  annotation), completion on a buffer that does not parse, `shutdown` and
-  `exit`. It is skipped where Python 3 is absent, the same policy as the icon
-  check.
+  annotation), completion on a buffer that does not parse, hover on a function,
+  field, local, parameter, enum member, type, keyword and builtin, definition
+  of each, `self` and class members, prepare/rename of a function, field,
+  parameter, local, enum member, method and class, and the refusals (keyword,
+  builtin, shadowed local, unknown receiver),
+  `shutdown` and `exit`. It is skipped where Python 3 is absent, the same
+  policy as the icon check.
 - `editors/vscode/test/lsp-client.test.js` (part of CTest
   `vscode_diagnostics`) checks the client half: the LSP-to-VS-Code kind
-  mapping, the `.`/`@` triggers and a reply with no items.
+  mapping, the `.`/`@` triggers, a reply with no items, hover/definition/
+  rename translation and the registered providers.

@@ -136,18 +136,113 @@ int braceEndLine(const std::vector<Token>& tokens, int startLine, int startCol) 
   return startLine;
 }
 
+struct NamePosition {
+  int line = 1;
+  int col = 1;
+};
+
+NamePosition findNameAfter(const std::vector<Token>& tokens, int startLine, int startCol,
+                           const std::string& name) {
+  for (const Token& token : tokens) {
+    if (token.line < startLine || (token.line == startLine && token.col < startCol)) continue;
+    if (token.type == Tok::Ident && token.lexeme == name) return {token.line, token.col};
+  }
+  return {startLine, startCol};
+}
+
+NamePosition parameterPosition(const std::vector<Token>& tokens, int fnLine, int fnCol,
+                               const std::string& name) {
+  if (name == "self") return {fnLine, fnCol};
+  bool seenFn = false;
+  bool seenParen = false;
+  bool atParamStart = false;
+  int depth = 0;
+  for (const Token& token : tokens) {
+    if (!seenFn) {
+      if (token.line < fnLine || (token.line == fnLine && token.col < fnCol)) continue;
+      if (token.type != Tok::Fn) continue;
+      seenFn = true;
+      continue;
+    }
+    if (!seenParen) {
+      if (token.type == Tok::LParen) {
+        seenParen = true;
+        depth = 1;
+        atParamStart = true;
+      }
+      continue;
+    }
+    if (token.type == Tok::LParen) {
+      ++depth;
+      continue;
+    }
+    if (token.type == Tok::RParen) {
+      --depth;
+      if (depth == 0) break;
+      continue;
+    }
+    if (depth != 1) continue;
+    if (token.type == Tok::Comma) {
+      atParamStart = true;
+      continue;
+    }
+    if (!atParamStart) continue;
+    atParamStart = false;
+    if (token.type == Tok::Ident && token.lexeme == name) return {token.line, token.col};
+  }
+  return {fnLine, fnCol};
+}
+
+const Token* tokenAt(const std::vector<Token>& tokens, int line, int col) {
+  for (const Token& token : tokens) {
+    if (token.line != line) continue;
+    const int length = std::max(1, static_cast<int>(token.lexeme.size()));
+    if (col >= token.col && col < token.col + length) return &token;
+  }
+  for (const Token& token : tokens) {
+    if (token.line != line) continue;
+    const int length = std::max(1, static_cast<int>(token.lexeme.size()));
+    if (col == token.col + length) return &token;
+  }
+  return nullptr;
+}
+
+int tokenIndex(const std::vector<Token>& tokens, const Token* token) {
+  for (size_t index = 0; index < tokens.size(); ++index) {
+    if (&tokens[index] == token) return static_cast<int>(index);
+  }
+  return -1;
+}
+
+const Token* previousToken(const std::vector<Token>& tokens, const Token* token) {
+  const int index = tokenIndex(tokens, token);
+  return index > 0 ? &tokens[static_cast<size_t>(index - 1)] : nullptr;
+}
+
+const Token* nextToken(const std::vector<Token>& tokens, const Token* token) {
+  const int index = tokenIndex(tokens, token);
+  return index >= 0 && index + 1 < static_cast<int>(tokens.size())
+             ? &tokens[static_cast<size_t>(index + 1)]
+             : nullptr;
+}
+
 struct Symbol {
   std::string label;
   std::string detail;
   int kind = Text;
   std::vector<Item> members;
   int line = 1;
+  int col = 1;
   int endLine = 1;
+  int nameLine = 1;
+  int nameCol = 1;
 };
 
 struct Context {
   int cursorLine = 1;
   const FnDeclStmt* enclosingFn = nullptr;
+  int enclosingFnLine = 0;
+  int enclosingFnCol = 0;
   int enclosingSpan = INT_MAX;
   int enclosingClass = -1;
   std::vector<Item> locals;
@@ -155,42 +250,58 @@ struct Context {
 };
 
 void addLocal(Context& context, const std::string& name, const std::string& type,
-              const char* fallback) {
+              const char* fallback, int line = 0, int col = 0) {
   if (name.empty()) return;
   Item item;
   item.label = name;
   item.detail = type.empty() ? fallback : type;
   item.kind = Variable;
+  item.line = line;
+  item.col = col;
+  item.role = fallback;
   context.locals.push_back(std::move(item));
   if (!type.empty()) context.types[name] = type;
 }
 
-void addFields(const std::vector<StructField>& fields, std::vector<Item>& members) {
+void addFields(const std::vector<StructField>& fields, std::vector<Item>& members,
+               const std::string& owner) {
   for (const StructField& field : fields) {
     Item item;
     item.label = field.name;
     item.detail = typeSpelling(field.type);
     item.kind = Field;
+    item.line = field.line;
+    item.col = field.col;
+    item.role = "field";
+    item.owner = owner;
     members.push_back(std::move(item));
   }
 }
 
-void addClassMethods(const std::vector<ClassMethodSig>& methods, std::vector<Item>& members) {
+void addClassMethods(const std::vector<ClassMethodSig>& methods, std::vector<Item>& members,
+                     const std::string& owner) {
   for (const ClassMethodSig& method : methods) {
     Item item;
     item.label = method.name;
     item.detail = methodSignature(method);
     item.kind = Method;
+    item.role = "method";
+    item.owner = owner;
     members.push_back(std::move(item));
   }
 }
 
-void addClassInfoMethods(const std::vector<ClassMethodInfo>& methods, std::vector<Item>& members) {
+void addClassInfoMethods(const std::vector<ClassMethodInfo>& methods, std::vector<Item>& members,
+                         const std::string& owner) {
   for (const ClassMethodInfo& method : methods) {
     Item item;
     item.label = method.name;
     item.detail = methodSignature(method);
     item.kind = Method;
+    item.line = method.line;
+    item.col = method.col;
+    item.role = "method";
+    item.owner = owner;
     members.push_back(std::move(item));
   }
 }
@@ -258,17 +369,18 @@ void collectTopLevel(const Stmt& program, const std::vector<Token>& tokens, Cont
       if (!fn->isClassConstructor && isPrivateName(fn->name)) continue;
       Symbol symbol;
       symbol.line = child->line;
+      symbol.col = child->col;
       symbol.endLine = braceEndLine(tokens, child->line, child->col);
       if (fn->isClassConstructor) {
         symbol.label = fn->classInfo != nullptr ? fn->classInfo->name : fn->name;
         symbol.detail = "class " + symbol.label;
         symbol.kind = Class;
         if (fn->classInfo != nullptr) {
-          addFields(fn->classInfo->fields, symbol.members);
-          addClassInfoMethods(fn->classInfo->methods, symbol.members);
+          addFields(fn->classInfo->fields, symbol.members, symbol.label);
+          addClassInfoMethods(fn->classInfo->methods, symbol.members, symbol.label);
         } else {
-          addFields(fn->classFields, symbol.members);
-          addClassMethods(fn->classMethods, symbol.members);
+          addFields(fn->classFields, symbol.members, symbol.label);
+          addClassMethods(fn->classMethods, symbol.members, symbol.label);
         }
       } else {
         symbol.label = fn->name;
@@ -277,6 +389,9 @@ void collectTopLevel(const Stmt& program, const std::vector<Token>& tokens, Cont
                                                   : functionSignature(*fn));
         symbol.kind = Function;
       }
+      const NamePosition name = findNameAfter(tokens, child->line, child->col, symbol.label);
+      symbol.nameLine = name.line;
+      symbol.nameCol = name.col;
       const size_t index = symbols.size();
       symbols.push_back(std::move(symbol));
       if (context.cursorLine >= child->line && context.cursorLine <= symbols.back().endLine) {
@@ -284,6 +399,8 @@ void collectTopLevel(const Stmt& program, const std::vector<Token>& tokens, Cont
         if (span < context.enclosingSpan) {
           context.enclosingSpan = span;
           context.enclosingFn = fn;
+          context.enclosingFnLine = child->line;
+          context.enclosingFnCol = child->col;
           context.enclosingClass = fn->isClassConstructor ? static_cast<int>(index) : -1;
         }
       }
@@ -296,8 +413,12 @@ void collectTopLevel(const Stmt& program, const std::vector<Token>& tokens, Cont
       symbol.detail = "struct " + structure->name;
       symbol.kind = Struct;
       symbol.line = child->line;
+      symbol.col = child->col;
       symbol.endLine = braceEndLine(tokens, child->line, child->col);
-      addFields(structure->fields, symbol.members);
+      const NamePosition name = findNameAfter(tokens, child->line, child->col, symbol.label);
+      symbol.nameLine = name.line;
+      symbol.nameCol = name.col;
+      addFields(structure->fields, symbol.members, structure->name);
       symbols.push_back(std::move(symbol));
       continue;
     }
@@ -308,12 +429,20 @@ void collectTopLevel(const Stmt& program, const std::vector<Token>& tokens, Cont
       symbol.detail = "enum " + enumeration->name;
       symbol.kind = Enum;
       symbol.line = child->line;
+      symbol.col = child->col;
       symbol.endLine = braceEndLine(tokens, child->line, child->col);
+      const NamePosition name = findNameAfter(tokens, child->line, child->col, symbol.label);
+      symbol.nameLine = name.line;
+      symbol.nameCol = name.col;
       for (const ::EnumMember& member : enumeration->members) {
         Item item;
         item.label = member.name;
         item.detail = "= " + std::to_string(member.value);
         item.kind = EnumMember;
+        item.line = member.line;
+        item.col = member.col;
+        item.role = "enum member";
+        item.owner = enumeration->name;
         symbol.members.push_back(std::move(item));
       }
       symbols.push_back(std::move(symbol));
@@ -326,8 +455,12 @@ void collectTopLevel(const Stmt& program, const std::vector<Token>& tokens, Cont
       symbol.detail = "@interface " + annotation->name;
       symbol.kind = Interface;
       symbol.line = child->line;
+      symbol.col = child->col;
       symbol.endLine = braceEndLine(tokens, child->line, child->col);
-      addFields(annotation->fields, symbol.members);
+      const NamePosition name = findNameAfter(tokens, child->line, child->col, symbol.label);
+      symbol.nameLine = name.line;
+      symbol.nameCol = name.col;
+      addFields(annotation->fields, symbol.members, annotation->name);
       symbols.push_back(std::move(symbol));
       continue;
     }
@@ -342,6 +475,10 @@ void collectTopLevel(const Stmt& program, const std::vector<Token>& tokens, Cont
             binding->kind == Tok::Const ? "const" : (binding->kind == Tok::Let ? "let" : "var");
       }
       symbol.line = child->line;
+      symbol.col = child->col;
+      const NamePosition name = findNameAfter(tokens, child->line, child->col, symbol.label);
+      symbol.nameLine = name.line;
+      symbol.nameCol = name.col;
       if (context.cursorLine >= child->line && !binding->type.name.empty()) {
         context.types[binding->name] = typeSpelling(binding->type);
       }
@@ -356,6 +493,10 @@ void collectTopLevel(const Stmt& program, const std::vector<Token>& tokens, Cont
         symbol.detail = "extern \"" + externBlock->abi + "\" " + functionSignature(declaration);
         symbol.kind = Function;
         symbol.line = child->line;
+        symbol.col = child->col;
+        const NamePosition name = findNameAfter(tokens, child->line, child->col, symbol.label);
+        symbol.nameLine = name.line;
+        symbol.nameCol = name.col;
         symbols.push_back(std::move(symbol));
       }
       continue;
@@ -368,14 +509,23 @@ void collectTopLevel(const Stmt& program, const std::vector<Token>& tokens, Cont
         symbol.detail = "module " + import->module;
         symbol.kind = Module;
         symbol.line = child->line;
+        symbol.col = child->col;
+        const NamePosition name = findNameAfter(tokens, child->line, child->col, symbol.label);
+        symbol.nameLine = name.line;
+        symbol.nameCol = name.col;
         symbols.push_back(std::move(symbol));
       } else if (import->mode == ImportStmt::Mode::Selective) {
-        for (const std::string& name : import->names) {
+        for (const std::string& selected : import->names) {
           Symbol symbol;
-          symbol.label = name;
+          symbol.label = selected;
           symbol.detail = "from " + import->module;
           symbol.kind = Module;
           symbol.line = child->line;
+          symbol.col = child->col;
+          const NamePosition position =
+              findNameAfter(tokens, child->line, child->col, symbol.label);
+          symbol.nameLine = position.line;
+          symbol.nameCol = position.col;
           symbols.push_back(std::move(symbol));
         }
       }
@@ -383,41 +533,47 @@ void collectTopLevel(const Stmt& program, const std::vector<Token>& tokens, Cont
   }
 }
 
-void collectLocals(const Stmt& stmt, Context& context) {
+void collectLocals(const Stmt& stmt, const std::vector<Token>& tokens, Context& context) {
   std::visit(
       [&](const auto& node) {
         using Node = std::decay_t<decltype(node)>;
         if constexpr (std::is_same_v<Node, BlockStmt>) {
-          for (const StmtPtr& child : node.stmts) collectLocals(*child, context);
+          for (const StmtPtr& child : node.stmts) collectLocals(*child, tokens, context);
         } else if constexpr (std::is_same_v<Node, LetStmt>) {
           if (stmt.line <= context.cursorLine) {
-            addLocal(context, node.name, typeSpelling(node.type), "local");
+            const NamePosition name = findNameAfter(tokens, stmt.line, stmt.col, node.name);
+            addLocal(context, node.name, typeSpelling(node.type), "local", name.line, name.col);
           }
         } else if constexpr (std::is_same_v<Node, FnDeclStmt>) {
-          if (node.body != nullptr) collectLocals(*node.body, context);
+          if (node.body != nullptr) collectLocals(*node.body, tokens, context);
         } else if constexpr (std::is_same_v<Node, IfStmt>) {
-          if (node.thenBranch != nullptr) collectLocals(*node.thenBranch, context);
-          if (node.elseBranch != nullptr) collectLocals(*node.elseBranch, context);
+          if (node.thenBranch != nullptr) collectLocals(*node.thenBranch, tokens, context);
+          if (node.elseBranch != nullptr) collectLocals(*node.elseBranch, tokens, context);
         } else if constexpr (std::is_same_v<Node, WhileStmt>) {
-          if (node.body != nullptr) collectLocals(*node.body, context);
+          if (node.body != nullptr) collectLocals(*node.body, tokens, context);
         } else if constexpr (std::is_same_v<Node, DoWhileStmt>) {
-          if (node.body != nullptr) collectLocals(*node.body, context);
+          if (node.body != nullptr) collectLocals(*node.body, tokens, context);
         } else if constexpr (std::is_same_v<Node, ForStmt>) {
-          if (node.init != nullptr) collectLocals(*node.init, context);
-          if (node.body != nullptr) collectLocals(*node.body, context);
+          if (node.init != nullptr) collectLocals(*node.init, tokens, context);
+          if (node.body != nullptr) collectLocals(*node.body, tokens, context);
         } else if constexpr (std::is_same_v<Node, ForInStmt>) {
           if (stmt.line <= context.cursorLine) {
-            addLocal(context, node.var, std::string(), "loop variable");
-            addLocal(context, node.valueVar, std::string(), "loop variable");
+            const NamePosition var = findNameAfter(tokens, stmt.line, stmt.col, node.var);
+            addLocal(context, node.var, std::string(), "loop variable", var.line, var.col);
+            if (!node.valueVar.empty()) {
+              const NamePosition value = findNameAfter(tokens, stmt.line, stmt.col, node.valueVar);
+              addLocal(context, node.valueVar, std::string(), "loop variable", value.line,
+                       value.col);
+            }
           }
-          if (node.body != nullptr) collectLocals(*node.body, context);
+          if (node.body != nullptr) collectLocals(*node.body, tokens, context);
         } else if constexpr (std::is_same_v<Node, SwitchStmt>) {
           for (const SwitchCase& branch : node.cases) {
-            if (branch.body != nullptr) collectLocals(*branch.body, context);
+            if (branch.body != nullptr) collectLocals(*branch.body, tokens, context);
           }
-          if (node.defaultBody != nullptr) collectLocals(*node.defaultBody, context);
+          if (node.defaultBody != nullptr) collectLocals(*node.defaultBody, tokens, context);
         } else if constexpr (std::is_same_v<Node, DeferStmt>) {
-          if (node.body != nullptr) collectLocals(*node.body, context);
+          if (node.body != nullptr) collectLocals(*node.body, tokens, context);
         }
       },
       stmt.node);
@@ -504,10 +660,13 @@ std::vector<Item> complete(const std::string& source, const std::string& name, i
     collectTopLevel(*parsed.program, parsed.tokens, context, symbols);
     if (context.enclosingFn != nullptr) {
       for (const Param& param : context.enclosingFn->params) {
-        addLocal(context, param.name, typeSpelling(param.type), "parameter");
+        const NamePosition position = parameterPosition(parsed.tokens, context.enclosingFnLine,
+                                                        context.enclosingFnCol, param.name);
+        addLocal(context, param.name, typeSpelling(param.type), "parameter", position.line,
+                 position.col);
       }
       if (context.enclosingFn->body != nullptr) {
-        collectLocals(*context.enclosingFn->body, context);
+        collectLocals(*context.enclosingFn->body, parsed.tokens, context);
       }
     }
   }
@@ -556,6 +715,511 @@ std::vector<Item> complete(const std::string& source, const std::string& name, i
   for (const Item& local : context.locals) add(local);
   for (const Item& keyword : keywordItems()) add(keyword);
   for (const Item& builtin : builtinItems()) add(builtin);
+  return result;
+}
+
+namespace {
+
+struct Snapshot {
+  std::vector<Symbol> symbols;
+  Context context;
+};
+
+Snapshot snapshotAt(const Parsed& parsed, int cursorLine) {
+  Snapshot snapshot;
+  snapshot.context.cursorLine = cursorLine;
+  collectTopLevel(*parsed.program, parsed.tokens, snapshot.context, snapshot.symbols);
+  if (snapshot.context.enclosingClass >= 0) {
+    const Symbol& type = snapshot.symbols[static_cast<size_t>(snapshot.context.enclosingClass)];
+    addLocal(snapshot.context, "self", type.label, "self");
+  }
+  const FnDeclStmt* fn = snapshot.context.enclosingFn;
+  if (fn != nullptr) {
+    for (const Param& param : fn->params) {
+      const NamePosition position =
+          parameterPosition(parsed.tokens, snapshot.context.enclosingFnLine,
+                            snapshot.context.enclosingFnCol, param.name);
+      addLocal(snapshot.context, param.name, typeSpelling(param.type), "parameter", position.line,
+               position.col);
+    }
+    if (fn->body != nullptr) collectLocals(*fn->body, parsed.tokens, snapshot.context);
+  }
+  return snapshot;
+}
+
+std::map<std::string, const Symbol*> typeIndex(const std::vector<Symbol>& symbols) {
+  std::map<std::string, const Symbol*> index;
+  for (const Symbol& symbol : symbols) {
+    if (symbol.kind == Class || symbol.kind == Struct || symbol.kind == Enum ||
+        symbol.kind == Interface) {
+      index.emplace(symbol.label, &symbol);
+    }
+  }
+  return index;
+}
+
+Location locationOf(int line, int col, int length) {
+  Location location;
+  if (line <= 0 || col <= 0) return location;
+  location.line = line - 1;
+  location.col = col - 1;
+  location.endLine = line - 1;
+  location.endCol = col - 1 + std::max(1, length);
+  location.valid = true;
+  return location;
+}
+
+Location tokenLocation(const Token& token) {
+  return locationOf(token.line, token.col, static_cast<int>(token.lexeme.size()));
+}
+
+struct Resolved {
+  bool found = false;
+  bool renameable = false;
+  std::string name;
+  std::string detail;
+  std::string role;
+  std::string owner;
+  int kind = Text;
+  int declLine = 0;
+  int declCol = 0;
+  Location range;
+};
+
+Resolved fromItem(const Item& item, const Token& token) {
+  Resolved resolved;
+  resolved.found = true;
+  resolved.name = item.label;
+  resolved.detail = item.detail;
+  resolved.role = item.role;
+  resolved.owner = item.owner;
+  resolved.kind = item.kind;
+  resolved.declLine = item.line;
+  resolved.declCol = item.col;
+  resolved.range = tokenLocation(token);
+  resolved.renameable = item.line > 0 && item.kind != Text;
+  return resolved;
+}
+
+Resolved fromSymbol(const Symbol& symbol, const Token& token) {
+  Resolved resolved;
+  resolved.found = true;
+  resolved.name = symbol.label;
+  resolved.detail = symbol.detail;
+  resolved.kind = symbol.kind;
+  resolved.declLine = symbol.nameLine;
+  resolved.declCol = symbol.nameCol;
+  resolved.range = tokenLocation(token);
+  resolved.renameable = symbol.nameLine > 0 && symbol.kind != Module;
+  return resolved;
+}
+
+bool isMemberDeclaration(const Snapshot& snapshot, const Token& token, Resolved& resolved) {
+  for (const Symbol& symbol : snapshot.symbols) {
+    if (symbol.kind != Class && symbol.kind != Struct && symbol.kind != Enum &&
+        symbol.kind != Interface) {
+      continue;
+    }
+    if (token.line < symbol.line || token.line > symbol.endLine) continue;
+    for (const Item& member : symbol.members) {
+      if (member.label == token.lexeme && member.line == token.line && member.col == token.col) {
+        resolved = fromItem(member, token);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+std::string typeOfName(const Snapshot& snapshot, const std::string& name) {
+  if (name == "self" && snapshot.context.enclosingClass >= 0) {
+    return snapshot.symbols[static_cast<size_t>(snapshot.context.enclosingClass)].label;
+  }
+  const auto local = snapshot.context.types.find(name);
+  if (local != snapshot.context.types.end()) return local->second;
+  for (const Symbol& symbol : snapshot.symbols) {
+    if (symbol.label == name && (symbol.kind == Class || symbol.kind == Struct ||
+                                 symbol.kind == Enum || symbol.kind == Interface)) {
+      return name;
+    }
+  }
+  return std::string();
+}
+
+char enclosingDelimiter(const std::vector<Token>& tokens, const Token* token) {
+  int index = tokenIndex(tokens, token) - 1;
+  int depth = 0;
+  for (; index >= 0; --index) {
+    const Tok type = tokens[static_cast<size_t>(index)].type;
+    if (type == Tok::RParen || type == Tok::RBracket || type == Tok::RBrace) {
+      ++depth;
+      continue;
+    }
+    if (type == Tok::LParen || type == Tok::LBracket || type == Tok::LBrace) {
+      if (depth > 0) {
+        --depth;
+        continue;
+      }
+      if (type == Tok::LParen) return '(';
+      if (type == Tok::LBracket) return '[';
+      return '{';
+    }
+  }
+  return 0;
+}
+
+std::string literalTypeBefore(const std::vector<Token>& tokens, const Token* token,
+                              const std::map<std::string, const Symbol*>& types) {
+  int index = tokenIndex(tokens, token) - 1;
+  int depth = 0;
+  for (; index >= 0; --index) {
+    const Tok type = tokens[static_cast<size_t>(index)].type;
+    if (type == Tok::RParen || type == Tok::RBracket || type == Tok::RBrace) {
+      ++depth;
+      continue;
+    }
+    if (type == Tok::LParen || type == Tok::LBracket || type == Tok::LBrace) {
+      if (depth > 0) {
+        --depth;
+        continue;
+      }
+      if (type != Tok::LBrace || index == 0) return std::string();
+      const Token& previous = tokens[static_cast<size_t>(index - 1)];
+      if (previous.type == Tok::Ident && types.count(previous.lexeme) != 0) {
+        return previous.lexeme;
+      }
+      return std::string();
+    }
+  }
+  return std::string();
+}
+
+Resolved resolveToken(const Parsed& parsed, const Snapshot& snapshot, const Token& token) {
+  Resolved resolved;
+  if (token.lexeme.empty()) return resolved;
+  if (token.type != Tok::Ident) {
+    for (const std::string& keyword : keywords()) {
+      if (keyword == token.lexeme) {
+        resolved.found = true;
+        resolved.name = keyword;
+        resolved.detail = "keyword";
+        resolved.kind = Keyword;
+        resolved.role = "keyword";
+        resolved.range = tokenLocation(token);
+        return resolved;
+      }
+    }
+    return resolved;
+  }
+
+  const auto types = typeIndex(snapshot.symbols);
+  const Token* previous = previousToken(parsed.tokens, &token);
+  const Token* next = nextToken(parsed.tokens, &token);
+
+  if (token.lexeme == "self" && snapshot.context.enclosingClass >= 0 &&
+      (previous == nullptr || (previous->type != Tok::Dot && previous->type != Tok::QuestionDot))) {
+    const Symbol& type = snapshot.symbols[static_cast<size_t>(snapshot.context.enclosingClass)];
+    Item self;
+    self.label = "self";
+    self.detail = type.label;
+    self.kind = Variable;
+    self.role = "self";
+    return fromItem(self, token);
+  }
+
+  if (previous != nullptr && (previous->type == Tok::Dot || previous->type == Tok::QuestionDot)) {
+    const Token* receiver = previousToken(parsed.tokens, previous);
+    if (receiver != nullptr && receiver->type == Tok::Ident) {
+      const std::string type = typeOfName(snapshot, receiver->lexeme);
+      if (!type.empty()) {
+        for (const Item& member : membersOf(type, types)) {
+          if (member.label == token.lexeme) return fromItem(member, token);
+        }
+      }
+    }
+    return resolved;
+  }
+
+  if (isMemberDeclaration(snapshot, token, resolved)) return resolved;
+
+  if (next != nullptr && next->type == Tok::Colon && previous != nullptr &&
+      (previous->type == Tok::LBrace || previous->type == Tok::Comma) &&
+      enclosingDelimiter(parsed.tokens, &token) == '{') {
+    const std::string type = literalTypeBefore(parsed.tokens, &token, types);
+    if (!type.empty()) {
+      for (const Item& member : membersOf(type, types)) {
+        if (member.label == token.lexeme) return fromItem(member, token);
+      }
+    }
+    return resolved;
+  }
+
+  const Item* local = nullptr;
+  for (const Item& item : snapshot.context.locals) {
+    if (item.label != token.lexeme) continue;
+    if (item.line != 0 && item.line > token.line) continue;
+    local = &item;
+  }
+  if (local != nullptr) return fromItem(*local, token);
+
+  for (const Symbol& symbol : snapshot.symbols) {
+    if (symbol.label == token.lexeme) return fromSymbol(symbol, token);
+  }
+
+  const Item* enumMember = nullptr;
+  for (const Symbol& symbol : snapshot.symbols) {
+    if (symbol.kind != Enum) continue;
+    for (const Item& member : symbol.members) {
+      if (member.label != token.lexeme) continue;
+      if (enumMember != nullptr) return resolved;
+      enumMember = &member;
+    }
+  }
+  if (enumMember != nullptr) return fromItem(*enumMember, token);
+
+  for (const Item& builtin : builtinItems()) {
+    if (builtin.label == token.lexeme) {
+      resolved.found = true;
+      resolved.name = builtin.label;
+      resolved.detail = builtin.detail;
+      resolved.kind = builtin.kind;
+      resolved.role = "builtin";
+      resolved.range = tokenLocation(token);
+      return resolved;
+    }
+  }
+  for (const std::string& keyword : keywords()) {
+    if (keyword == token.lexeme) {
+      resolved.found = true;
+      resolved.name = keyword;
+      resolved.detail = "keyword";
+      resolved.kind = Keyword;
+      resolved.role = "keyword";
+      resolved.range = tokenLocation(token);
+      return resolved;
+    }
+  }
+  return resolved;
+}
+
+Resolved resolveAt(const std::string& source, const std::string& name, int line, int character) {
+  Parsed parsed = parse(source, name);
+  if (!parsed.ok) return {};
+  const std::string text = lineTextAt(source, line);
+  const int byteColumn = utf16ColumnToByte(text, character);
+  const Token* token = tokenAt(parsed.tokens, line + 1, byteColumn + 1);
+  if (token == nullptr) return {};
+  const Snapshot snapshot = snapshotAt(parsed, token->line);
+  return resolveToken(parsed, snapshot, *token);
+}
+
+bool hasDeclaration(const Resolved& resolved) {
+  return resolved.declLine > 0 && resolved.declCol > 0;
+}
+
+int enclosingEndLine(const Snapshot& snapshot) {
+  if (snapshot.context.enclosingFn == nullptr) return 0;
+  for (const Symbol& symbol : snapshot.symbols) {
+    if (symbol.line == snapshot.context.enclosingFnLine &&
+        symbol.col == snapshot.context.enclosingFnCol) {
+      return symbol.endLine;
+    }
+  }
+  return snapshot.context.enclosingFnLine;
+}
+
+bool isShadowedLocal(const Parsed& parsed, const Snapshot& snapshot, const Resolved& target) {
+  if (target.role != "local" && target.role != "parameter" && target.role != "loop variable") {
+    return false;
+  }
+  const int endLine = enclosingEndLine(snapshot);
+  const Snapshot full = snapshotAt(parsed, endLine > 0 ? endLine : snapshot.context.cursorLine);
+  int count = 0;
+  for (const Item& local : full.context.locals) {
+    if (local.label == target.name) ++count;
+  }
+  return count > 1;
+}
+
+std::string hoverText(const Resolved& resolved) {
+  if (!resolved.found) return std::string();
+  if (resolved.role == "keyword") return "keyword `" + resolved.name + "`";
+  if (resolved.role == "builtin") return "builtin `" + resolved.name + "`";
+  std::string text;
+  if (resolved.kind == Function || resolved.kind == Method || resolved.kind == Class ||
+      resolved.kind == Struct || resolved.kind == Enum || resolved.kind == Interface ||
+      resolved.kind == Module) {
+    text = resolved.detail;
+  } else if (resolved.kind == Field) {
+    text = "field " + resolved.name;
+    if (!resolved.detail.empty()) text += ": " + resolved.detail;
+  } else if (resolved.kind == EnumMember) {
+    text = "enum member " + resolved.name;
+    if (!resolved.detail.empty()) text += " " + resolved.detail;
+  } else if (resolved.kind == Variable || resolved.kind == Constant) {
+    text = resolved.role.empty() ? (resolved.kind == Constant ? "constant " : "variable ")
+                                 : resolved.role + " ";
+    text += resolved.name;
+    if (!resolved.detail.empty() && resolved.detail != resolved.role) {
+      text += ": " + resolved.detail;
+    }
+  } else {
+    text = resolved.detail.empty() ? resolved.name : resolved.detail;
+  }
+  if (text.empty()) text = resolved.name;
+  return "```oskel\n" + text + "\n```";
+}
+
+bool isIdentifierName(const std::string& name) {
+  if (name.empty()) return false;
+  const unsigned char first = static_cast<unsigned char>(name[0]);
+  if (std::isalpha(first) == 0 && name[0] != '_') return false;
+  for (char c : name) {
+    if (!isIdentChar(c)) return false;
+  }
+  return true;
+}
+
+bool isKeywordName(const std::string& name) {
+  for (const std::string& keyword : keywords()) {
+    if (keyword == name) return true;
+  }
+  return false;
+}
+
+bool isBuiltinName(const std::string& name) {
+  for (const Item& builtin : builtinItems()) {
+    if (builtin.label == name) return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+Hover hover(const std::string& source, const std::string& name, int line, int character) {
+  const Resolved resolved = resolveAt(source, name, line, character);
+  Hover result;
+  if (!resolved.found) return result;
+  result.found = true;
+  result.contents = hoverText(resolved);
+  result.range = resolved.range;
+  return result;
+}
+
+Location definition(const std::string& source, const std::string& name, int line, int character) {
+  const Resolved resolved = resolveAt(source, name, line, character);
+  if (!resolved.found || !hasDeclaration(resolved)) return {};
+  return locationOf(resolved.declLine, resolved.declCol, static_cast<int>(resolved.name.size()));
+}
+
+RenameTarget prepareRename(const std::string& source, const std::string& name, int line,
+                           int character) {
+  RenameTarget target;
+  const Parsed parsed = parse(source, name);
+  if (!parsed.ok) return target;
+  const std::string text = lineTextAt(source, line);
+  const int byteColumn = utf16ColumnToByte(text, character);
+  const Token* token = tokenAt(parsed.tokens, line + 1, byteColumn + 1);
+  if (token == nullptr) return target;
+  const Snapshot snapshot = snapshotAt(parsed, token->line);
+  const Resolved resolved = resolveToken(parsed, snapshot, *token);
+  if (!resolved.found || !resolved.renameable || !hasDeclaration(resolved)) return target;
+  if (isShadowedLocal(parsed, snapshot, resolved)) return target;
+  target.valid = true;
+  target.placeholder = resolved.name;
+  target.range = resolved.range;
+  return target;
+}
+
+RenameResult rename(const std::string& source, const std::string& name, int line, int character,
+                    const std::string& newName) {
+  RenameResult result;
+  if (!isIdentifierName(newName)) {
+    result.error = "the new name is not a valid identifier";
+    return result;
+  }
+  if (isKeywordName(newName)) {
+    result.error = "cannot rename to the keyword '" + newName + "'";
+    return result;
+  }
+  if (isBuiltinName(newName)) {
+    result.error = "cannot rename to the builtin '" + newName + "'";
+    return result;
+  }
+  if (isPrivateName(newName)) {
+    result.error = "cannot rename to a compiler-private name";
+    return result;
+  }
+
+  const Parsed parsed = parse(source, name);
+  if (!parsed.ok) {
+    result.error = "the document does not parse";
+    return result;
+  }
+  const std::string text = lineTextAt(source, line);
+  const int byteColumn = utf16ColumnToByte(text, character);
+  const Token* token = tokenAt(parsed.tokens, line + 1, byteColumn + 1);
+  if (token == nullptr) {
+    result.error = "there is no symbol at the cursor";
+    return result;
+  }
+  const Snapshot cursorSnapshot = snapshotAt(parsed, token->line);
+  const Resolved target = resolveToken(parsed, cursorSnapshot, *token);
+  if (!target.found || !target.renameable || !hasDeclaration(target)) {
+    result.error = "this symbol cannot be renamed";
+    return result;
+  }
+  if (isShadowedLocal(parsed, cursorSnapshot, target)) {
+    result.error = "cannot rename: '" + target.name + "' is shadowed in this scope";
+    return result;
+  }
+
+  std::map<int, Snapshot> snapshots;
+  auto snapshotFor = [&](int lineNumber) -> const Snapshot& {
+    auto found = snapshots.find(lineNumber);
+    if (found == snapshots.end()) {
+      found = snapshots.emplace(lineNumber, snapshotAt(parsed, lineNumber)).first;
+    }
+    return found->second;
+  };
+
+  if (target.kind == Field || target.kind == Method || target.kind == EnumMember) {
+    for (const Token& candidate : parsed.tokens) {
+      if (candidate.type != Tok::Ident || candidate.lexeme != target.name) continue;
+      const Token* previous = previousToken(parsed.tokens, &candidate);
+      if (previous == nullptr ||
+          (previous->type != Tok::Dot && previous->type != Tok::QuestionDot)) {
+        continue;
+      }
+      const Token* receiver = previousToken(parsed.tokens, previous);
+      if (receiver == nullptr || receiver->type != Tok::Ident) {
+        result.error = "cannot rename: the receiver type is not known";
+        return result;
+      }
+      const std::string type = typeOfName(snapshotFor(candidate.line), receiver->lexeme);
+      if (type.empty() || baseType(type) == "any") {
+        result.error = "cannot rename: the type of '" + receiver->lexeme + "' is unknown";
+        return result;
+      }
+    }
+  }
+
+  std::set<std::pair<int, int>> seen;
+  for (const Token& candidate : parsed.tokens) {
+    if (candidate.type != Tok::Ident || candidate.lexeme != target.name) continue;
+    const Resolved resolved = resolveToken(parsed, snapshotFor(candidate.line), candidate);
+    if (!resolved.found || resolved.name != target.name || resolved.kind != target.kind) {
+      continue;
+    }
+    if (resolved.declLine != target.declLine || resolved.declCol != target.declCol) continue;
+    if (!seen.insert({candidate.line, candidate.col}).second) continue;
+    result.locations.push_back(tokenLocation(candidate));
+  }
+  if (result.locations.empty()) {
+    result.error = "this symbol cannot be renamed";
+    return result;
+  }
+  result.valid = true;
   return result;
 }
 

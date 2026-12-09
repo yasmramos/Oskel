@@ -86,6 +86,12 @@ def main():
         triggers = completion.get("triggerCharacters", [])
         check("." in triggers and "@" in triggers, "completion triggers")
         check(completion.get("resolveProvider") is False, "completion resolve provider")
+        check(capabilities.get("hoverProvider") is True, "hover provider")
+        check(capabilities.get("definitionProvider") is True, "definition provider")
+        check(
+            capabilities.get("renameProvider", {}).get("prepareProvider") is True,
+            "rename provider",
+        )
 
         client.send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
 
@@ -253,6 +259,105 @@ def main():
             "annotation completion",
         )
 
+        def request(request_id, method, line, character, extra=None):
+            params = {
+                "textDocument": {"uri": uri},
+                "position": {"line": line, "character": character},
+            }
+            if extra is not None:
+                params.update(extra)
+            client.send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "method": method,
+                    "params": params,
+                }
+            )
+            return client.wait_for(lambda m: m.get("id") == request_id, method)
+
+        def hover_text(request_id, line, character):
+            result = request(request_id, "textDocument/hover", line, character).get("result")
+            if not isinstance(result, dict):
+                return ""
+            return result.get("contents", {}).get("value", "")
+
+        def definition_start(request_id, line, character):
+            result = request(
+                request_id, "textDocument/definition", line, character
+            ).get("result")
+            if not isinstance(result, list) or not result:
+                return None
+            return result[0]["range"]["start"]
+
+        def rename_edits(request_id, line, character, new_name):
+            response = request(
+                request_id,
+                "textDocument/rename",
+                line,
+                character,
+                {"newName": new_name},
+            )
+            result = response.get("result")
+            if not isinstance(result, dict):
+                return response.get("error", {})
+            return result.get("changes", {}).get(uri, [])
+
+        check("fn helper(value: int): int" in hover_text(20, 13, 9), "hover on a function")
+        check(
+            definition_start(21, 13, 9) == {"line": 6, "character": 3},
+            "definition of a function",
+        )
+        check("field x: int" in hover_text(22, 14, 10), "hover on a field")
+        check(
+            definition_start(23, 14, 10) == {"line": 1, "character": 2},
+            "definition of a field",
+        )
+        check("local total: int" in hover_text(24, 12, 7), "hover on a local")
+        check(
+            definition_start(25, 12, 7) == {"line": 12, "character": 6},
+            "definition of a local",
+        )
+        check("struct Point" in hover_text(26, 11, 10), "hover on a type")
+        check(
+            definition_start(27, 11, 10) == {"line": 0, "character": 7},
+            "definition of a type",
+        )
+        check("keyword `fn`" in hover_text(28, 10, 1), "hover on a keyword")
+        check(definition_start(29, 10, 1) is None, "no definition for a keyword")
+        check("builtin `print`" in hover_text(30, 13, 3), "hover on a builtin")
+        check(
+            request(31, "textDocument/prepareRename", 13, 9).get("result", {}).get(
+                "placeholder"
+            )
+            == "helper",
+            "prepare rename",
+        )
+        helper_edits = rename_edits(32, 13, 9, "assist")
+        check(
+            sorted(edit["range"]["start"]["line"] for edit in helper_edits) == [6, 13],
+            "rename a function",
+        )
+        field_edits = rename_edits(33, 14, 10, "xx")
+        check(
+            sorted(edit["range"]["start"]["line"] for edit in field_edits) == [1, 11, 14],
+            "rename a field through its literal",
+        )
+        parameter_edits = rename_edits(34, 6, 11, "v")
+        check(
+            sorted(edit["range"]["start"]["line"] for edit in parameter_edits) == [6, 7],
+            "rename a parameter",
+        )
+        check(len(rename_edits(35, 12, 7, "sum")) == 1, "rename an unreferenced local")
+        check(
+            request(36, "textDocument/prepareRename", 10, 1).get("result") is None,
+            "no rename for a keyword",
+        )
+        check(
+            rename_edits(37, 13, 9, "print").get("code") == -32602,
+            "rename to a builtin is refused",
+        )
+
         broken_typing = "fn main(): void {\n  pri\n}\n"
         client.send(
             {
@@ -308,6 +413,152 @@ def main():
         general = completion_labels(19, 9, 0)
         check("Counter" in general, "class completion")
         check(not any(label.startswith("$") for label in general), "private names hidden")
+
+        check("self: Counter" in hover_text(40, 3, 12), "hover on self")
+        check(definition_start(41, 3, 12) is None, "self has no definition")
+        check("field total: int" in hover_text(42, 3, 17), "hover on a class field")
+        check(
+            definition_start(43, 3, 17) == {"line": 1, "character": 2},
+            "definition of a class field",
+        )
+        check("fn bump(): int" in hover_text(44, 9, 11), "hover on a method")
+        check(
+            definition_start(45, 9, 11) == {"line": 2, "character": 5},
+            "definition of a method",
+        )
+        class_field_edits = rename_edits(46, 3, 17, "count")
+        check(
+            sorted(edit["range"]["start"]["line"] for edit in class_field_edits) == [1, 3],
+            "rename a class field",
+        )
+        check(
+            request(47, "textDocument/prepareRename", 3, 12).get("result") is None,
+            "no rename for self",
+        )
+        method_edits = rename_edits(48, 9, 11, "increment")
+        check(
+            sorted(edit["range"]["start"]["line"] for edit in method_edits) == [2, 9],
+            "rename a method",
+        )
+        class_edits = rename_edits(49, 0, 7, "Tally")
+        check(
+            sorted(edit["range"]["start"]["line"] for edit in class_edits) == [0, 8, 8],
+            "rename a class",
+        )
+
+        shadowed = (
+            "fn main(): void {\n"
+            "  let x: int = 1;\n"
+            "  if (true) {\n"
+            "    let x: int = 2;\n"
+            "    print(x);\n"
+            "  }\n"
+            "  print(x);\n"
+            "}\n"
+        )
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {
+                    "textDocument": {"uri": uri, "version": 8},
+                    "contentChanges": [{"text": shadowed}],
+                },
+            }
+        )
+        client.wait_for(
+            lambda m: m.get("method") == "textDocument/publishDiagnostics",
+            "shadowed diagnostics",
+        )
+        check(
+            request(50, "textDocument/prepareRename", 3, 9).get("result") is None,
+            "no rename for a shadowed local",
+        )
+        check(
+            rename_edits(51, 3, 9, "inner").get("code") == -32602,
+            "shadowed rename is refused",
+        )
+
+        unknown_receiver = (
+            "class Counter {\n"
+            "  total: int = 0;\n"
+            "}\n"
+            "\n"
+            "fn show(value: any): void {\n"
+            "  print(value.total);\n"
+            "}\n"
+        )
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {
+                    "textDocument": {"uri": uri, "version": 9},
+                    "contentChanges": [{"text": unknown_receiver}],
+                },
+            }
+        )
+        client.wait_for(
+            lambda m: m.get("method") == "textDocument/publishDiagnostics",
+            "unknown receiver diagnostics",
+        )
+        check(
+            rename_edits(52, 1, 3, "count").get("code") == -32602,
+            "rename through an unknown receiver is refused",
+        )
+
+        check("parameter value: any" in hover_text(53, 4, 9), "hover on a parameter")
+        check(
+            definition_start(54, 4, 9) == {"line": 4, "character": 8},
+            "definition of a parameter",
+        )
+
+        enum_source = (
+            "enum Color {\n"
+            "  RED,\n"
+            "  GREEN\n"
+            "}\n"
+            "\n"
+            "fn main(): void {\n"
+            "  let c: Color = Color.RED;\n"
+            "  print(RED);\n"
+            "  print(c);\n"
+            "}\n"
+        )
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {
+                    "textDocument": {"uri": uri, "version": 10},
+                    "contentChanges": [{"text": enum_source}],
+                },
+            }
+        )
+        client.wait_for(
+            lambda m: m.get("method") == "textDocument/publishDiagnostics",
+            "enum diagnostics",
+        )
+        check("enum member RED = 0" in hover_text(55, 1, 3), "hover on an enum member")
+        check(
+            definition_start(56, 1, 3) == {"line": 1, "character": 2},
+            "definition of an enum member",
+        )
+        check("enum member RED = 0" in hover_text(57, 6, 24), "hover on a qualified member")
+        check(
+            definition_start(58, 7, 9) == {"line": 1, "character": 2},
+            "definition of a bare enum member",
+        )
+        enum_edits = rename_edits(59, 6, 24, "CRIMSON")
+        check(
+            sorted(edit["range"]["start"]["line"] for edit in enum_edits) == [1, 6, 7],
+            "rename an enum member",
+        )
+        enum_type_edits = rename_edits(60, 0, 6, "Colour")
+        check(
+            sorted(edit["range"]["start"]["line"] for edit in enum_type_edits) == [0, 6, 6],
+            "rename an enum type",
+        )
 
         client.send({"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": None})
         response = client.wait_for(lambda m: m.get("id") == 3, "shutdown")
