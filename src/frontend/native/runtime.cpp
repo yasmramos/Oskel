@@ -2546,7 +2546,23 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot) {
   cg.push(R13);
   cg.push(R14);
   cg.push(R15);
-  cg.subRegImm32(Rsp, static_cast<std::int32_t>(kGcMarkStackBytes));
+  // Windows commits a thread's stack page by page and leaves a guard page
+  // behind the committed region: one large `sub rsp` jumps over the guard and
+  // the first write below it faults, which is why the collector crashed only on
+  // a real Windows host (Wine commits eagerly and never showed it). Probe one
+  // page at a time, the way `_chkstk` does, before the mark stack is used.
+  {
+    CodeGen::Label probe = cg.newLabel();
+    CodeGen::Label probed = cg.newLabel();
+    cg.bind(probe);
+    cg.subRegImm32(Rsp, 4096);
+    cg.movImmToMem(Rsp, 0, 0);  // touch the page, so the guard moves down
+    cg.cmpReg(Rsp, Rbp);
+    cg.jcc(Jcc::Be, probed);
+    cg.jmp(probe);
+    cg.bind(probed);
+    cg.subRegImm32(Rsp, static_cast<std::int32_t>(kGcMarkStackBytes));
+  }
   cg.movReg(Rbx, Rsp);  // mark stack: grows up from rsp
   // Raise the high-water -- never lower it -- while the cursor is still in its
   // own register: the collector reuses r13 for the state block just below, so
