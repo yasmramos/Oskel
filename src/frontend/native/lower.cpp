@@ -1294,8 +1294,7 @@ std::vector<AotExternThunk> collectExternThunks(
       // `Ptr` is supported: the thunk boxes the returned address as a `Void`
       // handle (or nil for NULL). Only a by-value `struct` needs the layout
       // path above, so a bare `Struct` here means the layout was missing.
-      if (!ffi::classifyReturn(returnType.scalarType, ret) ||
-          ret == ffi::ReturnClass::Struct) {
+      if (!ffi::classifyReturn(returnType.scalarType, ret) || ret == ffi::ReturnClass::Struct) {
         return std::nullopt;
       }
       thunk.returns = ret;
@@ -4357,9 +4356,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       cfnTexts = collectCfnSignatureTexts(protos);
       cfnThunkIndex.reserve(cfnTexts.size());
     }
-    externThunks = collectExternThunks(cg, protos, resolvedExterns, callbackSignatures, target.abi,
-                                       &rejectedExterns, cfnTexts,
-                                       hasCfn ? &cfnThunkIndex : nullptr);
+    externThunks =
+        collectExternThunks(cg, protos, resolvedExterns, callbackSignatures, target.abi,
+                            &rejectedExterns, cfnTexts, hasCfn ? &cfnThunkIndex : nullptr);
     for (AotExternThunk& thunk : externThunks) thunk.label = cg.newLabel();
     for (std::size_t i = 0; i < cfnTexts.size(); ++i) {
       const std::size_t index = cfnThunkIndex[i];

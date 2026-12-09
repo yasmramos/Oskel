@@ -449,7 +449,7 @@ struct AotRuntimeHandles {
   // so the marshalling thunk already exists and this builtin only matches the
   // incoming text against those literals and builds the closure. A prototype
   // computed at run time has no thunk, which is the one shape it reports.
-  CodeGen::Label cfnBuiltin;     // AotValue oskel_builtin_cfn(...)
+  CodeGen::Label cfnBuiltin;  // AotValue oskel_builtin_cfn(...)
   // The file builtins (BACKLOG §6 item 25): `readFile`, `writeFile` and
   // `fileExists`, written against the `entry.open`/`readFd`/`writeFd`/`close`
   // handles so the syscall/API difference stays in the prelude. Only the targets

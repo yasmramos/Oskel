@@ -17380,8 +17380,7 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
   // reserved only for that shape, so every `extern "C"` thunk keeps its frame.
   const std::int64_t kSelfBytes = thunk.indirect ? 16 : 0;
   const std::int64_t kSelfSlot = -24;
-  const std::int64_t kStageBase =
-      -static_cast<std::int64_t>(16 + kSelfBytes + kArgStageBytes);
+  const std::int64_t kStageBase = -static_cast<std::int64_t>(16 + kSelfBytes + kArgStageBytes);
   const std::int64_t kStructBufBase = kStageBase - kStructBufBytes;
   int maxStructNesting = 0;
   for (const AotStructLayout& layout : thunk.structs) {
@@ -22659,10 +22658,9 @@ void emitDlsymBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLab
 // would have produced the same thunk at build time.
 void emitCfnBuiltin(CodeGen& cg, CodeGen::Label label,
                     const std::vector<AotCfnSignature>& signatures, CodeGen::Label closure,
-                    CodeGen::Label cellNew, CodeGen::Label fail,
-                    const DataBlob& msgArity, const DataBlob& msgAddrType,
-                    const DataBlob& msgSigType, const DataBlob& msgZeroAddress,
-                    const DataBlob& msgUnresolved) {
+                    CodeGen::Label cellNew, CodeGen::Label fail, const DataBlob& msgArity,
+                    const DataBlob& msgAddrType, const DataBlob& msgSigType,
+                    const DataBlob& msgZeroAddress, const DataBlob& msgUnresolved) {
   constexpr std::int32_t kAddr = -24;
   constexpr std::int32_t kSig = -32;
   constexpr std::int32_t kClosure = -40;
@@ -24378,9 +24376,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     const DataBlob msgCfnUnresolved = addText(
         "cfn() signature is not one the native build resolved; declare the function in an "
         "'extern \"C\"' block instead");
-    emitCfnBuiltin(cg, handles.cfnBuiltin, extras.cfnSignatures, handles.closure,
-                   handles.cellNew, fail, msgCfnArity, msgCfnAddrType, msgCfnSigType,
-                   msgCfnZero, msgCfnUnresolved);
+    emitCfnBuiltin(cg, handles.cfnBuiltin, extras.cfnSignatures, handles.closure, handles.cellNew,
+                   fail, msgCfnArity, msgCfnAddrType, msgCfnSigType, msgCfnZero, msgCfnUnresolved);
   }
   // `clock()` needs `entry.monotonic`, which every prelude binds; the origin
   // slot is the hidden `$clockOrigin` global the chunk captured at entry.
