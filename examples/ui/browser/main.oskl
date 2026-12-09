@@ -13,7 +13,6 @@
 
 import std.ui as ui;
 import std.ui.browser as browser;
-import std.json;
 
 var viewWidth = 760;
 var viewHeight = 540;
@@ -90,8 +89,7 @@ export fn oskelFrame(width: int, height: int): int {
     viewHeight = height;
   }
   _ = ui.tickAnimations(root);
-  ui.layout(root, viewWidth, viewHeight);
-  print("@@frame " + std.json.stringify(ui.commands(root)));
+  _ = browser.frame(root, viewWidth, viewHeight);
   return 0;
 }
 

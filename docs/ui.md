@@ -298,15 +298,13 @@ functions because they are `export fn` declarations:
 ```oskel
 import std.ui as ui;
 import std.ui.browser as browser;
-import std.json;
 
 var root = ui.Window("Demo", 640, 480,
   ui.Column(8, [ui.Text("Hello", 24),
                 ui.Button("OK", () => print("clicked"))]));
 
 export fn oskelFrame(width: int, height: int): int {
-  ui.layout(root, width, height);
-  print("@@frame " + std.json.stringify(ui.commands(root)));
+  _ = browser.frame(root, width, height);
   return 0;
 }
 
@@ -316,23 +314,41 @@ export fn oskelEvent(kind: int, a: int, b: int, c: int): int {
 }
 ```
 
-`oskelFrame` prints one `@@frame <json>` line; `oskelEvent` receives one
-integer event from the host. `std.ui.browser` defines the stable event codes
+`browser.frame` lays the tree out and prints one `@@frame <json>` line, plus
+an `@@ime <json>` line with the focused field's caret area when one is focused.
+`oskelEvent` receives one integer event from the host. `std.ui.browser` defines
+the stable event codes
 (`EVENT_POINTER_MOVE`, `EVENT_POINTER_DOWN`, `EVENT_POINTER_UP`,
 `EVENT_POINTER_LEAVE`, `EVENT_WHEEL`, `EVENT_KEY_DOWN`, `EVENT_TEXT`,
-`EVENT_RESIZE`, `EVENT_CLOSE`) and the modifier bits (`MOD_CTRL`, `MOD_SHIFT`,
-`MOD_ALT`, `MOD_META`), and maps them to the same pointer, wheel, focus, text
-editing and keyboard calls the native window loop makes. `EVENT_TEXT` carries a
-Unicode code point in `a`, so a browser host does not have to construct an
-Oskel string.
+`EVENT_TEXT_BEGIN`/`EVENT_TEXT_CHAR`/`EVENT_TEXT_END`, `EVENT_COMPOSE_BEGIN`/
+`EVENT_COMPOSE_CHAR`/`EVENT_COMPOSE_END`, `EVENT_RESIZE`, `EVENT_CLOSE`) and
+the modifier bits (`MOD_CTRL`, `MOD_SHIFT`, `MOD_ALT`, `MOD_META`), and maps
+them to the same pointer, wheel, focus, text editing and keyboard calls the
+native window loop makes. `EVENT_TEXT` carries one Unicode code point in `a`,
+so a browser host never has to construct an Oskel string. A multi-code-point
+transfer uses `EVENT_TEXT_BEGIN`, one `EVENT_TEXT_CHAR` per code point and
+`EVENT_TEXT_END`; the bridge buffers the code points and calls
+`ui.insertText` once, so `onChange` sees the whole string. The composition
+events have the same shape but keep the text as an underlined preview until
+`EVENT_COMPOSE_END`, and the host commits the final text through the text
+protocol. Ctrl+C and Ctrl+X call `ui.copyFocused`/`ui.cutFocused` and print
+`@@clipboard <json>` for the host; Ctrl+V is the host's job because the read is
+asynchronous.
 
 `hosts/wasm/oskel_ui.mjs` is the Canvas 2D host: it draws `rect`, `text`,
-`focus`, `clip`/`clipEnd` and `image` commands, maps pointer, wheel and keyboard
-DOM events to the codes above, follows `ResizeObserver`, and renders on demand,
-coalescing a burst of events into one animation frame. Pass a positive `fps`
-to `startOskelUi` only when a `Spinner` or a timed `Toast` must animate; every
-frame allocates in the module's bump arena, so an idle loop would grow memory.
-`hosts/wasm/browser_ui.html` is a small demo page:
+`focus`, `clip`/`clipEnd` and `image` commands, maps pointer, wheel, keyboard
+and composition events to the codes above, follows `ResizeObserver`, and
+renders on demand, coalescing a burst of events into one animation frame. It
+also writes Ctrl+C/Ctrl+X text to `navigator.clipboard` and sends Ctrl+V
+through the text protocol. Pass `imeElement` with a focused hidden input when
+the page needs IME candidate windows; the host focuses it on pointer down and
+listens for composition there. A frame computes the same damage rectangle as
+`ui.damage` and clears/clips only that rectangle; an unchanged frame paints
+nothing, and a changed clip command repaints the whole viewport. Pass a
+positive `fps` to `startOskelUi` only when a `Spinner` or a timed `Toast` must
+animate; every frame allocates in the module's bump arena, so an idle loop
+would grow memory. `hosts/wasm/browser_ui.html` is a small demo page and
+supplies the hidden IME input:
 
 ```sh
 oskel build --target wasm32-freestanding-wasm \
@@ -358,11 +374,12 @@ viewport with the canvas. Add `&fps=30` to the page URL to animate the spinner;
 the host is on-demand by default because each frame allocates in the module's
 arena.
 
-The browser path has no SDL3 or Skia dependency and no native event loop. It
-does not implement IME composition, clipboard shortcuts beyond Ctrl+A, or the
-native damage-rectangle optimisation; the host redraws the display list on the
-animation frame. Image sources are resolved by the page, so a relative path is
-relative to `browser_ui.html`.
+The browser path has no SDL3 or Skia dependency and no native event loop. The
+host uses the `@@ime` caret area to move the hidden input, so the IME candidate
+window follows the caret; a frame without it falls back to the focus rectangle.
+Clipboard access needs a secure context and the browser's permission. Image
+sources are resolved by the page, so a relative path is relative to
+`browser_ui.html`.
 
 `std.internal.sdl`, `std.internal.skia`, `std.internal.skia_ui` and
 `std.internal.skia_window` are implementation details. They are importable, but
@@ -970,7 +987,9 @@ build.
 | `native_build_ui_breadcrumb` / `oskel.build_binary_ui_breadcrumb` / `oskel.build_wasm_ui_breadcrumb` | `Breadcrumb` measures the trail and its separators, selects labels from the pointer and the keyboard, skips disabled items, reports `onSelect`, clamps an out-of-range initial selection, handles an empty trail, collapses a long trail behind an ellipsis, opens and picks from its overflow menu, and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_application` / `oskel.build_binary_ui_application` / `oskel.build_wasm_ui_application` | `Select` opens, highlights, selects and disables; its search row filters, backspace restores and Return selects the match; its multi-select toggles rows, reports `onSelectionChange`, sets and clears the selection; `TabView` swaps its body from pointer and keyboard; `Spinner` advances through `tickAnimations`; `Modal` covers the viewport, centers its card, traps focus, closes from the button, scrim and Escape, and stays inert without a callback; an `Overlay`-composed modal still fills the viewport and traps focus; `Toast`/`Tooltip` expire through `tickAnimations` and an array overlay composes layers; `Toast` shows, closes and hides; `Tooltip` shows, hides and never takes pointer events. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_animation` / `oskel.build_binary_ui_animation` / `oskel.build_wasm_ui_animation` | Easing endpoints and curves, clamped interpolation, a delayed tween, loop/alternate cycles, a zero-duration tween, the `Animated` wrapper applying a value to a `ProgressBar`, layout and pointer forwarding, disabled propagation, and a `Spinner` ticking inside an idle wrapper. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
-| `native_build_ui_browser` / `oskel.build_binary_ui_browser` / `oskel.build_wasm_ui_browser` | The browser bridge maps pointer, wheel, focus, text, Backspace, Tab, resize and close codes to the same widget calls on the VM, under `oskel build` and on the WebAssembly module. |
+| `native_build_ui_browser` / `oskel.build_binary_ui_browser` / `oskel.build_wasm_ui_browser` | The browser bridge maps pointer, wheel, focus, text, buffered text, IME composition, Backspace, Tab, resize and close codes to the same widget calls on the VM, under `oskel build` and on the WebAssembly module. |
+| `native_build_ui_clipboard` / `oskel.build_binary_ui_clipboard` / `oskel.build_wasm_ui_clipboard` | Ctrl+A selects, Ctrl+C and Ctrl+X print `@@clipboard <json>` for the host, Ctrl+X clears the field and reports `onChange`, and Ctrl+V is left to the host. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
+| `oskel.build_wasm_ui_host` | The JavaScript Canvas host draws the display list, computes and clips a damage rectangle, runs the pointer path, copies and pastes through a fake clipboard, previews and commits IME text, and leaves an unchanged frame unpainted. |
 | `oskel.build_wasm_ui_gallery_host` | The browser gallery's display list reaches the fake Canvas 2D host, and clicking `Open dialog` opens the themed `Modal` through `oskelEvent`. |
 | `native_build_ui_extra` / `oskel.build_binary_ui_extra` / `oskel.build_wasm_ui_extra` | `CenterLayout` centers and aligns one child; `SplitLayout` divides a row or column by ratio, gap and divider; `Chip` toggles from the pointer and keyboard; `Pagination` selects, pages and clamps; `Stepper` adjusts, clamps and reports; `Alert` paints its title, message and close box and stays inert without a callback or when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `install_stdlib` | The installed tree contains `lib/oskel/ui`, and the installed engine runs `skia_ui_test.oskl` with no `OSKEL_UI_LIBDIR`. |

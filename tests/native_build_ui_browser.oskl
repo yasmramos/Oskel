@@ -46,6 +46,26 @@ assert(browser.dispatch(root, browser.EVENT_KEY_DOWN,
                         browser.KEY_BACKSPACE, 0, 0));
 assertEq(field.value, "");
 assertEq(typed, "");
+assertEq(len(ui.textInputArea(root)), 5);
+assert(len(browser.frame(root, 320, 200)) > 0);
+
+// A multi-code-point transfer is buffered and inserted once at END, so an
+// onChange callback sees the whole string rather than one call per character.
+assertEq(browser.dispatch(root, browser.EVENT_TEXT_BEGIN, 0, 0, 0), false);
+assertEq(browser.dispatch(root, browser.EVENT_TEXT_CHAR, 65, 0, 0), false);
+assertEq(browser.dispatch(root, browser.EVENT_TEXT_CHAR, 66, 0, 0), false);
+assert(browser.dispatch(root, browser.EVENT_TEXT_END, 0, 0, 0));
+assertEq(field.value, "AB");
+assertEq(typed, "AB");
+
+// An IME preview leaves the value untouched until the host commits the text.
+assertEq(browser.dispatch(root, browser.EVENT_COMPOSE_BEGIN, 0, 0, 0), false);
+assert(browser.dispatch(root, browser.EVENT_COMPOSE_CHAR, 65, 0, 1));
+assertEq(field.composing(), true);
+assertEq(field.value, "AB");
+assert(browser.dispatch(root, browser.EVENT_COMPOSE_END, 0, 0, 0));
+assertEq(field.composing(), false);
+assertEq(field.value, "AB");
 
 // Tab moves focus and a resize is accepted; an unknown kind and a wheel over
 // nothing change nothing.

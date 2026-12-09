@@ -11,8 +11,7 @@
 //   var root = ui.Window(...);
 //
 //   export fn oskelFrame(width: int, height: int): int {
-//     ui.layout(root, width, height);
-//     print("@@frame " + std.json.stringify(ui.commands(root)));
+//     _ = browser.frame(root, width, height);
 //     return 0;
 //   }
 //
@@ -25,6 +24,7 @@
 // modifier bits are stable because both sides ship together.
 
 import std.ui as ui;
+import std.json;
 
 const EVENT_POINTER_MOVE = 1;
 const EVENT_POINTER_DOWN = 2;
@@ -35,6 +35,12 @@ const EVENT_KEY_DOWN = 6;
 const EVENT_TEXT = 7;
 const EVENT_RESIZE = 8;
 const EVENT_CLOSE = 9;
+const EVENT_TEXT_BEGIN = 10;
+const EVENT_TEXT_CHAR = 11;
+const EVENT_TEXT_END = 12;
+const EVENT_COMPOSE_BEGIN = 13;
+const EVENT_COMPOSE_CHAR = 14;
+const EVENT_COMPOSE_END = 15;
 
 const MOD_CTRL = 1;
 const MOD_SHIFT = 2;
@@ -56,6 +62,30 @@ const KEY_RIGHT = 39;
 const KEY_DOWN = 40;
 const KEY_DELETE = 46;
 const KEY_A = 65;
+const KEY_C = 67;
+const KEY_V = 86;
+const KEY_X = 88;
+
+// A multi-code-point text transfer arrives as BEGIN, one CHAR per code point,
+// then END. The composition events use the same shape but keep the text in the
+// field as an underlined preview until END.
+var textBuffer = [];
+var compositionBuffer = [];
+
+// Lay out the tree and publish its display list. The focused text field also
+// publishes its input area, so the host can place an IME candidate window at
+// the caret instead of at the field's top-left corner.
+@MustUse
+fn frame(root: any, width: int, height: int): array {
+  ui.layout(root, width, height);
+  let commands = ui.commands(root);
+  print("@@frame " + std.json.stringify(commands));
+  let area = ui.textInputArea(root);
+  if (len(area) == 5) {
+    print("@@ime " + std.json.stringify(area));
+  }
+  return commands;
+}
 
 // Dispatch one host event. Returns whether the tree changed, so a host can
 // repaint immediately; the frame callback lays the tree out again either way.
@@ -82,6 +112,38 @@ fn dispatch(root: any, kind: int, a: int, b: int, c: int): bool {
     }
     return scroll.scrollBy(c);
   }
+  if (kind == EVENT_TEXT_BEGIN) {
+    textBuffer = [];
+    return false;
+  }
+  if (kind == EVENT_TEXT_CHAR) {
+    if (a > 0) {
+      textBuffer.push(chr(a));
+    }
+    return false;
+  }
+  if (kind == EVENT_TEXT_END) {
+    let text = textBuffer.join("");
+    textBuffer = [];
+    if (text == "") {
+      return false;
+    }
+    return ui.insertText(root, text);
+  }
+  if (kind == EVENT_COMPOSE_BEGIN) {
+    compositionBuffer = [];
+    return ui.cancelCompositionFocused(root);
+  }
+  if (kind == EVENT_COMPOSE_CHAR) {
+    if (a > 0) {
+      compositionBuffer.push(chr(a));
+    }
+    return ui.composeFocused(root, compositionBuffer.join(""), b, c);
+  }
+  if (kind == EVENT_COMPOSE_END) {
+    compositionBuffer = [];
+    return ui.cancelCompositionFocused(root);
+  }
   if (kind == EVENT_TEXT) {
     if (a <= 0) {
       return false;
@@ -103,6 +165,27 @@ fn dispatch(root: any, kind: int, a: int, b: int, c: int): bool {
   if ((mods & MOD_CTRL) != 0) {
     if (key == KEY_A) {
       return ui.selectAllFocused(root);
+    }
+    if (key == KEY_C) {
+      let copied = ui.copyFocused(root);
+      if (copied != "") {
+        print("@@clipboard " + std.json.stringify(copied));
+        return true;
+      }
+      return false;
+    }
+    if (key == KEY_X) {
+      let cut = ui.cutFocused(root);
+      if (cut != "") {
+        print("@@clipboard " + std.json.stringify(cut));
+        return true;
+      }
+      return false;
+    }
+    if (key == KEY_V) {
+      // The host owns the asynchronous clipboard read and sends the text back
+      // through EVENT_TEXT_BEGIN/CHAR/END.
+      return false;
     }
   }
   if (key == KEY_TAB) {
