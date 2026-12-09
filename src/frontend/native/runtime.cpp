@@ -2951,6 +2951,7 @@ void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel,
   CodeGen::Label gcStateAbsent = cg.newLabel();
   CodeGen::Label gcStateAbsentHit = cg.newLabel();
   CodeGen::Label sizeOk = cg.newLabel();
+  CodeGen::Label sizeNonZero = cg.newLabel();
   CodeGen::Label bump = cg.newLabel();
   CodeGen::Label large = cg.newLabel();
   CodeGen::Label largeLoop = cg.newLabel();
@@ -2963,6 +2964,15 @@ void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel,
   CodeGen::Label growFailed = cg.newLabel();
 
   cg.bind(label);
+  // The free-list class is `size / 8 - 1`, so a zero-byte request would index
+  // one head *before* the table and take whatever sits there as a pointer. The
+  // bump path clamps the size; the lookup has to clamp it first, because it
+  // runs before the bump. An empty string or an empty file is exactly such a
+  // request, and it only faults once a collection has populated the state.
+  cg.cmpImm32(Rdi, 8);
+  cg.jcc(Jcc::Ae, sizeNonZero);
+  cg.movImm(Rdi, 8);
+  cg.bind(sizeNonZero);
   cg.bind(retry);
   // Every size is a multiple of 8, so a free block's class *is* its size and a
   // list is a plain stack.
