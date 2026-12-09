@@ -135,8 +135,10 @@ value, `std.csv` for CSV, `std.stats` for mean/stddev, `std.glob` and
 for the colors and `std.sys` for the exit code.
 
 A JSON-lines stream is the common case and the one that is optimized: the
-scanner jumps to the requested key with `indexOf`, scans the value, and parses
-an integer or a double with a builtin conversion. A whole-object map is built
+scanner jumps to the requested key with `indexOf`, validates the match and
+scans the value by **byte offset** with `byteAt`/`byteLength`, so a position in
+the line never allocates a one-character string. It then parses an integer or a
+double with a builtin conversion. A whole-object map is built
 only for a JSON document or a CSV row. That is why `--count`, `--json` and
 `--csv` walk a stream in 64 KiB chunks instead of parsing every record into a
 map first.
@@ -176,11 +178,14 @@ image starts in under a millisecond and the interpreters do not.
 | `node` script | 0.80 s | 72 MB |
 | `python3` script | 2.34 s | 10.6 MB |
 | `jq ... \| wc -l` | 2.88 s | 10.4 MB |
-| **`osklog`** | **7.49 s** | **10.4 MB** |
+| **`osklog`** | **3.92 s** | **10.4 MB** |
 
-The throughput result is honest: CPython's `json.loads` and V8's `JSON.parse`
-are C/C++ parsers, and a pure-Oskel scanner is about 3.2x slower than CPython on
-a stream this large. The memory result is the one that changed: `--count` takes
+The scanner walks UTF-8 bytes with `byteLength`/`byteAt` instead of allocating a
+one-character string for every position, which is what took this row from
+7.49 s to 3.92 s. The throughput result is still honest: CPython's `json.loads`
+and V8's `JSON.parse` are C/C++ parsers, and a pure-Oskel scanner remains about
+1.7x slower than CPython on a stream this large; jq is now 1.4x faster than
+`osklog` instead of 2.6x faster. The memory result is the one that changed: `--count` takes
 an explicit arena scope around each chunk and each line, so the AOT image holds
 near 10 MB instead of growing with the input. The scope is
 `arenaMark`/`arenaRelease` on each line (`handleJsonLine`) and on each chunk

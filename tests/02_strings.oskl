@@ -19,6 +19,16 @@ assertEq("a\tb", "a" + chr(9) + "b");
 assertEq("\$5", "$5");
 
 assertEq("áé".length, 2);
+assertEq("áé".byteLength, 4);
+assertEq("aé".byteAt(0), 97);
+assertEq("aé".byteAt(1), 0xC3);
+assertEq("aé".byteAt(2), 0xA9);
+assertEq(pcall(() => "aé".byteAt(3)).ok, false);
+assertEq(pcall(() => "aé".byteAt(-1)).ok, false);
+assertEq(pcall(() => "aé".byteAt("x")).ok, false);
+assertEq(pcall(() => "aé".byteAt()).ok, false);
+assertEq("".byteLength, 0);
+assertEq(pcall(() => "".byteAt(0)).ok, false);
 assertEq(len("áé"), 2);
 assertEq("áé"[1], "é");
 assertEq("áé"[-1], "é");

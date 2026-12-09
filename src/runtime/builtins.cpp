@@ -776,6 +776,18 @@ bool bindString(Runtime& in, StringPtr receiver, const std::string& name, Value&
     });
     return true;
   }
+  if (name == "byteAt") {
+    out = makeNative("string.byteAt", [text](Runtime& in, Args args) -> Value {
+      need(in, "byteAt", args, 1);
+      int64_t index = wantInt(in, "byteAt", args[0], "index");
+      if (index < 0 || static_cast<size_t>(index) >= text.size()) {
+        in.fail("byteAt() index out of range");
+      }
+      return Value(
+          static_cast<int64_t>(static_cast<unsigned char>(text[static_cast<size_t>(index)])));
+    });
+    return true;
+  }
   if (name == "contains") {
     out = makeNative("string.contains", [text](Runtime& in, Args args) -> Value {
       need(in, "contains", args, 1);

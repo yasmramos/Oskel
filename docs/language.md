@@ -3149,6 +3149,7 @@ assertEq(s[::-1], "olleh");
 | `reversed()` | Reverses the code points. |
 | `padStart(width, fill?)` | Pads on the left up to `width`. |
 | `padEnd(width, fill?)` | Pads on the right up to `width`. |
+| `byteAt(index)` | The UTF-8 byte at a **byte** offset, as an `int` in `0..255`; no allocation. |
 
 Details:
 
@@ -3164,12 +3165,22 @@ Details:
 - `substr` counts code points; a negative `length` produces an empty string.
 - `padStart` and `padEnd` pad by code points and trim the fill to the exact width. The result has the same 64 MB limit as `repeat`.
 - `repeat` has a 64 MB limit on the result. An empty text repeats to an empty text for any non-negative count (including a very large one), and a negative count is an error.
+- `byteLength` is a property (not a method) with the length of the UTF-8
+  encoding in bytes. `length` counts code points, so the two differ on any
+  non-ASCII text: `"é".length` is `1` and `"é".byteLength` is `2`.
+- `byteAt` reads one physical UTF-8 byte by offset. A negative or
+  past-the-end offset is a runtime error; a continuation byte is returned as
+  its numeric value (`"é".byteAt(1)` is `0xA9`). These two members are the
+  O(1) surface for byte-oriented parsers; `s[index]` and `s.substr` count code
+  points and allocate a string.
 
 ```oskel
 assertEq("  hello  ".trim(), "hello");
 assertEq("a,b,c".split(","), ["a", "b", "c"]);
 assertEq("abc".substr(1, 2), "bc");
 assertEq("5".padStart(3, "0"), "005");
+assertEq("aé".byteLength, 3);
+assertEq("aé".byteAt(0), 97);
 ```
 
 ---

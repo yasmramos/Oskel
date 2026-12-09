@@ -106,6 +106,43 @@ fn isNumber(value: any): bool {
   return kind == "int" || kind == "double" || kind == "float";
 }
 
+// True when a string could be a JSON number. A field such as `level` is a
+// word, and running `std.json.tryParse` on it for every row dominated a
+// text comparison; this cheap byte check keeps the parser for the values that
+// might actually be numeric.
+@MustUse
+fn _looksNumericString(text: string): bool {
+  let n = text.byteLength;
+  var i = 0;
+  while (i < n && (text.byteAt(i) == 32 || text.byteAt(i) == 9)) {
+    i = i + 1;
+  }
+  if (i < n && (text.byteAt(i) == 45 || text.byteAt(i) == 43)) {
+    i = i + 1;
+  }
+  var digits = 0;
+  while (i < n) {
+    let b = text.byteAt(i);
+    if (b >= 48 && b <= 57) {
+      digits = digits + 1;
+      i = i + 1;
+      continue;
+    }
+    if (b == 46 || b == 101 || b == 69 || b == 43 || b == 45) {
+      i = i + 1;
+      continue;
+    }
+    if (b == 32 || b == 9 || b == 10 || b == 13) {
+      while (i < n && (text.byteAt(i) == 32 || text.byteAt(i) == 9 || text.byteAt(i) == 10 || text.byteAt(i) == 13)) {
+        i = i + 1;
+      }
+      return i == n && digits > 0;
+    }
+    return false;
+  }
+  return digits > 0;
+}
+
 // A numeric value, coercing a numeric string. A CSV field is always a string,
 // so `status >= 500` must compare "500" as a number, not as text. Answers
 // `nil` when the value is not numeric.
@@ -115,6 +152,9 @@ fn asNumber(value: any): any {
     return value;
   }
   if (type(value) == "string") {
+    if (!_looksNumericString(value)) {
+      return nil;
+    }
     let parsed = std.json.tryParse(value);
     if (parsed.ok && isNumber(parsed.value)) {
       return parsed.value;
