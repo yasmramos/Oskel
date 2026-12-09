@@ -4611,8 +4611,10 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // never hand its bytes back. The bound handed in is the address just above
   // this frame (six saved registers and the return address), which is where the
   // stack scan stops: everything the program can hold lives below it.
-  cg.leaMem(X64Reg::Rdi, X64Reg::Rbp, 48);
-  cg.callLabel(rt.gcInit);
+  if (gcStateSlot >= 0) {
+    cg.leaMem(X64Reg::Rdi, X64Reg::Rbp, 48);
+    cg.callLabel(rt.gcInit);
+  }
   if (sourceStackTopSlot >= 0) {
     cg.movToMem(kAotGlobalBase, 16LL * sourceStackTopSlot + 8, X64Reg::Rsp);
   }
@@ -5100,7 +5102,11 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   extras.traceFramesSlot = traceFramesSlot;
   extras.threads = needsThreadRuntime;
   extras.mutexTableSlot = mutexTableSlot;
-  extras.gcStateSlot = gcStateSlot;
+  // The collector's emitted code is not verified on Win64 yet: sixteen AOT
+  // fixtures crash there with an access violation while the VM passes, so the
+  // Windows target keeps the plain growing arena and the image it had before
+  // the collector existed (BACKLOG §6 item 49).
+  extras.gcStateSlot = target.os == Os::Windows ? -1 : gcStateSlot;
   extras.channelTableSlot = channelTableSlot;
   for (const Bytecode* p : protos) {
     if (reachable.count(p) == 0) continue;

@@ -2389,8 +2389,15 @@ void emitGcPrepareChunk(CodeGen& cg, CodeGen::Label label) {
 // preserves the allocator's contract: rax and the r10/r11 scratch pair only.
 void emitGcRegisterChunk(CodeGen& cg, CodeGen::Label label) {
   cg.bind(label);
+  CodeGen::Label noState = cg.newLabel();
   cg.push(Rbx);
   cg.push(R12);
+  // A target without the collector leaves the footer's state slot zero, so
+  // there is nothing to link the chunk into (the Windows target until the
+  // emitted collector is verified there).
+  cg.movFromMem(R12, kAotArenaEnd, kAotArenaFooterState);
+  cg.testReg(R12);
+  cg.jcc(Jcc::Eq, noState);
   cg.movFromMem(Rax, kAotArenaEnd, kAotArenaFooterBase);
   cg.movFromMem(Rbx, kAotArenaEnd, kAotArenaFooterLength);
   // The page table and the footer sit above the blocks, so the block region
@@ -2407,10 +2414,10 @@ void emitGcRegisterChunk(CodeGen& cg, CodeGen::Label label) {
   cg.movToMem(kAotArenaEnd, kAotArenaFooterLimit, R11);
   cg.movToMem(kAotArenaEnd, kAotArenaFooterTop, kAotArenaCursor);
   cg.movImmToMem(kAotArenaEnd, kAotArenaFooterFreeTop, 0);
-  cg.movFromMem(R12, kAotArenaEnd, kAotArenaFooterState);
   cg.movFromMem(R10, R12, kGcHead);
   cg.movToMem(kAotArenaEnd, kAotArenaFooterPrev, R10);
   cg.movToMem(R12, kGcHead, kAotArenaEnd);
+  cg.bind(noState);
   cg.pop(R12);
   cg.pop(Rbx);
   cg.retInsn();
@@ -2474,8 +2481,7 @@ void emitGcInit(CodeGen& cg, CodeGen::Label label, CodeGen::Label registerLabel,
 // A mark-stack overflow abandons the collection rather than growing it: an
 // incomplete mark must never reach the sweep, so the answer is 0 and the caller
 // maps a chunk instead.
-void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot, CodeGen::Label fail,
-                   const DataBlob& msgOom) {
+void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot) {
   CodeGen::Label markWord = cg.newLabel();
   CodeGen::Label scanBlock = cg.newLabel();
   CodeGen::Label overflow = cg.newLabel();
@@ -21311,8 +21317,10 @@ void emitThreadEntry(CodeGen& cg, CodeGen::Label label, const RuntimeHandles& en
   // A worker's chunk joins the collector's list: a value the worker returns
   // stays live in it after the worker is gone, and the sweep has to see it.
   cg.callLabel(prepareChunk);
-  cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);
-  cg.movToMem(kAotArenaEnd, kAotArenaFooterState, R10);
+  if (gcStateSlot >= 0) {
+    cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);
+    cg.movToMem(kAotArenaEnd, kAotArenaFooterState, R10);
+  }
   cg.callLabel(registerChunk);
 
   cg.movFromMem(R8, Rbx, kThreadArgsBlockOffset);
@@ -21351,10 +21359,12 @@ void emitThreadEntry(CodeGen& cg, CodeGen::Label label, const RuntimeHandles& en
   // The collector stays quiescent while any worker is alive (see
   // `oskel_gc_collect`), so the count has to come back down before this one
   // stops touching the runtime.
-  cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);
-  cg.movFromMem(R11, R10, kGcThreads);
-  cg.subRegImm32(R11, 1);
-  cg.movToMem(R10, kGcThreads, R11);
+  if (gcStateSlot >= 0) {
+    cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);
+    cg.movFromMem(R11, R10, kGcThreads);
+    cg.subRegImm32(R11, 1);
+    cg.movToMem(R10, kGcThreads, R11);
+  }
 
   cg.leaMem(Rsp, Rbp, -40);
   cg.pop(R15);
@@ -21481,10 +21491,12 @@ void emitThreadBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Run
 
     // A worker is visible to the collector from the moment it can allocate, so
     // the count goes up before the thread exists, not inside it.
-    cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);
-    cg.movFromMem(R11, R10, kGcThreads);
-    cg.addImm32(R11, 1);
-    cg.movToMem(R10, kGcThreads, R11);
+    if (gcStateSlot >= 0) {
+      cg.movFromMem(R10, R15, 16LL * gcStateSlot + 8);
+      cg.movFromMem(R11, R10, kGcThreads);
+      cg.addImm32(R11, 1);
+      cg.movToMem(R10, kGcThreads, R11);
+    }
     cg.leaRipLabel(Rdi, threadEntry);
     cg.movReg(Rsi, R12);
     cg.callLabel(entry.threadCreate);
@@ -23621,7 +23633,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     emitGcRegisterChunk(cg, handles.gcRegisterChunk);
     emitGcInit(cg, handles.gcInit, handles.gcRegisterChunk, handles.alloc, fail, msgOom,
                extras.gcStateSlot);
-    emitGcCollect(cg, handles.gcCollect, extras.gcStateSlot, fail, msgOom);
+    emitGcCollect(cg, handles.gcCollect, extras.gcStateSlot);
   } else {
     // An image built without a state slot (the hand-built images in
     // `freestanding_test`) has no collector: `oskel_alloc` already takes the
