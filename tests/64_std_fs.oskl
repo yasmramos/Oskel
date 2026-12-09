@@ -10,13 +10,26 @@ import std.fs.dir;
 
 let dir = "oskel_fs_test_dir";
 
-fn clean(): void {
-  if (std.fs.dir.exists(dir)) {
-    for name in std.fs.dir.listDir(dir) {
-      std.fs.dir.remove(dir + "/" + name);
-    }
-    std.fs.dir.removeDir(dir);
+// `clean` has to be recursive: the fixture builds a nested `walkdir`, and a
+// `remove` on a directory fails, so a second run in the same tree -- the VM and
+// the image of one `build_binary` test, or two local runs -- tripped over what
+// the first one left behind.
+fn cleanTree(path: string): void {
+  if (!std.fs.dir.exists(path)) {
+    return;
   }
+  if (!std.fs.dir.isDir(path)) {
+    std.fs.dir.remove(path);
+    return;
+  }
+  for name in std.fs.dir.listDir(path) {
+    cleanTree(path + "/" + name);
+  }
+  std.fs.dir.removeDir(path);
+}
+
+fn clean(): void {
+  cleanTree(dir);
 }
 
 fn testFileClass(): void {
