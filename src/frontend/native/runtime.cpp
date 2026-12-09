@@ -2616,6 +2616,17 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot,
   cg.movFromMem(R11, Rsi, 0);
   cg.andImm32(R11, -8);
   cg.addImm32(R11, 8);  // the block's bytes
+  // A rewind rewinds the cursor but leaves the headers above it in place, and
+  // the next allocations overwrite the *middle* of an old block: from there on
+  // the chain is garbage, and a bogus size would walk the map, the clear and
+  // the sweep out of the chunk. The walk stops at the first header that does
+  // not fit, and everything above it is left alone -- leaked, never freed.
+  cg.cmpImm32(R11, 8);
+  cg.jcc(Jcc::B, mapNext);
+  cg.movReg(R10, Rsi);  // r10 is free here; rax already holds the block offset
+  cg.addReg(R10, R11);
+  cg.cmpReg(R10, Rcx);
+  cg.jcc(Jcc::A, mapNext);
   cg.movReg(R10, Rsi);
   cg.addReg(R10, R11);
   cg.subRegImm32(R10, 1);  // the block's last byte
@@ -2661,6 +2672,13 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot,
   cg.movFromMem(Rax, R8, 0);
   cg.movReg(Rcx, Rax);
   cg.andImm32(Rcx, -8);
+  cg.cmpImm32(Rcx, 8);
+  cg.jcc(Jcc::B, clearMarksNext);  // a broken header ends the chunk's walk
+  cg.movReg(Rdx, R8);
+  cg.addImm32(Rdx, 8);
+  cg.addReg(Rdx, Rcx);
+  cg.cmpReg(Rdx, R9);
+  cg.jcc(Jcc::A, clearMarksNext);  // past the high-water: not a block
   cg.movToMem(R8, 0, Rcx);
   cg.addImm32(Rcx, 8);
   cg.addReg(R8, Rcx);
@@ -2723,9 +2741,13 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot,
   cg.movFromMem(Rax, R8, 0);
   cg.movReg(Rcx, Rax);
   cg.andImm32(Rcx, -8);  // the payload size
+  cg.cmpImm32(Rcx, 8);
+  cg.jcc(Jcc::B, sweepNext);  // a broken header ends the chunk's walk
   cg.movReg(Rdx, R8);
   cg.addImm32(Rdx, 8);
   cg.addReg(Rdx, Rcx);  // the block's end
+  cg.cmpReg(Rdx, R9);
+  cg.jcc(Jcc::A, sweepNext);  // past the high-water: not a block
   cg.movReg(Rsi, Rax);
   cg.andImm32(Rsi, 1);
   cg.testReg(Rsi);
@@ -15358,6 +15380,11 @@ void emitArenaRewindBody(CodeGen& cg, CodeGen::Label restart, CodeGen::Label don
   cg.movReg(kAotArenaCursor, R10);
   cg.jmp(done);
   cg.bind(restartBase);
+  // The first block of a chunk starts *after* the 16 reserved bytes, so the
+  // restart has to skip them too: landing the cursor on the chunk's base put a
+  // block's header where the walks expect the reserved area, and every walk
+  // then read a payload word as a size.
+  cg.addImm32(R11, static_cast<std::int32_t>(kAotArenaFirstOffset));
   cg.movReg(kAotArenaCursor, R11);
   cg.bind(done);
 }
