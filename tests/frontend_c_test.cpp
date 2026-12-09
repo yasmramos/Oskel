@@ -2,7 +2,7 @@
 // will replace the C++ language server. These tests pin the JSON shape and the
 // ownership rule before a second caller exists: a tool reads `ok`, the
 // diagnostics and the formatted text, and releases every result with
-// `oskel_frontend_free`.
+// `oskel_frontend_result_free`.
 
 #ifdef NDEBUG
 #undef NDEBUG
