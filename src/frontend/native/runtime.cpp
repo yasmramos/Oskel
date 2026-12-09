@@ -2459,8 +2459,7 @@ void emitGcInit(CodeGen& cg, CodeGen::Label label, CodeGen::Label registerLabel,
 // A mark-stack overflow abandons the collection rather than growing it: an
 // incomplete mark must never reach the sweep, so the answer is 0 and the caller
 // maps a chunk instead.
-void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot, CodeGen::Label fail,
-                   const DataBlob& msgOom) {
+void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot) {
   CodeGen::Label markWord = cg.newLabel();
   CodeGen::Label scanBlock = cg.newLabel();
   CodeGen::Label overflow = cg.newLabel();
@@ -23360,7 +23359,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     emitGcRegisterChunk(cg, handles.gcRegisterChunk);
     emitGcInit(cg, handles.gcInit, handles.gcRegisterChunk, handles.alloc, fail, msgOom,
                extras.gcStateSlot);
-    emitGcCollect(cg, handles.gcCollect, extras.gcStateSlot, fail, msgOom);
+    emitGcCollect(cg, handles.gcCollect, extras.gcStateSlot);
   } else {
     // An image built without a state slot (the hand-built images in
     // `freestanding_test`) has no collector: `oskel_alloc` already takes the
