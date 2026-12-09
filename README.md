@@ -7,7 +7,7 @@
 Its goal is to be small, readable and easy to study: a single executable, a Lua-style bytecode architecture and a familiar syntax with braces and semicolons.
 
 ```oskel
-fn greet(name) {
+fn greet(name: string): string {
   return "Hello, ${name}!";
 }
 
@@ -18,6 +18,8 @@ for language in languages {
 ```
 
 ## Coming from Python, Lua or JavaScript
+
+### Truthiness
 
 The syntax is familiar, but truthiness is not Python's. **Only `false` and
 `nil` are falsy**: `0`, `0.0`, `""`, `[]` and `{}` are truthy. `0 == false` is
@@ -40,14 +42,31 @@ A project can make it permanent with `[lint] enabled = ["truthy-condition"]`
 in `oskel.toml`. See [Truthiness](docs/language.md#31-truthiness) and
 [oskelint](docs/oskelint.md#truthy-condition-opt-in).
 
+### Typed signatures
+
+Unlike Python, Lua or JavaScript, a `fn` or a lambda **must spell out its
+parameter and return types** -- the compiler rejects an unannotated signature
+(strict by default). Write `any` when a value really is dynamic:
+
+```oskel
+fn greet(name: string): string { return "Hello, ${name}!"; }
+let double = (n: int) => n * 2;
+fn identity(x: any): any { return x; }
+```
+
+A file that predates the rule can opt out with a leading `// oskel: loose-types`
+comment, and `--loose-types` does the same for one run; `--strict-types`
+ignores the marker so CI measures the migration. Local variables are still
+inferred (`let x = 5`) or annotated (`let x: int = 5`).
+
 ## Features
 
 - Dynamic types: `nil`, `bool`, `int` (64-bit), `float` (binary32), `double` (binary64), `string`, `error`, `array`, `map`, `function` and `range`.
 - Variables with `var` (mutable), `let` (immutable, runtime) and `const` (immutable, folded at compile time), block scope and real closures.
-- First-class functions, recursion, `=>` lambdas (`x => x * 2`) and variadic `rest...` parameters.
-- Optional types and nullability: annotations (`let x: int = 5`), local inference, nullable `T?`, unions (`T | E`) and the null-safe expressions `?.`, `??` and `!!`.
+- First-class functions, recursion, `=>` lambdas (`(x: int) => x * 2`) and variadic `rest...` parameters.
+- Typed signatures and nullability: every `fn` and lambda spells out its parameter and return types (strict by default; write `any` for a dynamic value, or opt out with a leading `// oskel: loose-types` or `--loose-types`). Locals are inferred or annotated (`let x: int = 5`), and nullable `T?`, unions (`T | E`) and the null-safe `?.`, `??` and `!!` operators are available.
 - `struct` declarations (data only, no methods) checked against their literal at compile time.
-- Generic functions and structs (post-1.0, type erasure): `fn identity<T>(x: T): T`, `struct Box<T> { value: T }`, with explicit (`identity<int>(1)`, `Box<int> { ... }`) or inferred (`identity(1)`, `Box { value: 1 }`) type arguments. The compiler substitutes and checks the instantiated signature, but the value stays a closure or a plain map, so the VM, `oskel build` and WASM agree.
+- Generic functions and structs (type erasure): `fn identity<T>(x: T): T`, `struct Box<T> { value: T }`, with explicit (`identity<int>(1)`, `Box<int> { ... }`) or inferred (`identity(1)`, `Box { value: 1 }`) type arguments. The compiler substitutes and checks the instantiated signature, but the value stays a closure or a plain map, so the VM, `oskel build` and WASM agree.
 - `class` declarations (fields plus methods): instantiating is calling the class name (`Point(3, 4)`, no `new`) and `self` is explicit. A class may extend one parent with `extends` and use `super`/`super.method`; a child instance is assignable to its base class and inherited interfaces. A class is parser sugar over a map plus closures, so it runs identically on the VM and under `oskel build`. Field and method annotations are checked at compile time.
 - `interface`/`trait` contracts with `class X implements A, B`: compile-time method and arity checking, optional default method bodies, importable across modules, with no runtime interface value. Interfaces add contracts, not state; class inheritance is limited to one parent.
 - `enum` declarations: scoped integer constants folded at compile time; module imports expose them like any other name.
@@ -56,8 +75,8 @@ in `oskel.toml`. See [Truthiness](docs/language.md#31-truthiness) and
 - **Real OS threads (`std.thread`)**: `thread.start` runs a closure on a new
   OS thread that shares the program's heap and global table, with `Mutex` and
   `Channel` for synchronization. The VM has no global interpreter lock, so
-  workers execute in parallel. The hosted AOT backend has the start/join base
-  (PHASE 15.2a); `Mutex` and `Channel` are still VM-only there, and a
+  workers execute in parallel. The hosted AOT backend supports the start/join
+  base (PHASE 15.2a), `Mutex` (PHASE 15.2b) and `Channel` (PHASE 15.2c); a
   freestanding or WASM image rejects the module.
 - Ordered arrays and maps that preserve insertion order, with `for k, v in map` key/value iteration.
 - Ascending and descending ranges: `1..5`, `0..=10`, `5..0`.
@@ -139,7 +158,7 @@ in `oskel.toml`. See [Truthiness](docs/language.md#31-truthiness) and
 
 ## Status
 
-Version **0.6.0**. The language is functional and covered by a test suite, but it is not yet considered stable or complete. See the [limitations](#limitations-and-roadmap) section and the [changelog](CHANGELOG.md) for what each release contains.
+Version **0.7.0**. The language is functional and covered by a test suite, but it is not yet considered stable or complete. See the [limitations](#limitations-and-roadmap) section and the [changelog](CHANGELOG.md) for what each release contains.
 
 ## Requirements
 
@@ -498,7 +517,7 @@ Type :help for help, :quit to exit.
 oskel> let x = 21
 oskel> x * 2
 42
-oskel> let double = n => n * 2
+oskel> let double = (n: int) => n * 2
 oskel> double(x)
 42
 ```
@@ -551,7 +570,7 @@ let name = "world";
 const VERSION = "0.7.0";
 
 // Functions and closures
-fn makeCounter() {
+fn makeCounter(): fn(): int {
   var n = 0;
   return () => {
     n += 1;
@@ -577,8 +596,8 @@ for i in 1..=3 {
 // Collections
 let numbers = [1, 2, 3, 4, 5];
 let evenSquares = numbers
-  .filter(n => n % 2 == 0)
-  .map(n => n * n);
+  .filter((n: int) => n % 2 == 0)
+  .map((n: int) => n * n);
 print(evenSquares); // [4, 16]
 
 let person = {name: "Ada", age: 36};
