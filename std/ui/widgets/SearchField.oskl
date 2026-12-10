@@ -40,10 +40,15 @@ class SearchField extends TextField {
     return super.submit() || searched;
   }
 
+  fn _clearGlyphX(): int {
+    return self.x + self.w - self.clearWidth +
+           int((self.clearWidth - 8) / 2);
+  }
+
   fn collect(out: array) {
     super.collect(out);
     if (self.value != "" && !self.disabled) {
-      internal.push(out, "text", self.x + self.w - self.clearWidth,
+      internal.push(out, "text", self._clearGlyphX(),
             self.y + int((self.h + self.size) / 2), self.clearWidth - 8,
             self.size, self.placeholderColor, "x", self.size);
     }
