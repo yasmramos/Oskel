@@ -99,7 +99,7 @@ fn dispatch(root: any, kind: int, a: int, b: int, c: int): bool {
     return moved || dragged;
   }
   if (kind == EVENT_POINTER_DOWN) {
-    return ui.pointerDown(root, a, b);
+    return ui.pointerDownWithShift(root, a, b, (c & MOD_SHIFT) != 0);
   }
   if (kind == EVENT_POINTER_UP) {
     return ui.pointerUp(root, a, b);

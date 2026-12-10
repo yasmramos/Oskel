@@ -46,6 +46,7 @@ class TextField extends Component {
   clickX: int = 0;
   clickY: int = 0;
   dragMode: int = 0;
+  shiftSelect: bool = false;
 
   fn init(value: string, placeholder: string, onChange: function) {
     self.value = value;
@@ -274,6 +275,14 @@ class TextField extends Component {
     }
     let count = self._noteClick(x, y);
     self.dragging = true;
+    if (self.shiftSelect) {
+      self.clickCount = 0;
+      self.dragMode = 1;
+      if (self.selectTo(self._indexAt(x))) {
+        changed = true;
+      }
+      return changed;
+    }
     self.dragMode = count;
     if (self._clickSelect(self._indexAt(x), count)) {
       changed = true;

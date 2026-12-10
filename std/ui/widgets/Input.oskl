@@ -404,6 +404,14 @@ class Input extends TextField {
     }
     let count = self._noteClick(x, y);
     self.dragging = true;
+    if (self.shiftSelect) {
+      self.clickCount = 0;
+      self.dragMode = 1;
+      if (self.selectTo(self._indexAtPoint(x, y))) {
+        changed = true;
+      }
+      return changed;
+    }
     self.dragMode = count;
     if (self._clickSelect(self._indexAtPoint(x, y), count)) {
       changed = true;
