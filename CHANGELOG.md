@@ -180,8 +180,10 @@ may change between minor versions.
   error), `abspath` resolves a path against the current directory, `files`
   lists the regular files below a tree and `find(path, pattern)` filters them
   by basename with the glob syntax of `std.glob` (`*`, `?`, `[...]`, `{a,b}`).
-  `std.path.toSlashes` is public now and `split` uses `push`, and its header no
-  longer claims the AOT backend lacks the collection methods.
+  `removeTree` removes a tree recursively without following a symbolic link,
+  `copyTree` copies one, `std.path.toSlashes` is public now and `split` uses
+  `push`, and the path header no longer claims the AOT backend lacks the
+  collection methods.
 
 ### Changed
 

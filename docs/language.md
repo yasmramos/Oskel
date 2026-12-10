@@ -4323,10 +4323,14 @@ fn main() {
 ```
 
 `std.fs.dir` holds the operations that need a host directory API:
-`remove`, `rename`, `makeDir`, `makePath`, `removeDir`, `listDir`, `walk`,
-`files`, `find`, `stat`, `exists`, `isDir`, `currentDir`, `abspath` and
-`changeDir`. `makePath` creates every missing parent (idempotent, and a lost
-race with another process is not an error). `stat` returns
+`remove`, `rename`, `makeDir`, `makePath`, `removeDir`, `removeTree`,
+`copyTree`, `listDir`, `walk`, `files`, `find`, `stat`, `exists`, `isDir`,
+`currentDir`, `abspath` and `changeDir`. `makePath` creates every missing
+parent (idempotent, and a lost race with another process is not an error).
+`removeTree` removes a tree recursively (a missing path is a no-op, and a
+symbolic link is removed rather than followed); `copyTree` copies one
+recursively (a symbolic link is followed, and a tree deeper than 64 levels is
+reported). `stat` returns
 `{size, modified, isFile, isDir}` with `modified` in epoch seconds. `walk`
 returns every entry below a directory, recursively, as paths joined to that
 directory (the root itself is not included); directories are included and the

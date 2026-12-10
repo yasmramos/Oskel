@@ -161,6 +161,19 @@ fn testPathHelpers(): void {
   assertEq(std.fs.dir.find("deep/tree", "*.{txt,log}"),
            ["deep/tree/a-b.txt", "deep/tree/a.txt", "deep/tree/b.log", "deep/tree/sub/c.txt"]);
 
+  std.fs.dir.copyTree("deep/tree", "copy");
+  assertEq(std.fs.readText("copy/a.txt"), "a");
+  assertEq(std.fs.readText("copy/sub/c.txt"), "c");
+  assertEq(std.fs.dir.files("copy"),
+           ["copy/a-b.txt", "copy/a.txt", "copy/b.log", "copy/sub/c.txt"]);
+  std.fs.dir.removeTree("copy");
+  assert(!std.fs.dir.exists("copy"));
+
+  std.fs.dir.removeTree("missing");
+  std.fs.writeText("solo.txt", "x");
+  std.fs.dir.removeTree("solo.txt");
+  assert(!std.fs.exists("solo.txt"));
+
   assertEq(std.fs.dir.abspath("deep/tree"),
            std.path.normalize(std.path.join(std.fs.dir.currentDir(), "deep/tree")));
   assertEq(std.fs.dir.abspath("."), std.path.normalize(std.fs.dir.currentDir()));

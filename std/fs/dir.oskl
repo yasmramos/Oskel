@@ -11,6 +11,8 @@
 //   let info = std.fs.dir.stat("out");
 //   let logs = std.fs.dir.find("logs", "*.log");
 //   let absolute = std.fs.dir.abspath("out");
+//   std.fs.dir.copyTree("out", "backup");
+//   std.fs.dir.removeTree("backup");           // a link is removed, not followed
 //
 // Paths are ordinary strings, so `std.path.join` composes with every function.
 // A NUL byte is rejected at the primitive.
@@ -57,6 +59,29 @@ fn makePath(path: string): void {
 // Removes an empty directory.
 fn removeDir(path: string): void {
   fsRmdir(path);
+}
+
+// Removes `path` and everything below it. A missing path is not an error. A
+// symbolic link is removed, never followed: the directory is tried first, then
+// the file, and only a real non-empty directory is walked.
+fn removeTree(path: string): void {
+  if (pcall(() => removeDir(path)).ok) {
+    return;
+  }
+  if (pcall(() => remove(path)).ok) {
+    return;
+  }
+  let entries = pcall(() => listDir(path));
+  if (!entries.ok) {
+    if (!exists(path)) {
+      return;
+    }
+    panic("removeTree: cannot remove '" + path + "'");
+  }
+  for name in entries.value {
+    removeTree(_join(path, name));
+  }
+  removeDir(path);
 }
 
 // The entry names in `path`, sorted. The names are basenames, not paths.
@@ -124,6 +149,50 @@ fn find(path: string, pattern: string): array {
     }
   }
   return out;
+}
+
+// Copies the directory `from` to `to`, recursively. `to` is created and an
+// existing one is merged into; a file with the same name is overwritten. A
+// symbolic link is followed (the target is copied), and a tree nested deeper
+// than 64 levels is reported instead of looping forever.
+fn copyTree(from: string, to: string): void {
+  if (!isDir(from)) {
+    panic("copyTree: '" + from + "' is not a directory");
+  }
+  if (_path.normalize(from) == _path.normalize(to)) {
+    panic("copyTree: source and destination are the same directory");
+  }
+  _copyTree(from, to, 0);
+}
+
+fn _copyTree(from: string, to: string, depth: int): void {
+  if (depth > 64) {
+    panic("copyTree: too deep (a symbolic link loop?)");
+  }
+  makePath(to);
+  for name in listDir(from) {
+    let source = _join(from, name);
+    let target = _join(to, name);
+    if (isDir(source)) {
+      _copyTree(source, target, depth + 1);
+    } else {
+      _copyFile(source, target);
+    }
+  }
+}
+
+fn _copyFile(from: string, to: string): void {
+  let input = fsOpen(from, "r");
+  defer { fsClose(input); }
+  let output = fsOpen(to, "w");
+  defer { fsClose(output); }
+  while (true) {
+    let chunk = fsRead(input, 65536);
+    if (chunk == "") {
+      break;
+    }
+    fsWrite(output, chunk);
+  }
 }
 
 // Metadata for `path`: `{size, modified, isFile, isDir}`. `modified` is epoch
