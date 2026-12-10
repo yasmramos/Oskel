@@ -771,6 +771,17 @@ if((WIN32 OR CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$") AND
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_lsp_oskl.cmake"
     DEPENDS oskel oskelc oskel_frontend_c "${OSKEL_LSP_OSKL_SOURCE}"
     VERBATIM)
+  if(WIN32)
+    # The Visual Studio generator puts the DLL in the configuration directory
+    # while the custom command writes the image at the build root. The loader
+    # searches the executable's directory, so keep the pair together.
+    add_custom_command(
+      OUTPUT "${OSKEL_LSP_OSKL_BINARY}"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:oskel_frontend_c>"
+        "${CMAKE_CURRENT_BINARY_DIR}/$<TARGET_FILE_NAME:oskel_frontend_c>"
+      APPEND)
+  endif()
   add_custom_target(oskel_lsp_oskl ALL DEPENDS "${OSKEL_LSP_OSKL_BINARY}")
 endif()
 
