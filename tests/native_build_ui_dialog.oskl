@@ -1,0 +1,91 @@
+// The dialog widget and its confirm helper.
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn assert(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+fn findText(commands: array, text: string): any {
+  for command in commands {
+    if (command.kind == "text" && command.text == text) {
+      return command;
+    }
+  }
+  return nil;
+}
+
+var closed = 0;
+var confirmed = 0;
+
+fn onClose(): void {
+  closed = closed + 1;
+}
+
+fn onConfirm(): void {
+  confirmed = confirmed + 1;
+}
+
+fn main(): void {
+  let dialog = ui.Dialog("Delete file?", "This cannot be undone.", 380, 210,
+                         onClose);
+  let cancel = ui.Button("Cancel", () => { _ = dialog.close(); });
+  let remove = ui.Button("Delete", () => {
+    onConfirm();
+    _ = dialog.close();
+  });
+  _ = dialog.withButtons([cancel, remove]);
+  let root = ui.Window("Dialog", 640, 480, ui.Text("Background", 14));
+  _ = root.withOverlay(dialog, 0, 0);
+  ui.layout(root, 640, 480);
+
+  assertEq(type(dialog), "Dialog");
+  assertEq(dialog.visible, true);
+  assertEq(dialog.cardW, 380);
+  assertEq(dialog.cardH, 210);
+  assert(findText(ui.commands(dialog), "Delete file?") != nil);
+  assert(findText(ui.commands(dialog), "This cannot be undone.") != nil);
+  assertEq(dialog.actionRow.children[0].label, "Cancel");
+  assertEq(dialog.actionRow.children[1].label, "Delete");
+
+  _ = ui.focusNext(root);
+  assert(cancel.focus);
+  assert(!remove.focus);
+  assertEq(ui.click(root, remove.x + 5, remove.y + 5), true);
+  assertEq(confirmed, 1);
+  assertEq(closed, 1);
+  assert(!dialog.visible);
+
+  let confirm = ui.ConfirmDialog("Save changes?", "Keep the new settings?",
+                                 "Save", onConfirm, onClose);
+  let confirmRoot = ui.Window("Confirm", 640, 480,
+                              ui.Text("Background", 14));
+  _ = confirmRoot.withOverlay(confirm, 0, 0);
+  ui.layout(confirmRoot, 640, 480);
+  assertEq(type(confirm), "Dialog");
+  assertEq(confirm.actionRow.children[0].label, "Cancel");
+  assertEq(confirm.actionRow.children[1].label, "Save");
+  _ = ui.focusNext(confirmRoot);
+  assert(confirm.actionRow.children[0].focus);
+  assertEq(ui.click(confirmRoot, confirm.actionRow.children[1].x + 5,
+                    confirm.actionRow.children[1].y + 5), true);
+  assertEq(confirmed, 2);
+  assertEq(closed, 2);
+  assert(!confirm.visible);
+
+  let theme = ui.darkTheme();
+  ui.applyTheme(root, theme);
+  assertEq(dialog.background, theme.surface);
+  assertEq(dialog.messageText.color, theme.muted);
+
+  print("ui dialog ok");
+}
+
+main();

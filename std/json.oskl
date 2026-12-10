@@ -549,6 +549,253 @@ fn hasPointer(document: any, path: string): bool {
   return tryPointer(document, path).ok;
 }
 
+// --- public: JSON Patch (RFC 6902) ------------------------------------------
+
+// A deep copy of a JSON value: maps and arrays are rebuilt, scalars are shared.
+@MustUse
+fn _deepCopy(value: any): any {
+  if (type(value) == "array") {
+    let out = [];
+    for item in value {
+      out[len(out)] = _deepCopy(item);
+    }
+    return out;
+  }
+  if (type(value) == "map") {
+    let out = {};
+    for k, v in value {
+      out[k] = _deepCopy(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+// The raw pointer to the parent of a non-empty pointer, plus its unescaped
+// last token.
+@MustUse
+fn _pointerParent(path: string): map {
+  if (path == "" || path[0] != "/") {
+    panic("json.patch: a pointer must start with '/'");
+  }
+  var i = len(path) - 1;
+  while (i > 0 && path[i] != "/") {
+    i = i - 1;
+  }
+  return {parent: path[0:i], token: _pointerToken(path[i + 1:len(path)])};
+}
+
+// The container `path` names the parent of, plus its last token.
+@MustUse
+fn _pointerTarget(document: any, path: string): map {
+  let parts = _pointerParent(path);
+  return {parent: pointer(document, parts.parent), token: parts.token};
+}
+
+// The insertion index an array token names; `-` is the append position and
+// `length` is allowed, unlike a read index.
+@MustUse
+fn _addIndex(token: string, length: int): int {
+  if (token == "-") {
+    return length;
+  }
+  if (token == "" || (len(token) > 1 && token[0] == "0") || len(token) > 18) {
+    panic("json.patch: invalid array index '" + token + "'");
+  }
+  var i = 0;
+  while (i < len(token)) {
+    if (token[i] < "0" || token[i] > "9") {
+      panic("json.patch: invalid array index '" + token + "'");
+    }
+    i = i + 1;
+  }
+  let n = int(token);
+  if (n > length) {
+    panic("json.patch: index " + token + " is out of range");
+  }
+  return n;
+}
+
+// Replaces an existing value in a document already owned by the caller.
+fn _replaceAt(document: any, path: string, value: any): void {
+  let target = _pointerTarget(document, path);
+  let parent = target.parent;
+  let token = target.token;
+  if (type(parent) == "array") {
+    parent[_pointerIndex(token, len(parent))] = value;
+    return;
+  }
+  if (type(parent) == "map") {
+    if (!(token in parent)) {
+      panic("json.patch: '" + token + "' is not in the object");
+    }
+    parent[token] = value;
+    return;
+  }
+  panic("json.patch: cannot descend into '" + type(parent) + "'");
+}
+
+// Adds or inserts a value in a document already owned by the caller.
+fn _addAt(document: any, path: string, value: any): void {
+  let target = _pointerTarget(document, path);
+  let parent = target.parent;
+  let token = target.token;
+  if (type(parent) == "array") {
+    let index = _addIndex(token, len(parent));
+    if (index == len(parent)) {
+      parent.push(value);
+    } else {
+      parent.insert(index, value);
+    }
+    return;
+  }
+  if (type(parent) == "map") {
+    parent[token] = value;
+    return;
+  }
+  panic("json.patch: cannot descend into '" + type(parent) + "'");
+}
+
+// Removes a value from a document already owned by the caller and answers it.
+fn _removeAt(document: any, path: string): any {
+  let target = _pointerTarget(document, path);
+  let parent = target.parent;
+  let token = target.token;
+  if (type(parent) == "array") {
+    let index = _pointerIndex(token, len(parent));
+    let removed = parent[index];
+    parent.removeAt(index);
+    return removed;
+  }
+  if (type(parent) == "map") {
+    if (!(token in parent)) {
+      panic("json.patch: '" + token + "' is not in the object");
+    }
+    let removed = parent[token];
+    parent.delete(token);
+    return removed;
+  }
+  panic("json.patch: cannot descend into '" + type(parent) + "'");
+}
+
+// The document with the value at `path` replaced. The input is not mutated: a
+// deep copy is changed and returned. `path` must name an existing value.
+@MustUse
+fn setPointer(document: any, path: string, value: any): any {
+  if (path == "") {
+    return _deepCopy(value);
+  }
+  let copy = _deepCopy(document);
+  _replaceAt(copy, path, _deepCopy(value));
+  return copy;
+}
+
+// The document with `value` added at `path`: an object member is added or
+// replaced, an array element is inserted and `-` appends. The input is not
+// mutated.
+@MustUse
+fn addPointer(document: any, path: string, value: any): any {
+  if (path == "") {
+    return _deepCopy(value);
+  }
+  let copy = _deepCopy(document);
+  _addAt(copy, path, _deepCopy(value));
+  return copy;
+}
+
+// The document without the value at `path`: an array element is removed and an
+// object member is deleted. The input is not mutated.
+@MustUse
+fn removePointer(document: any, path: string): any {
+  if (path == "") {
+    panic("json.patch: cannot remove the root");
+  }
+  let copy = _deepCopy(document);
+  _removeAt(copy, path);
+  return copy;
+}
+
+// Applies an RFC 6902 patch -- an array of `{op, path, value?, from?}` maps --
+// and returns the patched document. The input is not mutated and a failed
+// operation leaves it untouched: the patch runs on a deep copy.
+@MustUse
+fn applyPatch(document: any, patch: array): any {
+  var current = _deepCopy(document);
+  for operation in patch {
+    if (type(operation) != "map") {
+      panic("json.patch: an operation must be an object");
+    }
+    let op = operation["op"];
+    let path = operation["path"];
+    if (type(op) != "string" || type(path) != "string") {
+      panic("json.patch: an operation needs a string 'op' and 'path'");
+    }
+    if (op == "add" || op == "replace" || op == "test") {
+      if (!("value" in operation)) {
+        panic("json.patch: '" + op + "' needs a 'value'");
+      }
+    }
+    if (op == "add") {
+      if (path == "") {
+        current = _deepCopy(operation["value"]);
+      } else {
+        _addAt(current, path, _deepCopy(operation["value"]));
+      }
+    } else if (op == "remove") {
+      if (path == "") {
+        panic("json.patch: cannot remove the root");
+      }
+      _removeAt(current, path);
+    } else if (op == "replace") {
+      if (path == "") {
+        current = _deepCopy(operation["value"]);
+      } else {
+        _replaceAt(current, path, _deepCopy(operation["value"]));
+      }
+    } else if (op == "test") {
+      if (pointer(current, path) != operation["value"]) {
+        panic("json.patch: test failed at '" + path + "'");
+      }
+    } else if (op == "copy" || op == "move") {
+      let from = operation["from"];
+      if (type(from) != "string") {
+        panic("json.patch: '" + op + "' needs a string 'from'");
+      }
+      if (from != "" && path[0:len(from) + 1] == from + "/") {
+        panic("json.patch: cannot " + op + " a value into one of its children");
+      }
+      let value = _deepCopy(pointer(current, from));
+      if (op == "move") {
+        if (from == "") {
+          panic("json.patch: cannot move the root");
+        }
+        if (path == from) {
+          continue;
+        }
+        _removeAt(current, from);
+      }
+      if (path == "") {
+        current = value;
+      } else {
+        _addAt(current, path, value);
+      }
+    } else {
+      panic("json.patch: unknown operation '" + op + "'");
+    }
+  }
+  return current;
+}
+
+// Applies `patch` without aborting: `{ok, value, error}`, mirroring `tryParse`.
+@MustUse
+fn tryApplyPatch(document: any, patch: array): map {
+  let result = pcall(() => applyPatch(document, patch));
+  if (result.ok) {
+    return {ok: true, value: result.value, error: nil};
+  }
+  return {ok: false, value: nil, error: result.error.message};
+}
+
 // --- public: stringify ------------------------------------------------------
 
 fn _hex4(n: int): string {
@@ -684,4 +931,47 @@ fn stringify(value: any, rest: int...): string {
     }
   }
   return _encode(value, indent, 0);
+}
+
+// --- public: JsonReader -----------------------------------------------------
+
+// Reads a sequence of JSON values from one string -- JSON Lines, or any text
+// with several whitespace-separated values. `next()` parses one value and
+// advances; `eof()` tells the end of the input apart from a `null` value.
+//
+//   let r = JsonReader("1 2 {\"a\": 3}");
+//   r.next()   // 1
+//   r.next()   // 2
+//   r.next().a // 3
+//   r.eof()    // true
+class JsonReader {
+  state: map;
+
+  fn init(text: string): void {
+    self.state = {text: text, pos: 0, error: nil};
+  }
+
+  // True when no non-whitespace text is left.
+  fn eof(): bool {
+    _skipSpace(self.state);
+    return self.state.pos >= len(self.state.text);
+  }
+
+  // The next value, or `nil` at the end of the input. Check `eof()` to tell a
+  // `null` value from the end.
+  fn next(): any {
+    if (self.eof()) {
+      return nil;
+    }
+    let value = _parseValue(self.state, 0);
+    if (self.state.error != nil) {
+      panic("json.parse: " + self.state.error + " (at position " + str(self.state.pos) + ")");
+    }
+    return value;
+  }
+
+  // The position of the next unread character.
+  fn position(): int {
+    return self.state.pos;
+  }
 }

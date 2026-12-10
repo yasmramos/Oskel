@@ -54,3 +54,22 @@ fn isLinux(): bool {
 fn isMacOs(): bool {
   return platform() == "macos";
 }
+
+// The path separator: `"\\"` on Windows and `"/"` elsewhere.
+@MustUse
+fn pathSeparator(): string {
+  return isWindows() ? "\\" : "/";
+}
+
+// The line separator: `"\r\n"` on Windows and `"\n"` elsewhere.
+@MustUse
+fn lineSeparator(): string {
+  return isWindows() ? "\r\n" : "\n";
+}
+
+// The separator between the entries of a path list (`PATH`): `";"` on Windows
+// and `":"` elsewhere.
+@MustUse
+fn envSeparator(): string {
+  return isWindows() ? ";" : ":";
+}
