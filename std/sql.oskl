@@ -1072,10 +1072,7 @@ fn _renderCondition(cond: any, st: map): string {
 // its `?N` renumbered to follow the ones already collected.
 @MustUse
 fn _subquery(cond: map, key: string, st: map, who: string): string {
-  let query = cond[key];
-  if (type(query) != "map") {
-    panic(who + ": '" + key + "' must be a {sql, params} map");
-  }
+  let query = _asBuilt(cond[key], who);
   let sql = _textField(query, "sql", who);
   var values = [];
   if ("params" in query && query["params"] != nil) {
@@ -1470,10 +1467,7 @@ fn _withStatement(options: map, sql: string, params: array, who: string): map {
     if (!("query" in spec) || spec["query"] == nil) {
       panic(who + ": a 'with' entry needs a 'query'");
     }
-    let query = spec["query"];
-    if (type(query) != "map") {
-      panic(who + ": a 'with' query must be a {sql, params} map");
-    }
+    let query = _asBuilt(spec["query"], who);
     let qsql = _textField(query, "sql", who);
     var values = [];
     if ("params" in query && query["params"] != nil) {
@@ -2344,7 +2338,7 @@ class _Builder {
   fn insertFrom(query: map): any {
     let b = self._clone();
     b.verb = "insertSelect";
-    b.queryValue = _asBuilt(query);
+    b.queryValue = _asBuilt(query, "std.sql.table");
     return b;
   }
 
@@ -2677,7 +2671,8 @@ class _Union {
   withEntries: array;
 
   fn init(first: map, second: map): void {
-    self.queries = [_asBuilt(first), _asBuilt(second)];
+    self.queries = [_asBuilt(first, "std.sql.union"),
+      _asBuilt(second, "std.sql.union")];
     self.allRows = false;
     self.orderBys = [];
     self.limitValue = -1;
@@ -2748,7 +2743,7 @@ class _Union {
   }
 
   fn _append(query: map): void {
-    self.queries[len(self.queries)] = _asBuilt(query);
+    self.queries[len(self.queries)] = _asBuilt(query, "std.sql.union");
   }
 }
 
@@ -2815,21 +2810,21 @@ fn _arrayOrNil(values: array): any {
   return values;
 }
 
-// A union member may be a built statement or a builder that was not built yet,
-// so `q1.union(q2)` needs no `build()` on either side.
+// A statement argument may be a built `{sql, params}` map or a builder that was
+// not built yet, so no call site needs `build()` on the inner statement.
 @MustUse
-fn _asBuilt(query: any): map {
+fn _asBuilt(query: any, who: string): map {
   let kind = type(query);
   if (kind == "map") {
     if (!("sql" in query)) {
-      panic("std.sql.union: a member must be a statement");
+      panic(who + ": a statement must be a {sql, params} map or a builder");
     }
     return query;
   }
   if (kind == "_Builder" || kind == "_Union") {
     return query.build();
   }
-  panic("std.sql.union: a member must be a statement or a builder");
+  panic(who + ": a statement must be a {sql, params} map or a builder");
   return {};
 }
 

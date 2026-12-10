@@ -101,6 +101,16 @@ function(require_same label left right)
   endif()
 endfunction()
 
+macro(run_numeric_case label condition expected)
+  run_native(--no-color -c -w "${condition}" samples/numeric.jsonl)
+  require_success("${label} native")
+  require_contains("${label} native" "${run_out}" "${expected}")
+  set(native_numeric "${run_out}")
+  run_oskelp(run -- --no-color -c -w "${condition}" samples/numeric.jsonl)
+  require_success("${label} VM")
+  require_same("${label} VM and native" "${run_out}" "${native_numeric}")
+endmacro()
+
 # --- 1. the project compiles and its unit tests pass ------------------------
 run_oskelp(check)
 require_success("oskelp check")
@@ -168,6 +178,22 @@ set(native_stress "${run_out}")
 run_oskelp(run -- --no-color -c -w status>=500 samples/stress.jsonl)
 require_success("VM stress count")
 require_same("VM and native stress count" "${run_out}" "${native_stress}")
+
+# The integer condition compares the parsed value in place. A double or a
+# missing field falls back to the general comparison, so both engines agree.
+file(WRITE "${project}/samples/numeric.jsonl"
+  "{\"status\":200}\n"
+  "{\"status\":404}\n"
+  "{\"status\":500}\n"
+  "{\"status\":503}\n")
+run_numeric_case("numeric equal" "status = 500" "1")
+run_numeric_case("numeric not equal" "status != 500" "3")
+run_numeric_case("numeric greater" "status > 500" "1")
+run_numeric_case("numeric greater equal" "status >= 500" "2")
+run_numeric_case("numeric less" "status < 500" "2")
+run_numeric_case("numeric less equal" "status <= 500" "3")
+run_numeric_case("numeric double equal" "status = 500.0" "1")
+run_numeric_case("numeric double greater" "status > 500.5" "1")
 
 # The count path stops at --limit before it scans another line.
 run_native(--no-color -c -n 2 -w status>=500 samples/stress.jsonl)
