@@ -7,6 +7,15 @@ fn assertEq(actual: any, expected: any): void {
   }
 }
 
+fn findText(commands: array, text: string): any {
+  for cmd in commands {
+    if (cmd["kind"] == "text" && cmd["text"] == text) {
+      return cmd;
+    }
+  }
+  return nil;
+}
+
 var changes = 0;
 var searched = "";
 var submits = 0;
@@ -35,6 +44,12 @@ fn main(): void {
 
   assertEq(type(field), "SearchField");
   assertEq(field.value, "rust");
+  let clear = findText(ui.commands(root), "x");
+  assert(clear != nil);
+  assertEq(clear.x, field.x + field.w - field.clearWidth +
+           (field.clearWidth - 8) / 2);
+  assertEq(clear.x + 4, field.x + field.w - field.clearWidth +
+           field.clearWidth / 2);
 
   assertEq(field.submit(), true);
   assertEq(searched, "rust");
