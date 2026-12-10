@@ -17,8 +17,9 @@ class Row extends Component {
     var width = 0;
     var height = 0;
     var first = true;
+    var remaining = maxWidth;
     for child in self.children {
-      let size = child.measure(maxWidth, measure);
+      let size = child.measure(remaining, measure);
       if (first) {
         width = size[0];
         first = false;
@@ -26,6 +27,10 @@ class Row extends Component {
         width = width + self.gap + size[0];
       }
       height = internal.max(height, size[1]);
+      remaining = remaining - size[0] - self.gap;
+      if (remaining < 0) {
+        remaining = 0;
+      }
     }
     return [width, height];
   }
@@ -33,10 +38,19 @@ class Row extends Component {
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     var cursor = x;
+    var remaining = w;
     for child in self.children {
-      let size = child.measure(w, measure);
-      child.place(cursor, y, size[0], h, measure);
-      cursor = cursor + size[0] + self.gap;
+      let size = child.measure(remaining, measure);
+      var childWidth = size[0];
+      if (childWidth > remaining) {
+        childWidth = remaining;
+      }
+      child.place(cursor, y, childWidth, h, measure);
+      cursor = cursor + childWidth + self.gap;
+      remaining = remaining - childWidth - self.gap;
+      if (remaining < 0) {
+        remaining = 0;
+      }
     }
     return self;
   }
