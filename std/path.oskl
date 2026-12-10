@@ -16,11 +16,11 @@
 // that already uses `\` is normalised to `/` on the way in (see `_toSlashes`).
 //
 // The module is pure Oskel over the portable primitive surface (indexing,
-// slicing, `len`, `ord`/`chr`, `str`, `panic`, `for ... in`, closures), so it
-// behaves identically on the development VM and under `oskel build` on every
-// AOT target. It deliberately avoids the collection and string methods
-// (`.split`, `.join`, ...) and the `pcall` builtin, which the AOT
-// backend does not implement yet (DEVELOPMENT.md PHASE 7f).
+// slicing, `len`, `ord`/`chr`, `str`, `panic`, `for ... in`, closures and
+// `push`), so it behaves identically on the development VM, under `oskel build`
+// and on WebAssembly. It avoids the string methods (`.split`, `.join`, ...)
+// that would build intermediate arrays, and the `pcall` builtin it does not
+// need.
 //
 // Deviations from POSIX `posixpath`, all deliberate:
 //   - `basename("a/b/")` is `"b"`, not `""`: a trailing separator is ignored,
@@ -296,7 +296,7 @@ fn split(p: string): array {
     return parts;
   }
   if (text[0] == _SEP) {
-    parts[len(parts)] = _SEP;
+    parts.push(_SEP);
   }
   var i = 0;
   while (i < len(text)) {
@@ -310,7 +310,7 @@ fn split(p: string): array {
     while (i < len(text) && text[i] != _SEP) {
       i = i + 1;
     }
-    parts[len(parts)] = text[start:i];
+    parts.push(text[start:i]);
   }
   return parts;
 }

@@ -4321,12 +4321,17 @@ fn main() {
 ```
 
 `std.fs.dir` holds the operations that need a host directory API:
-`remove`, `rename`, `makeDir`, `removeDir`, `listDir`, `walk`, `stat`,
-`exists`, `isDir`, `currentDir` and `changeDir`. `stat` returns
+`remove`, `rename`, `makeDir`, `makePath`, `removeDir`, `listDir`, `walk`,
+`files`, `find`, `stat`, `exists`, `isDir`, `currentDir`, `abspath` and
+`changeDir`. `makePath` creates every missing parent (idempotent, and a lost
+race with another process is not an error). `stat` returns
 `{size, modified, isFile, isDir}` with `modified` in epoch seconds. `walk`
 returns every entry below a directory, recursively, as paths joined to that
 directory (the root itself is not included); directories are included and the
-result is sorted.
+result is sorted. `files` filters `walk` to regular files,
+`find(path, pattern)` filters them by basename with a `*`/`?` glob, and
+`abspath` makes a path absolute against the current directory and normalises
+it.
 
 **Engine support.** Both surfaces are implemented by the VM and by
 `oskel build` on every target with a file system: freestanding Linux, Windows

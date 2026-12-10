@@ -6,11 +6,16 @@
 //
 //   import std.fs.dir;
 //   std.fs.dir.makeDir("out");
+//   std.fs.dir.makePath("out/logs/archive");   // every missing parent
 //   let names = std.fs.dir.listDir("out");
 //   let info = std.fs.dir.stat("out");
+//   let logs = std.fs.dir.find("logs", "*.log");
+//   let absolute = std.fs.dir.abspath("out");
 //
 // Paths are ordinary strings, so `std.path.join` composes with every function.
 // A NUL byte is rejected at the primitive.
+
+import std.path as _path;
 
 // Removes a file or an empty directory.
 fn remove(path: string): void {
@@ -25,6 +30,27 @@ fn rename(from: string, to: string): void {
 // Creates one directory. The parent must already exist.
 fn makeDir(path: string): void {
   fsMkdir(path);
+}
+
+// Creates `path` and every missing parent, like `mkdir -p`. Idempotent: an
+// existing directory is not an error, and a directory another process created
+// between the check and the call is not one either.
+fn makePath(path: string): void {
+  let target = _path.normalize(path);
+  if (target == "." || target == "/" || (_path.isAbsolute(target) && len(target) <= 3)) {
+    return;
+  }
+  if (exists(target) && isDir(target)) {
+    return;
+  }
+  let parent = _path.dirname(target);
+  if (parent != target && parent != ".") {
+    makePath(parent);
+  }
+  let result = pcall(() => makeDir(target));
+  if (!result.ok && !(exists(target) && isDir(target))) {
+    panic("makePath: cannot create '" + target + "'");
+  }
 }
 
 // Removes an empty directory.
@@ -71,6 +97,61 @@ fn _join(path: string, name: string): string {
   return path + "/" + name;
 }
 
+// Every regular file below `path`, recursively, as paths joined to `path`.
+// The result is sorted, like `walk`.
+@MustUse
+fn files(path: string): array {
+  let out = [];
+  for entry in walk(path) {
+    if (!isDir(entry)) {
+      out.push(entry);
+    }
+  }
+  return out;
+}
+
+// The regular files below `path` whose basename matches `pattern`, a glob with
+// `*` (any run) and `?` (one character). The result is sorted.
+@MustUse
+fn find(path: string, pattern: string): array {
+  let out = [];
+  for entry in files(path) {
+    if (_globMatch(_path.basename(entry), pattern)) {
+      out.push(entry);
+    }
+  }
+  return out;
+}
+
+// Matches `text` against a glob with `*` and `?`, with the usual backtracking:
+// `*a*b` gives the last `a` that lets the rest match.
+fn _globMatch(text: string, pattern: string): bool {
+  var ti = 0;
+  var pi = 0;
+  var star = -1;
+  var mark = 0;
+  while (ti < len(text)) {
+    if (pi < len(pattern) && (pattern[pi] == "?" || pattern[pi] == text[ti])) {
+      ti = ti + 1;
+      pi = pi + 1;
+    } else if (pi < len(pattern) && pattern[pi] == "*") {
+      star = pi;
+      mark = ti;
+      pi = pi + 1;
+    } else if (star >= 0) {
+      pi = star + 1;
+      mark = mark + 1;
+      ti = mark;
+    } else {
+      return false;
+    }
+  }
+  while (pi < len(pattern) && pattern[pi] == "*") {
+    pi = pi + 1;
+  }
+  return pi == len(pattern);
+}
+
 // Metadata for `path`: `{size, modified, isFile, isDir}`. `modified` is epoch
 // seconds, the same unit as `time()`.
 @MustUse
@@ -96,6 +177,17 @@ fn isDir(path: string): bool {
 @MustUse
 fn currentDir(): string {
   return fsCwd();
+}
+
+// `path` made absolute against the current directory and normalised. An
+// already-absolute path is only normalised.
+@MustUse
+fn abspath(path: string): string {
+  let normalized = _path.normalize(path);
+  if (_path.isAbsolute(normalized)) {
+    return normalized;
+  }
+  return _path.normalize(_path.join(currentDir(), normalized));
 }
 
 // Changes the current working directory.
