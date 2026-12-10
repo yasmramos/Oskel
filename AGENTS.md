@@ -1211,6 +1211,15 @@ corpus are clean.
   value is the median of `--reps` runs after one warm-up. The `startup` row is
   the baseline: an empty Node process costs ~28 ms against ~0.2 ms for a static
   Oskel image, so a single-digit-millisecond row is mostly start-up.
+- The `## Peak RSS` table comes from `benchmarks/maxrss.c`, not from `wait4` on
+  a `posix_spawn`ed child. A `fork` copies the runner's page tables into the
+  child, so the copied pages are resident before the program starts and every
+  cell floors at the runner's own ~10 MiB -- C's 9 MiB `memory` row reported
+  16, and a small program's real peak was invisible. The helper `vfork`s and
+  execs, so the measurement is the program's own; it is built `-static` because
+  the launcher's peak is still the floor (a dynamic one adds ~0.6 MiB), with a
+  plain build as the fallback where there is no static libc. `vfork`/`wait4`
+  are POSIX only, so Windows keeps `n/a` for that column.
 - A local cell is recycled, not freed, when its frame returns: `leaveFrame` and
   `unwindFramesTo` hand the cells of `locals_[localBase..]` to `cellPool_` when
   `Ref::unique()` says nothing else holds them, and `DECLLOCAL` takes one from
