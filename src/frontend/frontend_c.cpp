@@ -199,12 +199,9 @@ std::string prepareRenameJson(const lsp_completion::RenameTarget& target) {
          "\",\"range\":" + rangeJson(target.range) + "}";
 }
 
-std::string renameProjectJson(const lsp_project::RenameResult& result) {
-  if (!result.valid) {
-    return "{\"valid\":false,\"error\":\"" + jsonEscape(result.error) + "\"}";
-  }
+std::string filesJson(const std::vector<lsp_project::RenameEdit>& edits) {
   std::vector<std::pair<std::string, std::vector<lsp_completion::Location>>> files;
-  for (const lsp_project::RenameEdit& edit : result.edits) {
+  for (const lsp_project::RenameEdit& edit : edits) {
     auto found = files.end();
     for (auto it = files.begin(); it != files.end(); ++it) {
       if (it->first == edit.file) {
@@ -218,7 +215,7 @@ std::string renameProjectJson(const lsp_project::RenameResult& result) {
     }
     found->second.push_back(edit.range);
   }
-  std::string out = "{\"valid\":true,\"files\":[";
+  std::string out = "[";
   bool firstFile = true;
   for (const auto& entry : files) {
     if (!firstFile) out += ',';
@@ -232,8 +229,22 @@ std::string renameProjectJson(const lsp_project::RenameResult& result) {
     }
     out += "]}";
   }
-  out += "]}";
+  out += "]";
   return out;
+}
+
+std::string renameProjectJson(const lsp_project::RenameResult& result) {
+  if (!result.valid) {
+    return "{\"valid\":false,\"error\":\"" + jsonEscape(result.error) + "\"}";
+  }
+  return "{\"valid\":true,\"files\":" + filesJson(result.edits) + "}";
+}
+
+std::string referencesProjectJson(const lsp_project::ReferencesResult& result) {
+  if (!result.valid) {
+    return "{\"valid\":false,\"error\":\"" + jsonEscape(result.error) + "\"}";
+  }
+  return "{\"valid\":true,\"files\":" + filesJson(result.edits) + "}";
 }
 
 std::string renameJson(const lsp_completion::RenameResult& result) {
@@ -292,6 +303,20 @@ extern "C" oskel_frontend_result* oskel_frontend_workspace_symbols(const char* r
         lsp_project::workspaceSymbols(root != nullptr ? root : "", query != nullptr ? query : "")));
   } catch (const std::exception&) {
     return makeResult("{\"symbols\":[]}");
+  }
+}
+
+extern "C" oskel_frontend_result* oskel_frontend_references_project(const char* source,
+                                                                    const char* name,
+                                                                    const char* argv0, int line,
+                                                                    int character,
+                                                                    int include_declaration) {
+  try {
+    return makeResult(referencesProjectJson(lsp_project::references(
+        sourceText(source), sourceName(name), argv0 != nullptr ? argv0 : "oskel-lsp", line,
+        character, include_declaration != 0)));
+  } catch (const std::exception&) {
+    return makeResult("{\"valid\":false,\"error\":\"cannot find references\"}");
   }
 }
 

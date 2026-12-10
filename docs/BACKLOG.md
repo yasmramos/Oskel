@@ -1267,8 +1267,9 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `oskel-frontend` and `oskel.lsp_install` drives the staged binary
     without a library path. The C++ server remains the arm64 fallback.
     Cross-file definition, hover and rename are implemented over the import
-    graph (the open document and its resolved modules), and `workspace/symbol`
-    scans the workspace root for declarations outside that graph. Incremental
+    graph (the open document and its resolved modules), references include the
+    declaration on request, and `workspace/symbol` scans the workspace root for
+    declarations outside that graph. Incremental
     sync (`change: 2`) is implemented, including UTF-16 range application, and
     `initializationOptions`/`workspace/didChangeConfiguration` set the
     `OSKEL_MODULE_ROOT` and `OSKEL_PACKAGES` roots through the ABI.

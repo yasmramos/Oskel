@@ -44,8 +44,20 @@ migration plan is in [tooling-migration.md](tooling-migration.md).
 | `textDocument/signatureHelp` | The signature of a function, constructor or method call whose argument list contains the cursor, with the active parameter from the top-level comma count. |
 | `textDocument/hover` | A Markdown signature or type for the name under the cursor: functions, methods, fields, enum members, locals, parameters, types, keywords and builtins. An imported name shows the declaration's signature from its module. |
 | `textDocument/definition` | The declaration of a top-level name, local, parameter, member or struct-literal field, including an imported export in another file. |
+| `textDocument/references` | Every reference to a function, type, local, parameter, field, method or enum member, in the open document and, for an imported export, in its defining module. `context.includeDeclaration` controls whether the declaration is part of the answer. |
 | `textDocument/prepareRename` / `textDocument/rename` | A rename of a function, type, local, parameter, field, method or enum member; an imported export is renamed in its defining module and in every reference in the open document. |
 | `workspace/symbol` | Top-level declarations across every `.oskl` file under the workspace root, filtered by a case-insensitive substring. VCS metadata, build output and dependency directories are skipped; the result is capped at 200. |
+
+## References
+
+`textDocument/references` shares the resolver behind definition and rename, so
+the same conservative rules apply: a shadowed local, an unknown receiver type
+or a symbol that cannot be renamed answers `null` instead of a partial list.
+For an imported export the answer spans the defining module and every qualified,
+selective, alias or wildcard use in the open document. The import line itself is
+a reference to the binding, so it is included. `context.includeDeclaration`
+defaults to `true`; when it is `false`, the declaration location is removed from
+the answer.
 
 ## Workspace symbols
 
@@ -248,8 +260,8 @@ as the fallback when the server is not installed.
   a cross-file rename of both a qualified and a selective name, incremental
   range edits including a UTF-16 insertion after an emoji, a workspace
   `moduleRoot` supplied by `workspace/didChangeConfiguration`, a
-  `workspace/symbol` query over a file outside the import graph, and
-  `shutdown`/`exit`. `oskel.lsp_install` repeats the session against
+  `workspace/symbol` query over a file outside the import graph, cross-file
+  references with and without the declaration, and `shutdown`/`exit`. `oskel.lsp_install` repeats the session against
   `cmake --install` output with the library path variables unset, so a missing
   rpath or an unshipped library fails the suite. It is skipped where Python 3
   is absent, the same policy as the icon check.
