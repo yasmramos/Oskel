@@ -26,4 +26,6 @@ if (platform() == "windows") {
 } else {
   print("argv =", execArgs("sh", ["-c", "exit 7"]));
   print("missing =", exec("oskel-surely-missing-command-9f3c"));
+print("paths =", type(std.os.process.homeDir()), type(std.os.process.tmpDir()), type(std.os.process.userName()));
+print("tmpDir =", std.os.process.tmpDir() != "");
 }

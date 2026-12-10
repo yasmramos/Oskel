@@ -69,6 +69,41 @@ fn envOr(name: string, fallback: string): string {
   return _cstr(value);
 }
 
+// The user's home directory: `HOME` on POSIX and `USERPROFILE` (or
+// `HOMEDRIVE` + `HOMEPATH`) on Windows; `""` when none is set.
+@MustUse
+fn homeDir(): string {
+  if (_isWindows()) {
+    let profile = envOr("USERPROFILE", "");
+    if (profile != "") {
+      return profile;
+    }
+    return envOr("HOMEDRIVE", "") + envOr("HOMEPATH", "");
+  }
+  return envOr("HOME", "");
+}
+
+// A directory for temporary files: the first of `TMPDIR`, `TMP` and `TEMP`
+// that is set; `/tmp` on POSIX and `.` on Windows when none is.
+@MustUse
+fn tmpDir(): string {
+  let names = ["TMPDIR", "TMP", "TEMP"];
+  for name in names {
+    let value = envOr(name, "");
+    if (value != "") {
+      return value;
+    }
+  }
+  return _isWindows() ? "." : "/tmp";
+}
+
+// The current user's name: `USER` on POSIX and `USERNAME` on Windows; `""`
+// when it is not set.
+@MustUse
+fn userName(): string {
+  return _isWindows() ? envOr("USERNAME", "") : envOr("USER", "");
+}
+
 // `text` as one shell word. POSIX puts it in single quotes and closes and
 // reopens them around an embedded quote; `cmd.exe` puts it in double quotes and
 // doubles an embedded one, which is what the C runtime's argument parser undoes.

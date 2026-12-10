@@ -44,10 +44,21 @@ migration plan is in [tooling-migration.md](tooling-migration.md).
 | `textDocument/signatureHelp` | The signature of a function, constructor or method call whose argument list contains the cursor, with the active parameter from the top-level comma count. |
 | `textDocument/hover` | A Markdown signature or type for the name under the cursor: functions, methods, fields, enum members, locals, parameters, types, keywords and builtins. An imported name shows the declaration's signature from its module. |
 | `textDocument/definition` | The declaration of a top-level name, local, parameter, member or struct-literal field, including an imported export in another file. |
+| `textDocument/foldingRange` | Foldable regions: every multi-line brace block and each run of consecutive `import` statements. Lines are zero-based; a brace fold keeps the closing brace visible. |
 | `textDocument/documentSymbol` | The document outline: every top-level declaration, private names included, with class, struct and enum members as children. Each node carries the LSP `SymbolKind` and both the declaration range and the name selection range. |
 | `textDocument/references` | Every reference to a function, type, local, parameter, field, method or enum member, in the open document and, for an imported export, in its defining module. `context.includeDeclaration` controls whether the declaration is part of the answer. |
 | `textDocument/prepareRename` / `textDocument/rename` | A rename of a function, type, local, parameter, field, method or enum member; an imported export is renamed in its defining module and in every reference in the open document. |
 | `workspace/symbol` | Top-level declarations across every `.oskl` file under the workspace root, filtered by a case-insensitive substring. VCS metadata, build output and dependency directories are skipped; the result is capped at 200. |
+
+## Folding ranges
+
+`textDocument/foldingRange` answers the regions an editor can collapse. A
+multi-line brace block (a function body, a class, a struct, an enum, a control
+flow block or a multi-line literal) folds from its opening line to the line
+before the closing brace, so the closing brace stays visible. Consecutive
+`import` statements fold as one `imports` region; a blank line ends the run.
+The query uses the lexer rather than the parser, so a document with a syntax
+error still folds its braces.
 
 ## Document symbols
 
@@ -274,8 +285,8 @@ as the fallback when the server is not installed.
   range edits including a UTF-16 insertion after an emoji, a workspace
   `moduleRoot` supplied by `workspace/didChangeConfiguration`, a
   `workspace/symbol` query over a file outside the import graph, cross-file
-  references with and without the declaration, the document outline, and
-  `shutdown`/`exit`. `oskel.lsp_install` repeats the session against
+  references with and without the declaration, the document outline, the
+  folding ranges, and `shutdown`/`exit`. `oskel.lsp_install` repeats the session against
   `cmake --install` output with the library path variables unset, so a missing
   rpath or an unshipped library fails the suite. It is skipped where Python 3
   is absent, the same policy as the icon check.
