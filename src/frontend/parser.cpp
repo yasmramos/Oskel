@@ -3234,7 +3234,8 @@ StmtPtr Parser::parseDoWhile() {
   auto condition = parseExpression();
   consume(Tok::RParen, "expected ')' after the condition");
   match(Tok::Semicolon);
-  return makeStmt(DoWhileStmt{std::move(body), std::move(condition), ""}, keyword.line, keyword.col);
+  return makeStmt(DoWhileStmt{std::move(body), std::move(condition), ""}, keyword.line,
+                  keyword.col);
 }
 
 StmtPtr Parser::parseFor() {
@@ -3270,8 +3271,9 @@ StmtPtr Parser::parseFor() {
     if (parenthesizedForIn) consume(Tok::RParen, "expected ')' after the for-in iterable");
     auto body = parseBody();
     match(Tok::Semicolon);
-    return makeStmt(ForInStmt{var.lexeme, std::move(valueVar), std::move(iterable), std::move(body), ""},
-                    keyword.line, keyword.col);
+    return makeStmt(
+        ForInStmt{var.lexeme, std::move(valueVar), std::move(iterable), std::move(body), ""},
+        keyword.line, keyword.col);
   }
 
   consume(Tok::LParen, "expected '(' after 'for'");
@@ -3297,8 +3299,9 @@ StmtPtr Parser::parseFor() {
 
   auto body = parseBody();
   match(Tok::Semicolon);
-  return makeStmt(ForStmt{std::move(init), std::move(condition), std::move(step), std::move(body), ""},
-                  keyword.line, keyword.col);
+  return makeStmt(
+      ForStmt{std::move(init), std::move(condition), std::move(step), std::move(body), ""},
+      keyword.line, keyword.col);
 }
 
 StmtPtr Parser::parseReturn() {
