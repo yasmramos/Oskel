@@ -218,6 +218,64 @@ fn _byteColumnToUtf16(line: string, byteColumn: int): int {
   return units;
 }
 
+fn _utf16ColumnToCodePoint(line: string, character: int): int {
+  if (character <= 0) {
+    return 0;
+  }
+  var units = 0;
+  var index = 0;
+  for c in line {
+    if (units >= character) {
+      break;
+    }
+    let width = ord(c) >= 0x10000 ? 2 : 1;
+    if (units + width > character) {
+      break;
+    }
+    units = units + width;
+    index = index + 1;
+  }
+  return index;
+}
+
+fn _offsetAt(text: string, line: int, character: int): int {
+  var offset = 0;
+  var current = 0;
+  while (current < line) {
+    let newline = _find(text, "\n", offset);
+    if (newline < 0) {
+      return len(text);
+    }
+    offset = newline + 1;
+    current = current + 1;
+  }
+  return offset + _utf16ColumnToCodePoint(_lineAt(text, line), character);
+}
+
+fn _applyContentChange(text: string, change: map): string {
+  if (type(change["text"]) != "string") {
+    return text;
+  }
+  let replacement = str(change["text"]);
+  if (type(change["range"]) != "map") {
+    return replacement;
+  }
+  let range = change["range"];
+  if (type(range["start"]) != "map" || type(range["end"]) != "map") {
+    return text;
+  }
+  let start = range["start"];
+  let end = range["end"];
+  var startOffset = _offsetAt(text, _intOr(start["line"], 0), _intOr(start["character"], 0));
+  var endOffset = _offsetAt(text, _intOr(end["line"], 0), _intOr(end["character"], 0));
+  if (startOffset > endOffset) {
+    let swap = startOffset;
+    startOffset = endOffset;
+    endOffset = swap;
+  }
+  return text[0: startOffset] + replacement + text[endOffset: len(text)];
+}
+
 fn _position(line: int, character: int): map {
   return {line: line, character: character};
 }
@@ -431,11 +489,12 @@ fn _changeDocument(message: map): void {
   }
   let params = message["params"];
   let changes = params["contentChanges"];
-  if (type(changes) == "array" && len(changes) > 0) {
-    let change = changes[len(changes) - 1];
-    if (type(change["text"]) == "string") {
-      stored["text"] = change["text"];
+  if (type(changes) == "array") {
+    var text = str(stored["text"]);
+    for change in changes {
+      text = _applyContentChange(text, change);
     }
+    stored["text"] = text;
   }
   if (type(document["version"]) == "int") {
     stored["version"] = document["version"];
@@ -591,7 +650,7 @@ fn _rename(id: any, message: map, document: map, position: map): void {
 
 fn _initialize(id: any): void {
   let capabilities = {
-    textDocumentSync: {openClose: true, change: 1},
+    textDocumentSync: {openClose: true, change: 2},
     documentFormattingProvider: true,
     completionProvider: {triggerCharacters: [".", "@"], resolveProvider: false},
     signatureHelpProvider: {triggerCharacters: ["(", ","], retriggerCharacters: [","]},

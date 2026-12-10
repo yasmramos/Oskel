@@ -104,7 +104,7 @@ def main():
         response = client.wait_for(lambda m: m.get("id") == 1, "initialize")
         capabilities = response.get("result", {}).get("capabilities", {})
         check(capabilities.get("documentFormattingProvider") is True, "formatting provider")
-        check(capabilities.get("textDocumentSync", {}).get("change") == 1, "full sync")
+        check(capabilities.get("textDocumentSync", {}).get("change") == 2, "incremental sync")
         check(response["result"]["serverInfo"]["name"] == "oskel-lsp", "server name")
         completion = capabilities.get("completionProvider", {})
         triggers = completion.get("triggerCharacters", [])
@@ -163,6 +163,119 @@ def main():
             lambda m: m.get("method") == "textDocument/publishDiagnostics", "clean diagnostics"
         )
         check(published["params"]["diagnostics"] == [], "valid document has no diagnostics")
+
+        incremental = "fn main( ) : void{\n  let total: int=1;\n}\n"
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {
+                    "textDocument": {"uri": uri, "version": 200},
+                    "contentChanges": [{"text": incremental}],
+                },
+            }
+        )
+        client.wait_for(
+            lambda m: m.get("method") == "textDocument/publishDiagnostics",
+            "incremental base diagnostics",
+        )
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {
+                    "textDocument": {"uri": uri, "version": 201},
+                    "contentChanges": [
+                        {
+                            "range": {
+                                "start": {"line": 1, "character": 6},
+                                "end": {"line": 1, "character": 11},
+                            },
+                            "text": "value",
+                        }
+                    ],
+                },
+            }
+        )
+        published = client.wait_for(
+            lambda m: m.get("method") == "textDocument/publishDiagnostics",
+            "incremental replacement diagnostics",
+        )
+        check(published["params"]["diagnostics"] == [], "incremental replacement is valid")
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "id": 200,
+                "method": "textDocument/formatting",
+                "params": {
+                    "textDocument": {"uri": uri},
+                    "options": {"tabSize": 2, "insertSpaces": True},
+                },
+            }
+        )
+        response = client.wait_for(lambda m: m.get("id") == 200, "incremental formatting")
+        edits = response.get("result")
+        check(
+            isinstance(edits, list)
+            and edits
+            and "let value: int = 1;" in edits[0]["newText"],
+            "incremental replacement reaches the document",
+        )
+
+        unicode_source = "// 😀\nfn main( ) : void{\n}\n"
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {
+                    "textDocument": {"uri": uri, "version": 202},
+                    "contentChanges": [{"text": unicode_source}],
+                },
+            }
+        )
+        client.wait_for(
+            lambda m: m.get("method") == "textDocument/publishDiagnostics",
+            "unicode base diagnostics",
+        )
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {
+                    "textDocument": {"uri": uri, "version": 203},
+                    "contentChanges": [
+                        {
+                            "range": {
+                                "start": {"line": 0, "character": 5},
+                                "end": {"line": 0, "character": 5},
+                            },
+                            "text": "ok",
+                        }
+                    ],
+                },
+            }
+        )
+        client.wait_for(
+            lambda m: m.get("method") == "textDocument/publishDiagnostics",
+            "unicode insertion diagnostics",
+        )
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "id": 201,
+                "method": "textDocument/formatting",
+                "params": {
+                    "textDocument": {"uri": uri},
+                    "options": {"tabSize": 2, "insertSpaces": True},
+                },
+            }
+        )
+        response = client.wait_for(lambda m: m.get("id") == 201, "unicode formatting")
+        edits = response.get("result")
+        check(
+            isinstance(edits, list) and edits and "// 😀ok" in edits[0]["newText"],
+            "incremental insertion uses UTF-16 columns",
+        )
 
         warning = (
             "@MustUse\n"

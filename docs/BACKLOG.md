@@ -1264,6 +1264,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     without a library path. The C++ server remains the arm64 fallback.
     Cross-file definition, hover and rename are implemented over the import
     graph (the open document and its resolved modules); a workspace-wide index
-    for files outside that graph remains. Remaining: incremental sync (the server
-    asks for full documents today); and workspace configuration for
-    `OSKEL_MODULE_ROOT`/`OSKEL_PACKAGES`.
+    for files outside that graph remains. Incremental sync (`change: 2`) is
+    implemented, including UTF-16 range application. Remaining: workspace
+    configuration for `OSKEL_MODULE_ROOT`/`OSKEL_PACKAGES`.

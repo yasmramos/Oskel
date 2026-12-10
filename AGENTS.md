@@ -2914,7 +2914,11 @@ corpus are clean.
   it owns JSON-RPC, the document store, capabilities, diagnostics, formatting
   and the dispatch of completion, signature help, hover, definition and rename;
   the language answers
-  come from the ABI. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
+  come from the ABI. The document store advertises incremental sync
+  (`change: 2`) and applies every `contentChanges` entry: a range is converted
+  from UTF-16 columns to a byte/code-point offset before it is spliced, so an
+  emoji before the edit does not shift it. The C++ server and the Oskel image
+  share the same session in `tests/lsp_session.py`, including that edit. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
   `oskel.lsp_oskl` runs the same `tests/lsp_session.py` as the C++ server. On
   those platforms CMake installs the image as `oskel-lsp` beside its private
   `oskel-frontend` library; the image carries an `$ORIGIN` rpath (`@loader_path`

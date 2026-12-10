@@ -37,7 +37,7 @@ migration plan is in [tooling-migration.md](tooling-migration.md).
 | Capability | Behaviour |
 | --- | --- |
 | `initialize` / `shutdown` / `exit` | Standard lifecycle. `exit` after `shutdown` exits 0; before it exits 1. |
-| `textDocument/didOpen`, `didChange`, `didSave`, `didClose` | Full-document sync (`change: 1`). The last `contentChanges` entry is the new text. |
+| `textDocument/didOpen`, `didChange`, `didSave`, `didClose` | Incremental sync (`change: 2`). A `contentChanges` entry without `range` replaces the document; one with `range` applies that UTF-16 range in order, so a burst of edits from the editor is applied exactly. |
 | `textDocument/publishDiagnostics` | Parse errors, compile errors and compiler warnings, from the same `checkProgram` the `oskel --check` path uses. |
 | `textDocument/formatting` | One full-document edit from the `oskel-fmt` core, or `[]` when the buffer is already canonical or does not lex. |
 | `textDocument/completion` | Top-level declarations, locals and parameters in scope, members after `.`, keywords, builtins, annotations after `@`. |
@@ -100,6 +100,11 @@ code fence: `fn helper(value: int): int`, `field x: int`,
 
 **Definition** returns the declaration's location. A builtin, a keyword, `self`
 and a map key have no declaration and answer `null`.
+
+The document store applies every `contentChanges` entry, not only the last one.
+A range edit is converted from LSP's UTF-16 columns to a byte offset in the
+UTF-8 buffer, so an emoji or an accent before the edit does not shift it. A
+full-document change (no `range`) still replaces the whole buffer.
 
 **Rename** returns a `WorkspaceEdit` with every occurrence that resolves to the
 same declaration. A field rename follows `obj.x`, `self.x` and the field name in
@@ -210,8 +215,9 @@ as the fallback when the server is not installed.
   and class members, prepare/rename of a function, field, parameter, local,
   enum member, method and class, the refusals (keyword, builtin, shadowed
   local, unknown receiver), and a temporary imported module that exercises
-  cross-file definition, hover, qualified/selective/alias/wildcard imports and
-  a cross-file rename of both a qualified and a selective name,
+  cross-file definition, hover, qualified/selective/alias/wildcard imports,
+  a cross-file rename of both a qualified and a selective name, and incremental
+  range edits including a UTF-16 insertion after an emoji,
   `shutdown` and `exit`. `oskel.lsp_install` repeats the session against
   `cmake --install` output with the library path variables unset, so a missing
   rpath or an unshipped library fails the suite. It is skipped where Python 3

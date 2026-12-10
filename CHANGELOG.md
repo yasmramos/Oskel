@@ -11,6 +11,15 @@ may change between minor versions.
 
 ### Added
 
+- **Incremental document sync in the language server.** `oskel-lsp` now
+  advertises `textDocumentSync.change: 2` and applies every `contentChanges`
+  entry, not only the last one. A range edit is converted from LSP's UTF-16
+  columns to a byte offset in the UTF-8 buffer, so an emoji or an accent before
+  the edit does not move it; a change without a range still replaces the whole
+  document. Both the C++ server and the Oskel image implement it, and
+  `tests/lsp_session.py` covers a range replacement and an insertion after an
+  emoji.
+
 - **Cross-file navigation in the language server.** `textDocument/definition`
   and `textDocument/hover` now resolve through the document's imports: a
   qualified module member (`helper.greet`), a selective import
