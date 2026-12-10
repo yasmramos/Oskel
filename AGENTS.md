@@ -745,6 +745,17 @@ what is not true rather than reporting it as a caveat:
   Measured effect: `fib` 48.7 -> 27.8 ms, a 20M-iteration loop 350 -> 137 ms.
   The remaining gap is the call itself (`oskel_call` plus the argument window
   copy and the arity check in the callee), ~10 ns against ~1.5 ns for C.
+- `ADD`/`SUB`/`MUL` leave their result in **rdi:rsi**, the pair every binary
+  helper takes its left operand in, and `lowerInstruction` carries the slot it
+  wrote to the next instruction when the instructions in between are
+  transparent (`LOADK`, `MOVE`, `GETLOCAL`, an unchecked `GETGLOBAL`), so the
+  consumer skips its two loads. The set is a whitelist, not a rule about
+  "cheap" opcodes: `SETGLOBAL` stages its value in **rsi**, so adding an
+  instruction to it without reading its emission mis-compiles the next
+  consumer, and a jump target always drops the carry. `oskelc` images shrink by
+  the instructions removed, but the suite's timings do not move: they are
+  placement-bound, a 12-byte shift of the image is worth 2x on `arith`
+  (BACKLOG §6 item 42).
 
 - The AOT arena is a bump allocator with no reclamation; PHASE 14.1 hands it
   back per frame. A proto rewinds the cursor to its entry mark on return when
