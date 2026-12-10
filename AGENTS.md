@@ -1296,6 +1296,19 @@ corpus are clean.
   correctness as well as on speed. Any new bulk-string path (an accumulator in
   a loop) is the same bug waiting to happen: measure it with
   `python3 benchmarks/run.py --only strings`.
+- A `a + b + c` chain is one allocation in the x86-64 backend (`concatChains`
+  + `oskel_concat_parts`, PHASE 14.10). Each `ADD` of the run stages its own
+  part into a stack window and checks it against `Str`; the last one calls the
+  helper. The fallback replays the *whole range* (the `ADD`s and the
+  instructions between them), so the analysis has to prove that the range is
+  straight line, that nothing in it reads or writes the accumulator, and that
+  every instruction in it is a `LOADK`, `MOVE` or `GETGLOBAL`. Dropping any of
+  the three is a mis-compile that only shows when a part is not a string:
+  replaying only the `ADD`s re-reads an operand slot the skipped `LOADK` never
+  rewrote (an `int` chain computed `a + b + b`), and staging a part whose slot
+  the accumulator aliases reads the initial value instead of the intermediate.
+  `tests/native_build_concat_chain.oskl` covers both sides. On
+  `benchmarks/memory.oskl` it is 24.62 -> 19.12 MiB and 59.7 -> 48.9 ms.
 - The WASM `str`/`repr` of an array or a map had the same defect (BACKLOG §6
   item 50, 40 000 elements ran the module out of memory) and now share one
   emitter with `join`: `Runtime::emitAssembleParts` totals the parts in a table
@@ -2867,23 +2880,38 @@ corpus are clean.
 
 ## Tooling migration and the front end C ABI
 
-- `include/oskel_frontend_c.h` is ABI version 1 over the C++ front end. It
-  exposes `oskel_frontend_check` and `oskel_frontend_format` as opaque
+- `include/oskel_frontend_c.h` is ABI version 2 over the C++ front end. It
+  exposes `check`, `format`, `complete`, `hover`, `definition`,
+  `prepare_rename`, `rename`, `read_stdin` and `version` as opaque
   `oskel_frontend_result` handles whose JSON is read with
   `oskel_frontend_result_json` and released with
   `oskel_frontend_result_free`. Do not return a bare `char *` the caller frees:
   an Oskel `cstring` argument is copied by the FFI thunk, so passing a
   C-owned pointer back to `free` frees a copy. The handle keeps the allocation
-  identity in C.
+  identity in C. `read_stdin` is the one host primitive: it reads exactly the
+  requested byte count without iostream buffering, because a JSON-RPC body is
+  not newline-terminated.
 - `liboskel_frontend_c` is a **shared** library linked from the static
   `oskel_frontend`; it carries the C++ runtime, so a hosted Oskel image can link
   it with `-L <dir> --link-lib oskel_frontend_c` and stay a plain C-ABI
   consumer. `src/frontend/frontend_c.cpp` is excluded from `oskel_frontend` so
   the compiler does not carry the ABI unused.
-- `tests/frontend_c_test.cpp` pins the JSON shape and ownership; it runs on
-  every platform. `tests/run_frontend_c_spike.cmake` builds
-  `tools/lsp/spike/check.oskl` and runs it, and is registered only on x86-64
-  because the hosted image is x86-64.
+- `tests/frontend_c_test.cpp` pins the JSON shape, ownership, navigation
+  queries and version; it runs on every platform.
+  `tests/run_frontend_c_spike.cmake` builds `tools/lsp/spike/check.oskl` and
+  runs it, and is registered only on x86-64 because the hosted image is
+  x86-64. `tools/lsp/src/oskel_lsp/main.oskl` is the Oskel language server:
+  it owns JSON-RPC, the document store, capabilities, diagnostics, formatting
+  and the dispatch of completion/hover/definition/rename; the language answers
+  come from the ABI. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
+  `oskel.lsp_oskl` runs the same `tests/lsp_session.py` as the C++ server. On
+  those platforms CMake installs the image as `oskel-lsp` beside its private
+  `liboskel_frontend_c`; the image carries an `$ORIGIN` rpath (`@loader_path`
+  on macOS), and Windows keeps the DLL in the same `bin`. `oskel.lsp_install`
+  runs the session from `cmake --install` output with the library path
+  variables unset, so a missing rpath or an unshipped library fails. The Linux,
+  Windows and macOS packages ship the pair. The C++ `oskel-lsp` remains the
+  fallback on arm64, where the hosted image cannot execute.
 - The roadmap, the phase boundaries and the non-goals are in
   `docs/tooling-migration.md`. The rule is one active implementation at a time,
   parity tests before deleting the C++ side, and **no second parser**: a query

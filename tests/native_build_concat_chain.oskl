@@ -1,0 +1,58 @@
+// `a + b + c` is one allocation (PHASE 14.10).
+//
+// The lowering fuses a left-deep concatenation into `oskel_concat_parts`, so a
+// chain of three or more string parts allocates the result once instead of once
+// per `+`. A chain that is not all strings has to fall back to the individual
+// `ADD`s and produce exactly what the unfused code did, so this fixture covers
+// both sides: the fused shapes and the ones that must keep the old path.
+
+fn join3(a: string, b: string, c: string): string {
+  return a + b + c;
+}
+
+fn join5(a: string, b: string, c: string, d: string, e: string): string {
+  return a + b + c + d + e;
+}
+
+fn label(n: int): string {
+  return "n=" + str(n) + "!";
+}
+
+print(join3("a", "b", "c"));
+print(join5("1", "2", "3", "4", "5"));
+print(label(42));
+print("x" + str(1) + "y" + str(2) + "z");
+
+// The accumulator is a loop variable, so the chain reads its own previous value.
+var acc = "";
+var i = 0;
+while (i < 5) {
+  acc = acc + "<" + str(i) + ">";
+  i = i + 1;
+}
+print(acc);
+
+// A chain in a function that is called repeatedly.
+var out = "";
+var k = 0;
+while (k < 3) {
+  out = out + join3("p", str(k), "q");
+  k = k + 1;
+}
+print(out);
+
+// Not all strings: an int part makes every `ADD` take the arithmetic path.
+var n = 1;
+print(n + 2 + 3);
+print(1 + 2 + 3 + 4);
+var m = 10;
+print(m + 1 + 2);
+
+// Not all strings: an array part is an array concatenation, not text.
+var xs = [1] + [2] + [3];
+print(xs);
+print(len(xs));
+
+// A chain whose parts come from an index and a field read.
+var box = { a: "k", b: "v" };
+print(box.a + box.b + str(len(xs)));

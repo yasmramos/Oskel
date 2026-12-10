@@ -629,7 +629,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     the pair straight back into a slot for the instruction that consumes it, so
     `fib` moved 19.7 -> 19.2 ms -- noise. A single value cannot be promoted out
     of a body that is not allocated; the register file has to be assigned for
-    the whole proto for any of it to pay.
+    the whole proto for any of it to pay. An alias that then lets the consumer
+    read the pair straight out of rbx:r12 (write-through, so the frame slot stays
+    current) added 1.2% on `fib`, 2.4% on `arrays` and nothing on `classes`: a
+    load from a slot the previous instruction just stored forwards in a few
+    cycles, so the slot traffic is not latency-bound either. What the rows pay
+    for is the shape of the code -- every operation is a helper call and every
+    value is a tagged pair -- and reaching C there is a backend driven by the
+    type system, not another lowering pass.
 
 43. **[P1] The signature rule is the default; the escape is the debt.**
     The language is heading to strong typing with `any` as the only dynamic
@@ -1233,10 +1240,15 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     refusals documented in `docs/oskel-lsp.md`), tested by
     `tests/lsp_session.py`; the JSON-RPC framing and JSON value live in
     `tools/lsp_json.cpp` and the symbol/resolution index in
-    `tools/lsp_completion.cpp`. Remaining: cross-file navigation and rename,
-    signature help, incremental sync (the server asks for full documents
-    today); and workspace configuration for
-    `OSKEL_MODULE_ROOT`/`OSKEL_PACKAGES`. The first step of moving the server
-    itself to Oskel is the front end C ABI in `docs/tooling-migration.md`
-    (`include/oskel_frontend_c.h` and `liboskel_frontend_c`), with
-    `tools/lsp/spike/check.oskl` as the Phase 0 proof.
+    `tools/lsp_completion.cpp`. The Oskel server is
+    `tools/lsp/src/oskel_lsp/main.oskl`: it owns the protocol, document store,
+    capabilities, diagnostics, formatting and the dispatch of
+    completion/hover/definition/rename, while the language answers come from
+    the front end C ABI (`docs/tooling-migration.md`). CMake builds it as
+    `oskel-lsp-oskl` on x86-64 and `oskel.lsp_oskl` runs the same session; on
+    those platforms CMake installs it as `oskel-lsp` beside the private
+    `liboskel_frontend_c` and `oskel.lsp_install` drives the staged binary
+    without a library path. The C++ server remains the arm64 fallback.
+    Remaining: cross-file navigation and rename, signature help, incremental
+    sync (the server asks for full documents today); and workspace
+    configuration for `OSKEL_MODULE_ROOT`/`OSKEL_PACKAGES`.
