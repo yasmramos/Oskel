@@ -1187,12 +1187,6 @@ class Compiler {
   // `setStrictTypes`. Strict is the default: the language is a strongly typed
   // one, and the migration is expressed by the files that opt out.
   bool strictTypes_ = true;
-  // Set while compiling a lambda that is the direct argument of a call
-  // (`xs.filter(n => ...)`). The callee supplies the parameter values, so the
-  // annotation is redundant and `compileLambda` does not require it; the
-  // parameter stays untyped because the language tracks no collection element
-  // type, so the body is checked like any dynamic value.
-  bool contextualLambdaArg_ = false;
   std::map<std::string, ImportedModule> loadedModules_;
   // Module paths currently being loaded, outermost first. A path that is
   // already on the stack when it is requested again closes a cycle

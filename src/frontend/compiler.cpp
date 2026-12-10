@@ -4862,14 +4862,13 @@ int Compiler::compileLambda(const LambdaExpr& lambda, int line, int col) {
   // frame, which would dangle a reference into it.
   const std::string owner = lambda.ownerClass.empty() ? currentOwnerClass_ : lambda.ownerClass;
   const std::string name = lambda.name.empty() ? "<anonymous>" : lambda.name;
-  // Only a lambda the source actually wrote is checked, and only its
-  // parameters: the parser synthesizes one per class method (whose signature the
-  // class declaration already validates) and the grammar has no `: ret` position
-  // for a lambda, so its return type comes from the body.
-  if (lambda.name.empty() && lambda.ownerClass.empty() && !contextualLambdaArg_) {
-    requireAnnotations(lambda.params, lambda.returnType, "a lambda", line, col,
-                       /*requireReturnType=*/false);
-  }
+  // A lambda infers its parameter types from its context -- a call argument's
+  // callback, or the annotation on the binding it is assigned to -- and is
+  // dynamic when there is none, so a lambda is never rejected here. Only a named
+  // `fn` must spell out every type (see `requireAnnotations`). The parser
+  // synthesizes a lambda per class method (whose signature the class
+  // declaration already validates), and the grammar has no `: ret` position, so
+  // the return type comes from the body.
   if (lambda.isAsync) {
     return compileAsyncFunctionValue(name, lambda.params, lambda.body, line, col, lambda.returnType,
                                      owner);
@@ -5738,14 +5737,7 @@ int Compiler::compileCall(const CallExpr& call, int line, int col) {
   }
   for (const auto& arg : call.args) {
     int expected = nextReg_;
-    // A lambda passed directly as an argument is a callback: the callee decides
-    // its parameter values, so its annotations are redundant and may be
-    // omitted. A lambda nested in a larger expression keeps the requirement,
-    // because no call is supplying its parameters.
-    const bool savedContextual = contextualLambdaArg_;
-    contextualLambdaArg_ = std::holds_alternative<LambdaExpr>(arg->node);
     int reg = compileExpr(*arg);
-    contextualLambdaArg_ = savedContextual;
     if (reg != expected) {
       fail("internal compiler error: call arguments are not contiguous", line, col);
     }

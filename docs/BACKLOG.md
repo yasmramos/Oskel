@@ -611,10 +611,11 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 43. **[P1] The signature rule is the default; the escape is the debt.**
     The language is heading to strong typing with `any` as the only dynamic
     type, so a signature must spell out every type. Every compile now rejects a
-    user-written `fn` and lambda that leaves a parameter or return type out, and
-    the error names `any` as the escape. A lambda passed directly as a call
-    argument is a callback -- the callee supplies its parameters, so its types
-    are inferred and the annotation may be omitted (`xs.filter(n => ...)`).
+    user-written named `fn` that leaves a parameter or return type out, and the
+    error names `any` as the escape. A lambda is not covered: it infers its
+    parameter types from context -- a call argument's callback, or the annotation
+    on the binding it is assigned to -- and is dynamic when there is none, so it
+    never needs an annotation (`xs.filter(n => ...)`, `let f = n => ...`).
     The escape from the rule is a
     `// oskel: loose-types` line in the file's leading comment block (per file,
     honored by the import path, so `std` migrates one module at a time) and
@@ -798,14 +799,27 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       as it stands -- and the conservative loop analysis refuses all of it for
       the same reason.
 
-    - **A collector (in progress, not landed).** The `wip/arena-collector`
+    - **The collector (landed on all three platforms).** It runs on Linux,
+      Windows and hosted macOS; `windows-latest` and the GC stress job are
+      green on the merged tree. Four Win64 defects had to be fixed after the
+      first landing, and each is a rule worth keeping: the 512 KiB mark stack
+      must be probed **a page at a time** before it is taken (Windows commits
+      a thread's stack page by page behind a guard page, so one large `sub rsp`
+      jumps it and the first write below faults -- Wine commits eagerly and
+      never reproduced it, which is why the VM passed on the same runner); an
+      arena rewind must clamp to the **block region's** end (`Limit`, where the
+      page table starts), not to the chunk's end, or a mark lands inside the
+      footer and the next allocation writes over the collector's own page map;
+      the allocator must check a block fits **before** writing its header; and
+      on Win64 the arena grow's saved length must stay out of the 32-byte
+      shadow space. The design came from the `wip/arena-collector` branch:
       branch adds a mark/sweep over the chunk list for the values a scope
       cannot bound. A block header carries its size and a mark bit; the chunk
       footer carries the block region's end (`top`, the high-water) and a page
       table; the roots are the saved registers, the stack down to the frame
       recorded at init and the global table; the sweep rebuilds a free list per
       size class plus one list for the large blocks. It is **not correct yet**
-      and stays off `main`, but what it established is worth keeping: every
+      and what it established is worth keeping: every
       rule below was a crash or a silent mis-compile first.
       `scan_block` must end a payload at `header + 8 + size` (using
       `header + size` skipped the last word of every block, which is where an
@@ -873,7 +887,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       Until it lands a streaming program uses `mem.scoped` where its values do
       not escape, bounds the input with `--limit`, or runs on the VM.
 
-      **The collector, first attempt -- not landed.** The design needs no new
+      **The collector, first attempt.** The design needs no new
       token, AST node, parser rule or opcode: the collection point is the
       existing `oskel_alloc` failure path, so the JIT still compiles every
       proto. A block carries an 8-byte header (`size | mark`); the chunk footer
