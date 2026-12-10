@@ -76,6 +76,8 @@ EXAMPLES = [
     ("tag_input", ROOT / "examples/ui/tag_input.oskl",
      "Oskel tag input",
      ROOT / "examples/ui/screenshots/tag_input.png"),
+    ("popover", ROOT / "examples/ui/popover.oskl", "Oskel popover",
+     ROOT / "examples/ui/screenshots/popover.png"),
 ]
 
 # GIFs are rendered at 2x and quantized to 256 colours: 128 colours left

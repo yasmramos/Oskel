@@ -805,6 +805,32 @@ StmtPtr Parser::parseStatement() {
   DepthGuard guard(*this);
   const Token& token = peek();
 
+  // `name: loop` names the loop for a labeled `break`/`continue`. Only a loop
+  // may carry a label; anywhere else the label would have no jump target.
+  if (check(Tok::Ident) && peek(1).type == Tok::Colon) {
+    const Token& label = advance();
+    advance();  // ':'
+    StmtPtr body = parseStatement();
+    auto attach = [&](auto* loop) {
+      if (!loop->label.empty()) {
+        throw CompileError{"a loop may have only one label", label.line, label.col};
+      }
+      loop->label = label.lexeme;
+    };
+    if (auto* loop = std::get_if<WhileStmt>(&body->node)) {
+      attach(loop);
+    } else if (auto* loop = std::get_if<DoWhileStmt>(&body->node)) {
+      attach(loop);
+    } else if (auto* loop = std::get_if<ForStmt>(&body->node)) {
+      attach(loop);
+    } else if (auto* loop = std::get_if<ForInStmt>(&body->node)) {
+      attach(loop);
+    } else {
+      throw CompileError{"a label must precede a loop", label.line, label.col};
+    }
+    return body;
+  }
+
   if (match(Tok::Var) || match(Tok::Let) || match(Tok::Const)) return parseVarDecl();
   if (check(Tok::At)) return parseAttributedDecl();
   if (match(Tok::Async)) {
@@ -835,12 +861,16 @@ StmtPtr Parser::parseStatement() {
                        peek().col};
   }
   if (match(Tok::Break)) {
+    BreakStmt stmt;
+    if (check(Tok::Ident)) stmt.label = advance().lexeme;
     consume(Tok::Semicolon, "expected ';' after 'break'");
-    return makeStmt(BreakStmt{}, token.line, token.col);
+    return makeStmt(std::move(stmt), token.line, token.col);
   }
   if (match(Tok::Continue)) {
+    ContinueStmt stmt;
+    if (check(Tok::Ident)) stmt.label = advance().lexeme;
     consume(Tok::Semicolon, "expected ';' after 'continue'");
-    return makeStmt(ContinueStmt{}, token.line, token.col);
+    return makeStmt(std::move(stmt), token.line, token.col);
   }
   if (check(Tok::LBrace)) return parseBlock();
   return parseExpressionStatement();
