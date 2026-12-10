@@ -55,6 +55,21 @@ fn main(): void {
   assertEq(dialog.actionRow.children[0].label, "Cancel");
   assertEq(dialog.actionRow.children[1].label, "Delete");
 
+  let innerRight = dialog.cardX + dialog.cardW - dialog.padding;
+  let innerBottom = dialog.cardY + dialog.cardH - dialog.padding;
+  assertEq(remove.x + remove.w, innerRight);
+  assertEq(cancel.x + cancel.w + dialog.actionRow.gap, remove.x);
+  assertEq(cancel.y + cancel.h, innerBottom);
+  assertEq(dialog.actionRow.x, cancel.x);
+  assertEq(dialog.actionRow.y, cancel.y);
+  assert(dialog.actionRow.y > dialog.messageText.y + dialog.messageText.h);
+
+  let close = findText(ui.commands(dialog), "x");
+  assert(close != nil);
+  let closeTop = dialog.cardY + (dialog.titleHeight - dialog.closeSize) / 2;
+  assert(close.y > closeTop + dialog.closeSize / 2);
+  assert(close.x >= innerRight - dialog.closeSize);
+
   _ = ui.focusNext(root);
   assert(cancel.focus);
   assert(!remove.focus);
