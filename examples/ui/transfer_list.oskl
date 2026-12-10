@@ -1,0 +1,46 @@
+// Pick team members from one column into another.
+//
+//   oskel examples/ui/transfer_list.oskl
+//   oskel examples/ui/transfer_list.oskl --dump
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 900;
+const HEIGHT = 600;
+
+let theme = ui.darkTheme();
+let transfer = ui.TransferList(
+  ["Ada Lovelace", "Grace Hopper", "Linus Torvalds", "Margaret Hamilton",
+   "Alan Turing"],
+  ((items: array) => nil))
+  .withTitles("Engineers", "On call")
+  .withListWidth(220);
+_ = transfer.leftList.select(1);
+_ = transfer.moveRight();
+_ = transfer.leftList.select(2);
+_ = transfer.moveRight();
+
+let root = ui.Window("Oskel team roster", WIDTH, HEIGHT,
+  ui.Padding(24, ui.Column(16, [
+    ui.Text("Who is on call?", theme.fontHeading),
+    ui.Text("Move people between the two columns.", theme.fontBody)
+      .withColor(theme.muted),
+    ui.Panel(theme.surfaceAlt, 20, transfer).withSize(680, 260),
+  ])));
+root.background = theme.background;
+ui.applyTheme(root, theme);
+ui.layout(root, WIDTH, HEIGHT);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  ui_window.run("Oskel team roster", root, WIDTH, HEIGHT, 0);
+}
