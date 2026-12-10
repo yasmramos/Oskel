@@ -1,6 +1,9 @@
 # SQLite
 
-`std.sqlite` is a SQLite3 wrapper written as two layers:
+`std.sqlite` is a SQLite3 wrapper written as two layers. For the driver-neutral
+API, use `std.database` with `std.database.sqlite` ([Database](database.md));
+`std.sqlite` remains the lower-level wrapper, and the two share the SQL text
+and parameter arrays.
 
 - `std/internal/sqlite_bindings.oskl` is the generated C binding. `bindgen`
   produces it from `bindings/sqlite/sqlite3_subset.h`; the header is a curated

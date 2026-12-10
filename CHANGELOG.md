@@ -21,6 +21,20 @@ may change between minor versions.
   `tmpDir()` and `userName()` wrap `getenv` with the POSIX and Windows variable
   names, and `tmpDir()` falls back to `/tmp` or `.`.
 
+- **The standard database API (`std.database`).** A JDBC-style, driver-based
+  layer: `Driver`/`Connection`/`Statement`/`ResultSet`, a URL scheme registry,
+  prepared statements with positional parameters, a forward-only cursor,
+  `try*` forms and `DbError` with a driver code and SQLSTATE, transactions,
+  savepoints, autocommit, batching, generated keys and column metadata. The
+  module is pure Oskel and runs on the VM, `oskel build` and WebAssembly.
+  `import std.database.sqlite;` is the first driver: `connect("sqlite:...")`,
+  extended result codes mapped onto SQLSTATE (`23505` for a UNIQUE violation,
+  `40001` for BUSY/LOCKED), and the same API for a future engine. The driver
+  is hosted-only; a freestanding or WebAssembly build refuses it with exit 65.
+  `std.sqlite` gains `Statement.set` and `Statement.declType`, and
+  `bindings/sqlite/sqlite3_subset.h` gains `sqlite3_column_decltype` and the
+  extended constraint codes. See [Database](docs/database.md).
+
 - **Time picker.** `std.ui.TimePicker` is a `TextField` for `HH:MM`:
   `hour`/`minute`, `setTime`, `withStep` and Up/Down stepping that wraps at
   midnight. A partial edit stays in the field without raising, and

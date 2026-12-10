@@ -1,0 +1,473 @@
+// Standard library: the SQLite3 driver for `std.database`.
+//
+// Imported as `import std.database.sqlite;`. Importing the module registers the
+// driver under the `sqlite` scheme, so `database.connect("sqlite:...")` works
+// without an explicit `register`:
+//
+//   import std.database;
+//   import std.database.sqlite;
+//
+//   let conn = database.connect("sqlite::memory:");
+//
+// URLs:
+//
+//   sqlite::memory:                an in-memory database
+//   sqlite:///absolute/path.db     a file (three slashes: empty authority)
+//   sqlite:///path.db?mode=ro      a read-only file
+//
+// Options (the map after the URL, or the URL query; the map wins):
+//
+//   path      overrides the path from the URL
+//   flags     the `sqlite3_open_v2` flags as an int
+//   readOnly  true opens the database read-only
+//   mode      "ro" opens the database read-only
+//
+// SQLite has no native SQLSTATE, so the driver maps its extended result code
+// onto the ANSI/PostgreSQL spellings `std.database` documents. Extended result
+// codes are enabled on every connection, which is what makes a UNIQUE
+// violation report `23505` instead of the generic integrity code `23000`.
+//
+// The driver is hosted: it uses `std.sqlite`, whose `sqlite3_*` symbols are C
+// declarations. A freestanding or WebAssembly build therefore fails with exit
+// 65 and a message naming the symbol, never a mis-compiled image.
+
+import std.database as db;
+import std.sqlite as sqlite;
+import std.internal.sqlite_bindings as sqlite3;
+
+// --- error mapping ---------------------------------------------------------
+
+fn _text(value: any): string {
+  if (value == nil) {
+    return "unknown error";
+  }
+  return str(value);
+}
+
+fn _stateFromCode(code: int): string {
+  if (code == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+      || code == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY) {
+    return db.SQLSTATE_UNIQUE_VIOLATION;
+  }
+  if (code == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY) {
+    return db.SQLSTATE_FOREIGN_KEY_VIOLATION;
+  }
+  if (code == sqlite3.SQLITE_CONSTRAINT_NOTNULL) {
+    return db.SQLSTATE_NOT_NULL_VIOLATION;
+  }
+  if (code == sqlite3.SQLITE_CONSTRAINT_CHECK) {
+    return db.SQLSTATE_CHECK_VIOLATION;
+  }
+  if (code == sqlite3.SQLITE_CONSTRAINT) {
+    return db.SQLSTATE_INTEGRITY_CONSTRAINT;
+  }
+  if (code == sqlite3.SQLITE_BUSY || code == sqlite3.SQLITE_LOCKED) {
+    return db.SQLSTATE_SERIALIZATION_FAILURE;
+  }
+  if (code == sqlite3.SQLITE_READONLY) {
+    return db.SQLSTATE_READ_ONLY;
+  }
+  if (code == sqlite3.SQLITE_IOERR) {
+    return db.SQLSTATE_IO_ERROR;
+  }
+  if (code == sqlite3.SQLITE_CORRUPT) {
+    return db.SQLSTATE_CORRUPT;
+  }
+  if (code == sqlite3.SQLITE_FULL) {
+    return db.SQLSTATE_DISK_FULL;
+  }
+  if (code == sqlite3.SQLITE_CANTOPEN || code == sqlite3.SQLITE_NOTADB) {
+    return db.SQLSTATE_CONNECTION_FAILED;
+  }
+  if (code == sqlite3.SQLITE_TOOBIG) {
+    return db.SQLSTATE_PROGRAM_LIMIT;
+  }
+  if (code == sqlite3.SQLITE_MISMATCH) {
+    return db.SQLSTATE_DATATYPE_MISMATCH;
+  }
+  if (code == sqlite3.SQLITE_AUTH) {
+    return db.SQLSTATE_INSUFFICIENT_PRIVILEGE;
+  }
+  if (code == sqlite3.SQLITE_RANGE) {
+    return db.SQLSTATE_INVALID_PARAMETER;
+  }
+  return db.SQLSTATE_GENERAL;
+}
+
+// A prepare failure is SQLITE_ERROR for a syntax error and for a missing
+// table, so the message is the only discriminator SQLite offers.
+fn _prepareState(message: string): string {
+  if (message.indexOf("no such table") >= 0) {
+    return db.SQLSTATE_UNDEFINED_TABLE;
+  }
+  if (message.indexOf("no such column") >= 0) {
+    return db.SQLSTATE_UNDEFINED_COLUMN;
+  }
+  if (message.indexOf("syntax error") >= 0) {
+    return db.SQLSTATE_SYNTAX;
+  }
+  return db.SQLSTATE_GENERAL;
+}
+
+fn _retryable(code: int): bool {
+  return code == sqlite3.SQLITE_BUSY || code == sqlite3.SQLITE_LOCKED;
+}
+
+// --- declared type -> std.database type ------------------------------------
+//
+// SQLite's affinity rules: INT, then CHAR/CLOB/TEXT, then BLOB (or no declared
+// type), then REAL/FLOA/DOUB, then NUMERIC. A semantic name is reported before
+// the NUMERIC fallback so BOOLEAN, TIMESTAMP, UUID and JSON keep their meaning.
+
+fn _typeOf(declared: any): string {
+  if (declared == nil) {
+    return db.TYPE_UNKNOWN;
+  }
+  let text = str(declared).upper();
+  if (text.indexOf("INT") >= 0) {
+    return db.TYPE_INTEGER;
+  }
+  if (text.indexOf("CHAR") >= 0 || text.indexOf("CLOB") >= 0
+      || text.indexOf("TEXT") >= 0) {
+    return db.TYPE_TEXT;
+  }
+  if (text == "" || text.indexOf("BLOB") >= 0) {
+    return db.TYPE_BLOB;
+  }
+  if (text.indexOf("REAL") >= 0 || text.indexOf("FLOA") >= 0
+      || text.indexOf("DOUB") >= 0) {
+    return db.TYPE_REAL;
+  }
+  if (text.indexOf("BOOL") >= 0) {
+    return db.TYPE_BOOLEAN;
+  }
+  if (text.indexOf("DATE") >= 0 || text.indexOf("TIME") >= 0) {
+    return db.TYPE_TIMESTAMP;
+  }
+  if (text.indexOf("UUID") >= 0) {
+    return db.TYPE_UUID;
+  }
+  if (text.indexOf("JSON") >= 0) {
+    return db.TYPE_JSON;
+  }
+  if (text.indexOf("NUM") >= 0 || text.indexOf("DEC") >= 0) {
+    return db.TYPE_NUMERIC;
+  }
+  return db.TYPE_UNKNOWN;
+}
+
+// --- driver ----------------------------------------------------------------
+
+class _SqliteDriver extends db.Driver {
+  fn name(): string {
+    return "sqlite";
+  }
+
+  fn version(): string {
+    return "1.0";
+  }
+
+  fn schemes(): array {
+    return ["sqlite"];
+  }
+
+  fn open(url: map, options: map): map {
+    var path = url.path;
+    if (path == nil || path == "") {
+      path = ":memory:";
+    }
+    if (options.path != nil) {
+      path = str(options.path);
+    }
+    var flags = sqlite3.SQLITE_OPEN_READWRITE | sqlite3.SQLITE_OPEN_CREATE;
+    if (options.flags != nil) {
+      if (type(options.flags) != "int") {
+        return {ok: false, value: nil, error: db.DbError({
+          message: "the 'flags' option must be an int",
+          driver: "sqlite",
+          operation: "connect",
+          sqlState: db.SQLSTATE_INVALID_PARAMETER,
+        })};
+      }
+      flags = options.flags;
+    } else if (options.readOnly == true || options.mode == "ro") {
+      flags = sqlite3.SQLITE_OPEN_READONLY;
+    }
+    let caught = pcall(() => sqlite.Database({path: path, flags: flags}));
+    if (!caught.ok) {
+      return {ok: false, value: nil, error: db.DbError({
+        message: _text(caught.error),
+        driver: "sqlite",
+        operation: "connect",
+        sqlState: db.SQLSTATE_CONNECTION_FAILED,
+        cause: caught.error,
+      })};
+    }
+    return {
+      ok: true,
+      value: _SqliteConnection(caught.value, url, options),
+      error: nil,
+    };
+  }
+}
+
+// --- connection ------------------------------------------------------------
+
+class _SqliteConnection extends db.Connection {
+  _db: any;
+  _statements: array;
+  _readOnly: bool;
+
+  fn init(database: any, url: map, options: map) {
+    super("sqlite", url, options);
+    self._db = database;
+    self._statements = [];
+    self._readOnly = options.readOnly == true || options.mode == "ro";
+    pcall(() => self._db.extendedResultCodes(true));
+  }
+
+  fn _database(): any {
+    return self._db;
+  }
+
+  fn _error(op: string, message: string): db.DbError {
+    let code = self._db.extendedErrcode();
+    return db.DbError({
+      message: message,
+      code: code,
+      sqlState: _stateFromCode(code),
+      driver: "sqlite",
+      operation: op,
+      retryable: _retryable(code),
+    });
+  }
+
+  fn _prepare(sql: string): map {
+    let caught = pcall(() => self._db.prepare(sql));
+    if (!caught.ok) {
+      let message = _text(caught.error);
+      return {ok: false, value: nil, error: db.DbError({
+        message: message,
+        code: self._db.extendedErrcode(),
+        sqlState: _prepareState(message),
+        driver: "sqlite",
+        operation: "prepare",
+      })};
+    }
+    let statement = _SqliteStatement(self, caught.value, sql);
+    self._statements.push(statement);
+    return {ok: true, value: statement, error: nil};
+  }
+
+  fn _begin(isolation: string): map {
+    if (isolation != db.SERIALIZABLE) {
+      return {ok: false, value: nil, error: db.DbError({
+        message: "SQLite supports only SERIALIZABLE transactions",
+        driver: "sqlite",
+        operation: "begin",
+        sqlState: db.SQLSTATE_FEATURE_NOT_SUPPORTED,
+      })};
+    }
+    return self._exec("begin", "BEGIN");
+  }
+
+  fn _commit(): map {
+    return self._exec("commit", "COMMIT");
+  }
+
+  fn _rollback(): map {
+    return self._exec("rollback", "ROLLBACK");
+  }
+
+  fn _exec(op: string, sql: string): map {
+    let caught = pcall(() => self._db.exec(sql));
+    if (!caught.ok) {
+      return {ok: false, value: nil, error: self._error(op, _text(caught.error))};
+    }
+    return {ok: true, value: nil, error: nil};
+  }
+
+  fn _close(): map {
+    var i = 0;
+    while (i < len(self._statements)) {
+      pcall(() => self._statements[i].close());
+      i = i + 1;
+    }
+    let caught = pcall(() => self._db.close());
+    if (!caught.ok) {
+      return {ok: false, value: nil, error: self._error("close", _text(caught.error))};
+    }
+    return {ok: true, value: nil, error: nil};
+  }
+
+  fn _meta(): map {
+    return {
+      serverVersion: self._db.version(),
+      serverVersionNumber: self._db.versionNumber(),
+      path: self._db.path,
+      readOnly: self._readOnly,
+    };
+  }
+}
+
+// --- statement -------------------------------------------------------------
+
+class _SqliteStatement extends db.Statement {
+  _stmt: any;
+
+  fn init(conn: any, stmt: any, sql: string) {
+    super(conn, sql);
+    self._stmt = stmt;
+  }
+
+  fn _database(): any {
+    return self._conn._database();
+  }
+
+  fn _fail(op: string, message: string, code: int, state: string): map {
+    return {ok: false, value: nil, error: db.DbError({
+      message: message,
+      code: code,
+      sqlState: state,
+      driver: "sqlite",
+      operation: op,
+      retryable: _retryable(code),
+    })};
+  }
+
+  fn _bindOne(index: int, value: any): map {
+    if (index < 0 || index >= self._stmt.parameterCount()) {
+      return self._fail("bind", "parameter index out of range: " + str(index),
+        sqlite3.SQLITE_RANGE, db.SQLSTATE_INVALID_PARAMETER);
+    }
+    let kind = type(value);
+    let allowed = value == nil || kind == "bool" || kind == "int"
+      || kind == "float" || kind == "double" || kind == "string"
+      || kind == "cstring" || kind == "array";
+    if (!allowed) {
+      return self._fail("bind", "cannot bind a value of type '" + kind + "'",
+        0, db.SQLSTATE_DATATYPE_MISMATCH);
+    }
+    if (kind == "array") {
+      var i = 0;
+      while (i < len(value)) {
+        let item = value[i];
+        if (type(item) != "int" || item < 0 || item > 255) {
+          return self._fail("bind", "a blob must be an array of bytes (0..255)",
+            sqlite3.SQLITE_RANGE, db.SQLSTATE_INVALID_PARAMETER);
+        }
+        i = i + 1;
+      }
+    }
+    let caught = pcall(() => self._stmt.set(index + 1, value));
+    if (!caught.ok) {
+      let code = self._database().extendedErrcode();
+      return self._fail("bind", _text(caught.error), code, _stateFromCode(code));
+    }
+    return {ok: true, value: nil, error: nil};
+  }
+
+  fn _clearBindings(): map {
+    let caught = pcall(() => self._stmt.clearBindings());
+    if (!caught.ok) {
+      let code = self._database().extendedErrcode();
+      return self._fail("clearBindings", _text(caught.error), code,
+        _stateFromCode(code));
+    }
+    return {ok: true, value: nil, error: nil};
+  }
+
+  fn _parameterCount(): int {
+    return self._stmt.parameterCount();
+  }
+
+  fn _columns(): array {
+    return self._stmt.columns();
+  }
+
+  fn _meta(): array {
+    let names = self._stmt.columns();
+    let out = [];
+    var i = 0;
+    while (i < len(names)) {
+      out.push({
+        index: i,
+        name: names[i],
+        type: _typeOf(self._stmt.declType(i)),
+      });
+      i = i + 1;
+    }
+    return out;
+  }
+
+  fn _step(): map {
+    let caught = pcall(() => self._stmt.step());
+    if (!caught.ok) {
+      let code = self._database().extendedErrcode();
+      return self._fail("step", _text(caught.error), code, _stateFromCode(code));
+    }
+    let code = caught.value;
+    if (code == sqlite3.SQLITE_ROW) {
+      return {ok: true, value: true, error: nil};
+    }
+    if (code == sqlite3.SQLITE_DONE) {
+      return {ok: true, value: false, error: nil};
+    }
+    return self._fail("step", self._database().error(), code,
+      _stateFromCode(code));
+  }
+
+  fn _row(): map {
+    let caught = pcall(() => self._stmt.row());
+    if (!caught.ok) {
+      let code = self._database().extendedErrcode();
+      return self._fail("row", _text(caught.error), code, _stateFromCode(code));
+    }
+    return {ok: true, value: caught.value, error: nil};
+  }
+
+  // SQLite can address a column by position, so a duplicate column name does
+  // not collapse the two values for `ResultSet.get(index)`.
+  fn _value(index: int): any {
+    return self._stmt.value(index);
+  }
+
+  fn _reset(): map {
+    let caught = pcall(() => self._stmt.reset());
+    if (!caught.ok) {
+      let code = self._database().extendedErrcode();
+      return self._fail("reset", _text(caught.error), code, _stateFromCode(code));
+    }
+    let code = caught.value;
+    if (code != sqlite3.SQLITE_OK) {
+      return self._fail("reset", self._database().error(), code,
+        _stateFromCode(code));
+    }
+    return {ok: true, value: nil, error: nil};
+  }
+
+  fn _finalize(): map {
+    let caught = pcall(() => self._stmt.finalize());
+    if (!caught.ok) {
+      let code = self._database().extendedErrcode();
+      return self._fail("finalize", _text(caught.error), code,
+        _stateFromCode(code));
+    }
+    return {ok: true, value: nil, error: nil};
+  }
+
+  fn _changes(): int {
+    return self._database().changes();
+  }
+
+  fn _lastInsertId(): any {
+    return self._database().lastInsertRowId();
+  }
+}
+
+// The module exports the factory; importing the module registers the driver.
+fn driver(): db.Driver {
+  return _SqliteDriver();
+}
+
+db.register(driver());
