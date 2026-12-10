@@ -56,3 +56,4 @@ for sample in samples {
   }
 }
 print("stable =", allStable);
+print("toSlashes =", toSlashes("C:\\a\\b"), toSlashes("a/b"));
