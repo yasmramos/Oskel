@@ -298,6 +298,7 @@ a headless test can drive the same state:
 | `selectHomeFocused(root)` / `selectEndFocused(root)` | extend the focused field's selection to the first or last character |
 | `copyFocused(root)` / `cutFocused(root)` | the focused field's selected text; `cut` also deletes it |
 | `pasteFocused(root, text)` | replace the focused field's selection with `text` |
+| `undoFocused(root)` / `redoFocused(root)` | restore the focused field's previous or next edit, including its caret and selection; a new edit clears the redo stack |
 | `composing(root)` | whether the focused field is showing an IME composition |
 | `textInputArea(root)` | `[x, y, w, h, caret]` for the focused field, table cell or tree label in window coordinates, or an empty array when no field has focus; the window loop passes it to `SDL_SetTextInputArea` so the IME places its candidate window beside the caret |
 | `homeFocused(root)` / `endFocused(root)` | move a focused field's caret, or a focused list/table/tree/breadcrumb/menu/tabs/segmented-control/rating/pagination/stepper/select selection, to the first or last position |
@@ -305,7 +306,7 @@ a headless test can drive the same state:
 | `adjustFocused(root, delta)` | move the focused slider by `delta` steps, the focused list/table/tree/breadcrumb/menu by `delta` items, the focused `MenuBar` by `delta` headers, set the focused switch off/on with a negative/positive delta, move the focused radio selection (skipping disabled items), change the active tab or segment, change the focused rating, move a `Pagination` by one page, adjust a `Stepper` by one step or change a `Select` |
 | `expandFocused(root)` / `collapseFocused(root)` | open or close the focused `Expander`, open or close the selected `TreeView` branch, open or close the focused menu's submenu, or switch the focused `MenuBar`'s open menu; Left/Right call them before falling back to list adjustment |
 | `dismissPopups(root)` | close every open popup submenu, every expanded `Select` and every visible dismissible `Modal` in the tree; Escape and a click outside the popup call it. A visible non-dismissible modal consumes Escape without closing |
-| `tickAnimations(root)` | advance every `Spinner` in the tree by one frame and expire every timed `Toast`/`Tooltip`; the window loop calls it once per frame |
+| `tickAnimations(root)` | advance every `Spinner` and indeterminate `ProgressBar` in the tree by one frame and expire every timed `Toast`/`Tooltip`; the window loop calls it once per frame |
 | `scrollAt(root, x, y)` | the deepest `Scroll` under `(x, y)`, or nil |
 | `wheel(root, x, y, delta)` | scroll the overflowing `Input` under `(x, y)` without moving its caret, or the `Scroll` under it, by `delta` pixels |
 | `wheelX(root, x, y, delta)` | scroll the `Scroll` under `(x, y)` horizontally by `delta` pixels |
@@ -360,7 +361,8 @@ events have the same shape but keep the text as an underlined preview until
 `EVENT_COMPOSE_END`, and the host commits the final text through the text
 protocol. Ctrl+C and Ctrl+X call `ui.copyFocused`/`ui.cutFocused` and print
 `@@clipboard <json>` for the host; Ctrl+V is the host's job because the read is
-asynchronous.
+asynchronous. Ctrl+Z calls `ui.undoFocused`; Ctrl+Shift+Z and Ctrl+Y call
+`ui.redoFocused`.
 
 `hosts/wasm/oskel_ui.mjs` is the Canvas 2D host: it draws `rect`, `text`,
 `focus`, `clip`/`clipEnd` and `image` commands, maps pointer, wheel, keyboard
@@ -470,7 +472,7 @@ they are not part of the public API and are not documented for users.
 | `TreeView(nodes, onSelect)` | hierarchical list. Each node is a map with a `label` string, an optional `children` array and an optional `expanded` flag; a branch shows a `+`/`-` arrow, a label click selects the row and calls `onSelect(node)`, and the arrow keys move the selection while focused. Toggling a branch clears the selection. Right expands the selected branch and Left collapses it; Home/End/PageUp/PageDown jump or page the selection. `select(index)`, `expand()`, `collapse()`, `selectFirst()`, `selectLast()`, `visibleCount()` and `selectedNode()` are the programmatic surface. `withRowHeight(px)`, `withIndent(px)`, `withSize(px)`, `withPreferredWidth(px)`, `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)` and `withDisabled(true)` adjust it; `withDraggable(onMove)` moves a row onto a branch or after a leaf and reports `onMove(node, parent, index)`, and `withRenamable(onRename)` starts an inline editor on Return and reports `onRename(node, label)`; `beginRename()`, `commitRename()`, `cancelRename()` and `editArea()` are the programmatic surface. Put it inside a `Scroll` when the rows overflow |
 | `Breadcrumb(labels, selected, onSelect)` | horizontal navigation trail. A label click selects it and calls `onSelect(index)`, Left/Right move the selection while focused, Home/End jump to the first or last item, and disabled items are skipped. `withSize(paddingX, paddingY, size)`, `withGap(px)`, `withSeparator(text)`, `withSeparatorColor(color)`, `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)`, `withOverflow(maxItems)`, `withDisabledItem(index, disabled)`, `withDisabledItems(indexes)` and `withDisabled(true)` adjust it; `select(index)`, `selectFirst()`, `selectLast()`, `isItemDisabled(index)` and `closeOverflow()` are the programmatic surface |
 | `Menu(items, onSelect)` | vertical action menu; hovering or moving with the arrow keys highlights a row, Home/End/PageUp/PageDown jump or page the highlight, and a click, Return or Space runs `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection. `withRowHeight(px)`, `withSize(px)` and `withMenuStyle(background, activeBackground, color, activeColor)` adjust it; `withDisabledItem(index, disabled)` and `withDisabledItems(indexes)` disable individual rows; `withSeparator(index, true)` and `withSeparators(indexes)` draw dividers; `withCheckedItem(index, checked)` and `withCheckedItems(indexes)` make rows checkable; `withSubmenu(index, child)` attaches a child menu, `withSubmenuExpanded(index, expanded)`/`withSubmenuCollapsed(index)` set its inline state, `isSubmenuExpanded(index)` reports it and `toggleSubmenu(index)` flips it; `withPopup(true)` switches submenus to floating panels opened by `openSubmenu(index)` and closed by `closePopup()`; put it inside a `Scroll` when the rows overflow |
-| `TextField(value, placeholder, onChange)` | single-line input; a click places the caret and a drag selects, Home/End move the caret to either end, Shift+arrows/Home/End select, Ctrl+A/C/X/V select all and copy/cut/paste, IME composition is shown inline and committed by text input, `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
+| `TextField(value, placeholder, onChange)` | single-line input; a click places the caret and a drag selects, Home/End move the caret to either end, Shift+arrows/Home/End select, Ctrl+A/C/X/V select all and copy/cut/paste, Ctrl+Z undoes and Ctrl+Shift+Z/Ctrl+Y redoes an edit (restoring the caret and selection), IME composition is shown inline and committed by text input, `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
 | `Input(value, placeholder, onChange)` | multi-line input; explicit newlines start rows and a long row soft-wraps at its last space or, for one long word, at a character boundary. `withRows(n)` sets the visible height and the field scrolls vertically to keep the caret visible. A click places the caret, a drag selects across rows, Home/End move to the visual row's ends, Up/Down move by visual row, PageUp/PageDown move by one viewport, and the editing, clipboard and IME surface is the same as `TextField`. The wheel scrolls an overflowing field without moving the caret; `scrollBy(delta)` is the programmatic form, and the next edit or caret move brings the caret back into view. Return inserts a newline unless `withSubmit(callback)` installed `onSubmit`. `withPreferredWidth(px)` sets the width used when the parent leaves it unbounded |
 | `Tabs(labels, selected, onChange)` | horizontal tab strip; a click, Left/Right while focused or `select(index)` changes the active tab and calls `onChange(index)`, and Home/End jump to the ends. `withStyle(background, activeBackground, hoverBackground, color, activeColor)`, `withUnderline(color, height)`, `withSize(paddingX, paddingY, size)`, `withPadding(x)`, `withGap(px)`, `withDisabledItem(index, disabled)`, `withDisabledItems(indexes)` and `withDisabled(true)` adjust it |
 | `FormField(label, child)` | vertical label above one child, the usual wrapper for an `Input` or `TextField`; `withGap(px)`, `withLabelSize(px)` and `withLabelColor(color)` adjust it. It lays out and focus-walks like a column |
@@ -603,6 +605,8 @@ page the nearest enclosing
 focused `Input` caret to the current row's ends. Shift+Left/Right and
 Shift+Home/End extend a field selection; Ctrl+A selects all and
 Ctrl+C/Ctrl+X/Ctrl+V copy, cut and paste through the SDL clipboard.
+Ctrl+Z undoes the last text edit, while Ctrl+Shift+Z or Ctrl+Y redoes it; the
+history is per field and a new edit clears the redo stack.
 
 ## Layout
 
@@ -890,7 +894,8 @@ build.
   Up/Down preserve the caret's horizontal offset as closely as the target row
   allows, Home/End stay on the caret's visual row, and PageUp/PageDown move by
   one viewport. Return inserts a newline unless `withSubmit` installed
-  `onSubmit`.
+  `onSubmit`. Undo keeps the last 100 edits; each keystroke is one entry, so
+  one Ctrl+Z removes one character, and `TextField` shares the same history.
 - There is no automatic transition on every widget; `Spinner` is the
   built-in animated widget, `Toast`/`Tooltip` have expiration timers, and
   `std.ui.animation` supplies `Tween`/`Animated` for a value the owner applies
@@ -1031,6 +1036,7 @@ build.
 | `native_build_ui_animation` / `oskel.build_binary_ui_animation` / `oskel.build_wasm_ui_animation` | Easing endpoints and curves, clamped interpolation, a delayed tween, loop/alternate cycles, a zero-duration tween, the `Animated` wrapper applying a value to a `ProgressBar`, layout and pointer forwarding, disabled propagation, a `Spinner` ticking inside an idle wrapper, and an indeterminate `ProgressBar` advancing through `ui.tickAnimations`. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_browser` / `oskel.build_binary_ui_browser` / `oskel.build_wasm_ui_browser` | The browser bridge maps pointer, wheel, focus, text, buffered text, IME composition, Backspace, Tab, resize and close codes to the same widget calls on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_clipboard` / `oskel.build_binary_ui_clipboard` / `oskel.build_wasm_ui_clipboard` | Ctrl+A selects, Ctrl+C and Ctrl+X print `@@clipboard <json>` for the host, Ctrl+X clears the field and reports `onChange`, and Ctrl+V is left to the host. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
+| `native_build_ui_undo` / `oskel.build_binary_ui_undo` / `oskel.build_wasm_ui_undo` | Ctrl+Z undoes and Ctrl+Shift+Z/Ctrl+Y redoes through the browser bridge; `ui.undoFocused`/`ui.redoFocused` restore the value, caret and selection, a new edit clears the redo stack, the history limit drops its oldest entry, and an `Input` inherits the same history. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `oskel.build_wasm_ui_host` | The JavaScript Canvas host draws the display list, computes and clips a damage rectangle, runs the pointer path, copies and pastes through a fake clipboard, previews and commits IME text, and leaves an unchanged frame unpainted. |
 | `oskel.build_wasm_ui_gallery_host` | The browser gallery's display list reaches the fake Canvas 2D host, and clicking `Open dialog` opens the themed `Modal` through `oskelEvent`. |
 | `native_build_ui_extra` / `oskel.build_binary_ui_extra` / `oskel.build_wasm_ui_extra` | `CenterLayout` centers and aligns one child; `SplitLayout` divides a row or column by ratio, gap and divider; `Chip` toggles from the pointer and keyboard; `Pagination` selects, pages and clamps; `Stepper` adjusts, clamps and reports; `Alert` paints its title, message and close box and stays inert without a callback or when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |

@@ -239,6 +239,20 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
           if (ui.pasteFocused(root, sdl.clipboardText())) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
+        } else if (sdl.ctrlDown() && key == sdl.SDLK_Z) {
+          var changed = false;
+          if (sdl.shiftDown()) {
+            changed = ui.redoFocused(root);
+          } else {
+            changed = ui.undoFocused(root);
+          }
+          if (changed) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        } else if (sdl.ctrlDown() && key == sdl.SDLK_Y) {
+          if (ui.redoFocused(root)) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
         } else if (key == sdl.SDLK_HOME) {
           var changed = false;
           if (sdl.shiftDown()) {

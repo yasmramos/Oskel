@@ -38,6 +38,9 @@ class TextField extends Component {
   scrollX: int = 0;
   dragging: bool = false;
   charX: array;
+  history: array = [];
+  future: array = [];
+  historyLimit: int = 100;
 
   fn init(value: string, placeholder: string, onChange: function) {
     self.value = value;
@@ -395,6 +398,64 @@ class TextField extends Component {
     return self.value[self.selectionStart():self.selectionEnd()];
   }
 
+  fn _historySnapshot(): any {
+    return { value: self.value, caret: self.caret, anchor: self.anchor };
+  }
+
+  fn _trimHistory(): void {
+    if (len(self.history) > self.historyLimit) {
+      let keep = len(self.history) - self.historyLimit;
+      self.history = self.history[keep:len(self.history)];
+    }
+  }
+
+  fn _pushHistory(): void {
+    self.history[len(self.history)] = self._historySnapshot();
+    self._trimHistory();
+    self.future = [];
+  }
+
+  fn _restoreHistory(snapshot: any): void {
+    self.value = snapshot.value;
+    self.caret = snapshot.caret;
+    self.anchor = snapshot.anchor;
+    _ = self.clearComposition();
+    if (self.onChange != nil) {
+      self.onChange(self.value);
+    }
+  }
+
+  fn canUndo(): bool {
+    return len(self.history) > 0;
+  }
+
+  fn canRedo(): bool {
+    return len(self.future) > 0;
+  }
+
+  fn undo(): bool {
+    if (self.disabled || len(self.history) == 0) {
+      return false;
+    }
+    let snapshot = self.history[len(self.history) - 1];
+    self.history = self.history[0:len(self.history) - 1];
+    self.future[len(self.future)] = self._historySnapshot();
+    self._restoreHistory(snapshot);
+    return true;
+  }
+
+  fn redo(): bool {
+    if (self.disabled || len(self.future) == 0) {
+      return false;
+    }
+    let snapshot = self.future[len(self.future) - 1];
+    self.future = self.future[0:len(self.future) - 1];
+    self.history[len(self.history)] = self._historySnapshot();
+    self._trimHistory();
+    self._restoreHistory(snapshot);
+    return true;
+  }
+
   fn _replaceRange(start: int, end: int, text: string): bool {
     if (self.disabled) {
       return false;
@@ -403,6 +464,7 @@ class TextField extends Component {
     if (start == end && text == "") {
       return changed;
     }
+    self._pushHistory();
     self.value = self.value[0:start] + text + self.value[end:len(self.value)];
     self.caret = start + len(text);
     self.anchor = self.caret;
