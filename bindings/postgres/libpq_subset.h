@@ -101,15 +101,13 @@ int PQsetClientEncoding(PGconn* conn, const char* encoding);
 int PQtransactionStatus(const PGconn* conn);
 
 PGresult* PQexec(PGconn* conn, const char* query);
-PGresult* PQprepare(PGconn* conn, const char* stmtName, const char* query,
-                    int nParams, const Oid* paramTypes);
+PGresult* PQprepare(PGconn* conn, const char* stmtName, const char* query, int nParams,
+                    const Oid* paramTypes);
 PGresult* PQdescribePrepared(PGconn* conn, const char* stmtName);
-PGresult* PQexecPrepared(PGconn* conn, const char* stmtName, int nParams,
-                         void* paramValues, const int* paramLengths,
-                         const int* paramFormats, int resultFormat);
-PGresult* PQexecParams(PGconn* conn, const char* command, int nParams,
-                       const Oid* paramTypes, void* paramValues,
-                       const int* paramLengths, const int* paramFormats,
+PGresult* PQexecPrepared(PGconn* conn, const char* stmtName, int nParams, void* paramValues,
+                         const int* paramLengths, const int* paramFormats, int resultFormat);
+PGresult* PQexecParams(PGconn* conn, const char* command, int nParams, const Oid* paramTypes,
+                       void* paramValues, const int* paramLengths, const int* paramFormats,
                        int resultFormat);
 
 ExecStatusType PQresultStatus(const PGresult* res);
