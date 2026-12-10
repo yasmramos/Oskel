@@ -394,6 +394,11 @@ may change between minor versions.
 
 ### Fixed
 
+- **`SearchField` centres its clear glyph.** The `x` was drawn at the left
+  edge of its 30-pixel hit box, leaving 23 pixels of dead space before the
+  field's right border. It is now centred in the box, so the glyph sits at the
+  same 12-pixel inset as the field's text. `ui_search_field` pins the position.
+
 - **`Dialog` places its actions at the bottom-right.** The message and button
   row shared a `Column`, so the buttons followed the message and stayed at the
   top of the card; the close glyph was also drawn against the top of its hit
