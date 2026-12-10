@@ -18,6 +18,23 @@ may change between minor versions.
   portable surface; `examples/ui/time_picker.oskl` and its screenshot show a
   scheduling form.
 
+- **Lazy log messages.** A `std.log` message may be a `() -> string` producer,
+  so `logger.info(() => "slow " + str(ms))` builds the text only when the
+  level is enabled. A plain string keeps working, and the fields map is
+  unchanged.
+
+- **A module default sink in `std.log`.** `setDefaultSink(sink)` replaces the
+  sink a logger without an explicit `sink` calls; the default is resolved when
+  a record is emitted, so a logger created before the call follows it.
+  `defaultSink()` reads it.
+
+- **Appenders in `std.log`.** A logger takes an `appenders` array of sinks or
+  `{name, level, append, close}` maps, fans a record out to every one above its
+  level, and exposes `addAppender` and `close`. `consoleAppender` writes to
+  stdout or stderr, and `std.log.file` adds `fileAppender` and
+  `rollingFileAppender` (size-based rotation with `maxBytes`/`maxFiles`).
+  `setDefaultAppenders`/`defaultAppenders` configure the module default.
+
 - **Context menus.** `std.ui.ContextMenu` opens a `Menu` at a pointer
   position, clamps the panel to the viewport, closes on selection or an
   outside click, and keeps the menu's separators, checks, submenus and
@@ -211,6 +228,15 @@ may change between minor versions.
   collection methods.
 
 ### Changed
+
+- **`std.log` renders Logback's default pattern.** `format` prints
+  `HH:mm:ss.SSS [thread] LEVEL logger - message` with UTC time (second
+  resolution), the level padded to five characters, the logger name
+  abbreviated to 36 characters and the fields appended as `key=value`. The
+  record gains `thread`, `create` accepts `thread` (`"main"` by default) and
+  the default logger name is `root`; a hand-built record falls back to
+  `main`/`root`. `tests/native_build_log.oskl` pins the exact text on the VM,
+  the AOT backend and WebAssembly.
 
 - **A lambda no longer needs a type annotation.** The strict signature rule
   (BACKLOG item 43) rejected any `fn` or lambda that left a parameter or return
