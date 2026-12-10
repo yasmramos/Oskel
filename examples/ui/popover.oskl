@@ -1,0 +1,57 @@
+// A filter popover anchored to a toolbar button.
+//
+//   oskel examples/ui/popover.oskl
+//   oskel examples/ui/popover.oskl --dump
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 900;
+const HEIGHT = 600;
+
+let theme = ui.darkTheme();
+let anchor = ui.Button("Filters", () => nil);
+let body = ui.Column(10, [
+  ui.Text("Filter results", theme.fontTitle),
+  ui.Text("Choose which projects to show.", theme.fontSmall)
+    .withColor(theme.muted),
+  ui.Checkbox("Open projects", true, (checked: bool) => nil),
+  ui.Checkbox("Archived", false, (checked: bool) => nil),
+  ui.Checkbox("Mine only", true, (checked: bool) => nil),
+  ui.Divider(),
+  ui.Button("Apply filters", () => nil),
+]);
+let popover = ui.Popover(ui.Panel(theme.surface, 12, body), anchor)
+  .withPlacement("bottom-start").withGap(8);
+_ = popover.show();
+
+let root = ui.Window("Oskel popover", WIDTH, HEIGHT,
+  ui.Padding(24, ui.Column(14, [
+    ui.Text("Workspace", theme.fontHeading),
+    ui.Text("A floating filter panel anchored to the toolbar.",
+            theme.fontBody).withColor(theme.muted),
+    ui.Row(10, [anchor, ui.Button("Refresh", () => nil)]),
+    ui.Panel(theme.surfaceAlt, 16, ui.Column(10, [
+      ui.Text("Projects", theme.fontTitle),
+      ui.Text("acme-dashboard", theme.fontBody),
+      ui.Text("design-system", theme.fontBody),
+      ui.Text("docs-site", theme.fontBody),
+    ])).withSize(420, 190),
+  ])));
+_ = root.withOverlay(popover, 0, 0);
+root.background = theme.background;
+ui.applyTheme(root, theme);
+ui.layout(root, WIDTH, HEIGHT);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  ui_window.run("Oskel popover", root, WIDTH, HEIGHT, 0);
+}

@@ -11,6 +11,12 @@ may change between minor versions.
 
 ### Added
 
+- **Popovers.** `std.ui.Popover` anchors a content surface to a widget or
+  rectangle, flips to the opposite side when the preferred placement does not
+  fit, clamps to the viewport and dismisses on an outside click. It is plain
+  Oskel over the portable surface, so the VM, `oskel build` and WebAssembly
+  share the placement, hit testing and focus paths. `examples/ui/popover.oskl`
+  and its screenshot show a filter panel.
 - **The third application-widget batch.** `std.ui` now exports `Accordion`,
   `Timeline`, `Drawer` and `CommandPalette`. `Accordion` reports its open
   sections and supports multiple expansion; `Timeline` renders status events;
