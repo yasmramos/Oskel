@@ -139,11 +139,14 @@ chunk walker finds each newline with `byteIndexOf` and cuts the line with
 `byteSlice`, so splitting a chunk never scans it from the start again. The
 scanner then jumps to the requested key with `indexOf`, validates the match and
 scans the value by **byte offset** with `byteAt`/`byteLength`, so a position in
-the line never allocates a one-character string. It then parses an integer or a
-double with a builtin conversion. A whole-object map is built
-only for a JSON document or a CSV row. That is why `--count`, `--json` and
-`--csv` walk a stream in 64 KiB chunks instead of parsing every record into a
-map first.
+the line never allocates a one-character string. A string equality compares the
+value bytes in place (`topLevelRawStringEquals`), so `level = info` does not
+materialise a slice per record; only an escaped value falls back to the decoder.
+A number is parsed in place with `parseIntAt`/`parseDoubleAt`. A whole-object
+map is built only for a JSON document or a CSV row. A `--count` query evaluates
+the predicate against the line directly and never builds the row map, which is
+why `--count`, `--json` and `--csv` walk a stream in 64 KiB chunks instead of
+parsing every record into a map first.
 
 ## Benchmarks
 
@@ -187,8 +190,11 @@ The scanner walks UTF-8 bytes with `byteLength`/`byteAt` instead of allocating a
 one-character string for every position, and the native backend now finds a
 newline or a key with a 16-byte SIMD search instead of a scalar loop. Those
 changes took this row from 7.49 s to 2.43 s: `osklog` is within 4% of CPython's
-`json.loads` on this stream and about 1.2x faster than jq. The memory result is
-the one that changed: `--count` takes
+`json.loads` on this stream and about 1.2x faster than jq. A string equality
+also compares the value bytes in place: on a 1,000,000-record stream,
+`--where 'level = info'` fell from about 5.1 s to about 2.25 s, and
+`--where 'method = GET'` from about 5.1 s to about 2.25 s. The memory result
+changed too: `--count` takes
 an explicit arena scope around each chunk and each line, so the AOT image holds
 near 10 MB instead of growing with the input. The scope is
 `arenaMark`/`arenaRelease` on each line (`handleJsonLine`) and on each chunk

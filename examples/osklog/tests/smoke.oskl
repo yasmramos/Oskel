@@ -61,6 +61,31 @@ fn comparesNumericStrings(): void {
 }
 
 @Test
+fn comparesStringFieldsInPlace(): void {
+  let line = "{\"level\":\"info\",\"msg\":\"a\\\"b\"}";
+  if (topLevelRawStringEquals(line, "\"level\"", line.byteLength, "info") != true) {
+    panic("a simple string must compare in place");
+  }
+  if (topLevelRawStringEquals(line, "\"level\"", line.byteLength, "warn") != false) {
+    panic("a different string must not match");
+  }
+  if (topLevelRawStringEquals(line, "\"msg\"", line.byteLength, "a\"b") != nil) {
+    panic("an escaped value must take the decoding fallback");
+  }
+  let parsed = parseWhere("level = info");
+  if (!parsed.ok || !matchesWhereText(line, parsed.condition)) {
+    panic("a string condition must match the line");
+  }
+  if (matchesWhereText("{\"level\":\"warn\"}", parsed.condition)) {
+    panic("a string condition must not match a different value");
+  }
+  let nested = "{\"a\":{\"level\":\"info\"},\"level\":\"warn\"}";
+  if (matchesWhereText(nested, parsed.condition)) {
+    panic("a nested key must not shadow the top-level key");
+  }
+}
+
+@Test
 fn parsesAndAppliesWhere(): void {
   let parsed = parseWhere("status >= 500");
   if (!parsed.ok) {
