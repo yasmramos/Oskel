@@ -11,6 +11,15 @@ const { spawn } = require('child_process');
 
 const LANGUAGE = 'oskel';
 
+function rangeFrom(vscode, range) {
+  return new vscode.Range(
+    range.start.line,
+    range.start.character,
+    range.end.line,
+    range.end.character
+  );
+}
+
 class LspClient {
   constructor(vscode, binary, workspaceFolder) {
     this.vscode = vscode;
@@ -74,6 +83,22 @@ class LspClient {
         { provideCompletionItems: (document, position) => this.complete(document, position) },
         '.',
         '@'
+      ),
+      vscode.languages.registerHoverProvider(
+        { language: LANGUAGE },
+        { provideHover: (document, position) => this.hover(document, position) }
+      ),
+      vscode.languages.registerDefinitionProvider(
+        { language: LANGUAGE },
+        { provideDefinition: (document, position) => this.definition(document, position) }
+      ),
+      vscode.languages.registerRenameProvider(
+        { language: LANGUAGE },
+        {
+          provideRenameEdits: (document, position, newName) =>
+            this.rename(document, position, newName),
+          prepareRename: (document, position) => this.prepareRename(document, position),
+        }
       ),
       vscode.workspace.onDidOpenTextDocument((document) => this.didOpen(document)),
       vscode.workspace.onDidChangeTextDocument((event) => this.didChange(event.document)),
@@ -155,6 +180,65 @@ class LspClient {
       if (item.detail) completion.detail = item.detail;
       return completion;
     });
+  }
+
+  async hover(document, position) {
+    const response = await this.sendRequest('textDocument/hover', {
+      textDocument: { uri: document.uri.toString() },
+      position: { line: position.line, character: position.character },
+    });
+    if (!response || !response.contents) return null;
+    const { vscode } = this;
+    const contents =
+      typeof response.contents === 'string' ? response.contents : response.contents.value;
+    const range = response.range ? rangeFrom(vscode, response.range) : undefined;
+    return new vscode.Hover(contents, range);
+  }
+
+  async definition(document, position) {
+    const response = await this.sendRequest('textDocument/definition', {
+      textDocument: { uri: document.uri.toString() },
+      position: { line: position.line, character: position.character },
+    });
+    const locations = Array.isArray(response) ? response : response ? [response] : [];
+    const { vscode } = this;
+    return locations.map(
+      (location) =>
+        new vscode.Location(
+          vscode.Uri.parse(location.uri),
+          rangeFrom(vscode, location.range)
+        )
+    );
+  }
+
+  async prepareRename(document, position) {
+    const response = await this.sendRequest('textDocument/prepareRename', {
+      textDocument: { uri: document.uri.toString() },
+      position: { line: position.line, character: position.character },
+    });
+    if (!response || !response.range) return null;
+    return rangeFrom(this.vscode, response.range);
+  }
+
+  async rename(document, position, newName) {
+    const response = await this.sendRequest('textDocument/rename', {
+      textDocument: { uri: document.uri.toString() },
+      position: { line: position.line, character: position.character },
+      newName,
+    });
+    if (!response || !response.changes) return null;
+    const { vscode } = this;
+    const edit = new vscode.WorkspaceEdit();
+    for (const [uri, changes] of Object.entries(response.changes)) {
+      for (const change of changes) {
+        edit.replace(
+          vscode.Uri.parse(uri),
+          rangeFrom(vscode, change.range),
+          change.newText
+        );
+      }
+    }
+    return edit;
   }
 
   sendNotification(method, params) {

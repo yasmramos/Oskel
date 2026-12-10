@@ -2561,7 +2561,20 @@ void emitGcCollect(CodeGen& cg, CodeGen::Label label, int gcStateSlot) {
   cg.push(R13);
   cg.push(R14);
   cg.push(R15);
-  cg.subRegImm32(Rsp, static_cast<std::int32_t>(kGcMarkStackBytes));
+  // Windows commits a thread's stack page by page behind a guard page: one
+  // 512 KiB `sub rsp` jumps over the guard and the first write below it faults.
+  // Probe a page at a time, the way `_chkstk` does. The loop is bounded by the
+  // address it targets, not by the frame pointer, so it cannot run away.
+  {
+    CodeGen::Label probe = cg.newLabel();
+    cg.movReg(R11, Rsp);
+    cg.subRegImm32(R11, static_cast<std::int32_t>(kGcMarkStackBytes));
+    cg.bind(probe);
+    cg.subRegImm32(Rsp, 4096);
+    cg.movImmToMem(Rsp, 0, 0);
+    cg.cmpReg(Rsp, R11);
+    cg.jcc(Jcc::Ne, probe);
+  }
   cg.movReg(Rbx, Rsp);  // mark stack: grows up from rsp
   // Raise the high-water -- never lower it -- while the cursor is still in its
   // own register: the collector reuses r13 for the state block just below, so
@@ -3000,6 +3013,7 @@ void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel,
   CodeGen::Label gcStateAbsent = cg.newLabel();
   CodeGen::Label gcStateAbsentHit = cg.newLabel();
   CodeGen::Label sizeOk = cg.newLabel();
+  CodeGen::Label sizeOk2 = cg.newLabel();
   CodeGen::Label sizeNonZero = cg.newLabel();
   CodeGen::Label bump = cg.newLabel();
   CodeGen::Label large = cg.newLabel();
@@ -3117,14 +3131,31 @@ void emitAlloc(CodeGen& cg, CodeGen::Label label, CodeGen::Label growLabel,
   cg.jcc(Jcc::Ae, sizeOk);
   cg.movImm(R11, 8);
   cg.bind(sizeOk);
-  cg.movToMem(Rax, 0, R11);  // the header: payload size, unmarked
-  cg.addReg(R11, Rax);
-  cg.addImm32(R11, 8);       // r11 = the cursor after this block
+  // Compute the block's end and refuse it *before* writing the header. A block
+  // that does not fit is retried in a grown chunk, and a header left at the old
+  // cursor would survive as a phantom block: the collector walks the abandoned
+  // chunk up to its high-water, reads that size, and scans a block that runs off
+  // the end of the chunk. On a target that maps exactly the requested size (the
+  // Windows `VirtualAlloc` prelude) that read faults; the `mmap` slack on Linux
+  // hid it.
+  cg.movReg(R10, Rax);
+  cg.addReg(R10, R11);
+  cg.addImm32(R10, 8);       // r10 = the cursor after this block
   cg.jcc(Jcc::B, overflow);  // wrapped: size was absurd
-  cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterLimit);
-  cg.cmpReg(R11, R10);
+  cg.movFromMem(R11, kAotArenaEnd, kAotArenaFooterLimit);
+  cg.cmpReg(R10, R11);
   cg.jcc(Jcc::A, exhausted);  // past the end of this chunk
-  cg.movReg(kAotArenaCursor, R11);
+  // The block fits: r11 held the limit, so recompute the payload size and write
+  // the header now.
+  cg.movReg(R11, Rdi);
+  cg.addImm32(R11, 7);
+  cg.andImm32(R11, -8);
+  cg.cmpImm32(R11, 8);
+  cg.jcc(Jcc::Ae, sizeOk2);
+  cg.movImm(R11, 8);
+  cg.bind(sizeOk2);
+  cg.movToMem(Rax, 0, R11);  // the header: payload size, unmarked
+  cg.movReg(kAotArenaCursor, R10);
   cg.addImm32(Rax, 8);
   cg.retInsn();
 
@@ -16006,7 +16037,11 @@ void emitArenaRewindBody(CodeGen& cg, CodeGen::Label restart, CodeGen::Label don
   cg.movFromMem(R11, kAotArenaEnd, 0);  // the current chunk's base
   cg.cmpReg(R10, R11);
   cg.jcc(Jcc::B, restart);  // below this chunk: it was outgrown
-  cg.cmpReg(R10, kAotArenaEnd);
+  // The block region ends where the page table starts, not at the chunk's end:
+  // clamping to `End` let a mark (or a `freeTop`) land inside the footer, and
+  // the next allocation then wrote over the collector's own page map.
+  cg.movFromMem(R11, kAotArenaEnd, kAotArenaFooterLimit);
+  cg.cmpReg(R10, R11);
   cg.jcc(Jcc::Ae, restart);  // past the cursor's bound: not a mark at all
   // A block the collector freed sits on a list, and the bump cursor must never
   // walk over one: the two would hand out the same bytes twice. `freeTop` is
@@ -16027,8 +16062,9 @@ void emitArenaRewindBody(CodeGen& cg, CodeGen::Label restart, CodeGen::Label don
   cg.movFromMem(R10, kAotArenaEnd, kAotArenaFooterFreeTop);
   cg.cmpReg(R10, R11);
   cg.jcc(Jcc::Be, restartBase);  // nothing freed, or the value is junk
-  cg.cmpReg(R10, kAotArenaEnd);
-  cg.jcc(Jcc::Ae, restartBase);  // past the chunk: junk, not a free block
+  cg.movFromMem(R11, kAotArenaEnd, kAotArenaFooterLimit);
+  cg.cmpReg(R10, R11);
+  cg.jcc(Jcc::Ae, restartBase);  // past the block region: junk, not a free block
   cg.movReg(kAotArenaCursor, R10);
   cg.jmp(done);
   cg.bind(restartBase);
@@ -17709,7 +17745,13 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
   // stack-argument area. Only the last is addressed from `rsp` (it must be the
   // lowest part, where the callee reads its stack arguments); everything else is
   // `rbp`-relative, so the two never overlap.
-  constexpr std::int64_t kStageBase = -static_cast<std::int64_t>(16 + kArgStageBytes);
+  // A `cfn` thunk has no link-time symbol: the callee's address travels in the
+  // closure's first upvalue cell, so `self` (rdx) is saved at entry, above the
+  // staging slots, and read back at the call (BACKLOG §6 item 46). The slot is
+  // reserved only for that shape, so every `extern "C"` thunk keeps its frame.
+  const std::int64_t kSelfBytes = thunk.indirect ? 16 : 0;
+  const std::int64_t kSelfSlot = -24;
+  const std::int64_t kStageBase = -static_cast<std::int64_t>(16 + kSelfBytes + kArgStageBytes);
   const std::int64_t kStructBufBase = kStageBase - kStructBufBytes;
   int maxStructNesting = 0;
   for (const AotStructLayout& layout : thunk.structs) {
@@ -17746,11 +17788,12 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
   const std::int64_t stackArgsBytes = (thunk.stackArgBytes + 15) / 16 * 16;
   // A multiple of 16 in every term, so `rsp` stays 16-byte aligned at the call.
   const std::int64_t scratchSlotBytes = 16LL * maxStructNesting;
-  const std::int64_t frameBytes = kArgStageBytes + kStructBufBytes + kStructScratchBytes +
-                                  scratchSlotBytes + sretBytes +
+  const std::int64_t frameBytes = kSelfBytes + kArgStageBytes + kStructBufBytes +
+                                  kStructScratchBytes + scratchSlotBytes + sretBytes +
                                   (thunk.variadic ? kVarSlotBytes : 0) + stackArgsBytes;
   cg.subRegImm32(Rsp, static_cast<std::int32_t>(frameBytes));
   cg.movReg(Rbx, Rdi);  // args base; argument i lives at [rbx - 16*i]
+  if (thunk.indirect) cg.movToMem(Rbp, kSelfSlot, Rdx);  // the closure
 
   // Undoes the frame and returns. A variadic thunk also reserved a
   // run-time-sized outgoing area below the frame, so it restores `rsp` from
@@ -18576,6 +18619,14 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
 
   if (thunk.target.id >= 0) {
     cg.callLabel(thunk.target);
+  } else if (thunk.indirect) {
+    // The address is the payload of the closure's first upvalue cell. `r11` is
+    // the scratch the argument staging already leaves free; `rax` is not usable
+    // here because a variadic call keeps the SSE register count in `al`.
+    cg.movFromMem(R11, Rbp, kSelfSlot);
+    cg.movFromMem(R11, R11, static_cast<std::int64_t>(kAotClosureHeaderSize));
+    cg.movFromMem(R11, R11, 8);
+    cg.callReg(R11);
   } else {
     cg.callExternal(thunk.symbol);
   }
@@ -22967,6 +23018,142 @@ void emitDlsymBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLab
   epilogue(cg);
 }
 
+// `cfn(address, "signature"[, name])` (BACKLOG §6 item 46). The prototype must
+// be one the compiler saw as a literal, because the ABI decides how the
+// arguments are marshalled and that decision is made when the image is built.
+// Each literal therefore already has a thunk; this body compares the string the
+// program passed against the literals in the image and, on a match, builds a
+// closure over that thunk with the address in its first upvalue cell, which the
+// thunk reads back to make the call. Anything else -- a prototype computed at
+// run time -- is the one error, worded so the fix is the `extern "C"` block that
+// would have produced the same thunk at build time.
+void emitCfnBuiltin(CodeGen& cg, CodeGen::Label label,
+                    const std::vector<AotCfnSignature>& signatures, CodeGen::Label closure,
+                    CodeGen::Label cellNew, CodeGen::Label fail, const DataBlob& msgArity,
+                    const DataBlob& msgAddrType, const DataBlob& msgSigType,
+                    const DataBlob& msgZeroAddress, const DataBlob& msgUnresolved) {
+  constexpr std::int32_t kAddr = -24;
+  constexpr std::int32_t kSig = -32;
+  constexpr std::int32_t kClosure = -40;
+
+  CodeGen::Label argcOk = cg.newLabel();
+  CodeGen::Label addrOk = cg.newLabel();
+  CodeGen::Label addrKindOk = cg.newLabel();
+  CodeGen::Label sigOk = cg.newLabel();
+  CodeGen::Label noMatch = cg.newLabel();
+  CodeGen::Label done = cg.newLabel();
+
+  cg.bind(label);
+  prologue(cg);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 64);  // scratch slots (rsp stays 16-byte aligned)
+
+  // The engine takes two or three arguments; the third only labels the value.
+  cg.cmpImm32(Rsi, 2);
+  cg.jcc(Jcc::Eq, argcOk);
+  cg.cmpImm32(Rsi, 3);
+  cg.jcc(Jcc::Eq, argcOk);
+  emitArityFailCall(cg, msgArity);
+  cg.bind(argcOk);
+
+  // Argument 0 is the `ptr` handle a `dlsym` produced; its payload is the
+  // address. A handle of another kind is the engine's error, not a call.
+  cg.movFromMem(Rbx, Rdi, 0);
+  cg.movFromMem(R12, Rdi, 8);
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagPtr));
+  cg.jcc(Jcc::Eq, addrOk);
+  emitTypeTailFail(cg, msgAddrType, Rbx, R12);
+  cg.bind(addrOk);
+  cg.movFromMem(Rax, R12, kPtrKindOffset);
+  cg.cmpImm32(Rax, static_cast<std::int32_t>(kPtrKindVoid));
+  cg.jcc(Jcc::Eq, addrKindOk);
+  emitTypeTailFail(cg, msgAddrType, Rbx, R12);
+  cg.bind(addrKindOk);
+  cg.movFromMem(Rax, R12, kPtrDataOffset);
+  // The null address is not a callable in either engine, and the engine words
+  // the name it was given; the image quotes the default spelling.
+  CodeGen::Label nonZero = cg.newLabel();
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, nonZero);
+  emitFailCall(cg, fail, msgZeroAddress);
+  cg.bind(nonZero);
+  cg.movToMem(Rbp, kAddr, Rax);
+
+  // Argument 1 is the prototype text.
+  cg.movFromMem(Rbx, Rdi, -16);
+  cg.movFromMem(R12, Rdi, -8);
+  cg.cmpImm32(Rbx, static_cast<std::int32_t>(kTagStr));
+  cg.jcc(Jcc::Eq, sigOk);
+  emitTypeTailFail(cg, msgSigType, Rbx, R12);
+  cg.bind(sigOk);
+  cg.movToMem(Rbp, kSig, R12);
+
+  // The dispatch compares the program's text with each literal in place. The
+  // strings are `AotString`s (a length followed by the bytes), so a length
+  // check followed by a byte walk is the whole test; no helper is involved
+  // because the compare helpers live in another function's local scope.
+  std::vector<CodeGen::Label> matched;
+  matched.reserve(signatures.size());
+  for (const AotCfnSignature& signature : signatures) {
+    matched.push_back(cg.newLabel());
+    CodeGen::Label next = cg.newLabel();
+    CodeGen::Label loop = cg.newLabel();
+    CodeGen::Label equal = cg.newLabel();
+    cg.movFromMem(R8, Rbp, kSig);  // the program's string
+    cg.leaRipLabel(R9, signature.text);
+    cg.movFromMem(R10, R8, 0);  // its length
+    cg.movFromMem(R11, R9, 0);  // the literal's length
+    cg.cmpReg(R10, R11);
+    cg.jcc(Jcc::Ne, next);
+    cg.addImm32(R8, static_cast<std::int32_t>(kStringDataOffset));
+    cg.addImm32(R9, static_cast<std::int32_t>(kStringDataOffset));
+    cg.bind(loop);
+    cg.testReg(R10);
+    cg.jcc(Jcc::Eq, equal);
+    cg.movzxFromMem(R11, R8, 0);
+    cg.movzxFromMem(Rcx, R9, 0);
+    cg.cmpReg(R11, Rcx);
+    cg.jcc(Jcc::Ne, next);
+    cg.addImm32(R8, 1);
+    cg.addImm32(R9, 1);
+    cg.subRegImm32(R10, 1);
+    cg.jmp(loop);
+    cg.bind(equal);
+    cg.jmp(matched.back());
+    cg.bind(next);
+  }
+  cg.jmp(noMatch);
+
+  for (std::size_t i = 0; i < signatures.size(); ++i) {
+    const AotCfnSignature& signature = signatures[i];
+    cg.bind(matched[i]);
+    cg.leaRipLabel(Rdi, signature.body);
+    cg.movImm(Rsi, static_cast<std::int64_t>(signature.arity));
+    cg.movImm(Rdx, 1);    // one upvalue: the address cell
+    cg.xorReg(Rcx, Rcx);  // no display text, so the value renders as `<fn>`
+    cg.callLabel(closure);
+    cg.movToMem(Rbp, kClosure, Rdx);
+    cg.movImm(Rdi, kTagInt);
+    cg.movFromMem(Rsi, Rbp, kAddr);
+    cg.callLabel(cellNew);
+    cg.movFromMem(R10, Rbp, kClosure);
+    cg.movToMem(R10, static_cast<std::int64_t>(kAotClosureHeaderSize), Rax);
+    cg.movImm(Rax, kTagFunc);
+    cg.movReg(Rdx, R10);
+    cg.jmp(done);
+  }
+
+  cg.bind(noMatch);
+  emitFailCall(cg, fail, msgUnresolved);
+
+  cg.bind(done);
+  cg.addImm32(Rsp, 64);
+  cg.pop(R12);
+  cg.pop(Rbx);
+  epilogue(cg);
+}
+
 void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const RuntimeHandles& entry,
                     const std::vector<AotExternThunk>* externThunks, bool hosted, bool hasInput,
                     bool bareMetal, int randomStateSlot, int pcallHandlerSlot,
@@ -24586,6 +24773,21 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     emitDlsymBuiltin(cg, handles.dlsymBuiltin, handles.alloc, voidPtrBox, fail, msgDlsymArgc,
                      msgDlsymHandleType, msgDlsymNameType, msgDlsymResolve, winAbi,
                      winAbi ? &winModules : nullptr);
+  }
+  // `cfn()` rides the loader: it turns an address `dlsym` returned into a
+  // callable, so its body is emitted wherever the loader is. The literals are
+  // in `extras.cfnSignatures`; an empty table still gets a body, so a call that
+  // names a computed prototype fails at run time instead of binding nothing.
+  if (extras.hasCfn) {
+    const DataBlob msgCfnArity = addText("cfn() expects between 2 and 3 arguments");
+    const DataBlob msgCfnAddrType = addText("cfn() expects a pointer handle");
+    const DataBlob msgCfnSigType = addText("cfn() expects a string signature");
+    const DataBlob msgCfnZero = addText("cfn() cannot bind 'cfn' at address 0");
+    const DataBlob msgCfnUnresolved = addText(
+        "cfn() signature is not one the native build resolved; declare the function in an "
+        "'extern \"C\"' block instead");
+    emitCfnBuiltin(cg, handles.cfnBuiltin, extras.cfnSignatures, handles.closure, handles.cellNew,
+                   fail, msgCfnArity, msgCfnAddrType, msgCfnSigType, msgCfnZero, msgCfnUnresolved);
   }
   // `clock()` needs `entry.monotonic`, which every prelude binds; the origin
   // slot is the hidden `$clockOrigin` global the chunk captured at entry.

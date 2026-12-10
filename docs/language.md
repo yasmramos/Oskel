@@ -1,6 +1,6 @@
 # Oskel Language Reference
 
-Language version: **0.6.0**
+Language version: **0.7.0**
 
 This guide describes the syntax and semantics of Oskel as implemented by the compiler and the register-based VM included in this repository.
 
@@ -528,6 +528,19 @@ the escape for a value that must stay dynamic. The rule is on by default.
 fn add(a, b) { return a + b; }            // error: 'a' needs a type
 fn add(a: any, b: any): any { ... }      // ok: `any` is explicit
 fn greet(): void { ... }                 // ok: nothing to return
+```
+
+The one exception is a **callback**: a lambda passed directly as an argument of a
+call (`xs.filter(n => n % 2 == 0)`) takes its parameter types from the callee, so
+writing them out is redundant and they may be omitted. The parameter is then
+dynamic -- the language tracks no collection element type, so the body is
+checked like an `any` value. A lambda bound to a variable, returned, or written
+anywhere that is not a call argument is not a callback and keeps the rule:
+
+```oskel
+xs.filter(n => n % 2 == 0)    // ok: callback, the parameter is inferred
+let double = n => n * 2       // error: no callee supplies `n`
+fn apply(f) { return f(1); }  // error: a named `fn` still needs types
 ```
 
 A file that predates the rule says so once, in its leading comment block:
@@ -5641,9 +5654,12 @@ two.
 | `parameterCount(text)` | The highest index SQLite would assign. |
 | `bindNamed(text, values)` / `tryBindNamed(text, values)` | `{sql, params}` with every parameter rewritten to `?N`. |
 | `splitQualified(name)` / `quoteName(name)` | `["main", "people"]`; `"main"."people"`. |
-| `select(options)` | `SELECT` from `{table, columns, where, groupBy, having, orderBy, limit, offset, distinct}`. |
+| `select(options)` | `SELECT` from `{table, alias, join, with, columns, where, groupBy, having, orderBy, limit, offset, distinct}`. |
 | `insert({table, row})` / `insertMany({table, columns, rows})` | `INSERT` for one row or many. |
+| `upsert({table, row, conflict, update})` | `INSERT ... ON CONFLICT ... DO UPDATE`, reading `excluded."column"`. |
 | `update({table, set, where})` / `deleteFrom({table, where})` | `UPDATE` and `DELETE`. |
+| `with` / `returning` | A CTE list on any builder; a `RETURNING` clause on the writes. |
+| `minify(text)` / `format(text)` | One line with comments dropped; a layout pass that keeps the tokens and the comments. |
 
 ```oskl
 import std.sql;
@@ -5681,12 +5697,22 @@ let q = select({table: "people", columns: ["id", "name"],
 
 `select` takes `table`, `columns`, `where`, `groupBy`, `having`, `orderBy`,
 `limit`, `offset` and `distinct`; `insert({table, row})`,
-`insertMany({table, columns, rows})`, `update({table, set, where})` and
-`deleteFrom({table, where})` cover the other statements. A condition is a map
-with an `op` -- `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `in`, `notIn`, `between`,
-`like`, `notLike`, `isNull`, `isNotNull`, `and`, `or`, `not`, `column` or
-`raw` -- and its values become `?N` parameters. `splitQualified`/`quoteName`
-quote a dotted name part by part.
+`insertMany({table, columns, rows})`, `upsert({table, row, conflict, update})`,
+`update({table, set, where})` and `deleteFrom({table, where})` cover the other
+statements. A condition is a map with an `op` -- `eq`, `ne`, `lt`, `le`, `gt`,
+`ge`, `in`, `notIn`, `between`, `like`, `notLike`, `isNull`, `isNotNull`,
+`exists`, `notExists`, `and`, `or`, `not`, `column` or `raw` -- and its values
+become `?N` parameters; `in`/`notIn` and `exists`/`notExists` take a `query`
+(a `{sql, params}` map) instead of values, and its parameters are renumbered to
+follow the ones already rendered.
+`alias` names the main table, `join` takes `{table, kind, alias, on}` entries
+(`inner`, `left`, `right`, `full` or `cross`), and `splitQualified`/`quoteName`
+quote a dotted name part by part. `with` prefixes any statement with
+`{name, query, columns}` CTE entries (`recursive: true` writes
+`WITH RECURSIVE`) and `returning` appends a `RETURNING` clause to a write.
+`minify` drops the comments and puts the statement on one line; `format` lays
+it out one clause per line, keeps the comments and leaves the keyword case
+alone.
 
 An embedded NUL is rejected by the tokenizer and by every quoting function,
 because the driver receives the text as a NUL-terminated C string. A

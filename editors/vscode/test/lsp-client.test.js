@@ -57,3 +57,89 @@ test('completion tolerates a server without items', async () => {
   client.sendRequest = async () => ({ isIncomplete: false });
   assert.deepEqual(await client.complete(document('file:///a.oskl'), { line: 0, character: 0 }), []);
 });
+
+test('hover maps the server markdown and range', async () => {
+  const { vscode } = makeVscode();
+  const client = new LspClient(vscode, 'oskel-lsp', null);
+  client.sendRequest = async (method, params) => {
+    assert.equal(method, 'textDocument/hover');
+    assert.deepEqual(params.position, { line: 2, character: 3 });
+    return {
+      contents: { kind: 'markdown', value: '```oskel\nlocal total: int\n```' },
+      range: { start: { line: 2, character: 2 }, end: { line: 2, character: 7 } },
+    };
+  };
+  const hover = await client.hover(document('file:///a.oskl'), { line: 2, character: 3 });
+  assert.ok(hover instanceof vscode.Hover);
+  assert.match(hover.contents, /local total: int/);
+  assert.equal(hover.range.start.character, 2);
+});
+
+test('definition maps the server location', async () => {
+  const { vscode } = makeVscode();
+  const client = new LspClient(vscode, 'oskel-lsp', null);
+  client.sendRequest = async (method) => {
+    assert.equal(method, 'textDocument/definition');
+    return [
+      {
+        uri: 'file:///a.oskl',
+        range: { start: { line: 4, character: 3 }, end: { line: 4, character: 9 } },
+      },
+    ];
+  };
+  const locations = await client.definition(document('file:///a.oskl'), {
+    line: 0,
+    character: 0,
+  });
+  assert.equal(locations.length, 1);
+  assert.ok(locations[0] instanceof vscode.Location);
+  assert.equal(locations[0].uri.toString(), 'file:///a.oskl');
+  assert.equal(locations[0].range.start.line, 4);
+});
+
+test('rename prepares a range and maps the workspace edit', async () => {
+  const { vscode } = makeVscode();
+  const client = new LspClient(vscode, 'oskel-lsp', null);
+  const requested = [];
+  client.sendRequest = async (method, params) => {
+    requested.push({ method, params });
+    if (method === 'textDocument/prepareRename') {
+      return {
+        range: { start: { line: 1, character: 2 }, end: { line: 1, character: 7 } },
+        placeholder: 'total',
+      };
+    }
+    assert.equal(method, 'textDocument/rename');
+    assert.equal(params.newName, 'sum');
+    return {
+      changes: {
+        'file:///a.oskl': [
+          {
+            range: { start: { line: 1, character: 2 }, end: { line: 1, character: 7 } },
+            newText: 'sum',
+          },
+        ],
+      },
+    };
+  };
+  const position = { line: 1, character: 3 };
+  const range = await client.prepareRename(document('file:///a.oskl'), position);
+  assert.ok(range instanceof vscode.Range);
+  assert.equal(range.end.character, 7);
+  const edit = await client.rename(document('file:///a.oskl'), position, 'sum');
+  assert.ok(edit instanceof vscode.WorkspaceEdit);
+  assert.equal(edit.edits.length, 1);
+  assert.equal(edit.edits[0].newText, 'sum');
+  assert.equal(requested.length, 2);
+});
+
+test('navigation providers are registered', () => {
+  const { vscode, state } = makeVscode();
+  const client = new LspClient(vscode, 'oskel-lsp', null);
+  client.registerProviders();
+  assert.equal(state.hoverProviders.length, 1);
+  assert.equal(state.definitionProviders.length, 1);
+  assert.equal(state.renameProviders.length, 1);
+  assert.equal(state.hoverProviders[0].selector.language, 'oskel');
+  for (const disposable of client.disposables) disposable.dispose();
+});

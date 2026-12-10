@@ -2,10 +2,10 @@
 
 `std.sql` is the *text* half of SQL: it lexes a statement, splits a script into
 statements, quotes identifiers and literals, numbers placeholders, turns named
-parameters into positional ones, and builds `SELECT`/`INSERT`/`UPDATE`/`DELETE`
-statements from an options map. It opens no database and imports no driver, so
-it is part of the portable surface and runs on the VM, in a native image and on
-WebAssembly.
+parameters into positional ones, builds `SELECT`/`INSERT`/`UPDATE`/`DELETE`
+statements from an options map, and normalises the whitespace of a statement.
+It opens no database and imports no driver, so it is part of the portable
+surface and runs on the VM, in a native image and on WebAssembly.
 
 The driver is a separate module. `std.sqlite` opens the connection, prepares the
 statements and binds the values; `std.sql` builds the text and the parameter
@@ -204,14 +204,21 @@ q.params  // [true, 18]
 | `select(options)` | `SELECT ... FROM ...` with the clauses below. |
 | `insert({table, row})` | One row; the map's insertion order is the column order. |
 | `insertMany({table, columns, rows})` | One `VALUES` tuple per row. |
+| `upsert({table, row, conflict?, update?})` | `INSERT ... ON CONFLICT ... DO UPDATE`, reading `excluded."column"`. |
 | `update({table, set, where?})` | `UPDATE ... SET ...`; no `where` updates every row. |
 | `deleteFrom({table, where?})` | `DELETE FROM ...`; no `where` deletes every row. |
+
+Every builder accepts `with` (a common table expression list), and every builder
+except `select` accepts `returning`; both are described below.
 
 `select` options:
 
 | Key | Value |
 | --- | --- |
 | `table` | A name, possibly qualified (`main.people`). Required. |
+| `alias` | An alias for `table`. |
+| `join` | Array of `{table, kind?, alias?, on?}`. |
+| `with` | Array of `{name, query, columns?}` CTE entries. |
 | `columns` | Names, `"*"` or `{sql, as}`. Default `["*"]`. |
 | `distinct` | A boolean. |
 | `where` | A condition. |
@@ -220,6 +227,65 @@ q.params  // [true, 18]
 | `orderBy` | Names or `{column|sql, desc}`. |
 | `limit` | A non-negative integer. |
 | `offset` | A non-negative integer; needs `limit`. |
+
+A `join` entry's `kind` is `inner` (the default), `left`, `right`, `full` or
+`cross`, case-insensitive; `alias` names the joined table and `on` is a
+condition. A `cross` join takes no `on`, and every other kind requires one. The
+`on` conditions are rendered in order, so their parameters come before the
+`where` ones:
+
+```oskl
+let q = select({table: "people", alias: "p", columns: ["p.id", "o.total"],
+  join: [{table: "orders", kind: "left", alias: "o",
+    on: {op: "column", left: "o.person_id", operator: "=", right: "p.id"}}],
+  where: {op: "gt", column: "o.total", value: 100}});
+q.sql     // SELECT "p"."id", "o"."total" FROM "people" AS "p"
+          //   LEFT JOIN "orders" AS "o" ON "o"."person_id" = "p"."id"
+          //   WHERE "o"."total" > ?1
+q.params  // [100]
+```
+
+`upsert` writes SQLite's form. `conflict` names the conflict target and must be
+a column of `row`; `update` defaults to every row column except the target. The
+assignments read `excluded."column"`, so the parameters are only the inserted
+values:
+
+```oskl
+let q = upsert({table: "people", row: {id: 1, name: "Ada"}, conflict: ["id"]});
+q.sql  // INSERT INTO "people" ("id", "name") VALUES (?1, ?2)
+       //   ON CONFLICT ("id") DO UPDATE SET "name" = excluded."name"
+```
+
+`with` prefixes any statement with a CTE list. Each entry is
+`{name, query, columns?}`, where `query` is a `{sql, params}` map (the result of
+another builder or `bindNamed`) and `columns` renames its result columns. The
+parameters of the entries come first, in order, and each query's `?N` is
+renumbered to follow them, so the array always matches the SQL:
+
+```oskl
+let active = select({table: "people", columns: ["id"],
+  where: {op: "eq", column: "active", value: true}});
+let q = select({with: [{name: "active", query: active}],
+  table: "active", columns: ["id"], where: {op: "gt", column: "id", value: 10}});
+q.sql     // WITH "active" AS (SELECT "id" FROM "people" WHERE "active" = ?1)
+          //   SELECT "id" FROM "active" WHERE "id" > ?2
+q.params  // [true, 10]
+```
+
+`recursive: true` writes `WITH RECURSIVE`. A CTE query must number its
+parameters (`?1`, `?2`, ...), which every builder and `bindNamed` already does;
+an anonymous `?` or a `:name` form is rejected rather than mis-numbered, and a
+query whose `?N` slots and `params` array disagree is an error, because SQLite
+would silently bind the missing slot as NULL.
+
+`returning` appends `RETURNING` to `insert`, `insertMany`, `upsert`, `update`
+and `deleteFrom`. An entry is a name, `"*"` or `{sql}`; SQLite's `RETURNING`
+takes no alias, so an `as` is rejected:
+
+```oskl
+insert({table: "people", row: {name: "Ada"}, returning: ["id"]});
+// INSERT INTO "people" ("name") VALUES (?1) RETURNING "id"
+```
 
 A column, group or order entry that is a map carries raw SQL
 (`{sql: "count(*)", as: "n"}`). An expression is copied verbatim, so it must
@@ -231,7 +297,8 @@ A condition is a map with an `op`:
 | `op` | Fields | Renders |
 | --- | --- | --- |
 | `eq` `ne` `lt` `le` `gt` `ge` | `column`, `value` | `"c" = ?N` (and `<>`, `<`, `<=`, `>`, `>=`). |
-| `in` `notIn` | `column`, `values` | `"c" IN (?1, ?2)`; the list cannot be empty or hold `nil`. |
+| `in` `notIn` | `column`, `values` or `query` | `"c" IN (?1, ?2)` or `"c" IN (SELECT ...)`; the list cannot be empty or hold `nil`. |
+| `exists` `notExists` | `query` | `EXISTS (SELECT ...)`. |
 | `between` | `column`, `low`, `high` | `"c" BETWEEN ?1 AND ?2`. |
 | `like` `notLike` | `column`, `value` | `"c" LIKE ?N`. |
 | `isNull` `isNotNull` | `column` | `"c" IS NULL` / `"c" IS NOT NULL`. |
@@ -244,6 +311,22 @@ A condition value may not be `nil`: `= NULL` never matches, so the builder
 rejects it and points at `{op: "isNull"}`. `nil` is still a valid value in
 `insert` and `update`, where it becomes a bound NULL.
 
+A `query` field is a `{sql, params}` map; its parameters are renumbered to
+follow the ones already rendered, so a subquery after a bound value continues
+the numbering:
+
+```oskl
+let ids = select({table: "orders", columns: ["person_id"],
+  where: {op: "gt", column: "total", value: 100}});
+let q = select({table: "people", columns: ["id"],
+  where: {op: "and", parts: [
+    {op: "eq", column: "active", value: true},
+    {op: "in", column: "id", query: ids}]}});
+q.sql     // SELECT "id" FROM "people" WHERE ("active" = ?1
+          //   AND "id" IN (SELECT "person_id" FROM "orders" WHERE "total" > ?2))
+q.params  // [true, 100]
+```
+
 ```oskl
 let q = update({table: "people", set: {name: "Ada"},
   where: {op: "eq", column: "id", value: 1}});
@@ -253,6 +336,35 @@ q.params  // ["Ada", 1]
 let d = deleteFrom({table: "people", where: {op: "in", column: "id", values: [1, 2]}});
 d.sql     // DELETE FROM "people" WHERE "id" IN (?1, ?2)
 ```
+
+## Minify and format
+
+| Function | Result |
+| --- | --- |
+| `minify(text)` | The statement on one line, comments removed, with the smallest whitespace that keeps the tokens apart. |
+| `format(text)` | A layout pass: one line per major clause, nested clauses indented by their parenthesis depth, `ON` under its join. |
+
+Both work on the token stream: every token keeps its spelling, so a string, an
+identifier and a number are copied verbatim and a keyword's case is left alone.
+`format` keeps comments and always ends a `--` comment's line; `minify` drops
+comments, including a hint, because a comment is not part of the statement.
+`format(format(x))` and `minify(minify(x))` are idempotent.
+
+```oskl
+format("select a,b from t left join u on u.id=t.id where x=1");
+// select a, b
+// from t
+// left join u
+//   on u.id = t.id
+// where x = 1
+
+minify("SELECT  a , b\nFROM t -- hi\nWHERE x = 'a  b';");
+// SELECT a, b FROM t WHERE x = 'a  b';
+```
+
+Neither function parses the statement: a word that happens to be a clause
+keyword starts a line even when it is an unquoted identifier, so quote a column
+named `order` or `from` as `"order"` or `"from"`.
 
 ## Errors
 

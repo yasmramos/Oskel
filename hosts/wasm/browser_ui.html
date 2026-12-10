@@ -41,6 +41,17 @@
     box-shadow: none;
   }
   body.embed #status { display: none; }
+  #ime {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
 </style>
 <main>
   <h1>Oskel UI in the browser</h1>
@@ -57,6 +68,8 @@
     and <code>&amp;fps=30</code> to animate the spinner.
   </p>
   <canvas id="frame" tabindex="0" aria-label="Oskel user interface"></canvas>
+  <input id="ime" autocomplete="off" autocorrect="off" autocapitalize="off"
+         spellcheck="false" aria-hidden="true">
   <div id="status">Loading…</div>
 </main>
 <script type="module">
@@ -86,6 +99,7 @@
     const ui = await startOskelUi(await response.arrayBuffer(), {
       canvas,
       fps,
+      imeElement: document.getElementById('ime'),
       onError: (message) => fail(message),
     });
     status.textContent = 'Ready. Click the canvas, then use the controls.';

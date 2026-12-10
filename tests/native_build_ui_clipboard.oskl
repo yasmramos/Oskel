@@ -1,0 +1,37 @@
+// Clipboard shortcuts through `std.ui.browser`: Ctrl+C and Ctrl+X print the
+// selected text as a `@@clipboard <json>` line for the browser host, while
+// Ctrl+V is left to the host because the read is asynchronous.
+import std.ui as ui;
+import std.ui.browser as browser;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+var changed = "";
+fn onChange(value: string): void {
+  changed = value;
+}
+
+let field = ui.TextField("hello", "name", onChange);
+let root = ui.Window("Clipboard", 240, 120, ui.Padding(12, field));
+ui.layout(root, 240, 120);
+
+_ = browser.dispatch(root, browser.EVENT_POINTER_DOWN,
+                     field.x + 10, field.y + int(field.h / 2), 0);
+_ = browser.dispatch(root, browser.EVENT_POINTER_UP,
+                     field.x + 10, field.y + int(field.h / 2), 0);
+assert(browser.dispatch(root, browser.EVENT_KEY_DOWN,
+                        browser.KEY_A, browser.MOD_CTRL, 0));
+assert(browser.dispatch(root, browser.EVENT_KEY_DOWN,
+                        browser.KEY_C, browser.MOD_CTRL, 0));
+assert(browser.dispatch(root, browser.EVENT_KEY_DOWN,
+                        browser.KEY_X, browser.MOD_CTRL, 0));
+assertEq(field.value, "");
+assertEq(changed, "");
+assertEq(browser.dispatch(root, browser.EVENT_KEY_DOWN,
+                          browser.KEY_V, browser.MOD_CTRL, 0), false);
+
+print("ui clipboard ok");

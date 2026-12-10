@@ -9,6 +9,34 @@ may change between minor versions.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-09
+
+### Fixed
+
+- **The emitted AOT collector runs on Windows again.** `oskel_alloc` wrote a
+  block's header before checking that the block fit, so a request that outgrew
+  the chunk left a phantom header the collector later scanned past the end of
+  the segment. The Linux `mmap` slack hid the overrun; the Windows
+  `VirtualAlloc` prelude maps exactly the requested size, so
+  `build_binary_arena_release` and its siblings faulted with an access
+  violation. The header is now written only after the block is committed, and
+  `x86_64-windows-win64` enables the collector instead of falling back to a
+  growing arena.
+
+- **The Windows arena grow keeps its saved length out of the shadow space.**
+  Both grow preludes stored the new chunk's length at `[rbp-40]`, inside the
+  32-byte shadow space the callee owns; a `VirtualAlloc` or `malloc` that reused
+  the slot sized the chunk wrong. The length now lives in the frame's own spare
+  bytes (`[rbp-8]`).
+
+- **Windows Skia links again.** `libskia_shim` did not link `usp10`, so the
+  Uniscribe entry points (`ScriptFreeCache`, `ScriptItemize`, `ScriptShape`)
+  were unresolved (`LNK2019`) and the Windows artifacts could not build.
+
+- **`oskel.71_async_sleep` is no longer flaky.** The fixture asserted on the
+  sleeper's log before the scheduler drained, so the count raced between 3 and
+  4; it now drains before asserting.
+
 ### Changed
 
 - **A class builds its method table once, not once per instance.** `Point(1, 2)`
@@ -23,6 +51,14 @@ may change between minor versions.
   that never mentions `self` keeps the old per-instance representation.
 
 ### Performance
+
+- **The JIT compiles an integer `%`.** A function whose only obstacle was a
+  remainder stayed interpreted, so `i % 2` in a loop paid the interpreter for
+  every iteration. `MOD` now lowers to a mask when the divisor is a power of
+  two and to `idiv` otherwise. The divisor has to be a known constant: a zero
+  divisor raises in the interpreter and `INT64_MIN % -1` traps in `idiv` where
+  the interpreter answers 0, so both keep the proto on the interpreter. A
+  20 000 000-iteration loop over `i % 2`: 3.16 s -> 21 ms.
 
 - **A native call no longer builds a vector.** Every `CALL` to a builtin
   allocated a fresh `std::vector<Value>` for its arguments; the VM now keeps one
@@ -41,16 +77,24 @@ may change between minor versions.
   `quoteLiteral`/`quoteValue`, `placeholder`/`placeholders`/`parameterCount`
   and `bindNamed`/`tryBindNamed` (SQLite's numbering, with `:name`/`@name`/
   `$name` and `?N` rewritten to positional `?N`). A query builder turns an
-  options map into `{sql, params}`: `select` (`columns`, `where`, `groupBy`,
-  `having`, `orderBy`, `limit`, `offset`, `distinct`), `insert`, `insertMany`,
-  `update` and `deleteFrom`, over a condition tree (`eq`/`ne`/`lt`/`le`/`gt`/
-  `ge`, `in`/`notIn`, `between`, `like`/`notLike`, `isNull`/`isNotNull`,
-  `and`/`or`/`not`, `column`, `raw`), with every value bound as `?N` and every
-  name quoted; `splitQualified`/`quoteName` handle dotted names. It opens no
-  database and imports no driver, so it runs on the VM, under `oskel build` and
-  on WebAssembly; `std.sqlite` remains the driver. `tests/101_std_sql.oskl`,
-  `tests/native_build_sql.oskl`, `oskel.build_binary_sql` and
-  `oskel.build_wasm_sql` pin it.
+  options map into `{sql, params}`: `select` (`alias`, `join`, `columns`,
+  `where`, `groupBy`, `having`, `orderBy`, `limit`, `offset`, `distinct`),
+  `insert`, `insertMany`, `upsert` (`ON CONFLICT ... DO UPDATE` reading
+  `excluded."column"`), `update` and `deleteFrom`, over a condition tree
+  (`eq`/`ne`/`lt`/`le`/`gt`/`ge`, `in`/`notIn`, `between`, `like`/`notLike`,
+  `isNull`/`isNotNull`, `exists`/`notExists`, `and`/`or`/`not`, `column`,
+  `raw`), with every value bound as `?N` and every name quoted;
+  `splitQualified`/`quoteName` handle dotted names. `with` prefixes any
+  statement with `{name, query, columns}` CTE entries (a query's parameters are
+  renumbered to follow the earlier ones, `recursive: true` writes
+  `WITH RECURSIVE`) and `returning` appends a `RETURNING` clause to a write;
+  `in`/`notIn` and `exists`/`notExists` take a `query` instead of values.
+  `minify` puts a statement on one line without comments and
+  `format` lays it out one clause per line, both on the token stream. It opens
+  no database and imports no driver, so it runs on the VM, under `oskel build`
+  and on WebAssembly; `std.sqlite` remains the driver.
+  `tests/101_std_sql.oskl`, `tests/native_build_sql.oskl`,
+  `oskel.build_binary_sql` and `oskel.build_wasm_sql` pin it.
 
 - **`std.ui` runs in the browser.** A `std.ui` program now builds for
   `wasm32-freestanding-wasm` and renders in a Canvas 2D page with no SDL3 or
@@ -58,11 +102,18 @@ may change between minor versions.
   as `f64`, `void` as no result), `std.ui.browser` maps stable integer event
   codes to the same pointer, wheel, focus, text-editing and keyboard calls the
   native window loop uses, and `hosts/wasm/oskel_ui.mjs` draws the
-  `ui.commands` display list and forwards DOM events. `browser_ui.html` and
+  `ui.commands` display list and forwards DOM events. Multi-code-point text
+  uses a buffered `EVENT_TEXT_BEGIN`/`EVENT_TEXT_CHAR`/`EVENT_TEXT_END`
+  protocol, IME composition has a preview (`EVENT_COMPOSE_*`) and commits
+  through the text path, and Ctrl+C/Ctrl+X/Ctrl+V use the clipboard through a
+  `@@clipboard` line and the text protocol. `browser.frame` publishes the
+  focused field's `@@ime` caret area, the host moves a hidden input there for
+  the IME candidate window, and it repaints only the `ui.damage` rectangle; an
+  unchanged frame paints nothing. `browser_ui.html` and
   `examples/ui/browser/main.oskl` are the runnable demo. The browser bridge and
   the export wrappers are pinned on the VM, `oskel build` and WebAssembly by
-  `tests/native_build_ui_browser.oskl`, `tests/native_build_wasm_exports.oskl`
-  and their CTest entries.
+  `tests/native_build_ui_browser.oskl`, `tests/native_build_ui_clipboard.oskl`,
+  `tests/native_build_wasm_exports.oskl` and their CTest entries.
 
 - **`examples/osklog`, a static log/JSON/CSV query CLI.** A complete `oskelp`
   project that builds to one dependency-free executable: `--regex`, repeatable
@@ -235,6 +286,23 @@ may change between minor versions.
   `tests/lsp_session.py` drives the real executable through `initialize`, a
   parse error, a clean buffer, a `@MustUse` warning, a formatting edit,
   `shutdown` and `exit`. See `docs/oskel-lsp.md`.
+
+- **Front end C ABI for Oskel tooling.** `include/oskel_frontend_c.h` exposes
+  `check` and `format` as versioned opaque-handle JSON results, so an Oskel
+  program can use the compiler front end without a C++ type crossing the
+  boundary. `liboskel_frontend_c` links the static front end, and
+  `tools/lsp/spike/check.oskl` proves the hosted path end to end. This is the
+  first step of the tooling migration in `docs/tooling-migration.md`; the
+  compiler, VM and AOT backend stay in C++.
+
+- **`oskel-lsp` hover, definition and rename.** `textDocument/hover` shows the
+  signature or type under the cursor, `textDocument/definition` jumps to the
+  declaration, and `textDocument/prepareRename`/`rename` renames a function,
+  type, local, parameter, field, method or enum member across the document,
+  including the field names of struct literals. A builtin, keyword, `self`, a
+  shadowed local or a receiver whose type is unknown is refused rather than
+  partially renamed. The VS Code client registers the three providers. See
+  `docs/oskel-lsp.md`.
 
 - **`oskel-lsp` completion.** `textDocument/completion` offers the document's
   top-level declarations, the locals and parameters in scope, the members of a
@@ -4322,7 +4390,8 @@ dependencies beyond the C++ standard library.
 - The AOT backend targets `x86_64-linux-sysv`; on any other target `oskel
   build` reports the unsupported target instead of emitting bytes.
 
-[Unreleased]: https://github.com/yasmramos/Oskel/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/yasmramos/Oskel/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/yasmramos/Oskel/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/yasmramos/Oskel/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/yasmramos/Oskel/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/yasmramos/Oskel/compare/v0.3.0...v0.4.0

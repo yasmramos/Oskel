@@ -4866,7 +4866,7 @@ int Compiler::compileLambda(const LambdaExpr& lambda, int line, int col) {
   // parameters: the parser synthesizes one per class method (whose signature the
   // class declaration already validates) and the grammar has no `: ret` position
   // for a lambda, so its return type comes from the body.
-  if (lambda.name.empty() && lambda.ownerClass.empty()) {
+  if (lambda.name.empty() && lambda.ownerClass.empty() && !contextualLambdaArg_) {
     requireAnnotations(lambda.params, lambda.returnType, "a lambda", line, col,
                        /*requireReturnType=*/false);
   }
@@ -5738,7 +5738,14 @@ int Compiler::compileCall(const CallExpr& call, int line, int col) {
   }
   for (const auto& arg : call.args) {
     int expected = nextReg_;
+    // A lambda passed directly as an argument is a callback: the callee decides
+    // its parameter values, so its annotations are redundant and may be
+    // omitted. A lambda nested in a larger expression keeps the requirement,
+    // because no call is supplying its parameters.
+    const bool savedContextual = contextualLambdaArg_;
+    contextualLambdaArg_ = std::holds_alternative<LambdaExpr>(arg->node);
     int reg = compileExpr(*arg);
+    contextualLambdaArg_ = savedContextual;
     if (reg != expected) {
       fail("internal compiler error: call arguments are not contiguous", line, col);
     }

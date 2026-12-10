@@ -184,6 +184,31 @@ lsp::Json fullRange(const std::string& text) {
   return range;
 }
 
+lsp::Json rangeJson(const lsp_completion::Location& location) {
+  lsp::Json range = obj();
+  range.set("start", position(location.line, location.col));
+  range.set("end", position(location.endLine, location.endCol));
+  return range;
+}
+
+const lsp::Json* paramsOf(const lsp::Json& message);
+
+void cursorPosition(const lsp::Json& message, int& line, int& character) {
+  line = 0;
+  character = 0;
+  const lsp::Json* params = paramsOf(message);
+  const lsp::Json* cursor = params != nullptr ? params->find("position") : nullptr;
+  if (cursor == nullptr || !cursor->isObject()) return;
+  const lsp::Json* lineValue = cursor->find("line");
+  const lsp::Json* characterValue = cursor->find("character");
+  if (lineValue != nullptr && lineValue->isNumber()) {
+    line = static_cast<int>(lineValue->intValue);
+  }
+  if (characterValue != nullptr && characterValue->isNumber()) {
+    character = static_cast<int>(characterValue->intValue);
+  }
+}
+
 void send(const lsp::Json& message) {
   const std::string body = lsp::writeJson(message);
   std::cout << "Content-Length: " << body.size() << "\r\n\r\n";
@@ -353,6 +378,11 @@ int main(int argc, char** argv) {
       completion.set("triggerCharacters", std::move(triggers));
       completion.set("resolveProvider", boolean(false));
       capabilities.set("completionProvider", std::move(completion));
+      capabilities.set("hoverProvider", boolean(true));
+      capabilities.set("definitionProvider", boolean(true));
+      lsp::Json renameProvider = obj();
+      renameProvider.set("prepareProvider", boolean(true));
+      capabilities.set("renameProvider", std::move(renameProvider));
 
       lsp::Json info = obj();
       info.set("name", str("oskel-lsp"));
@@ -487,6 +517,153 @@ int main(int argc, char** argv) {
       result.set("isIncomplete", boolean(false));
       result.set("items", std::move(items));
       sendResult(*id, result);
+      continue;
+    }
+
+    if (name == "textDocument/hover") {
+      if (id == nullptr) continue;
+      const lsp::Json* document = textDocumentOf(message);
+      const lsp::Json* uri = document != nullptr ? document->find("uri") : nullptr;
+      if (uri == nullptr || !uri->isString()) {
+        sendResult(*id, lsp::Json::nullValue());
+        continue;
+      }
+      auto found = documents.find(uri->string);
+      if (found == documents.end()) {
+        sendResult(*id, lsp::Json::nullValue());
+        continue;
+      }
+      int line = 0;
+      int character = 0;
+      cursorPosition(message, line, character);
+      try {
+        const lsp_completion::Hover info = lsp_completion::hover(
+            found->second.text, uriToPath(found->second.uri), line, character);
+        if (!info.found) {
+          sendResult(*id, lsp::Json::nullValue());
+          continue;
+        }
+        lsp::Json contents = obj();
+        contents.set("kind", str("markdown"));
+        contents.set("value", str(info.contents));
+        lsp::Json result = obj();
+        result.set("contents", std::move(contents));
+        result.set("range", rangeJson(info.range));
+        sendResult(*id, result);
+      } catch (const std::exception&) {
+        sendResult(*id, lsp::Json::nullValue());
+      }
+      continue;
+    }
+
+    if (name == "textDocument/definition") {
+      if (id == nullptr) continue;
+      const lsp::Json* document = textDocumentOf(message);
+      const lsp::Json* uri = document != nullptr ? document->find("uri") : nullptr;
+      if (uri == nullptr || !uri->isString()) {
+        sendResult(*id, lsp::Json::nullValue());
+        continue;
+      }
+      auto found = documents.find(uri->string);
+      if (found == documents.end()) {
+        sendResult(*id, lsp::Json::nullValue());
+        continue;
+      }
+      int line = 0;
+      int character = 0;
+      cursorPosition(message, line, character);
+      try {
+        const lsp_completion::Location location = lsp_completion::definition(
+            found->second.text, uriToPath(found->second.uri), line, character);
+        if (!location.valid) {
+          sendResult(*id, lsp::Json::nullValue());
+          continue;
+        }
+        lsp::Json target = obj();
+        target.set("uri", str(found->second.uri));
+        target.set("range", rangeJson(location));
+        lsp::Json result = arr();
+        result.array.push_back(std::move(target));
+        sendResult(*id, result);
+      } catch (const std::exception&) {
+        sendResult(*id, lsp::Json::nullValue());
+      }
+      continue;
+    }
+
+    if (name == "textDocument/prepareRename") {
+      if (id == nullptr) continue;
+      const lsp::Json* document = textDocumentOf(message);
+      const lsp::Json* uri = document != nullptr ? document->find("uri") : nullptr;
+      if (uri == nullptr || !uri->isString()) {
+        sendResult(*id, lsp::Json::nullValue());
+        continue;
+      }
+      auto found = documents.find(uri->string);
+      if (found == documents.end()) {
+        sendResult(*id, lsp::Json::nullValue());
+        continue;
+      }
+      int line = 0;
+      int character = 0;
+      cursorPosition(message, line, character);
+      try {
+        const lsp_completion::RenameTarget target = lsp_completion::prepareRename(
+            found->second.text, uriToPath(found->second.uri), line, character);
+        if (!target.valid) {
+          sendResult(*id, lsp::Json::nullValue());
+          continue;
+        }
+        lsp::Json result = obj();
+        result.set("range", rangeJson(target.range));
+        result.set("placeholder", str(target.placeholder));
+        sendResult(*id, result);
+      } catch (const std::exception&) {
+        sendResult(*id, lsp::Json::nullValue());
+      }
+      continue;
+    }
+
+    if (name == "textDocument/rename") {
+      if (id == nullptr) continue;
+      const lsp::Json* document = textDocumentOf(message);
+      const lsp::Json* uri = document != nullptr ? document->find("uri") : nullptr;
+      const lsp::Json* params = paramsOf(message);
+      const lsp::Json* newName = params != nullptr ? params->find("newName") : nullptr;
+      if (uri == nullptr || !uri->isString() || newName == nullptr || !newName->isString()) {
+        sendError(*id, -32602, "Invalid rename parameters");
+        continue;
+      }
+      auto found = documents.find(uri->string);
+      if (found == documents.end()) {
+        sendError(*id, -32602, "The document is not open");
+        continue;
+      }
+      int line = 0;
+      int character = 0;
+      cursorPosition(message, line, character);
+      try {
+        const lsp_completion::RenameResult result = lsp_completion::rename(
+            found->second.text, uriToPath(found->second.uri), line, character, newName->string);
+        if (!result.valid) {
+          sendError(*id, -32602, result.error.empty() ? "cannot rename this symbol" : result.error);
+          continue;
+        }
+        lsp::Json edits = arr();
+        for (const lsp_completion::Location& location : result.locations) {
+          lsp::Json edit = obj();
+          edit.set("range", rangeJson(location));
+          edit.set("newText", str(newName->string));
+          edits.array.push_back(std::move(edit));
+        }
+        lsp::Json changes = obj();
+        changes.set(found->second.uri, std::move(edits));
+        lsp::Json workspaceEdit = obj();
+        workspaceEdit.set("changes", std::move(changes));
+        sendResult(*id, workspaceEdit);
+      } catch (const std::exception&) {
+        sendError(*id, -32602, "cannot rename this symbol");
+      }
       continue;
     }
 

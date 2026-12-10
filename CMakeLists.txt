@@ -4,7 +4,7 @@
 
 cmake_minimum_required(VERSION 3.15)
 
-project(oskel VERSION 0.6.0 LANGUAGES CXX)
+project(oskel VERSION 0.7.0 LANGUAGES CXX)
 
 # `std.thread` uses std::thread in the development VM. CMake adds -pthread where
 # the platform needs it; the AOT images do not link this target.
@@ -129,6 +129,11 @@ file(GLOB_RECURSE OSKEL_FRONTEND_SOURCES CONFIGURE_DEPENDS
 file(GLOB_RECURSE OSKEL_RUNTIME_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/*.cpp")
 
+# The C ABI is a separate library over the front end; it must not land in the
+# compiler's own archive, where every tool would carry it unused.
+list(REMOVE_ITEM OSKEL_FRONTEND_SOURCES
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/frontend/frontend_c.cpp")
+
 # The entry points are not part of any library.
 set(OSKEL_MAIN "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
 set(OSKEL_COMPILER_MAIN "${CMAKE_CURRENT_SOURCE_DIR}/src/oskelc.cpp")
@@ -170,6 +175,21 @@ target_compile_definitions(oskel_frontend PRIVATE
 # (PHASE 6.6). Empty on platforms that fold libdl into libc (glibc 2.34+,
 # Windows), so linking it unconditionally is safe and portable.
 target_link_libraries(oskel_frontend PUBLIC ${CMAKE_DL_LIBS})
+# The C ABI library is shared, so the front end it links into must be PIC.
+set_target_properties(oskel_frontend PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# The seam Oskel tooling calls: the front end behind a C ABI (tooling
+# migration, docs/tooling-migration.md). A tool written in Oskel links this
+# library instead of a C++ type, so the compiler can change behind it without a
+# second parser.
+add_library(oskel_frontend_c SHARED
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/frontend/frontend_c.cpp")
+target_link_libraries(oskel_frontend_c PRIVATE oskel_frontend)
+target_include_directories(oskel_frontend_c PUBLIC include)
+target_compile_options(oskel_frontend_c PRIVATE ${OSKEL_WARNINGS})
+set_target_properties(oskel_frontend_c PROPERTIES
+  WINDOWS_EXPORT_ALL_SYMBOLS ON
+  POSITION_INDEPENDENT_CODE ON)
 
 add_library(oskel_lib STATIC ${OSKEL_RUNTIME_SOURCES})
 target_link_libraries(oskel_lib PUBLIC oskel_frontend Threads::Threads)
@@ -577,7 +597,10 @@ if(OSKEL_SKIA_FOUND)
   if(WIN32)
     # The facade initializes COM before it asks DirectWrite for the default
     # typeface; without it the manager is null and `measureText` reads 0.
-    target_link_libraries(skia_shim PRIVATE ole32)
+    # Skia's GDI font manager calls Uniscribe's `ScriptItemize`/`ScriptShape`/
+    # `ScriptFreeCache`, which live in `usp10`; the vcpkg export does not carry
+    # it, so the link fails with LNK2019 on the artifact path alone.
+    target_link_libraries(skia_shim PRIVATE ole32 usp10)
   endif()
   target_include_directories(skia_shim PRIVATE
     "${OSKEL_SKIA_GENERATED_DIR}"
@@ -798,6 +821,23 @@ if(BUILD_TESTING)
   oskel_add_cpp_test(compiler_test)
   oskel_add_cpp_test(lexer_test)
   oskel_add_cpp_test(format_test)
+  add_executable(frontend_c_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/frontend_c_test.cpp")
+  target_link_libraries(frontend_c_test PRIVATE oskel_frontend_c)
+  target_compile_options(frontend_c_test PRIVATE ${OSKEL_WARNINGS})
+  add_test(NAME frontend_c_test COMMAND frontend_c_test
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$" AND
+     NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+    add_test(NAME oskel.frontend_c_spike
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKELC=$<TARGET_FILE:oskelc>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp/spike/check.oskl"
+        "-DOSKEL_LIB_DIR=$<TARGET_FILE_DIR:oskel_frontend_c>"
+        "-DOSKEL_LIB_NAME=oskel_frontend_c"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_frontend_c_spike.cmake")
+  endif()
   add_executable(lsp_json_test
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/lsp_json_test.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp_json.cpp")
@@ -2819,6 +2859,15 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_browser.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # Ctrl+C/Ctrl+X go through the clipboard protocol and Ctrl+V is left to
+    # the host; the bridge must print the same lines under `oskel build`.
+    add_test(NAME oskel.build_binary_ui_clipboard
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_ui_clipboard"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_clipboard.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # The application widgets (Select, TabView, Spinner, Modal, Toast and
     # Tooltip) are plain Oskel over the same portable surface, so their layout,
     # display list and pointer behaviour must agree with the VM.
@@ -3328,39 +3377,51 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_dyn_ffi_loader.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
 
+    # A freestanding image has no loader, so `cfn` keeps the loader's refusal
+    # there: it is the same missing feature, named by the builtin the program
+    # read.
     add_test(NAME oskel.build_dyn_ffi_cfn_error
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_dyn_ffi_cfn_error"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_dyn_ffi_cfn.oskl"
-        "-DEXPECTED_MESSAGE=cfn\\(\\) binds an address to a C prototype"
+        "-DEXPECTED_MESSAGE=cfn\\(\\) needs a host dynamic loader"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+    # `cfn` with a literal prototype, in a hosted image: the thunk is built at
+    # compile time and the address only has to be matched to it at run time, so
+    # the calls must answer exactly what the VM answers. The fixture covers two
+    # distinct prototypes (the dispatch table), a reuse of one of them, a
+    # callable stored in an array and a C variadic (the tail walk plus `al`).
+    add_test(NAME oskel.build_hosted_cfn
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_cfn"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_cfn.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
 
     # `std.ffi` is the named layer over those three builtins, so it inherits
     # the same limit: a program that imports it is a development-engine
     # program. The fixture pins the refusal on every target and on WASM, so a
     # user meets the dedicated message instead of the generic "read but never
     # assigned" a typo produces.
-    foreach(std_ffi_mode "" "hosted")
-      set(std_ffi_suffix "")
-      set(std_ffi_args "")
-      set(std_ffi_expected "dlopen\\(\\) needs a host dynamic loader")
-      if(NOT std_ffi_mode STREQUAL "")
-        set(std_ffi_suffix "_${std_ffi_mode}")
-        set(std_ffi_args "-DOSKEL_BUILD_MODE=${std_ffi_mode}")
-        # A hosted image seeds `dlopen`/`dlsym`; the module's `cfn` capture is
-        # what it rejects there.
-        set(std_ffi_expected "cfn\\(\\) binds an address to a C prototype")
-      endif()
-      add_test(NAME "oskel.build_std_ffi${std_ffi_suffix}_error"
-        COMMAND ${CMAKE_COMMAND}
-          "-DOSKEL_TEST_NAME=oskel.build_std_ffi${std_ffi_suffix}_error"
-          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_std_ffi.oskl"
-          ${std_ffi_args}
-          "-DEXPECTED_MESSAGE=${std_ffi_expected}"
-          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
-    endforeach()
+    # The module captures all three names, so a freestanding image meets the
+    # loader's refusal first.
+    add_test(NAME oskel.build_std_ffi_error
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_std_ffi_error"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_std_ffi.oskl"
+        "-DEXPECTED_MESSAGE=dlopen\\(\\) needs a host dynamic loader"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+    # A hosted image backs all three, so the module's `resolve` (which passes
+    # its prototype to `cfn` as a variable) must answer what the VM answers.
+    add_test(NAME oskel.build_hosted_std_ffi
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_hosted_std_ffi"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_std_ffi.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
     add_test(NAME oskel.build_std_ffi_wasm_error
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_std_ffi_wasm_error"
@@ -3450,6 +3511,7 @@ if(BUILD_TESTING)
       81_incdec 82_deep_recursion 83_annotations 84_class_inheritance 84_class_inheritance_modules 84_std_net
       85_std_http 85_std_mem 92_generics 93_std_regex 99_bound_method_cache 100_map_index_threshold 101_std_sql 102_shared_method_table native_build_cli native_build_hash native_build_http native_build_log
       native_build_net native_build_regex native_build_semver native_build_shared_methods native_build_string_iteration native_build_terminal native_build_url native_build_uuid
+      103_lambda_callback_inference
     )
     foreach(oskel_parity_fixture IN LISTS oskel_aot_parity_fixtures)
       add_test(NAME oskel.build_binary_${oskel_parity_fixture}
@@ -4783,6 +4845,17 @@ endif()
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
+    # The clipboard protocol must also match the VM on the WebAssembly module.
+    add_test(NAME oskel.build_wasm_ui_clipboard
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_ui_clipboard"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_clipboard.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
     # The JavaScript Canvas host is plain code: a fake Canvas 2D context
     # checks frame capture, drawing and the pointer path without a browser.
     add_test(NAME oskel.build_wasm_ui_host
@@ -4853,6 +4926,18 @@ endif()
         "-DOSKEL_TEST_NAME=oskel.build_wasm_string_methods"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_string_methods.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # Untyped callback lambdas (`xs.filter(n => ...)`): the same fixture the AOT
+    # backend compares with the VM, so the module shares the expectations.
+    add_test(NAME oskel.build_wasm_lambda_callback_inference
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_lambda_callback_inference"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/103_lambda_callback_inference.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"

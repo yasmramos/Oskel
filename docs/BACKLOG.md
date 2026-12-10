@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 6 | 3 | 9 | 9 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 3 | 0 | 9 | 4 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 8 | 5 | 1 | 41 | 14 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 5 | 1 | 43 | 13 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 11 | 4 |
-| 20 | Tooling and project | 0 | 1 | 8 | 2 | 19 | 11 |
-| | **Total** | **0** | **12** | **43** | **28** | **170** | **83** |
+| 20 | Tooling and project | 0 | 0 | 8 | 2 | 19 | 10 |
+| | **Total** | **0** | **10** | **43** | **28** | **172** | **81** |
 
 <!-- backlog-dashboard:end -->
 
@@ -161,10 +161,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
    little. Float `DIV` only accepts a non-zero constant divisor (the leaf body
    has no error path); a variable divisor stays interpreted.
 
-7. **[P2]** `emitProto` does not handle `MOD`/`POW` (`i % 2` in a loop is
-   common), a float `DIV` with a variable divisor, `CALL`,
-   `GETGLOBAL`/`SETGLOBAL` or `NEWTABLE`/`GETTABLE`/`SETTABLE`; any function
-   using a builtin or a collection is not compiled.
+7. **[P2]** `emitProto` does not handle `POW`, a float `DIV` or `MOD` with a
+   variable divisor, `CALL`, `GETGLOBAL`/`SETGLOBAL` or
+   `NEWTABLE`/`GETTABLE`/`SETTABLE`; any function using a builtin or a
+   collection is not compiled. The integer `MOD` landed: a power-of-two divisor
+   takes a mask path, any other constant one `idiv`, and a zero divisor or -1
+   is refused (the interpreter raises on the first and `idiv` traps on
+   `INT64_MIN % -1`, where the interpreter answers 0), so `i % 2` in a loop
+   compiles now.
 
 10. **[P2]** `successors` adds `in.jump` even when it is negative or beyond the
     end; filtered later in the fixpoint, but fragile.
@@ -608,7 +612,10 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     The language is heading to strong typing with `any` as the only dynamic
     type, so a signature must spell out every type. Every compile now rejects a
     user-written `fn` and lambda that leaves a parameter or return type out, and
-    the error names `any` as the escape. The escape from the rule is a
+    the error names `any` as the escape. A lambda passed directly as a call
+    argument is a callback -- the callee supplies its parameters, so its types
+    are inferred and the annotation may be omitted (`xs.filter(n => ...)`).
+    The escape from the rule is a
     `// oskel: loose-types` line in the file's leading comment block (per file,
     honored by the import path, so `std` migrates one module at a time) and
     `--loose-types` for one run; `--strict-types` ignores the marker so CI can
@@ -626,47 +633,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     keeps its current unchecked behaviour or gains a checked downcast at the
     boundary; (e) drop the marker and the two flags once (a) is empty, which is
     the release that makes the rule unconditional.
-
-46. **[P1] (increment 1 landed) The dynamic-FFI builtins are no longer
-    VM-only.** `dlopen`/`dlsym` are AOT builtins in the **hosted** mode on
-    Linux, macOS x86-64 and Windows (`emitDlopenBuiltin`/`emitDlsymBuiltin` in
-    `src/frontend/native/runtime.cpp`, seeded by `lower.cpp` under
-    `extras.dynamicLoader`); `tests/native_build_dyn_ffi_loader.oskl` is the
-    VM/AOT parity fixture. Only `cfn` keeps the dedicated refusal, on every
-    target — increment 2 (a thunk per literal signature) is still open.
-    The original reasoning follows.
-
-    The dynamic-FFI builtins were VM-only, and
-    that is no longer the destination.** `dlopen`, `dlsym` and `cfn` (BACKLOG
-    §20 item 10) ask the host for a loader at run time, and a freestanding image
-    has none — its C symbols are link-time relocations, which is what an
-    `extern "C"` declaration produces. Today the AOT and WebAssembly lowerers
-    reject the three names with a dedicated message (`dynamicFfiRefusal` in
-    `include/native/lower.h`) instead of the generic "global 'X' is read but
-    never assigned" a typo produces, and `tests/check_builtin_parity.cmake`
-    lists them in `vm_only`. `std.ffi` is the named layer over the three and
-    inherits the limit by construction, because it captures them when it loads
-    (`tests/native_build_std_ffi.oskl`).
-
-    A **hosted** image does have a loader, so the limit shrinks in two
-    increments. Freestanding (Linux, Windows, bare metal) and WebAssembly keep
-    the refusal: neither has a loader to ask.
-
-    1. **The loader.** `dlopen`/`dlsym` become AOT builtins in the hosted mode
-       on Linux, macOS x86-64 and Windows (`dlopen`/`dlsym` from libc,
-       `LoadLibraryA`/`GetProcAddress` on Windows; `dlopen(nil)` is the process).
-       The failure text stays the VM's (`cannot open '<path>'`,
-       `cannot resolve '<name>'`), so `pcall` and the parity fixtures see the
-       same thing. `cfn` keeps a refusal of its own that says why.
-
-    2. **`cfn` with a literal signature.** `cfn(addr, "double(double)")` names
-       its prototype in a constant, so the lowering can emit the same thunk
-       `extern "C"` uses and hand it the address through the closure's upvalue
-       (`call rax` instead of a link-time relocation). A signature computed at
-       run time stays rejected, with the message pointing at `extern "C"`.
-
-    Both increments are the AOT backend's work alone: the bytecode, the VM and
-    `std.ffi`'s source do not change.
 
 32. **[P1]** Inline assembly (`asm fn`, PHASE 13) is a first slice. The
     supported surface is straight-line, GPR plus scalar SSE double: `mov`
@@ -1002,15 +968,19 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       resurrect every free block. With it enabled the full CTest suite is
       1017/1017.
 
-      **One platform gap is open.** The emitted collector crashes on
-      `x86_64-windows-win64`: sixteen AOT fixtures die with an access
-      violation while the VM passes (`build_binary_arena_growth`,
-      `build_binary_46_string_pad` among them). Until that is traced on a
-      Windows host, `lower.cpp` leaves `extras.gcStateSlot` at -1 for that
-      target and `oskel_gc_register_chunk` returns early when the footer's
-      state slot is zero, so the Windows image keeps the plain growing arena:
-      no reclamation, but never a mis-compiled program. Re-enable it only
-      with a fixture that proves the growth path there.
+      **The Win64 gap is closed.** The emitted collector used to crash on
+      `x86_64-windows-win64`: sixteen AOT fixtures died with an access
+      violation while the VM passed. The cause was in `oskel_alloc`'s bump
+      path, not in the collector: it wrote the block header *before* checking
+      that the block fits, so a request that did not fit left a phantom header
+      at the old cursor. The collector walks an abandoned chunk up to its
+      high-water, read that size, and scanned a block that ran off the end of
+      the chunk. The Linux `mmap` slack hid the overrun; the Windows
+      `VirtualAlloc` prelude maps exactly the requested size, so the read
+      faulted. The allocator now computes the block's end and refuses it
+      before writing the header, and `lower.cpp` enables `extras.gcStateSlot`
+      on every target. `build_binary_arena_release`, `_reuse`, `_scope` and
+      `_loop_scope` prove the growth and rewind paths on Windows now.
 
     A native JSON scanner would only move the allocation.
 
@@ -1138,10 +1108,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 ## 20. Tooling and project
 
-2. **[P1]** Widen `OSKEL_WERROR` to MSVC (`/W4`) and AppleClang. The Linux
-   gcc and clang Release jobs and the ASan/UBSan job already build warning-free
-   with it.
-
 8. **[P3]** Add a "hello world with UI" tutorial. The widget layer
    (`std/ui.oskl`) and the public window loop (`std.ui.window`) exist now, so
    the tutorial can use `examples/ui/window.oskl` as its starting point.
@@ -1221,11 +1187,17 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     diagnostics come from the same code the CLI uses, not from a second parser.
     Landed: `initialize`/`shutdown`/`exit`, `didOpen`/`didChange`/`didSave`/
     `didClose`, `publishDiagnostics` (errors and warnings) and
-    `textDocument/formatting` and `textDocument/completion` (top-level symbols,
+    `textDocument/formatting`, `textDocument/completion` (top-level symbols,
     locals and parameters, typed members, keywords, builtins and annotations),
-    tested by `tests/lsp_session.py`; the JSON-RPC framing and JSON value live
-    in `tools/lsp_json.cpp` and the completion index in
-    `tools/lsp_completion.cpp`. Remaining: hover, go-to-definition and rename,
-    which need the parser's symbol table exposed more deeply; incremental sync
-    (the server asks for full documents today); and workspace configuration for
-    `OSKEL_MODULE_ROOT`/`OSKEL_PACKAGES`.
+    `textDocument/hover`, `textDocument/definition` and
+    `textDocument/prepareRename`/`rename` (same document, with the conservative
+    refusals documented in `docs/oskel-lsp.md`), tested by
+    `tests/lsp_session.py`; the JSON-RPC framing and JSON value live in
+    `tools/lsp_json.cpp` and the symbol/resolution index in
+    `tools/lsp_completion.cpp`. Remaining: cross-file navigation and rename,
+    signature help, incremental sync (the server asks for full documents
+    today); and workspace configuration for
+    `OSKEL_MODULE_ROOT`/`OSKEL_PACKAGES`. The first step of moving the server
+    itself to Oskel is the front end C ABI in `docs/tooling-migration.md`
+    (`include/oskel_frontend_c.h` and `liboskel_frontend_c`), with
+    `tools/lsp/spike/check.oskl` as the Phase 0 proof.

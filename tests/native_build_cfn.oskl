@@ -1,0 +1,49 @@
+// `cfn()` in a hosted native image (BACKLOG §6 item 46): the address comes from
+// `dlsym`, the prototype is a literal the compiler saw, and the compiled call
+// must answer exactly what the VM answers.
+//
+// Two prototypes, so the dispatch over the literal table is exercised: an
+// `int(int)` and a `double(cstring)`. Both names live in the C library on every
+// platform -- `abs` and `atof` -- so neither needs libm loaded, which a hosted
+// image links with `--as-needed` and may therefore never open. The AOT `dlsym`
+// widens to the CRT on Windows, where the image links the static runtime and
+// the process handle exports nothing.
+let lib = dlopen(nil);
+
+let absFn = cfn(dlsym(lib, "abs"), "int(int)");
+print(type(absFn));
+print(absFn(-7));
+print(absFn(42));
+
+let atofFn = cfn(dlsym(lib, "atof"), "double(cstring)");
+print(atofFn("2.5"));
+print(atofFn(" -0.125 "));
+
+// A second binding of a prototype already in the image reuses its thunk: the
+// dispatch resolves the same body and only the address differs.
+let absAgain = cfn(dlsym(lib, "abs"), "int(int)");
+print(absAgain(-3));
+print(absAgain(11));
+
+// The value is an ordinary callable, so it can be stored and passed on.
+let fns = [absFn, atofFn];
+print(fns[0](-5));
+print(fns[1]("16.25"));
+
+// A C variadic travels through the same thunk shape, so the tail walk and the
+// `al` vector count must survive the indirect call: `sprintf` returns the
+// length it wrote, which a mis-marshalled tail changes or crashes on. The VM
+// only marshals a variadic C call on x86-64, so the arm64 development host
+// skips this part; a hosted image is x86-64, where it always runs. `sprintf`
+// is exported by the UCRT on Windows, where `snprintf` is an inline alias.
+extern "C" {
+  fn malloc(size: int): ptr;
+  fn free(p: ptr): void;
+}
+if (arch() == "x86_64") {
+  let buf = malloc(64);
+  let sprintfFn = cfn(dlsym(lib, "sprintf"), "int(ptr, cstring, ...)");
+  print(sprintfFn(buf, "%d-%s", 7, "x"));
+  print(type(sprintfFn));
+  free(buf);
+}
