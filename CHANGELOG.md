@@ -10,7 +10,19 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Time picker.** `std.ui.TimePicker` is a `TextField` for `HH:MM`:
+  `hour`/`minute`, `setTime`, `withStep` and Up/Down stepping that wraps at
+  midnight. A partial edit stays in the field without raising, and
+  `onChange(value)` runs only for a valid time. It is plain Oskel over the
+  portable surface; `examples/ui/time_picker.oskl` and its screenshot show a
+  scheduling form.
 
+- **Context menus.** `std.ui.ContextMenu` opens a `Menu` at a pointer
+  position, clamps the panel to the viewport, closes on selection or an
+  outside click, and keeps the menu's separators, checks, submenus and
+  keyboard navigation. It is plain Oskel over the portable surface.
+  `examples/ui/context_menu.oskl` and its screenshot show the project-row
+  actions.
 - **Labeled loops.** `label: for`/`while`/`do` names a loop, and
   `break label;`/`continue label;` leave or re-test that loop instead of the
   innermost one. A label may precede only a loop, is visible only inside its

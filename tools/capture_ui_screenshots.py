@@ -73,6 +73,12 @@ EXAMPLES = [
     ("widgets_batch3", ROOT / "examples/ui/widgets_batch3.oskl",
      "Oskel widget batch 3",
      ROOT / "examples/ui/screenshots/widgets_batch3.png"),
+    ("time_picker", ROOT / "examples/ui/time_picker.oskl",
+     "Oskel time picker",
+     ROOT / "examples/ui/screenshots/time_picker.png"),
+    ("context_menu", ROOT / "examples/ui/context_menu.oskl",
+     "Oskel context menu",
+     ROOT / "examples/ui/screenshots/context_menu.png"),
     ("popover", ROOT / "examples/ui/popover.oskl", "Oskel popover",
      ROOT / "examples/ui/screenshots/popover.png"),
 ]

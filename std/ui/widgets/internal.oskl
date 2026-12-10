@@ -7,8 +7,8 @@
 
 fn isTextInput(node: any): bool {
   let kind = type(node);
-  return kind == "TextField" || kind == "Input" || kind == "Combobox" ||
-         kind == "CodeEditor" || kind == "CommandPalette";
+  return kind == "TextField" || kind == "Input" || kind == "TimePicker" ||
+         kind == "Combobox" || kind == "CodeEditor" || kind == "CommandPalette";
 }
 
 fn max(a: any, b: any): any {
@@ -156,7 +156,7 @@ fn walk(node: any, visit: function): void {
     }
     return;
   }
-  if (kind == "Menu") {
+  if (kind == "Menu" || kind == "ContextMenu") {
     for key in node.submenus {
       walk(node.submenus[key], visit);
     }
@@ -224,8 +224,8 @@ fn visibleModal(node: any): any {
 // a method every container has to forward.
 fn collectFocusable(node: any, out: array): void {
   let kind = type(node);
-  if (kind == "Menu") {
-    if (!node.disabled) {
+  if (kind == "Menu" || kind == "ContextMenu") {
+    if (node.open != false && !node.disabled) {
       out[len(out)] = node;
     }
     let popup = node.popupChild();
@@ -253,7 +253,8 @@ fn collectFocusable(node: any, out: array): void {
     return;
   }
   if (kind == "Button" || kind == "Checkbox" || kind == "TextField" ||
-      kind == "Input" || kind == "Slider" || kind == "DoubleSlider" ||
+      kind == "Input" || kind == "TimePicker" ||
+      kind == "Slider" || kind == "DoubleSlider" ||
       kind == "List" || kind == "TreeView" || kind == "Breadcrumb" ||
       kind == "Switch" || kind == "Radio" || kind == "Tabs" ||
       kind == "Rating" || kind == "Chip" || kind == "Pagination" ||
@@ -614,6 +615,15 @@ fn dismissPopups(node: any): bool {
   }
   if (kind == "Menu") {
     return node.dismissPopups();
+  }
+  if (kind == "ContextMenu") {
+    if (!node.open) {
+      return false;
+    }
+    if (node.dismissible) {
+      _ = node.close();
+    }
+    return true;
   }
   if (kind == "MenuBar") {
     return node.dismissPopups();
