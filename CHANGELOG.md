@@ -10,6 +10,12 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Date range picker.** `std.ui.DateRangePicker` puts two inline
+  `DatePicker`s side by side and keeps the range ordered: a start after the end
+  moves the end with it, and the reverse. `range()`, `days()`, `text()` and
+  `selectToday()` summarise the pair. It is plain Oskel over the portable
+  surface; `examples/ui/date_range_picker.oskl` and its screenshot show a trip
+  range.
 
 - **The third application-widget batch.** `std.ui` now exports `Accordion`,
   `Timeline`, `Drawer` and `CommandPalette`. `Accordion` reports its open

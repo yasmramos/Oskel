@@ -105,7 +105,8 @@ fn pushRound(out: array, kind: string, x: int, y: int, w: int, h: int,
 // containers walk the same way.
 fn isColumnLike(kind: string): bool {
   return kind == "Column" || kind == "Row" || kind == "RadioGroup" ||
-         kind == "FormField" || kind == "FlexLayout" ||
+         kind == "FormField" || kind == "DateRangePicker" ||
+         kind == "FlexLayout" ||
          kind == "GridLayout" || kind == "StackLayout" ||
          kind == "SplitLayout" || kind == "TabView" || kind == "Overlay" ||
          kind == "EmptyState" || kind == "Toolbar" || kind == "StatusBar";
