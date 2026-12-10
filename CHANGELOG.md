@@ -294,6 +294,16 @@ may change between minor versions.
 
 ### Fixed
 
+- **The grammar's type-annotation rule is a regex Oniguruma can compile.**
+  `editors/vscode/syntaxes/oskel.tmLanguage.json` matched a capitalised user
+  type after a colon with `(?<=:\s*)[A-Z][A-Za-z0-9_]*\b`, a look-behind that
+  can match more than one length; Oniguruma — the tokenizer of both VS Code and
+  NetBeans — rejects it. VS Code dropped the rule silently, so the annotation
+  was never highlighted, and the NetBeans module threw while it rebuilt the
+  token hierarchy, which left an `.oskl` file impossible to type into. The colon
+  is now part of the match and only the identifier is captured, and
+  `check_vscode_grammar.cmake` fails on any variable-length look-behind.
+
 - **Asynchronous socket reads decode a multibyte character split across two
   reads.** `std.internal.net_async.recvExact` decoded each `recvSome` result on
   its own and compared `len` (code points) with the requested byte count, so a
