@@ -30,6 +30,16 @@ may change between minor versions.
   `tests/lsp_session.py` covers a range replacement and an insertion after an
   emoji.
 
+- **The second application-widget batch.** `std.ui` now exports `Combobox`,
+  `Calendar`, `DatePicker`, `ColorPicker`, `FilePicker` and `CodeEditor`.
+  `Combobox` is an editable `TextField` with a filtered in-place suggestion
+  list; `Calendar`/`DatePicker` use `std.datetime` and report `Date` maps;
+  `ColorPicker` and `FilePicker` are grids over caller data; `CodeEditor` adds
+  a line-number gutter and tab insertion to `Input`. They are plain Oskel over
+  the portable surface, so the VM, `oskel build` and WebAssembly agree on
+  layout, display list, focus and interaction. `examples/ui/widgets_batch2.oskl`
+  and its screenshot show the batch on the dark theme.
+
 - **Cross-file navigation in the language server.** `textDocument/definition`
   and `textDocument/hover` now resolve through the document's imports: a
   qualified module member (`helper.greet`), a selective import
@@ -97,9 +107,11 @@ may change between minor versions.
   kind as the method name and `on` starts a condition on the join. The rest of
   the clauses are `alias`, `distinct`, `groupBy`, `having`/`havingOr`,
   `orderBy`/`orderAsc`/`orderDesc`, `limit`, `offset`, `with`, `returning` and
-  `updateColumns`. An `or` groups with the condition before it, so the
-  precedence is explicit in the SQL, and a condition left without a comparison
-  is a clear error. The options-map functions stay public as the low-level
+  `updateColumns`; a select column may be a searched `CASE` built by
+  `case_(alias).when(column).lt(18).then("minor").otherwise("adult")`, with
+  `whenRaw`/`whenExists`/`whenNotExists` for a branch without a column. An `or`
+  groups with the condition before it, so the precedence is explicit in the
+  SQL, and a condition or a `CASE` branch left half written is a clear error. The options-map functions stay public as the low-level
   layer the builder produces, so an existing program is unchanged.
   `tests/104_std_sql_builder.oskl` and `oskel.build_binary_104_std_sql_builder`
   pin it on the VM and in a compiled binary.
@@ -128,6 +140,14 @@ may change between minor versions.
   `sendAllBytes`, the raw-byte pair the sync and async readers share, and
   `tests/72_net_async.oskl` sends the two bytes of `é` in separate writes to pin
   the split.
+
+- **`std.url` keeps an empty port, so `format(parse(text))` round-trips.**
+  `parse("http://x:/")` dropped the `:`, while the module promises that
+  `format(parse(text))` is the input again. The parser now records the port as
+  `""` when the colon is present but empty, `format` writes the delimiter back,
+  and `defaultPort`/`hostPort`/`origin` treat it as no explicit port (so
+  `hostPort("http://x:/")` is `"x:80"`). `std.http`'s authority handling treats
+  an empty port the same way.
 
 ## [0.7.0] - 2026-12-09
 

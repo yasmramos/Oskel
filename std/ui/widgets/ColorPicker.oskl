@@ -1,0 +1,226 @@
+// `std.ui.widgets.ColorPicker` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+let _PALETTE = [
+  0xFF1D4ED8, 0xFF2563EB, 0xFF0EA5E9, 0xFF06B6D4, 0xFF14B8A6, 0xFF10B981,
+  0xFF84CC16, 0xFFEAB308, 0xFFF59E0B, 0xFFF97316, 0xFFEF4444, 0xFFEC4899,
+  0xFF8B5CF6, 0xFF6366F1, 0xFF64748B, 0xFF111827, 0xFFFFFFFF, 0xFFE5E7EB,
+];
+
+// A grid of colour swatches. A click selects the swatch under the pointer and
+// calls `onChange(color)`; Left/Right/Up/Down move the selection while focused,
+// and Home/End jump to the first or last swatch.
+class ColorPicker extends Component implements contracts.Interactive {
+  colors: array;
+  selected: int;
+  onChange: function;
+  columns: int = 6;
+  swatch: int = 28;
+  gap: int = 8;
+  padding: int = 8;
+  background: int = 0xFFFFFFFF;
+  borderColor: int = 0xFFE5E7EB;
+  markColor: int = 0xFF111827;
+  hoverColor: int = 0xFF9CA3AF;
+  disabledBackground: int = 0xFFF9FAFB;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  hoverIndex: int = -1;
+  pressedIndex: int = -1;
+
+  fn init(selected: int, onChange: function) {
+    self.colors = _PALETTE;
+    self.selected = selected;
+    self.onChange = onChange;
+    self._clamp();
+  }
+
+  fn _clamp() {
+    if (len(self.colors) == 0) {
+      self.selected = -1;
+      return;
+    }
+    if (self.selected < 0) {
+      self.selected = 0;
+    }
+    if (self.selected >= len(self.colors)) {
+      self.selected = len(self.colors) - 1;
+    }
+  }
+
+  fn withPalette(colors: array) {
+    self.colors = colors;
+    self._clamp();
+    return self;
+  }
+
+  fn withColumns(columns: int) {
+    self.columns = columns > 0 ? columns : 1;
+    return self;
+  }
+
+  fn withSize(swatch: int, gap: int) {
+    self.swatch = swatch > 0 ? swatch : 28;
+    self.gap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  fn withStyle(background: int, borderColor: int, markColor: int) {
+    self.background = background;
+    self.borderColor = borderColor;
+    self.markColor = markColor;
+    return self;
+  }
+
+  fn _rows(): int {
+    if (len(self.colors) == 0) {
+      return 0;
+    }
+    return int((len(self.colors) + self.columns - 1) / self.columns);
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let width = self.columns * self.swatch + (self.columns - 1) * self.gap +
+                self.padding * 2;
+    let rows = self._rows();
+    var height = self.padding * 2;
+    if (rows > 0) {
+      height = height + rows * self.swatch + (rows - 1) * self.gap;
+    }
+    return [width, height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    return self;
+  }
+
+  fn _indexAt(x: int, y: int): int {
+    let left = self.x + self.padding;
+    let top = self.y + self.padding;
+    if (x < left || y < top) {
+      return -1;
+    }
+    let column = int((x - left) / (self.swatch + self.gap));
+    let row = int((y - top) / (self.swatch + self.gap));
+    if (column < 0 || column >= self.columns || row < 0) {
+      return -1;
+    }
+    let index = row * self.columns + column;
+    if (index < 0 || index >= len(self.colors)) {
+      return -1;
+    }
+    let cellX = left + column * (self.swatch + self.gap);
+    let cellY = top + row * (self.swatch + self.gap);
+    if (x > cellX + self.swatch || y > cellY + self.swatch) {
+      return -1;
+    }
+    return index;
+  }
+
+  fn collect(out: array) {
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
+          self.background, "", 0, self.radius);
+    internal.push(out, "rect", self.x, self.y + self.h - 1, self.w, 1,
+          self.borderColor, "", 0);
+    var i = 0;
+    while (i < len(self.colors)) {
+      let column = i % self.columns;
+      let row = int(i / self.columns);
+      let x = self.x + self.padding + column * (self.swatch + self.gap);
+      let y = self.y + self.padding + row * (self.swatch + self.gap);
+      if (i == self.selected || i == self.hoverIndex) {
+        let ring = i == self.selected ? self.markColor : self.hoverColor;
+        internal.pushRound(out, "rect", x - 2, y - 2, self.swatch + 4,
+              self.swatch + 4, ring, "", 0, 6);
+      }
+      internal.pushRound(out, "rect", x, y, self.swatch, self.swatch,
+            self.colors[i], "", 0, 4);
+      i = i + 1;
+    }
+    if (self.focus && !self.disabled && self.selected >= 0) {
+      let column = self.selected % self.columns;
+      let row = int(self.selected / self.columns);
+      let x = self.x + self.padding + column * (self.swatch + self.gap);
+      let y = self.y + self.padding + row * (self.swatch + self.gap);
+      internal.push(out, "focus", x - 3, y - 3, self.swatch + 6,
+            self.swatch + 6, self.focusColor, "", self.focusWidth);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (self.disabled || !internal.contains(self, x, y)) {
+      return nil;
+    }
+    return self;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = super.setHover(x, y);
+    let next = self.disabled ? -1 : self._indexAt(x, y);
+    if (self.hoverIndex != next) {
+      self.hoverIndex = next;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    var changed = super.setPressed(x, y);
+    let next = self.disabled ? -1 : self._indexAt(x, y);
+    if (self.pressedIndex != next) {
+      self.pressedIndex = next;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn activate(): bool {
+    let index = self.pressedIndex;
+    self.pressedIndex = -1;
+    if (self.disabled || index < 0 || index >= len(self.colors)) {
+      return false;
+    }
+    if (index == self.selected) {
+      return false;
+    }
+    self.selected = index;
+    self.onChange(self.colors[index]);
+    return true;
+  }
+
+  fn select(index: int): bool {
+    if (self.disabled || index < 0 || index >= len(self.colors) ||
+        index == self.selected) {
+      return false;
+    }
+    self.selected = index;
+    self.onChange(self.colors[index]);
+    return true;
+  }
+
+  fn selectedColor(): int {
+    if (self.selected < 0 || self.selected >= len(self.colors)) {
+      return 0;
+    }
+    return self.colors[self.selected];
+  }
+
+  fn adjust(delta: int): bool {
+    if (self.disabled || delta == 0) {
+      return false;
+    }
+    return self.select(self.selected + delta);
+  }
+
+  fn selectFirst(): bool {
+    return self.select(0);
+  }
+
+  fn selectLast(): bool {
+    return self.select(len(self.colors) - 1);
+  }
+}

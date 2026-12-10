@@ -162,6 +162,34 @@ want("with", table("t").select(["id"])
   "WITH \"r\" (\"id\") AS (SELECT \"id\" FROM \"u\" WHERE \"a\" > ?1) " +
   "SELECT \"id\" FROM \"t\" WHERE \"b\" = ?2", [10, 1]);
 
+// A searched CASE as a column: `when` starts a branch and `then` closes it.
+let grouped = table("people").select(["id",
+  case_("group")
+    .when("age").lt(18).then("minor")
+    .when("age").ge(65).then("senior")
+    .otherwise("adult")
+    .build()]).build();
+want("case", grouped,
+  "SELECT \"id\", CASE WHEN \"age\" < ?1 THEN ?2 WHEN \"age\" >= ?3 " +
+  "THEN ?4 ELSE ?5 END AS \"group\" FROM \"people\"",
+  [18, "minor", 65, "senior", "adult"]);
+same("caseEquivalence", grouped, select({table: "people",
+  columns: ["id", {cases: [
+    {when: {op: "lt", column: "age", value: 18}, then: "minor"},
+    {when: {op: "ge", column: "age", value: 65}, then: "senior"}],
+   otherwise: "adult", as: "group"}]}));
+want("caseAnonymous", table("t").select([
+  case_("").when("a").isNull().then(true).build()]).build(),
+  "SELECT CASE WHEN \"a\" IS NULL THEN ?1 END FROM \"t\"", [true]);
+want("caseExists", table("t").select([case_("has")
+  .whenExists(table("u").select([{sql: "1"}]).where("u.a").eqColumn("t.a").build())
+  .then(true).otherwise(false).build()]).build(),
+  "SELECT CASE WHEN EXISTS (SELECT 1 FROM \"u\" WHERE \"u\".\"a\" = " +
+  "\"t\".\"a\") THEN ?1 ELSE ?2 END AS \"has\" FROM \"t\"", [true, false]);
+want("caseRaw", table("t").select([
+  case_("x").whenRaw("a > b").then(1).build()]).build(),
+  "SELECT CASE WHEN a > b THEN ?1 END AS \"x\" FROM \"t\"", [1]);
+
 // `table()` is a prototype: a verb copies it, so two statements do not share
 // conditions, and `build()` never changes what the caller named.
 let base = table("people");
@@ -198,5 +226,14 @@ failed("returningLimit", pcall(() => table("t").update({a: 1}).limit(1)
   .returning(["id"]).build()),
   "std.sql.update: 'returning' cannot be combined with 'orderBy', 'limit' " +
   "or 'offset'");
+
+failed("caseEmpty", pcall(() => case_("x").build()),
+  "std.sql.case: a CASE needs at least one 'when' branch");
+failed("caseThenWithoutWhen", pcall(() => case_("x").then(1)),
+  "std.sql.case: 'then' needs a 'when' condition");
+failed("caseUnfinished", pcall(() => case_("x").when("a").lt(1).build()),
+  "std.sql.case: the previous 'when' needs a 'then' value");
+failed("caseDoubleWhen", pcall(() => case_("x").when("a").lt(1).when("b")),
+  "std.sql.case: the previous 'when' needs a 'then' value");
 
 print("std.sql builder ok");

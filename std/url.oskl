@@ -11,7 +11,7 @@
 //     user: "ada" or nil,
 //     password: "secret" or nil,
 //     host: "example.com" or nil,
-//     port: 8443 or nil,
+//     port: 8443, "" for an empty port, or nil,
 //     path: "/a/b",
 //     query: "q=1&x=2" or nil,
 //     fragment: "top" or nil,
@@ -149,6 +149,10 @@ fn _parseAuthority(authority: string): map {
             error: "std.url.parse: the port is above 65535"};
         }
         port = value;
+      } else {
+        // A colon with nothing after it is an empty port, which RFC 3986
+        // allows. Keep it as "" so `format` can reproduce the delimiter.
+        port = "";
       }
     }
     return {user: user, password: password, host: host, port: port, error: nil};
@@ -176,6 +180,8 @@ fn _parseAuthority(authority: string): map {
           error: "std.url.parse: the port is above 65535"};
       }
       port = value;
+    } else {
+      port = "";
     }
     host = hostPort[0:last];
   } else {
@@ -651,7 +657,7 @@ fn origin(url: any): any {
     out = out + "@";
   }
   out = out + str(u.host);
-  if (u.port != nil) {
+  if (u.port != nil && u.port != "") {
     out = out + ":" + str(u.port);
   }
   return out;
@@ -677,7 +683,7 @@ fn _asMap(url: any): map {
 // The port a URL connects to: the explicit one, or the scheme's default.
 @MustUse
 fn _effectivePort(u: map): any {
-  if (u.port != nil) {
+  if (u.port != nil && u.port != "") {
     return u.port;
   }
   return _net.defaultPort(u.scheme);

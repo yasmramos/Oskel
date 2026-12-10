@@ -56,4 +56,13 @@ print("hostPort3 =", hostPort("mailto:a@b"), hostPort("/rel"), hostPort("http://
 print("hostPort4 =", hostPort(parse("https://ada@example.com/a")));
 print("defaultPort =", defaultPort("https://example.com/a"), defaultPort("http://example.com:8080/a"), defaultPort("FTP://x/"));
 print("defaultPort2 =", defaultPort("/rel"), defaultPort("nope://x/"), defaultPort(parse("https://example.com")));
+
+// An empty port is valid RFC 3986 (`port = *DIGIT`); the parser keeps it as
+// `""` so `format(parse(text))` is the input again, and the default-port
+// helpers treat it as no explicit port.
+assertEq(format(parse("http://x:/")), "http://x:/");
+assertEq(format(parse("http://[::1]:/")), "http://[::1]:/");
+assertEq(defaultPort("http://x:/"), 80);
+assertEq(hostPort("http://x:/"), "x:80");
+assertEq(origin("http://x:/"), "http://x");
 print("url ok");

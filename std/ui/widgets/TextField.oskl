@@ -38,6 +38,14 @@ class TextField extends Component {
   scrollX: int = 0;
   dragging: bool = false;
   charX: array;
+  history: array = [];
+  future: array = [];
+  historyLimit: int = 100;
+  clickCount: int = 0;
+  clickTime: double = 0.0;
+  clickX: int = 0;
+  clickY: int = 0;
+  dragMode: int = 0;
 
   fn init(value: string, placeholder: string, onChange: function) {
     self.value = value;
@@ -256,14 +264,18 @@ class TextField extends Component {
       changed = true;
     }
     if (!over) {
+      self.clickCount = 0;
+      self.dragMode = 0;
       if (self.dragging) {
         self.dragging = false;
         changed = true;
       }
       return changed;
     }
+    let count = self._noteClick(x, y);
     self.dragging = true;
-    if (self.caretTo(self._indexAt(x))) {
+    self.dragMode = count;
+    if (self._clickSelect(self._indexAt(x), count)) {
       changed = true;
     }
     return changed;
@@ -273,7 +285,7 @@ class TextField extends Component {
     if (self.disabled || !self.dragging) {
       return false;
     }
-    return self.selectTo(self._indexAt(x));
+    return self.selectTo(self._dragIndex(self._indexAt(x)));
   }
 
   fn clearPressed(): bool {
@@ -286,7 +298,61 @@ class TextField extends Component {
       self.dragging = false;
       changed = true;
     }
+    self.dragMode = 0;
     return changed;
+  }
+
+  fn _noteClick(x: int, y: int): int {
+    let now = clock();
+    var dx = x - self.clickX;
+    if (dx < 0) {
+      dx = -dx;
+    }
+    var dy = y - self.clickY;
+    if (dy < 0) {
+      dy = -dy;
+    }
+    if (self.clickCount > 0 && dx <= 4 && dy <= 4 &&
+        now - self.clickTime <= 0.4) {
+      self.clickCount = self.clickCount + 1;
+      if (self.clickCount > 3) {
+        self.clickCount = 1;
+      }
+    } else {
+      self.clickCount = 1;
+    }
+    self.clickTime = now;
+    self.clickX = x;
+    self.clickY = y;
+    return self.clickCount;
+  }
+
+  fn _clickSelect(index: int, count: int): bool {
+    if (count == 2) {
+      return self.selectWordAt(index);
+    }
+    if (count >= 3) {
+      return self.selectLineAt(index);
+    }
+    return self.caretTo(index);
+  }
+
+  fn _dragIndex(index: int): int {
+    if (self.dragMode == 2) {
+      let range = self._wordRange(index);
+      if (index < self.anchor) {
+        return range[0];
+      }
+      return range[1];
+    }
+    if (self.dragMode >= 3) {
+      let range = self._lineRange(index);
+      if (index < self.anchor) {
+        return range[0];
+      }
+      return range[1];
+    }
+    return index;
   }
 
   // The character boundary nearest to `x`, clamped to the field's text area.
@@ -395,6 +461,64 @@ class TextField extends Component {
     return self.value[self.selectionStart():self.selectionEnd()];
   }
 
+  fn _historySnapshot(): any {
+    return { value: self.value, caret: self.caret, anchor: self.anchor };
+  }
+
+  fn _trimHistory(): void {
+    if (len(self.history) > self.historyLimit) {
+      let keep = len(self.history) - self.historyLimit;
+      self.history = self.history[keep:len(self.history)];
+    }
+  }
+
+  fn _pushHistory(): void {
+    self.history[len(self.history)] = self._historySnapshot();
+    self._trimHistory();
+    self.future = [];
+  }
+
+  fn _restoreHistory(snapshot: any): void {
+    self.value = snapshot.value;
+    self.caret = snapshot.caret;
+    self.anchor = snapshot.anchor;
+    _ = self.clearComposition();
+    if (self.onChange != nil) {
+      self.onChange(self.value);
+    }
+  }
+
+  fn canUndo(): bool {
+    return len(self.history) > 0;
+  }
+
+  fn canRedo(): bool {
+    return len(self.future) > 0;
+  }
+
+  fn undo(): bool {
+    if (self.disabled || len(self.history) == 0) {
+      return false;
+    }
+    let snapshot = self.history[len(self.history) - 1];
+    self.history = self.history[0:len(self.history) - 1];
+    self.future[len(self.future)] = self._historySnapshot();
+    self._restoreHistory(snapshot);
+    return true;
+  }
+
+  fn redo(): bool {
+    if (self.disabled || len(self.future) == 0) {
+      return false;
+    }
+    let snapshot = self.future[len(self.future) - 1];
+    self.future = self.future[0:len(self.future) - 1];
+    self.history[len(self.history)] = self._historySnapshot();
+    self._trimHistory();
+    self._restoreHistory(snapshot);
+    return true;
+  }
+
   fn _replaceRange(start: int, end: int, text: string): bool {
     if (self.disabled) {
       return false;
@@ -403,6 +527,7 @@ class TextField extends Component {
     if (start == end && text == "") {
       return changed;
     }
+    self._pushHistory();
     self.value = self.value[0:start] + text + self.value[end:len(self.value)];
     self.caret = start + len(text);
     self.anchor = self.caret;
@@ -446,6 +571,155 @@ class TextField extends Component {
       return false;
     }
     return self._replaceRange(self.caret, self.caret + 1, "");
+  }
+
+  fn _isWordChar(c: string): bool {
+    return c == "_" || (c >= "0" && c <= "9") || (c >= "A" && c <= "Z") ||
+           (c >= "a" && c <= "z") || ord(c) >= 128;
+  }
+
+  fn _wordLeft(index: int): int {
+    var i = index;
+    while (i > 0 && !self._isWordChar(self.value[i - 1])) {
+      i = i - 1;
+    }
+    while (i > 0 && self._isWordChar(self.value[i - 1])) {
+      i = i - 1;
+    }
+    return i;
+  }
+
+  fn _wordRight(index: int): int {
+    var i = index;
+    while (i < len(self.value) && !self._isWordChar(self.value[i])) {
+      i = i + 1;
+    }
+    while (i < len(self.value) && self._isWordChar(self.value[i])) {
+      i = i + 1;
+    }
+    return i;
+  }
+
+  fn _wordRange(index: int): array {
+    if (len(self.value) == 0) {
+      return [0, 0];
+    }
+    var i = index;
+    if (i < 0) {
+      i = 0;
+    }
+    if (i >= len(self.value)) {
+      i = len(self.value) - 1;
+    }
+    if (i > 0 && !self._isWordChar(self.value[i])) {
+      i = i - 1;
+    }
+    let word = self._isWordChar(self.value[i]);
+    var start = i;
+    while (start > 0 && self._isWordChar(self.value[start - 1]) == word) {
+      start = start - 1;
+    }
+    var end = i + 1;
+    while (end < len(self.value) && self._isWordChar(self.value[end]) == word) {
+      end = end + 1;
+    }
+    return [start, end];
+  }
+
+  fn _lineRange(index: int): array {
+    var start = index;
+    if (start < 0) {
+      start = 0;
+    }
+    if (start > len(self.value)) {
+      start = len(self.value);
+    }
+    var end = start;
+    while (start > 0 && self.value[start - 1] != "\n") {
+      start = start - 1;
+    }
+    while (end < len(self.value) && self.value[end] != "\n") {
+      end = end + 1;
+    }
+    return [start, end];
+  }
+
+  fn _selectRange(start: int, end: int): bool {
+    var from = start;
+    var to = end;
+    if (from < 0) {
+      from = 0;
+    }
+    if (to < 0) {
+      to = 0;
+    }
+    if (from > len(self.value)) {
+      from = len(self.value);
+    }
+    if (to > len(self.value)) {
+      to = len(self.value);
+    }
+    let changed = self.clearComposition();
+    if (self.anchor == from && self.caret == to) {
+      return changed;
+    }
+    self.anchor = from;
+    self.caret = to;
+    return true;
+  }
+
+  fn selectWordAt(index: int): bool {
+    let range = self._wordRange(index);
+    return self._selectRange(range[0], range[1]);
+  }
+
+  fn selectLineAt(index: int): bool {
+    let range = self._lineRange(index);
+    return self._selectRange(range[0], range[1]);
+  }
+
+  fn wordLeft(): bool {
+    return self.setCaret(self._wordLeft(self.caret), false);
+  }
+
+  fn wordRight(): bool {
+    return self.setCaret(self._wordRight(self.caret), false);
+  }
+
+  fn selectWordLeft(): bool {
+    return self.setCaret(self._wordLeft(self.caret), true);
+  }
+
+  fn selectWordRight(): bool {
+    return self.setCaret(self._wordRight(self.caret), true);
+  }
+
+  fn deleteWordBackward(): bool {
+    if (self.disabled || self.composing()) {
+      return false;
+    }
+    if (self.hasSelection()) {
+      return self._replaceRange(self.selectionStart(), self.selectionEnd(), "");
+    }
+    let start = self._wordLeft(self.caret);
+    if (start == self.caret) {
+      return false;
+    }
+    return self._replaceRange(start, self.caret, "");
+  }
+
+  fn deleteWordForward(): bool {
+    if (self.disabled || self.composing()) {
+      return false;
+    }
+    if (self.hasSelection()) {
+      return self._replaceRange(self.selectionStart(), self.selectionEnd(), "");
+    }
+    let end = self._wordRight(self.caret);
+    if (end == self.caret) {
+      return false;
+    }
+    return self._replaceRange(self.caret, end, "");
   }
 
   fn setCaret(index: int, extend: bool): bool {

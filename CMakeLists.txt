@@ -949,6 +949,7 @@ if(BUILD_TESTING)
   oskel_add_cpp_test(value_test)
   oskel_add_cpp_test(repl_test)
   oskel_add_cpp_test(gc_test)
+  oskel_add_cpp_test(liveness_test)
   oskel_add_cpp_test(codegen_test)
   oskel_add_cpp_test(dtoa_test)
   oskel_add_cpp_test(parse_float_test)
@@ -1373,6 +1374,13 @@ if(BUILD_TESTING)
     COMMAND ${CMAKE_COMMAND}
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_builtin_parity.cmake")
+
+  # --- `oskelc --dump-liveness` is a front-end-only query ---
+  add_test(NAME dump_liveness
+    COMMAND ${CMAKE_COMMAND}
+      -DOSKELC=$<TARGET_FILE:oskelc>
+      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/dump_liveness.cmake")
 
   # --- Version consistency: `oskel --version` matches the declared version ---
   add_test(NAME version_consistency
@@ -2963,6 +2971,15 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_batch1.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # The second batch (`Calendar`, `DatePicker`, `ColorPicker`, `FilePicker`,
+    # `CodeEditor` and `Combobox`) rides the same portable surface.
+    add_test(NAME oskel.build_binary_ui_batch2
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_ui_batch2"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_batch2.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # The browser event bridge is pure Oskel over the same portable surface:
     # its event codes, focus, text editing and pointer dispatch must agree on
     # the VM and under `oskel build`.
@@ -2980,6 +2997,24 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_TEST_NAME=oskel.build_binary_ui_clipboard"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_clipboard.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
+    # Text-field undo/redo is pure Oskel over the portable surface: the history,
+    # the shortcuts and selection restoration must agree under `oskel build`.
+    add_test(NAME oskel.build_binary_ui_undo
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_ui_undo"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_undo.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
+    # Word-wise caret movement and deletion are pure Oskel too; the same
+    # boundaries must hold under `oskel build`.
+    add_test(NAME oskel.build_binary_ui_word
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_ui_word"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_word.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
     # The application widgets (Select, TabView, Spinner, Modal, Toast and
@@ -4980,6 +5015,16 @@ endif()
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
+    add_test(NAME oskel.build_wasm_ui_batch2
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_ui_batch2"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_batch2.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
     # The browser event bridge must also match the VM on the module.
     add_test(NAME oskel.build_wasm_ui_browser
       COMMAND ${CMAKE_COMMAND}
@@ -4997,6 +5042,28 @@ endif()
         "-DOSKEL_TEST_NAME=oskel.build_wasm_ui_clipboard"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_clipboard.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # Text-field undo/redo must also match the VM on the WebAssembly module.
+    add_test(NAME oskel.build_wasm_ui_undo
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_ui_undo"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_undo.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # Word-wise editing must also match the VM on the WebAssembly module.
+    add_test(NAME oskel.build_wasm_ui_word
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_ui_word"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_word.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"

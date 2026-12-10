@@ -73,7 +73,7 @@ class Request {
     if (host[0] == "[" && host[len(host) - 1] == "]") {
       host = host[1:len(host) - 1];
     }
-    if (self.port == nil) {
+    if (self.port == nil || self.port == "") {
       if (_net.isIPv6(host)) {
         return "[" + host + "]";
       }

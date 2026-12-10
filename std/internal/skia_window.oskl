@@ -213,11 +213,23 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_BACKSPACE) {
-          if (ui.backspaceFocused(root)) {
+          var changed = false;
+          if (sdl.ctrlDown()) {
+            changed = ui.deleteWordBackwardFocused(root);
+          } else {
+            changed = ui.backspaceFocused(root);
+          }
+          if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_DELETE) {
-          if (ui.deleteFocused(root)) {
+          var changed = false;
+          if (sdl.ctrlDown()) {
+            changed = ui.deleteWordForwardFocused(root);
+          } else {
+            changed = ui.deleteFocused(root);
+          }
+          if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (sdl.ctrlDown() && key == sdl.SDLK_A) {
@@ -237,6 +249,20 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
           }
         } else if (sdl.ctrlDown() && key == sdl.SDLK_V) {
           if (ui.pasteFocused(root, sdl.clipboardText())) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        } else if (sdl.ctrlDown() && key == sdl.SDLK_Z) {
+          var changed = false;
+          if (sdl.shiftDown()) {
+            changed = ui.redoFocused(root);
+          } else {
+            changed = ui.undoFocused(root);
+          }
+          if (changed) {
+            ui.layoutWith(root, viewWidth, viewHeight, measure);
+          }
+        } else if (sdl.ctrlDown() && key == sdl.SDLK_Y) {
+          if (ui.redoFocused(root)) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_HOME) {
@@ -269,7 +295,16 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
           }
         } else if (key == sdl.SDLK_LEFT) {
           var changed = false;
-          if (sdl.shiftDown()) {
+          if (sdl.ctrlDown()) {
+            if (sdl.shiftDown()) {
+              changed = ui.selectWordLeftFocused(root);
+            } else {
+              changed = ui.wordLeftFocused(root);
+              if (!changed) {
+                changed = ui.adjustFocused(root, -1);
+              }
+            }
+          } else if (sdl.shiftDown()) {
             changed = ui.extendCaretFocused(root, -1);
           } else {
             changed = ui.moveCaretFocused(root, -1) ||
@@ -281,7 +316,16 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
           }
         } else if (key == sdl.SDLK_RIGHT) {
           var changed = false;
-          if (sdl.shiftDown()) {
+          if (sdl.ctrlDown()) {
+            if (sdl.shiftDown()) {
+              changed = ui.selectWordRightFocused(root);
+            } else {
+              changed = ui.wordRightFocused(root);
+              if (!changed) {
+                changed = ui.adjustFocused(root, 1);
+              }
+            }
+          } else if (sdl.shiftDown()) {
             changed = ui.extendCaretFocused(root, 1);
           } else {
             changed = ui.moveCaretFocused(root, 1) ||

@@ -157,6 +157,10 @@ export class OskelUiHost {
         this.paste();
         return;
       }
+      if (primary && (event.key.toLowerCase() === 'z' ||
+                      event.key.toLowerCase() === 'y')) {
+        event.preventDefault();
+      }
       const mods = (primary ? MOD.CTRL : 0) |
                    (event.shiftKey ? MOD.SHIFT : 0) |
                    (event.altKey ? MOD.ALT : 0) |

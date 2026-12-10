@@ -1,0 +1,44 @@
+// `std.ui.widgets.DatePicker` is a class module: one file, one public class.
+
+import std.datetime as dt;
+import std.ui.widgets.Calendar as Calendar;
+import std.ui.widgets.internal as internal;
+
+// An inline date picker: a `Calendar` whose value is a `Date`. `onChange(date)`
+// runs on every selection or month change; `text()` returns the ISO form and
+// `selectToday()` jumps to the current local day. A nil initial value means
+// today.
+class DatePicker extends Calendar {
+  fn init(value: any, onChange: function) {
+    var day = value;
+    if (day == nil) {
+      day = dt.today();
+    }
+    super(day.year, day.month, day.day, onChange);
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let size = super.measure(maxWidth, measure);
+    return [size[0], size[1] + 22];
+  }
+
+  fn collect(out: array) {
+    super.collect(out);
+    internal.push(out, "text", self.x + self.padding,
+          self.y + self.h - 14, self.w - self.padding * 2, self.size,
+          self.mutedColor, self.text(), self.size);
+  }
+
+  fn text(): string {
+    return dt.iso(self.selectedDate());
+  }
+
+  fn value(): any {
+    return self.selectedDate();
+  }
+
+  fn selectToday(): bool {
+    let today = dt.today();
+    return self.select(today.year, today.month, today.day);
+  }
+}

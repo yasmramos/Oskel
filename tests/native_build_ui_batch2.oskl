@@ -1,0 +1,208 @@
+// The second widget batch: a calendar/date picker, a colour grid, a file
+// browser, a line-numbered editor and a filtered combobox.
+import std.datetime as dt;
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn countKind(commands: array, kind: string): int {
+  var count = 0;
+  for cmd in commands {
+    if (cmd.kind == kind) {
+      count = count + 1;
+    }
+  }
+  return count;
+}
+
+var calendarDay = 0;
+var pickerDay = 0;
+var pickedColor = 0;
+var fileSelected = -1;
+var fileOpened = -1;
+var comboValue = "";
+
+fn onCalendar(date: any): void {
+  calendarDay = date.day;
+}
+
+fn onPicker(date: any): void {
+  pickerDay = date.day;
+}
+
+fn onColor(color: int): void {
+  pickedColor = color;
+}
+
+fn onFileSelect(index: int): void {
+  fileSelected = index;
+}
+
+fn onFileOpen(index: int): void {
+  fileOpened = index;
+}
+
+fn onCombo(value: string): void {
+  comboValue = value;
+}
+
+let calendar = ui.Calendar(2026, 12, 7, (date: any) => onCalendar(date));
+let picker = ui.DatePicker(dt.date(2026, 12, 7), (date: any) => onPicker(date));
+let colors = ui.ColorPicker(0, (color: int) => onColor(color));
+let files = ui.FilePicker([
+  {name: "src", dir: true},
+  {name: "README.md", dir: false, size: "1.2 KB"},
+  {name: "main.oskl", dir: false, size: "3.4 KB"},
+], 0, (index: int) => onFileSelect(index), (index: int) => onFileOpen(index))
+  .withPath("project/");
+let editor = ui.CodeEditor("fn main() {\n  print(\"hi\");\n}", "Code",
+                           (text: string) => nil)
+  .withRows(4)
+  .withPreferredWidth(320);
+let combo = ui.Combobox("A", ["Apple", "Apricot", "Banana"], "Search",
+                        (value: string) => onCombo(value));
+let root = ui.Window("Widget batch 2", 900, 760,
+  ui.Padding(20, ui.Column(16, [
+    ui.Row(20, [calendar, picker]),
+    ui.Row(20, [colors, files]),
+    ui.Row(20, [editor, combo]),
+  ])));
+
+ui.layout(root, 900, 760);
+
+assertEq(type(calendar), "Calendar");
+assertEq(type(picker), "DatePicker");
+assertEq(type(colors), "ColorPicker");
+assertEq(type(files), "FilePicker");
+assertEq(type(editor), "CodeEditor");
+assertEq(type(combo), "Combobox");
+assertEq(calendar.selected, 7);
+assertEq(calendar.w > 0, true);
+assertEq(picker.text(), "2026-12-07");
+assertEq(picker.select(2027, 1, 5), true);
+assertEq(picker.text(), "2027-01-05");
+assertEq(pickerDay, 5);
+assertEq(picker.select(2026, 12, 7), true);
+assertEq(picker.text(), "2026-12-07");
+assertEq(files.selectedName(), "src/");
+assertEq(editor.lineCount(), 3);
+assertEq(combo.value, "A");
+
+let commands = ui.commands(root);
+assertEq(countKind(commands, "text") > 0, true);
+assertEq(countKind(commands, "rect") > 0, true);
+
+_ = ui.clearFocus(root);
+assertEq(type(ui.focusNext(root)), "Calendar");
+assertEq(type(ui.focusNext(root)), "DatePicker");
+assertEq(type(ui.focusNext(root)), "ColorPicker");
+assertEq(type(ui.focusNext(root)), "FilePicker");
+assertEq(type(ui.focusNext(root)), "CodeEditor");
+assertEq(type(ui.focusNext(root)), "Combobox");
+
+assertEq(ui.activateFocused(root), true);
+assertEq(combo.expanded, true);
+assertEq(ui.adjustFocused(root, 1), true);
+assertEq(combo.highlight, 1);
+assertEq(ui.activateFocused(root), true);
+assertEq(combo.expanded, false);
+
+_ = ui.clearFocus(root);
+_ = ui.focusNext(root);
+assertEq(ui.adjustFocused(root, 1), true);
+assertEq(calendar.selected, 8);
+assertEq(calendarDay, 8);
+assertEq(ui.adjustFocused(root, -1), true);
+assertEq(calendar.selected, 7);
+assertEq(ui.homeFocused(root), true);
+assertEq(calendar.selected, 1);
+assertEq(ui.endFocused(root), true);
+assertEq(calendar.selected, 31);
+
+assertEq(ui.click(root, calendar.x + calendar.padding + 6,
+                  calendar.y + calendar.padding + 12), true);
+assertEq(calendar.month, 11);
+assertEq(calendarDay, 30);
+assertEq(ui.click(root, calendar.x + calendar.w - calendar.padding - 6,
+                  calendar.y + calendar.padding + 12), true);
+assertEq(calendar.month, 12);
+
+assertEq(ui.click(root, colors.x + colors.padding + 2 * (colors.swatch + colors.gap) + 4,
+                  colors.y + colors.padding + 4), true);
+assertEq(colors.selected, 2);
+assertEq(pickedColor, colors.colors[2]);
+
+_ = ui.clearFocus(root);
+_ = ui.focusNext(root);
+_ = ui.focusNext(root);
+_ = ui.focusNext(root);
+assertEq(ui.adjustFocused(root, 1), true);
+assertEq(colors.selected, 3);
+
+_ = ui.clearFocus(root);
+_ = ui.focusNext(root);
+_ = ui.focusNext(root);
+_ = ui.focusNext(root);
+_ = ui.focusNext(root);
+assertEq(ui.adjustFocused(root, 1), true);
+assertEq(files.selected, 1);
+assertEq(fileSelected, 1);
+assertEq(ui.activateFocused(root), true);
+assertEq(fileOpened, 1);
+assertEq(ui.click(root, files.x + 20,
+                  files.y + files.padding + files.headerHeight +
+                  files.rowHeight * 2 + 4), true);
+assertEq(files.selected, 2);
+assertEq(fileSelected, 2);
+assertEq(fileOpened, 2);
+
+_ = ui.clearFocus(root);
+_ = ui.focusNext(root);
+_ = ui.focusNext(root);
+_ = ui.focusNext(root);
+_ = ui.focusNext(root);
+_ = ui.focusNext(root);
+assertEq(editor.insertTab(), true);
+assertEq(editor.value.contains("  "), true);
+assertEq(editor.lineCount(), 3);
+
+_ = ui.clearFocus(root);
+_ = ui.focusNext(root);
+_ = ui.focusNext(root);
+_ = ui.focusNext(root);
+_ = ui.focusNext(root);
+_ = ui.focusNext(root);
+_ = ui.focusNext(root);
+assertEq(ui.activateFocused(root), true);
+assertEq(combo.expanded, true);
+assertEq(ui.adjustFocused(root, 1), true);
+assertEq(combo.highlight, 1);
+assertEq(ui.submitFocused(root), true);
+assertEq(combo.value, "Apricot");
+assertEq(combo.expanded, false);
+assertEq(comboValue, "Apricot");
+
+let many = ui.Combobox("", ["A", "B", "C", "D", "E", "F", "G", "H"],
+                       "Many", (value: string) => nil);
+assertEq(many.activate(), true);
+assertEq(many.highlight, 0);
+assertEq(many.adjust(6), true);
+assertEq(many.highlight, 6);
+assertEq(many.scrollRow, 1);
+
+let theme = ui.darkTheme();
+ui.applyTheme(root, theme);
+assertEq(calendar.background, theme.surface);
+assertEq(calendar.selectedBackground, theme.accent);
+assertEq(colors.background, theme.surface);
+assertEq(files.background, theme.surface);
+assertEq(editor.background, theme.surface);
+assertEq(editor.gutterBackground, theme.surfaceAlt);
+assertEq(combo.listBackground, theme.surface);
+assertEq(combo.rowActive, theme.accentSoft);
+
+print("ui widget batch 2 ok");

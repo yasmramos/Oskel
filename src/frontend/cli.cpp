@@ -34,6 +34,7 @@
 #include "frontend/lexer.h"
 #include "frontend/module_resolver.h"
 #include "frontend/parser.h"
+#include "native/liveness.h"
 #include "native/bare_metal.h"
 #include "native/codegen.h"
 #include "native/elf.h"
@@ -650,6 +651,201 @@ int runCompiler(const std::vector<std::string>& arguments, const std::string& ar
 // `@Test`; no second grammar exists. A file without `@Test` functions writes
 // nothing and succeeds, which keeps `oskelp test` backwards compatible with
 // whole-program test files.
+namespace {
+
+const char* opcodeName(OpCode op) {
+  switch (op) {
+    case OpCode::LOADK:
+      return "LOADK";
+    case OpCode::MOVE:
+      return "MOVE";
+    case OpCode::ADD:
+      return "ADD";
+    case OpCode::SUB:
+      return "SUB";
+    case OpCode::MUL:
+      return "MUL";
+    case OpCode::DIV:
+      return "DIV";
+    case OpCode::MOD:
+      return "MOD";
+    case OpCode::POW:
+      return "POW";
+    case OpCode::UNOP:
+      return "UNOP";
+    case OpCode::BAND:
+      return "BAND";
+    case OpCode::BOR:
+      return "BOR";
+    case OpCode::BXOR:
+      return "BXOR";
+    case OpCode::SHL:
+      return "SHL";
+    case OpCode::SHR:
+      return "SHR";
+    case OpCode::EQ:
+      return "EQ";
+    case OpCode::NEQ:
+      return "NEQ";
+    case OpCode::LT:
+      return "LT";
+    case OpCode::LTE:
+      return "LTE";
+    case OpCode::GT:
+      return "GT";
+    case OpCode::GTE:
+      return "GTE";
+    case OpCode::JMP:
+      return "JMP";
+    case OpCode::JMP_IF_FALSE:
+      return "JMP_IF_FALSE";
+    case OpCode::JMP_IF_TRUE:
+      return "JMP_IF_TRUE";
+    case OpCode::SETGLOBAL:
+      return "SETGLOBAL";
+    case OpCode::GETGLOBAL:
+      return "GETGLOBAL";
+    case OpCode::DECLLOCAL:
+      return "DECLLOCAL";
+    case OpCode::SETLOCAL:
+      return "SETLOCAL";
+    case OpCode::GETLOCAL:
+      return "GETLOCAL";
+    case OpCode::CALL:
+      return "CALL";
+    case OpCode::RETURN:
+      return "RETURN";
+    case OpCode::CLOSURE:
+      return "CLOSURE";
+    case OpCode::GETUPVAL:
+      return "GETUPVAL";
+    case OpCode::SETUPVAL:
+      return "SETUPVAL";
+    case OpCode::NEWTABLE:
+      return "NEWTABLE";
+    case OpCode::GETTABLE:
+      return "GETTABLE";
+    case OpCode::SETTABLE:
+      return "SETTABLE";
+    case OpCode::ITER:
+      return "ITER";
+    case OpCode::IN:
+      return "IN";
+    case OpCode::ARENA_MARK:
+      return "ARENA_MARK";
+    case OpCode::ARENA_RELEASE:
+      return "ARENA_RELEASE";
+    case OpCode::HALT:
+      return "HALT";
+  }
+  return "?";
+}
+
+std::string registerList(const oskel::native::RegSet& set) {
+  std::string out;
+  for (int reg : set.values()) {
+    if (!out.empty()) out += ",";
+    out += std::to_string(reg);
+  }
+  return out.empty() ? "-" : out;
+}
+
+void dumpProto(const Bytecode& proto, std::string& out) {
+  const oskel::native::Liveness live = oskel::native::computeLiveness(proto);
+  out += "proto " + proto.name + " registers=" + std::to_string(live.registers) + "\n";
+  for (std::size_t k = 0; k < proto.code.size(); ++k) {
+    const Instruction& in = proto.code[k];
+    out += "  " + std::to_string(k) + " " + opcodeName(in.op) + " " + std::to_string(in.a) + " " +
+           std::to_string(in.b) + " " + std::to_string(in.c) +
+           "  in=" + registerList(live.liveIn[k]) + " out=" + registerList(live.liveOut[k]) + "\n";
+  }
+  for (const std::shared_ptr<Bytecode>& child : proto.children) {
+    if (child) dumpProto(*child, out);
+  }
+}
+
+}  // namespace
+
+int runDumpLivenessCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                           const std::string& tool, const std::string& usage) {
+  std::string file;
+  std::string output;
+  for (size_t i = 0; i < arguments.size(); ++i) {
+    const std::string& arg = arguments[i];
+    if (arg == "-o" || arg == "--output") {
+      if (i + 1 >= arguments.size()) {
+        std::cerr << tool << ": option '" << arg << "' needs an argument\n";
+        return 64;
+      }
+      output = arguments[++i];
+      continue;
+    }
+    if (!arg.empty() && arg[0] == '-') {
+      std::cerr << tool << ": unknown option '" << arg << "'\n" << usage;
+      return 64;
+    }
+    if (!file.empty()) {
+      std::cerr << tool << ": more than one input file\n" << usage;
+      return 64;
+    }
+    file = arg;
+  }
+  if (file.empty()) {
+    std::cerr << tool << ": no input file\n" << usage;
+    return 64;
+  }
+
+  std::string source;
+  if (!readSourceFile(file, source)) {
+    std::cerr << tool << ": cannot read file '" << file << "'\n";
+    return 66;
+  }
+  std::vector<Token> tokens;
+  try {
+    tokens = lex(source);
+  } catch (const CompileError& error) {
+    printCompileError(file, source, error, platformPosix());
+    return 65;
+  }
+  StmtPtr program;
+  ModuleResolver resolver = resolverFor(file, argv0);
+  auto scanners = makeModuleScanners(resolver);
+  try {
+    Parser parser(std::move(tokens), file);
+    installModuleProbes(parser, scanners);
+    program = parser.parseProgram();
+  } catch (const CompileError& error) {
+    printCompileError(file, source, error, platformPosix());
+    return 65;
+  }
+
+  Bytecode bytecode;
+  Compiler compiler;
+  compiler.setStrictTypes(strictForSource(source, TypeRule::Auto));
+  compiler.setEnumScanner(scanners.enums);
+  compiler.setInterfaceScanner(scanners.interfaces);
+  try {
+    compiler.setImportLoader(makeImportLoader(resolver));
+    bytecode = compiler.compile(program);
+  } catch (const CompileError& error) {
+    printCompileError(file, source, error, platformPosix());
+    return 65;
+  }
+
+  std::string listing;
+  dumpProto(bytecode, listing);
+  if (output.empty()) {
+    std::cout << listing;
+    return 0;
+  }
+  const std::vector<std::uint8_t> bytes(listing.begin(), listing.end());
+  if (!writeBinaryFile(output, bytes)) {
+    std::cerr << tool << ": cannot write '" << output << "'\n";
+    return 74;
+  }
+  return 0;
+}
+
 int runListTestsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
                         const std::string& tool, const std::string& usage) {
   std::string file;

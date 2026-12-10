@@ -394,14 +394,18 @@ class Input extends TextField {
       changed = true;
     }
     if (!over) {
+      self.clickCount = 0;
+      self.dragMode = 0;
       if (self.dragging) {
         self.dragging = false;
         changed = true;
       }
       return changed;
     }
+    let count = self._noteClick(x, y);
     self.dragging = true;
-    if (self.caretTo(self._indexAtPoint(x, y))) {
+    self.dragMode = count;
+    if (self._clickSelect(self._indexAtPoint(x, y), count)) {
       changed = true;
     }
     return changed;
@@ -411,7 +415,7 @@ class Input extends TextField {
     if (self.disabled || !self.dragging) {
       return false;
     }
-    return self.selectTo(self._indexAtPoint(x, y));
+    return self.selectTo(self._dragIndex(self._indexAtPoint(x, y)));
   }
 
   fn _indexAtPoint(x: int, y: int): int {

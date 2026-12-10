@@ -170,6 +170,10 @@ int runBytecodeCommand(const std::vector<std::string>& arguments,
 // `@Test` functions, one per line, to stdout or to `output`. Used by `oskelp`
 // to discover tests without linking the engine; a file with no `@Test`
 // functions writes nothing and succeeds.
+// `oskelc --dump-liveness <file.oskl>`: front-end-only, prints every proto's
+// instructions with the registers live on entry and on exit.
+int runDumpLivenessCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                           const std::string& tool, const std::string& usage);
 int runListTestsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
                         const std::string& tool, const std::string& usage);
 
