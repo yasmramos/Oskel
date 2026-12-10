@@ -16,6 +16,12 @@ may change between minor versions.
   real value. It is plain Oskel over the portable surface;
   `examples/ui/password_field.oskl` and its screenshot show a sign-in form.
 
+- **Context menus.** `std.ui.ContextMenu` opens a `Menu` at a pointer
+  position, clamps the panel to the viewport, closes on selection or an
+  outside click, and keeps the menu's separators, checks, submenus and
+  keyboard navigation. It is plain Oskel over the portable surface.
+  `examples/ui/context_menu.oskl` and its screenshot show the project-row
+  actions.
 - **Labeled loops.** `label: for`/`while`/`do` names a loop, and
   `break label;`/`continue label;` leave or re-test that loop instead of the
   innermost one. A label may precede only a loop, is visible only inside its
@@ -179,6 +185,16 @@ may change between minor versions.
   SQL the engine refuses. Covered by `tests/101_std_sql.oskl`,
   `tests/native_build_sql.oskl`, `oskel.build_binary_101_std_sql` and
   `oskel.build_wasm_sql`.
+
+- **Path helpers in `std.fs.dir`.** `makePath` creates a directory and every
+  missing parent (idempotent, and a lost race with another process is not an
+  error), `abspath` resolves a path against the current directory, `files`
+  lists the regular files below a tree and `find(path, pattern)` filters them
+  by basename with the glob syntax of `std.glob` (`*`, `?`, `[...]`, `{a,b}`).
+  `removeTree` removes a tree recursively without following a symbolic link,
+  `copyTree` copies one, `std.path.toSlashes` is public now and `split` uses
+  `push`, and the path header no longer claims the AOT backend lacks the
+  collection methods.
 
 ### Changed
 

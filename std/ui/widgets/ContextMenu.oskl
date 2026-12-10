@@ -1,0 +1,228 @@
+// `std.ui.widgets.ContextMenu` is a class module: one file, one public class.
+
+import std.ui.widgets.Menu as Menu;
+import std.ui.widgets.internal as internal;
+
+// A menu opened at a pointer position. Place it as
+// `Window.withOverlay(contextMenu, 0, 0)`, call `openAt(x, y)` and the panel
+// clamps itself to the viewport. Selecting a row closes it; a click outside
+// also closes it when `dismissible` is true.
+class ContextMenu extends Menu {
+  open: bool = false;
+  anchorX: int = 0;
+  anchorY: int = 0;
+  panelX: int = 0;
+  panelY: int = 0;
+  panelW: int = 0;
+  panelH: int = 0;
+  dismissible: bool = true;
+  onClose: any = nil;
+  borderColor: int = 0xFFE5E7EB;
+  shadowColor: int = 0x33000000;
+  pressedOutside: bool = false;
+
+  fn init(items: array, onSelect: function) {
+    super(items, onSelect);
+    self.background = 0xFFFFFFFF;
+    self.selectedBackground = 0xFFEFF6FF;
+    self.hoverBackground = 0xFFF3F4F6;
+    self.color = 0xFF111827;
+    self.selectedColor = 0xFF1D4ED8;
+    self.radius = 8;
+  }
+
+  fn withWidth(width: int) {
+    self.preferredWidth = width > 0 ? width : 0;
+    return self;
+  }
+
+  fn withDismissible(dismissible: bool) {
+    self.dismissible = dismissible;
+    return self;
+  }
+
+  fn withOnClose(callback: any) {
+    self.onClose = callback;
+    return self;
+  }
+
+  fn withPanelStyle(background: int, borderColor: int, shadowColor: int) {
+    self.background = background;
+    self.borderColor = borderColor;
+    self.shadowColor = shadowColor;
+    return self;
+  }
+
+  fn openAt(x: int, y: int) {
+    self.anchorX = x;
+    self.anchorY = y;
+    self.open = true;
+    self.pressedOutside = false;
+    self.hoverIndex = -1;
+    self.selected = -1;
+    return self;
+  }
+
+  fn show() {
+    return self.openAt(self.anchorX, self.anchorY);
+  }
+
+  fn hide() {
+    self.open = false;
+    self.pressedOutside = false;
+    return self;
+  }
+
+  fn close(): bool {
+    if (!self.open) {
+      return false;
+    }
+    self.hide();
+    if (self.onClose != nil) {
+      self.onClose();
+    }
+    return true;
+  }
+
+  fn dismiss(): bool {
+    if (!self.open || !self.dismissible) {
+      return false;
+    }
+    return self.close();
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    if (!self.open) {
+      return [0, 0];
+    }
+    if (self.viewW > 0 && self.viewH > 0) {
+      return [self.viewW, self.viewH];
+    }
+    return super.measure(maxWidth, measure);
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    if (!self.open) {
+      return self;
+    }
+    let size = super.measure(w, measure);
+    var panelW = size[0];
+    var panelH = size[1];
+    if (self.viewW > 0 && panelW > self.viewW) {
+      panelW = self.viewW;
+    }
+    if (self.viewH > 0 && panelH > self.viewH) {
+      panelH = self.viewH;
+    }
+    var px = self.anchorX;
+    var py = self.anchorY;
+    let left = self.viewX;
+    let right = self.viewX + self.viewW;
+    let top = self.viewY;
+    let bottom = self.viewY + self.viewH;
+    if (self.viewW > 0) {
+      if (px + panelW > right) {
+        px = right - panelW;
+      }
+      if (px < left) {
+        px = left;
+      }
+    }
+    if (self.viewH > 0) {
+      if (py + panelH > bottom) {
+        py = bottom - panelH;
+      }
+      if (py < top) {
+        py = top;
+      }
+    }
+    self.panelX = px;
+    self.panelY = py;
+    self.panelW = panelW;
+    self.panelH = panelH;
+    super.place(px, py, panelW, panelH, measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    if (!self.open) {
+      return;
+    }
+    if (self.shadowColor != 0) {
+      internal.pushRound(out, "rect", self.panelX + 2, self.panelY + 4,
+            self.panelW, self.panelH, self.shadowColor, "", 0, self.radius);
+    }
+    internal.pushRound(out, "rect", self.panelX - 1, self.panelY - 1,
+          self.panelW + 2, self.panelH + 2, self.borderColor, "", 0,
+          self.radius + 1);
+    super.collect(out);
+  }
+
+  fn _insidePanel(x: int, y: int): bool {
+    return x >= self.panelX && x < self.panelX + self.panelW &&
+           y >= self.panelY && y < self.panelY + self.panelH;
+  }
+
+  fn _insideView(x: int, y: int): bool {
+    return x >= self.viewX && x < self.viewX + self.viewW &&
+           y >= self.viewY && y < self.viewY + self.viewH;
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (!self.open) {
+      return nil;
+    }
+    if (self._insidePanel(x, y)) {
+      return self;
+    }
+    if (self.dismissible && self._insideView(x, y)) {
+      return self;
+    }
+    return nil;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    if (!self.open) {
+      return false;
+    }
+    return super.setHover(x, y);
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    if (!self.open) {
+      return false;
+    }
+    var changed = super.setPressed(x, y);
+    let outside = !self._insidePanel(x, y) && self.dismissible &&
+          self._insideView(x, y);
+    if (self.pressedOutside != outside) {
+      self.pressedOutside = outside;
+      changed = true;
+    }
+    if (outside && !self.pressed) {
+      self.pressed = true;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn clearPressed(): bool {
+    return super.clearPressed();
+  }
+
+  fn activate(): bool {
+    if (!self.open) {
+      return false;
+    }
+    if (self.pressedOutside) {
+      self.pressedOutside = false;
+      return self.close();
+    }
+    let changed = super.activate();
+    if (changed) {
+      _ = self.close();
+    }
+    return changed;
+  }
+}

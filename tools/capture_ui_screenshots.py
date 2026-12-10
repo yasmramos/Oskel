@@ -76,6 +76,9 @@ EXAMPLES = [
     ("password_field", ROOT / "examples/ui/password_field.oskl",
      "Oskel password field",
      ROOT / "examples/ui/screenshots/password_field.png"),
+    ("context_menu", ROOT / "examples/ui/context_menu.oskl",
+     "Oskel context menu",
+     ROOT / "examples/ui/screenshots/context_menu.png"),
     ("popover", ROOT / "examples/ui/popover.oskl", "Oskel popover",
      ROOT / "examples/ui/screenshots/popover.png"),
 ]
