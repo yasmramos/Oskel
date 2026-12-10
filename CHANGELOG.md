@@ -11,6 +11,13 @@ may change between minor versions.
 
 ### Added
 
+- **Labeled loops.** `label: for`/`while`/`do` names a loop, and
+  `break label;`/`continue label;` leave or re-test that loop instead of the
+  innermost one. A label may precede only a loop, is visible only inside its
+  body, and the innermost loop with a name wins when a nested loop reuses it.
+  The compiler resolves the label to a jump, so the VM, `oskel build` and
+  WebAssembly agree by construction.
+
 - **Workspace symbols in the language server.** `workspace/symbol` returns the
   public top-level declarations of every `.oskl` file under the workspace root,
   filtered by a case-insensitive substring, so a declaration is findable before
