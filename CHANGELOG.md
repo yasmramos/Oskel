@@ -10,6 +10,11 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Number field.** `std.ui.NumberField` is an integer `TextField` with
+  minus/plus steppers. Free-form typing commits only when the text is a whole
+  number, `adjust(delta)` applies the step, and `setNumber(n)` clamps to the
+  range. It is plain Oskel over the portable surface;
+  `examples/ui/number_field.oskl` and its screenshot show a ticket form.
 
 - **The third application-widget batch.** `std.ui` now exports `Accordion`,
   `Timeline`, `Drawer` and `CommandPalette`. `Accordion` reports its open
