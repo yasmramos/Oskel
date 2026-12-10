@@ -10,24 +10,49 @@
 //   logger.info("started");
 //   logger.warn("slow request", {ms: 120, path: "/a"});
 //   logger.debug("hidden by the level");
+//   let ms = 120;
+//   logger.info(() => "slow " + str(ms));
 //
 // The levels are `trace` (10), `debug` (20), `info` (30), `warn` (40) and
 // `error` (50); `off` (100) disables every record. A record below the
-// logger's level is dropped before the clock is read or the sink is called.
+// logger's level is dropped before the message producer runs, the clock is
+// read or the sink is called.
 //
 // `create` accepts:
 //
 //   - `level`: a level name or number, `"info"` by default;
-//   - `name`: a label printed after the level;
+//   - `name`: a label printed before the message, `"root"` by default;
+//   - `thread`: the label in brackets, `"main"` by default;
 //   - `clock`: a `() -> int` function returning epoch seconds, `time` by
 //     default (pass a fixed value in a test);
-//   - `sink`: a `(record) -> nil` function, `print(format(record))` by default.
+//   - `sink`: one appender, a `(record) -> nil` function;
+//   - `appenders`: an array of appenders, each a `(record) -> nil` function or
+//     a `{name, level, append, close}` map.
 //
-// A record is `{level, levelValue, name, message, time, fields}` and `format`
-// renders it as `[2026-11-26T20:38:00Z] INFO  app: started ms=120 path=/a`.
-// `child(name)` returns a logger with the same level, clock and sink and a
-// dotted name (`app.db`), and `enabled(level)` tests a level without building
-// a record.
+// `sink` and `appenders` are mutually exclusive; a logger with neither uses
+// the module default appenders. `consoleAppender` builds the standard
+// output/error appender, and `std.log.file` adds `fileAppender` and
+// `rollingFileAppender`. A logger exposes `addAppender` and `close`.
+//
+// A record is `{level, levelValue, name, thread, message, time, fields}` and
+// `format` renders it with Logback's default pattern:
+//
+//   22:13:20.000 [main] INFO  app - started ms=120 path=/a
+//
+// The timestamp is UTC with second resolution, the level is padded to five
+// characters and the logger name is abbreviated to 36 characters the way
+// Logback's `%logger{36}` does.
+//
+// `setDefaultSink(sink)` replaces the module default with one appender and
+// `setDefaultAppenders(list)` with a list; either affects every logger without
+// explicit appenders, including one created before the call, because the
+// default is resolved when a record is emitted. `defaultSink()` and
+// `defaultAppenders()` read it. Configure it once at startup; changing it
+// while a worker logs is a data race.
+//
+// `child(name)` returns a logger with the same level, thread, clock and
+// appenders and a dotted name (`app.db`), and `enabled(level)` tests a level
+// without building a record.
 //
 // The module is plain Oskel over maps, closures, `time` and `std.datetime`,
 // so it behaves identically on the development VM, under `oskel build` and on
@@ -98,8 +123,38 @@ fn _fieldText(value: any): string {
   return "\"" + value.replace("\"", "\\\"") + "\"";
 }
 
-// The text of one record: an optional `[ISO-8601]` stamp, the level padded to
-// five characters, the optional `name:`, the message and `key=value` fields.
+// Logback's `%logger{36}`: a name longer than `maxLen` keeps its last segment
+// and shortens every package segment to its first character; a name still too
+// long keeps its rightmost `maxLen` characters.
+@MustUse
+fn _shortName(name: string, maxLen: int): string {
+  if (len(name) <= maxLen) {
+    return name;
+  }
+  let parts = name.split(".");
+  if (len(parts) <= 1) {
+    return name[len(name) - maxLen:len(name)];
+  }
+  var short = "";
+  var i = 0;
+  while (i < len(parts) - 1) {
+    if (i > 0) {
+      short = short + ".";
+    }
+    short = short + parts[i][0:1];
+    i = i + 1;
+  }
+  short = short + "." + parts[len(parts) - 1];
+  if (len(short) <= maxLen) {
+    return short;
+  }
+  return short[len(short) - maxLen:len(short)];
+}
+
+// The text of one record in Logback's default pattern:
+// `HH:mm:ss.SSS [thread] LEVEL logger - message key=value ...`. The timestamp
+// is omitted when the record has none, and a missing thread or name reads as
+// `main` or `root`.
 @MustUse
 fn format(record: any): string {
   if (type(record) != "map") {
@@ -107,16 +162,23 @@ fn format(record: any): string {
   }
   var line = "";
   if (record.time != nil) {
-    line = "[" + _datetime.iso(_datetime.fromEpoch(record.time)) + "] ";
+    line = _datetime.format(_datetime.fromEpoch(record.time), "%H:%M:%S") + ".000 ";
   }
+  var thread = "main";
+  if (record.thread != nil && str(record.thread) != "") {
+    thread = str(record.thread);
+  }
+  line = line + "[" + thread + "] ";
   var level = "info";
   if (record.level != nil) {
     level = type(record.level) == "int" ? levelName(record.level) : str(record.level);
   }
   line = line + level.upper().padEnd(5);
+  var name = "root";
   if (record.name != nil && str(record.name) != "") {
-    line = line + " " + str(record.name) + ":";
+    name = str(record.name);
   }
+  line = line + " " + _shortName(name, 36) + " -";
   if (record.message != nil) {
     line = line + " " + str(record.message);
   }
@@ -128,11 +190,119 @@ fn format(record: any): string {
   return line;
 }
 
-// Builds a record and hands it to the sink, unless the level is below the
-// logger's threshold. The optional third argument is a map of fields.
+// An appender in its normal form: `{name, level, append, close}`. A function
+// is a bare sink; a map must carry an `append` function, and its `level` may
+// be a name or a number (0, every record).
+@MustUse
+fn _appender(value: any): map {
+  if (type(value) == "function") {
+    return {name: "", level: 0, append: value, close: nil};
+  }
+  if (type(value) == "map" && type(value.append) == "function") {
+    var level = 0;
+    if (value.level != nil) {
+      level = levelOf(value.level);
+    }
+    if (value.close != nil && type(value.close) != "function") {
+      panic("std.log: an appender's close must be a function");
+    }
+    return {
+      name: str(value.name ?? ""),
+      level: level,
+      append: value.append,
+      close: value.close,
+    };
+  }
+  panic("std.log: an appender must be a function or a map with an 'append' function");
+}
+
+// An appender that writes each record to standard output (`target: "stdout"`,
+// the default) or standard error (`target: "stderr"`). `encoder` turns a
+// record into text (`format` by default) and `level` drops records below it.
+@MustUse
+fn consoleAppender(rest: any...): map {
+  var options = {};
+  if (len(rest) > 0 && rest[0] != nil) {
+    if (type(rest[0]) != "map") {
+      panic("std.log.consoleAppender: expected an options map");
+    }
+    options = rest[0];
+  }
+  let target = options.target ?? "stdout";
+  if (target != "stdout" && target != "stderr") {
+    panic("std.log.consoleAppender: target must be 'stdout' or 'stderr'");
+  }
+  let encoder = options.encoder ?? format;
+  if (type(encoder) != "function") {
+    panic("std.log.consoleAppender: encoder must be a function taking a record");
+  }
+  var level = 0;
+  if (options.level != nil) {
+    level = levelOf(options.level);
+  }
+  if (target == "stderr") {
+    return {name: "console", level: level, append: (record: any) => eprint(encoder(record)), close: nil};
+  }
+  return {name: "console", level: level, append: (record: any) => print(encoder(record)), close: nil};
+}
+
+// The appenders a logger without explicit ones uses. It is module state, so an
+// application installs its backend once and every library logger follows.
+var _defaultAppenders = [consoleAppender()];
+
+// Replaces the module default appenders. A logger without explicit appenders
+// calls them when a record is emitted, including one created before this call.
+fn setDefaultAppenders(appenders: array): void {
+  if (type(appenders) != "array") {
+    panic("std.log.setDefaultAppenders: expected an array of appenders");
+  }
+  let normalized = [];
+  var i = 0;
+  while (i < len(appenders)) {
+    normalized[len(normalized)] = _appender(appenders[i]);
+    i = i + 1;
+  }
+  _defaultAppenders = normalized;
+}
+
+// Replaces the module default with one appender.
+fn setDefaultSink(sink: any): void {
+  _defaultAppenders = [_appender(sink)];
+}
+
+// A copy of the module default appenders.
+@MustUse
+fn defaultAppenders(): array {
+  let copy = [];
+  var i = 0;
+  while (i < len(_defaultAppenders)) {
+    copy[len(copy)] = _defaultAppenders[i];
+    i = i + 1;
+  }
+  return copy;
+}
+
+// The sink function of the first default appender.
+@MustUse
+fn defaultSink(): any {
+  if (len(_defaultAppenders) == 0) {
+    return nil;
+  }
+  return _defaultAppenders[0].append;
+}
+
+// Builds a record and hands it to every appender whose level accepts it,
+// unless the record is below the logger's own threshold. The optional third
+// argument is a map of fields. A function message is a producer that runs only
+// when the level is enabled, so `info(() => "slow " + str(ms))` builds no text
+// when `info` is off.
 fn _emit(state: map, level: int, message: any, rest: array): any {
   if (level < state.level || level >= OFF) {
     return nil;
+  }
+  var text = message;
+  if (type(message) == "function") {
+    text = message();
   }
   var fields = {};
   if (len(rest) > 0) {
@@ -145,11 +315,20 @@ fn _emit(state: map, level: int, message: any, rest: array): any {
     level: levelName(level),
     levelValue: level,
     name: state.name,
-    message: str(message),
+    thread: state.thread,
+    message: str(text),
     time: state.clock(),
     fields: fields,
   };
-  state.sink(record);
+  let appenders = len(state.appenders) > 0 ? state.appenders : _defaultAppenders;
+  var i = 0;
+  while (i < len(appenders)) {
+    let app = appenders[i];
+    if (level >= app.level) {
+      app.append(record);
+    }
+    i = i + 1;
+  }
   return nil;
 }
 
@@ -165,22 +344,41 @@ fn create(options: any): map {
     panic("std.log.create: expected an options map");
   }
   let level = levelOf(config.level ?? "info");
-  let name = str(config.name ?? "");
+  var name = str(config.name ?? "root");
+  if (name == "") {
+    name = "root";
+  }
+  if (config.thread != nil && type(config.thread) != "string") {
+    panic("std.log.create: thread must be a string");
+  }
+  var thread = config.thread ?? "main";
+  if (thread == "") {
+    thread = "main";
+  }
   var clock = config.clock;
   if (clock == nil) {
     clock = () => time();
   }
-  var sink = config.sink;
-  if (sink == nil) {
-    sink = (record: map) => print(format(record));
+  if (config.sink != nil && config.appenders != nil) {
+    panic("std.log.create: use 'sink' or 'appenders', not both");
+  }
+  var appenders = [];
+  if (config.sink != nil) {
+    appenders = [_appender(config.sink)];
+  } else if (config.appenders != nil) {
+    if (type(config.appenders) != "array") {
+      panic("std.log.create: appenders must be an array");
+    }
+    var i = 0;
+    while (i < len(config.appenders)) {
+      appenders[len(appenders)] = _appender(config.appenders[i]);
+      i = i + 1;
+    }
   }
   if (type(clock) != "function") {
     panic("std.log.create: clock must be a function returning epoch seconds");
   }
-  if (type(sink) != "function") {
-    panic("std.log.create: sink must be a function taking a record");
-  }
-  let state = {level: level, name: name, clock: clock, sink: sink};
+  let state = {level: level, name: name, thread: thread, clock: clock, appenders: appenders};
   return {
     trace: (message: any, rest: any...) => _emit(state, TRACE, message, rest),
     debug: (message: any, rest: any...) => _emit(state, DEBUG, message, rest),
@@ -188,7 +386,10 @@ fn create(options: any): map {
     warn: (message: any, rest: any...) => _emit(state, WARN, message, rest),
     error: (message: any, rest: any...) => _emit(state, ERROR, message, rest),
     log: (level: any, message: any, rest: any...) => _emit(state, levelOf(level), message, rest),
-    enabled: (level: any) => levelOf(level) >= state.level,
+    enabled: (level: any) => {
+      let n = levelOf(level);
+      return n >= state.level && n < OFF;
+    },
     level: () => levelName(state.level),
     levelValue: () => state.level,
     setLevel: (level: any) => {
@@ -196,11 +397,36 @@ fn create(options: any): map {
       return nil;
     },
     name: () => state.name,
-    child: (childName: any) => create({
-      level: levelName(state.level),
-      name: state.name == "" ? str(childName) : state.name + "." + str(childName),
-      clock: state.clock,
-      sink: state.sink,
-    }),
+    thread: () => state.thread,
+    addAppender: (appender: any) => {
+      state.appenders[len(state.appenders)] = _appender(appender);
+      return nil;
+    },
+    close: () => {
+      var i = 0;
+      while (i < len(state.appenders)) {
+        let closeFn = state.appenders[i].close;
+        if (closeFn != nil) {
+          closeFn();
+        }
+        i = i + 1;
+      }
+      return nil;
+    },
+    child: (childName: any) => {
+      let inherited = [];
+      var i = 0;
+      while (i < len(state.appenders)) {
+        inherited[len(inherited)] = state.appenders[i];
+        i = i + 1;
+      }
+      return create({
+        level: levelName(state.level),
+        name: state.name + "." + str(childName),
+        thread: state.thread,
+        clock: state.clock,
+        appenders: inherited,
+      });
+    },
   };
 }

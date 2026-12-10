@@ -29,6 +29,7 @@ import zlib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS = os.path.join(ROOT, "assets")
 VSCODE = os.path.join(ROOT, "editors", "vscode", "icons")
+NETBEANS = os.path.join(ROOT, "editors", "netbeans", "src", "org", "netbeans", "modules", "oskel")
 
 # Palette. The badge is a vertical gradient; the ring and dot are flat.
 BADGE_TOP = (0x1D, 0x2B, 0x6B)
@@ -406,6 +407,9 @@ def targets() -> dict:
     out[os.path.join(VSCODE, "oskel.png")] = encode_png(128, frames[128])
     out[os.path.join(VSCODE, "oskel.svg")] = encode_svg(128).encode()
     out[os.path.join(VSCODE, "oskel-file.svg")] = encode_file_svg().encode()
+    # The NetBeans module shows the same mark in the project tree and the plugin
+    # list; it has no file-icon theme to feed, so the 128 px PNG is the whole set.
+    out[os.path.join(NETBEANS, "oskel.png")] = encode_png(128, frames[128])
     return out
 
 
