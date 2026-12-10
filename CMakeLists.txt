@@ -748,7 +748,7 @@ install(TARGETS oskel-lsp RUNTIME DESTINATION bin)
 # and is built with the hosted backend; the C++ `oskel-lsp` stays installed
 # until the Oskel server has a full CI cycle behind it.
 set(OSKEL_LSP_OSKL_ENABLED FALSE)
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$" AND
+if((WIN32 OR CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$") AND
    NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
   set(OSKEL_LSP_OSKL_ENABLED TRUE)
   set(OSKEL_LSP_OSKL_BINARY

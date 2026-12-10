@@ -9,6 +9,18 @@ may change between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- **The Oskel language server.** `tools/lsp/src/oskel_lsp/main.oskl` implements
+  JSON-RPC framing, the document store, capabilities, diagnostics, formatting
+  and the dispatch of completion/hover/definition/rename in Oskel. The compiler
+  and symbol index stay in C++ behind ABI version 2 of
+  `liboskel_frontend_c`, which now also exposes the navigation queries and an
+  exact `read_stdin`; CMake builds the image as `oskel-lsp-oskl` on x86-64 and
+  `oskel.lsp_oskl` runs the same `tests/lsp_session.py` as the C++ server. The
+  installed `oskel-lsp` remains the C++ fallback until the shared ABI library
+  is packaged with the Oskel image.
+
 ## [0.7.0] - 2026-12-09
 
 ### Fixed
@@ -69,16 +81,6 @@ may change between minor versions.
   (82 -> 67 ns per call), a mixed loop of 4M builtin calls 0.71 s -> 0.66 s.
 
 ### Added
-
-- **The Oskel language server.** `tools/lsp/src/oskel_lsp/main.oskl` implements
-  JSON-RPC framing, the document store, capabilities, diagnostics, formatting
-  and the dispatch of completion/hover/definition/rename in Oskel. The compiler
-  and symbol index stay in C++ behind ABI version 2 of
-  `liboskel_frontend_c`, which now also exposes the navigation queries and an
-  exact `read_stdin`; CMake builds the image as `oskel-lsp-oskl` on x86-64 and
-  `oskel.lsp_oskl` runs the same `tests/lsp_session.py` as the C++ server. The
-  installed `oskel-lsp` remains the C++ fallback until the shared ABI library
-  is packaged with the Oskel image.
 
 - **SQL text (`std.sql`).** A portable module for the text half of SQL:
   `tokenize`/`tryTokenize` (one map per token with its decoded value, code-point
