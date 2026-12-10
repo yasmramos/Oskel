@@ -889,8 +889,9 @@ Ideas for future versions:
 - Better Unicode support (grapheme clusters and locale-aware case mapping).
 - More tooling: a debugger.
 
-Editor support: a VS Code syntax-highlighting extension lives in
-[`editors/vscode`](editors/vscode).
+Editor support: a VS Code extension lives in [`editors/vscode`](editors/vscode)
+and a NetBeans module in [`editors/netbeans`](editors/netbeans). Both use the
+same TextMate grammar, so the two editors highlight the language identically.
 
 ## Releases
 

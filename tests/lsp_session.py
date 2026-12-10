@@ -126,6 +126,7 @@ def main():
         check(capabilities.get("hoverProvider") is True, "hover provider")
         check(capabilities.get("definitionProvider") is True, "definition provider")
         check(capabilities.get("referencesProvider") is True, "references provider")
+        check(capabilities.get("documentSymbolProvider") is True, "document symbol provider")
         check(capabilities.get("workspaceSymbolProvider") is True, "workspace symbol provider")
         check(
             capabilities.get("renameProvider", {}).get("prepareProvider") is True,
@@ -413,6 +414,28 @@ def main():
             {"MustUse", "Test"}.issubset(completion_labels(15, 5, 1)),
             "annotation completion",
         )
+
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "id": 95,
+                "method": "textDocument/documentSymbol",
+                "params": {"textDocument": {"uri": uri}},
+            }
+        )
+        response = client.wait_for(lambda m: m.get("id") == 95, "document symbols")
+        symbols = response.get("result")
+        check(isinstance(symbols, list), "document symbols are an array")
+        if isinstance(symbols, list):
+            by_name = {symbol["name"]: symbol for symbol in symbols}
+            check({"Point", "helper", "main"}.issubset(by_name), "document symbol names")
+            point = by_name.get("Point", {})
+            check(point.get("kind") == 23, "struct symbol kind")
+            check(
+                {child["name"] for child in point.get("children", [])} == {"x", "y"},
+                "struct fields are children",
+            )
+            check(by_name.get("helper", {}).get("kind") == 12, "function symbol kind")
 
         def request(request_id, method, line, character, extra=None):
             params = {
