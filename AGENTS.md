@@ -1288,6 +1288,19 @@ corpus are clean.
   correctness as well as on speed. Any new bulk-string path (an accumulator in
   a loop) is the same bug waiting to happen: measure it with
   `python3 benchmarks/run.py --only strings`.
+- A `a + b + c` chain is one allocation in the x86-64 backend (`concatChains`
+  + `oskel_concat_parts`, PHASE 14.10). Each `ADD` of the run stages its own
+  part into a stack window and checks it against `Str`; the last one calls the
+  helper. The fallback replays the *whole range* (the `ADD`s and the
+  instructions between them), so the analysis has to prove that the range is
+  straight line, that nothing in it reads or writes the accumulator, and that
+  every instruction in it is a `LOADK`, `MOVE` or `GETGLOBAL`. Dropping any of
+  the three is a mis-compile that only shows when a part is not a string:
+  replaying only the `ADD`s re-reads an operand slot the skipped `LOADK` never
+  rewrote (an `int` chain computed `a + b + b`), and staging a part whose slot
+  the accumulator aliases reads the initial value instead of the intermediate.
+  `tests/native_build_concat_chain.oskl` covers both sides. On
+  `benchmarks/memory.oskl` it is 24.62 -> 19.12 MiB and 59.7 -> 48.9 ms.
 - The WASM `str`/`repr` of an array or a map had the same defect (BACKLOG §6
   item 50, 40 000 elements ran the module out of memory) and now share one
   emitter with `join`: `Runtime::emitAssembleParts` totals the parts in a table
