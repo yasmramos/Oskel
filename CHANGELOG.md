@@ -17,9 +17,11 @@ may change between minor versions.
   and symbol index stay in C++ behind ABI version 2 of
   `liboskel_frontend_c`, which now also exposes the navigation queries and an
   exact `read_stdin`; CMake builds the image as `oskel-lsp-oskl` on x86-64 and
-  `oskel.lsp_oskl` runs the same `tests/lsp_session.py` as the C++ server. The
-  installed `oskel-lsp` remains the C++ fallback until the shared ABI library
-  is packaged with the Oskel image.
+  `oskel.lsp_oskl` runs the same `tests/lsp_session.py` as the C++ server. On
+  those platforms `oskel-lsp` is installed as the Oskel image beside its
+  private `liboskel_frontend_c` (rpath `$ORIGIN`/`@loader_path`), and
+  `oskel.lsp_install` drives the staged binary with no library path. The C++
+  server remains the fallback on arm64.
 
 - **`Input` soft-wraps.** A long multi-line row now wraps at its last space,
   or at a character boundary for a single word wider than the field. The

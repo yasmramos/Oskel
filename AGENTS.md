@@ -2883,9 +2883,14 @@ corpus are clean.
   it owns JSON-RPC, the document store, capabilities, diagnostics, formatting
   and the dispatch of completion/hover/definition/rename; the language answers
   come from the ABI. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
-  `oskel.lsp_oskl` runs the same `tests/lsp_session.py` as the C++ server. The
-  C++ `oskel-lsp` stays installed until the packaging slice ships the Oskel
-  image with the shared ABI library; both pass the session meanwhile.
+  `oskel.lsp_oskl` runs the same `tests/lsp_session.py` as the C++ server. On
+  those platforms CMake installs the image as `oskel-lsp` beside its private
+  `liboskel_frontend_c`; the image carries an `$ORIGIN` rpath (`@loader_path`
+  on macOS), and Windows keeps the DLL in the same `bin`. `oskel.lsp_install`
+  runs the session from `cmake --install` output with the library path
+  variables unset, so a missing rpath or an unshipped library fails. The Linux,
+  Windows and macOS packages ship the pair. The C++ `oskel-lsp` remains the
+  fallback on arm64, where the hosted image cannot execute.
 - The roadmap, the phase boundaries and the non-goals are in
   `docs/tooling-migration.md`. The rule is one active implementation at a time,
   parity tests before deleting the C++ side, and **no second parser**: a query

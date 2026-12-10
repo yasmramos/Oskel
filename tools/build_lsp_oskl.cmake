@@ -13,6 +13,24 @@ endforeach()
 include("${CMAKE_CURRENT_LIST_DIR}/../tests/hosted_cc.cmake")
 oskel_prepare_hosted_cc()
 
+# The ABI library is installed beside the image, so the loader needs only the
+# image's own directory. Windows resolves a DLL there without an rpath.
+if(NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
+  set(rpath "$ORIGIN")
+  if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+    set(rpath "@loader_path")
+  endif()
+  string(RANDOM LENGTH 8 ALPHABET "0123456789abcdef" wrapper_suffix)
+  set(wrapper "${CMAKE_CURRENT_BINARY_DIR}/oskel-lsp-cc-${wrapper_suffix}.sh")
+  file(WRITE "${wrapper}"
+    "#!/bin/sh\nexec \"${OSKEL_CC}\" \"$@\" -Wl,-rpath,'${rpath}'\n")
+  file(CHMOD "${wrapper}" PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE
+    GROUP_READ GROUP_EXECUTE
+    WORLD_READ WORLD_EXECUTE)
+  set(ENV{CC} "${wrapper}")
+endif()
+
 set(ENV{OSKELC} "${OSKELC}")
 execute_process(
   COMMAND "${OSKEL_EXE}" build "${OSKEL_SOURCE}"

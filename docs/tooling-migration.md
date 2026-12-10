@@ -74,7 +74,7 @@ runtime, so the image itself stays a plain C-ABI consumer.
 | 0 | Spike `tools/lsp/spike/check.oskl` | ABI + front end | ABI test and spike green — **done** |
 | 1 | JSON-RPC, document store, capabilities, diagnostics, formatting | front end | `lsp_session.py` green against the Oskel server — **done** |
 | 2 | completion, hover, definition, rename policy | front end + symbol index | the Oskel server answers all four through ABI queries and passes the same session — **done at the protocol layer**; the symbol index remains C++ |
-| 3 | install the Oskel server as `oskel-lsp` on x86-64 and package the shared ABI library | C++ fallback on arm64 | packaged binary starts in the editor on all three platforms |
+| 3 | install the Oskel server as `oskel-lsp` on x86-64 and package the shared ABI library | C++ fallback on arm64 | `oskel.lsp_install` starts the staged binary with no library path; the three platform packages ship the pair — **implemented** |
 | 4 | `oskel-fmt` CLI wrapper | `format.cpp` | `oskel fmt` and `oskel-fmt` green |
 | 5 | `oskelint` over a lint/diagnostic ABI | front end | diagnostic parity |
 | 6 | lexer/parser/checker, component by component | C++ bootstrap | differential tests; self-hosting |
@@ -86,10 +86,12 @@ Phase 1 and 2 are implemented in `tools/lsp/src/oskel_lsp/main.oskl`. The server
 owns JSON-RPC, the document store, capabilities, diagnostics, formatting and
 the dispatch of completion/hover/definition/rename; the language answers come
 from the ABI. CMake builds it as `oskel-lsp-oskl` on x86-64 and registers
-`oskel.lsp_oskl` against the same `tests/lsp_session.py`. The C++ `oskel-lsp`
-stays installed until the packaging slice installs the Oskel image and the
-shared ABI library together; both implementations are exercised by the suite
-in the meantime.
+`oskel.lsp_oskl` against the same `tests/lsp_session.py`. On those platforms
+the image is installed as `oskel-lsp` beside its private
+`liboskel_frontend_c`; `oskel.lsp_install` runs the session from a staged
+install with no library path, and the Linux, Windows and macOS packages ship
+the pair. The C++ server remains the fallback on arm64, where the hosted image
+cannot execute.
 
 ## What disappears first
 
@@ -123,9 +125,10 @@ built by a test with `oskel build --mode hosted -L <dir> --link-lib
 oskel_frontend_c`; `tools/build_lsp_oskl.cmake` does the same for
 `oskel-lsp-oskl`, through the hosted compiler wrapper on Windows. The image is
 x86-64 only, so the target is registered only where the hosted backend can run
-it; an arm64 host keeps the C++ server. Installing the Oskel image as
-`oskel-lsp` needs the shared ABI library in the package (or a static archive
-that the hosted link can consume without a C++ driver) and is the next slice.
+it; an arm64 host keeps the C++ server. The image is linked with an `$ORIGIN`
+rpath (`@loader_path` on macOS) and installed beside the shared library, so the
+staged binary starts without `LD_LIBRARY_PATH`/`DYLD_LIBRARY_PATH`; Windows
+puts the DLL in the same `bin`.
 
 ## Non-goals
 
