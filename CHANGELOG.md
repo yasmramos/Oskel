@@ -9,6 +9,34 @@ may change between minor versions.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-09
+
+### Fixed
+
+- **The emitted AOT collector runs on Windows again.** `oskel_alloc` wrote a
+  block's header before checking that the block fit, so a request that outgrew
+  the chunk left a phantom header the collector later scanned past the end of
+  the segment. The Linux `mmap` slack hid the overrun; the Windows
+  `VirtualAlloc` prelude maps exactly the requested size, so
+  `build_binary_arena_release` and its siblings faulted with an access
+  violation. The header is now written only after the block is committed, and
+  `x86_64-windows-win64` enables the collector instead of falling back to a
+  growing arena.
+
+- **The Windows arena grow keeps its saved length out of the shadow space.**
+  Both grow preludes stored the new chunk's length at `[rbp-40]`, inside the
+  32-byte shadow space the callee owns; a `VirtualAlloc` or `malloc` that reused
+  the slot sized the chunk wrong. The length now lives in the frame's own spare
+  bytes (`[rbp-8]`).
+
+- **Windows Skia links again.** `libskia_shim` did not link `usp10`, so the
+  Uniscribe entry points (`ScriptFreeCache`, `ScriptItemize`, `ScriptShape`)
+  were unresolved (`LNK2019`) and the Windows artifacts could not build.
+
+- **`oskel.71_async_sleep` is no longer flaky.** The fixture asserted on the
+  sleeper's log before the scheduler drained, so the count raced between 3 and
+  4; it now drains before asserting.
+
 ### Changed
 
 - **A class builds its method table once, not once per instance.** `Point(1, 2)`
@@ -4372,7 +4400,8 @@ dependencies beyond the C++ standard library.
 - The AOT backend targets `x86_64-linux-sysv`; on any other target `oskel
   build` reports the unsupported target instead of emitting bytes.
 
-[Unreleased]: https://github.com/yasmramos/Oskel/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/yasmramos/Oskel/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/yasmramos/Oskel/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/yasmramos/Oskel/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/yasmramos/Oskel/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/yasmramos/Oskel/compare/v0.3.0...v0.4.0

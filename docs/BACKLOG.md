@@ -611,8 +611,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 43. **[P1] The signature rule is the default; the escape is the debt.**
     The language is heading to strong typing with `any` as the only dynamic
     type, so a signature must spell out every type. Every compile now rejects a
-    user-written `fn` and lambda that leaves a parameter or return type out, and
-    the error names `any` as the escape. The escape from the rule is a
+    user-written named `fn` that leaves a parameter or return type out, and the
+    error names `any` as the escape. A lambda is not covered: it infers its
+    parameter types from context -- a call argument's callback, or the annotation
+    on the binding it is assigned to -- and is dynamic when there is none, so it
+    never needs an annotation (`xs.filter(n => ...)`, `let f = n => ...`).
+    The escape from the rule is a
     `// oskel: loose-types` line in the file's leading comment block (per file,
     honored by the import path, so `std` migrates one module at a time) and
     `--loose-types` for one run; `--strict-types` ignores the marker so CI can
@@ -795,14 +799,27 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       as it stands -- and the conservative loop analysis refuses all of it for
       the same reason.
 
-    - **A collector (in progress, not landed).** The `wip/arena-collector`
+    - **The collector (landed on all three platforms).** It runs on Linux,
+      Windows and hosted macOS; `windows-latest` and the GC stress job are
+      green on the merged tree. Four Win64 defects had to be fixed after the
+      first landing, and each is a rule worth keeping: the 512 KiB mark stack
+      must be probed **a page at a time** before it is taken (Windows commits
+      a thread's stack page by page behind a guard page, so one large `sub rsp`
+      jumps it and the first write below faults -- Wine commits eagerly and
+      never reproduced it, which is why the VM passed on the same runner); an
+      arena rewind must clamp to the **block region's** end (`Limit`, where the
+      page table starts), not to the chunk's end, or a mark lands inside the
+      footer and the next allocation writes over the collector's own page map;
+      the allocator must check a block fits **before** writing its header; and
+      on Win64 the arena grow's saved length must stay out of the 32-byte
+      shadow space. The design came from the `wip/arena-collector` branch:
       branch adds a mark/sweep over the chunk list for the values a scope
       cannot bound. A block header carries its size and a mark bit; the chunk
       footer carries the block region's end (`top`, the high-water) and a page
       table; the roots are the saved registers, the stack down to the frame
       recorded at init and the global table; the sweep rebuilds a free list per
       size class plus one list for the large blocks. It is **not correct yet**
-      and stays off `main`, but what it established is worth keeping: every
+      and what it established is worth keeping: every
       rule below was a crash or a silent mis-compile first.
       `scan_block` must end a payload at `header + 8 + size` (using
       `header + size` skipped the last word of every block, which is where an
@@ -870,7 +887,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       Until it lands a streaming program uses `mem.scoped` where its values do
       not escape, bounds the input with `--limit`, or runs on the VM.
 
-      **The collector, first attempt -- not landed.** The design needs no new
+      **The collector, first attempt.** The design needs no new
       token, AST node, parser rule or opcode: the collection point is the
       existing `oskel_alloc` failure path, so the JIT still compiles every
       proto. A block carries an 8-byte header (`size | mark`); the chunk footer
@@ -965,15 +982,19 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       resurrect every free block. With it enabled the full CTest suite is
       1017/1017.
 
-      **One platform gap is open.** The emitted collector crashes on
-      `x86_64-windows-win64`: sixteen AOT fixtures die with an access
-      violation while the VM passes (`build_binary_arena_growth`,
-      `build_binary_46_string_pad` among them). Until that is traced on a
-      Windows host, `lower.cpp` leaves `extras.gcStateSlot` at -1 for that
-      target and `oskel_gc_register_chunk` returns early when the footer's
-      state slot is zero, so the Windows image keeps the plain growing arena:
-      no reclamation, but never a mis-compiled program. Re-enable it only
-      with a fixture that proves the growth path there.
+      **The Win64 gap is closed.** The emitted collector used to crash on
+      `x86_64-windows-win64`: sixteen AOT fixtures died with an access
+      violation while the VM passed. The cause was in `oskel_alloc`'s bump
+      path, not in the collector: it wrote the block header *before* checking
+      that the block fits, so a request that did not fit left a phantom header
+      at the old cursor. The collector walks an abandoned chunk up to its
+      high-water, read that size, and scanned a block that ran off the end of
+      the chunk. The Linux `mmap` slack hid the overrun; the Windows
+      `VirtualAlloc` prelude maps exactly the requested size, so the read
+      faulted. The allocator now computes the block's end and refuses it
+      before writing the header, and `lower.cpp` enables `extras.gcStateSlot`
+      on every target. `build_binary_arena_release`, `_reuse`, `_scope` and
+      `_loop_scope` prove the growth and rewind paths on Windows now.
 
     A native JSON scanner would only move the allocation.
 

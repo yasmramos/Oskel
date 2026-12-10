@@ -4,7 +4,7 @@
 
 cmake_minimum_required(VERSION 3.15)
 
-project(oskel VERSION 0.6.0 LANGUAGES CXX)
+project(oskel VERSION 0.7.0 LANGUAGES CXX)
 
 # `std.thread` uses std::thread in the development VM. CMake adds -pthread where
 # the platform needs it; the AOT images do not link this target.
@@ -599,7 +599,10 @@ if(OSKEL_SKIA_FOUND)
   if(WIN32)
     # The facade initializes COM before it asks DirectWrite for the default
     # typeface; without it the manager is null and `measureText` reads 0.
-    target_link_libraries(skia_shim PRIVATE ole32)
+    # Skia's GDI font manager calls Uniscribe's `ScriptItemize`/`ScriptShape`/
+    # `ScriptFreeCache`, which live in `usp10`; the vcpkg export does not carry
+    # it, so the link fails with LNK2019 on the artifact path alone.
+    target_link_libraries(skia_shim PRIVATE ole32 usp10)
   endif()
   target_include_directories(skia_shim PRIVATE
     "${OSKEL_SKIA_GENERATED_DIR}"
@@ -3538,6 +3541,7 @@ if(BUILD_TESTING)
       81_incdec 82_deep_recursion 83_annotations 84_class_inheritance 84_class_inheritance_modules 84_std_net
       85_std_http 85_std_mem 92_generics 93_std_regex 99_bound_method_cache 100_map_index_threshold 101_std_sql 102_shared_method_table native_build_cli native_build_hash native_build_http native_build_log
       native_build_net native_build_regex native_build_semver native_build_shared_methods native_build_string_iteration native_build_terminal native_build_url native_build_uuid
+      103_lambda_inference
     )
     foreach(oskel_parity_fixture IN LISTS oskel_aot_parity_fixtures)
       add_test(NAME oskel.build_binary_${oskel_parity_fixture}
@@ -4940,6 +4944,19 @@ endif()
         "-DOSKEL_TEST_NAME=oskel.build_wasm_string_methods"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_string_methods.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # Untyped lambda parameters (`xs.filter(n => ...)`, `let f = n => ...`): the
+    # same fixture the AOT backend compares with the VM, so the module shares the
+    # expectations.
+    add_test(NAME oskel.build_wasm_lambda_inference
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_lambda_inference"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/103_lambda_inference.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"

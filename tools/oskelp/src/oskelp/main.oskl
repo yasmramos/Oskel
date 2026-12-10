@@ -8,7 +8,7 @@ import oskelp.commands as commands;
 
 // The engine version this program reports. CMake fails configure when this
 // constant and `include/version.h` disagree.
-const VERSION = "0.6.0";
+const VERSION = "0.7.0";
 
 // The help text. `usage` writes it to stdout (a help request); `usageError`
 // writes it to stderr, where the reference puts it for an unknown command.
