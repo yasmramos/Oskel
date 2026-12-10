@@ -244,6 +244,28 @@ table("t").select(["id"]).where("a").eq(1).where("b").eq(2).or("c").eq(3)
 shapes with no column on the left. A condition that is started and not finished
 is an error: `.where("x").build()` reports that it needs a comparison.
 
+### A CASE column
+
+`case_(alias)` builds a searched `CASE` for the column list: `when(column)`
+starts a branch, `then(value)` closes it and `otherwise(value)` is the `ELSE`:
+
+```oskl
+table("people").select(["id",
+  case_("group")
+    .when("age").lt(18).then("minor")
+    .when("age").ge(65).then("senior")
+    .otherwise("adult")
+    .build()]).build();
+// SELECT "id", CASE WHEN "age" < ?1 THEN ?2 WHEN "age" >= ?3 THEN ?4
+//   ELSE ?5 END AS "group" FROM "people"
+//   → [18, "minor", 65, "senior", "adult"]
+```
+
+`whenRaw(sql)`, `whenExists(query)` and `whenNotExists(query)` cover a branch
+with no column on the left, and an empty alias leaves the column unnamed. A
+branch left without its `then` is an error, so a half-written `CASE` cannot
+reach the SQL.
+
 ### Joins
 
 The kind is the method name, and `on(column)` starts a condition on the join it
@@ -414,8 +436,9 @@ union({queries: [a, b], all: true, orderBy: [{column: "id"}], limit: 3});
 ## CASE
 
 A `select` column may be a searched `CASE`: `{cases: [{when, then}, ...],
-otherwise?, as?}`. Each `when` is an ordinary condition and each `then` (and
-`otherwise`) is a bound value, so the parameters follow the text:
+otherwise?, as?}` (the builder's `case_` produces this map). Each `when` is an
+ordinary condition and each `then` (and `otherwise`) is a bound value, so the
+parameters follow the text:
 
 ```oskl
 select({table: "people", columns: [
