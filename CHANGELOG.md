@@ -10,6 +10,10 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Search field.** `std.ui.SearchField` extends `TextField` with an `x`
+  clear control and a `withSearch(onSearch)` callback that runs on Return and
+  on clear. It is plain Oskel over the portable surface;
+  `examples/ui/search_field.oskl` and its screenshot show a package search.
 
 - **The third application-widget batch.** `std.ui` now exports `Accordion`,
   `Timeline`, `Drawer` and `CommandPalette`. `Accordion` reports its open
