@@ -73,6 +73,9 @@ EXAMPLES = [
     ("widgets_batch3", ROOT / "examples/ui/widgets_batch3.oskl",
      "Oskel widget batch 3",
      ROOT / "examples/ui/screenshots/widgets_batch3.png"),
+    ("transfer_list", ROOT / "examples/ui/transfer_list.oskl",
+     "Oskel team roster",
+     ROOT / "examples/ui/screenshots/transfer_list.png"),
     ("popover", ROOT / "examples/ui/popover.oskl", "Oskel popover",
      ROOT / "examples/ui/screenshots/popover.png"),
 ]

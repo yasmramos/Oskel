@@ -10,6 +10,11 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Transfer list.** `std.ui.TransferList` shows two `List`s with move
+  buttons between them. `items()` reads the picked column, the single and
+  bulk moves keep both columns in sync, and `onChange` runs after every move.
+  It is plain Oskel over the portable surface; `examples/ui/transfer_list.oskl`
+  and its screenshot show a team roster.
 
 - **Labeled loops.** `label: for`/`while`/`do` names a loop, and
   `break label;`/`continue label;` leave or re-test that loop instead of the
