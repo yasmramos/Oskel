@@ -21,6 +21,11 @@ struct ValueInterval {
   std::size_t def = 0;   // the instruction that writes it
   std::size_t last = 0;  // the last instruction at which it is still live
   bool crossesCall = false;
+  // Index into the callee-saved pair (0 is `rbx`, 1 is `r12`), or -1 when the
+  // value keeps its slot. Only a value that crosses a call competes for one:
+  // the emitters already hold everything else in a scratch register between
+  // the definition and the use.
+  int calleeSaved = -1;
 };
 
 // Where a value can live. The AOT frame pushes `rbx` and `r12` and nothing
@@ -35,6 +40,7 @@ struct RegisterPlan {
   std::size_t registers = 0;
   std::size_t calls = 0;
   std::size_t crossing = 0;  // values live across a `CALL`
+  std::size_t allocated = 0;  // crossing values that got a callee-saved register
   // Every definition in the proto, in instruction order.
   std::vector<ValueInterval> values;
 };

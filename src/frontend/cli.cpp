@@ -771,10 +771,13 @@ void dumpProto(const Bytecode& proto, std::string& out, bool withPlan) {
     const oskel::native::RegisterPlan plan = oskel::native::computeRegisterPlan(proto, live);
     out += "plan calls=" + std::to_string(plan.calls) +
            " values=" + std::to_string(plan.values.size()) +
-           " crossing=" + std::to_string(plan.crossing) + "\n";
+           " crossing=" + std::to_string(plan.crossing) +
+           " allocated=" + std::to_string(plan.allocated) + "\n";
     for (const oskel::native::ValueInterval& value : plan.values) {
       out += "  v" + std::to_string(value.reg) + "@" + std::to_string(value.def) + ".." +
-             std::to_string(value.last) + " cross=" + (value.crossesCall ? "yes" : "no") + "\n";
+             std::to_string(value.last) + " cross=" + (value.crossesCall ? "yes" : "no") +
+             " -> " + (value.calleeSaved == 0 ? "rbx" : (value.calleeSaved == 1 ? "r12" : "slot")) +
+             "\n";
     }
   }
   for (const std::shared_ptr<Bytecode>& child : proto.children) {
