@@ -4090,11 +4090,13 @@ other free functions.
 | `sliding(xs, size)` | Overlapping windows of exactly `size` elements, advancing one at a time. |
 | `zip(a, b)` | Pairs of elements, stopping at the shorter array. |
 | `zipWith(a, b, f)` | `f(a[i], b[i])`, stopping at the shorter array. |
+| `unzip(pairs)` | `[firsts, seconds]` from `[a, b]` pairs. |
 | `flatten(xs)` | One level of nesting removed. |
 | `intersperse(xs, separator)` | `separator` between consecutive elements. |
 | `reverse(xs)` | The elements in reverse order. |
 | `unique(xs)` / `uniqueBy(xs, key)` | The elements with duplicates removed, keeping the first. |
 | `groupBy(xs, key)` | A map from `str(key(element))` to the elements that produced it. |
+| `indexBy(xs, key)` | A map from `str(key(element))` to the element; the last duplicate wins. |
 | `countBy(xs, key)` | A map from `str(key(element))` to how many produced it. |
 | `sort(xs)` / `sortBy(xs, less)` / `sortByKey(xs, key)` | A new sorted array. `sort` is stable. |
 
@@ -4122,7 +4124,9 @@ mutually comparable: numbers with numbers, strings with strings.
 per element). `sliding` rejects a `size` below 1 and returns `[]` when `size`
 exceeds the array. `flatMap` expects `f` to return an array; `zipWith` stops at
 the shorter input like `zip`. `intersperse` returns a copy unchanged for an
-empty or single-element array.
+empty or single-element array. `unzip` rejects an element that is not an array
+of at least two elements; `indexBy` keeps the last element for a duplicate
+key.
 
 ### 12.13 Text
 
@@ -4147,6 +4151,10 @@ print(map(lines, l => truncate(l.trim(), 12, "...")));  // ["a long li...", "sho
 | `containsAny(s, needles)` | `true` when at least one needle occurs (`false` for an empty array). |
 | `padBoth(s, width, fill)` | Centers `s` in `width` code points, repeating `fill` and clipping it. |
 | `truncate(s, width, ellipsis)` | Shortens `s` to at most `width` code points, ending with `ellipsis`. |
+| `stripPrefix(s, prefix)` / `stripSuffix(s, suffix)` | Removes the affix when present; `s` unchanged otherwise. |
+| `capitalize(s)` / `title(s)` | Uppercases the first code point / every whitespace-separated word. |
+| `commonPrefix(a, b)` / `commonSuffix(a, b)` | The longest common prefix / suffix, in code points. |
+| `trimChars(s, chars)` / `trimStartChars` / `trimEndChars` | Trims the characters of the cutset `chars`. |
 
 Every length and index is a **code-point** count, so a multi-byte character
 counts as one. `words` and `isBlank` use the ASCII whitespace family `trim()`
@@ -4167,9 +4175,18 @@ unchanged; when the ellipsis itself does not fit it is clipped to `width`
 first `width` characters. A negative width and an empty `padBoth` fill are
 runtime errors.
 
+`stripPrefix`/`stripSuffix` return `s` unchanged when the affix is absent, and
+an empty affix is a no-op. `capitalize` upper-cases the first code point and
+leaves the rest alone; `title` upper-cases the first code point of every
+whitespace-separated word and lower-cases the rest, keeping the separators.
+Both use the `upper`/`lower` methods, so the Unicode simple mapping applies.
+`commonPrefix`/`commonSuffix` compare code points. `trimChars`,
+`trimStartChars` and `trimEndChars` take a **cutset**, not a substring:
+`trimChars("a.b.", ".a")` is `"b"`, and an empty cutset trims nothing.
+
 The module is pure Oskel over the portable primitive surface (indexing,
-slicing, `len`, `for ... in`, closures, `panic`), so it behaves identically on
-the development VM, under `oskel build` and on WebAssembly.
+slicing, `len`, `for ... in`, `upper`/`lower`, closures, `panic`), so it behaves
+identically on the development VM, under `oskel build` and on WebAssembly.
 
 ### 12.14 I/O
 
@@ -4471,6 +4488,7 @@ without raising.
 | `concat`, `slice`, `reversed`, `repeat` | New arrays; never mutate the input. |
 | `indexOf`, `contains`, `startsWith`, `endsWith` | Sub-array search with `-1` for a missing index. |
 | `equals`, `compare` | Structural equality and lexicographic order (`-1`, `0`, `1`). |
+| `zero(count)` | A new array of `count` zero bytes. |
 | `isAscii(bytes)` | True when every byte is below `0x80`. |
 
 ```oskl
@@ -4488,8 +4506,8 @@ print(std.bytes.readU16LE(frame, 0), std.bytes.readU32BE(frame, 2));
 The fixed-width readers and writers use a **signed 64-bit `int`**. An unsigned
 32-bit value fits; a 64-bit unsigned value does not, so there is no `readU64`.
 A read outside the array, an odd hexadecimal length, a non-hexadecimal digit,
-an invalid Base64 character, a negative repeat count and a value outside the
-declared width are runtime errors.
+an invalid Base64 character, a negative repeat count, a negative `zero` count
+and a value outside the declared width are runtime errors.
 
 The module is pure Oskel over indexing, slicing, `len`, `ord`/`chr`, `str`,
 `type`, `panic`, `for ... in` and closures, so it behaves identically on the

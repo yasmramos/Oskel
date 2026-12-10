@@ -217,6 +217,11 @@ may change between minor versions.
   `tests/native_build_sql.oskl`, `oskel.build_binary_101_std_sql` and
   `oskel.build_wasm_sql`.
 
+- **Text, collection and byte helpers.** `std.strings` adds `stripPrefix`,
+  `stripSuffix`, `capitalize`, `title`, `commonPrefix`, `commonSuffix` and the
+  `trimChars`/`trimStartChars`/`trimEndChars` cutset trimmers; `std.collections`
+  adds `unzip` and `indexBy`; `std.bytes` adds `zero`.
+
 - **Path helpers in `std.fs.dir`.** `makePath` creates a directory and every
   missing parent (idempotent, and a lost race with another process is not an
   error), `abspath` resolves a path against the current directory, `files`
