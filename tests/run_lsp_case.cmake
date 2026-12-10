@@ -7,8 +7,18 @@ if(NOT Python3_Interpreter_FOUND)
   return()
 endif()
 
+set(lsp_env)
+if(DEFINED OSKEL_LIB_DIR AND NOT OSKEL_LIB_DIR STREQUAL "")
+  if(APPLE)
+    list(APPEND lsp_env "DYLD_LIBRARY_PATH=${OSKEL_LIB_DIR}")
+  elseif(UNIX)
+    list(APPEND lsp_env "LD_LIBRARY_PATH=${OSKEL_LIB_DIR}")
+  endif()
+endif()
+
 execute_process(
-  COMMAND "${Python3_EXECUTABLE}" "${SOURCE_DIR}/lsp_session.py" "${OSKEL_LSP}"
+  COMMAND "${CMAKE_COMMAND}" -E env ${lsp_env}
+          "${Python3_EXECUTABLE}" "${SOURCE_DIR}/lsp_session.py" "${OSKEL_LSP}"
   RESULT_VARIABLE result)
 if(NOT result EQUAL 0)
   message(FATAL_ERROR "oskel-lsp session failed (exit ${result})")

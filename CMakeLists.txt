@@ -183,13 +183,20 @@ set_target_properties(oskel_frontend PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # library instead of a C++ type, so the compiler can change behind it without a
 # second parser.
 add_library(oskel_frontend_c SHARED
-  "${CMAKE_CURRENT_SOURCE_DIR}/src/frontend/frontend_c.cpp")
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/frontend/frontend_c.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp_completion.cpp")
 target_link_libraries(oskel_frontend_c PRIVATE oskel_frontend)
 target_include_directories(oskel_frontend_c PUBLIC include)
+target_include_directories(oskel_frontend_c PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tools")
 target_compile_options(oskel_frontend_c PRIVATE ${OSKEL_WARNINGS})
 set_target_properties(oskel_frontend_c PROPERTIES
   WINDOWS_EXPORT_ALL_SYMBOLS ON
   POSITION_INDEPENDENT_CODE ON)
+if(APPLE)
+  # The image carries `@loader_path`; an absolute install name would ignore it
+  # and point back at the build tree after packaging.
+  set_target_properties(oskel_frontend_c PROPERTIES INSTALL_NAME_DIR "@rpath")
+endif()
 
 add_library(oskel_lib STATIC ${OSKEL_RUNTIME_SOURCES})
 target_link_libraries(oskel_lib PUBLIC oskel_frontend Threads::Threads)
@@ -740,7 +747,58 @@ target_include_directories(oskel-lsp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tools"
 target_link_libraries(oskel-lsp PRIVATE oskel_frontend)
 target_compile_options(oskel-lsp PRIVATE ${OSKEL_WARNINGS})
 
-install(TARGETS oskel-lsp RUNTIME DESTINATION bin)
+# The Oskel implementation of the server. It links the C ABI shared library
+# and is built with the hosted backend. On the platforms where that image can
+# run it is installed as `oskel-lsp`; the C++ server stays the fallback on
+# arm64, where the hosted backend has no x86-64 image to execute.
+set(OSKEL_LSP_OSKL_ENABLED FALSE)
+if((WIN32 OR CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$") AND
+   NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+  set(OSKEL_LSP_OSKL_ENABLED TRUE)
+  set(OSKEL_LSP_OSKL_BINARY
+    "${CMAKE_CURRENT_BINARY_DIR}/oskel-lsp-oskl${CMAKE_EXECUTABLE_SUFFIX}")
+  set(OSKEL_LSP_OSKL_SOURCE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp/src/oskel_lsp/main.oskl")
+  set(OSKEL_LSP_HOST_CC "${CMAKE_C_COMPILER}")
+  if(OSKEL_LSP_HOST_CC STREQUAL "")
+    set(OSKEL_LSP_HOST_CC "${CMAKE_CXX_COMPILER}")
+  endif()
+  add_custom_command(
+    OUTPUT "${OSKEL_LSP_OSKL_BINARY}"
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKELC=$<TARGET_FILE:oskelc>"
+      "-DOSKEL_SOURCE=${OSKEL_LSP_OSKL_SOURCE}"
+      "-DOSKEL_OUTPUT=${OSKEL_LSP_OSKL_BINARY}"
+      "-DOSKEL_LIB_DIR=$<TARGET_FILE_DIR:oskel_frontend_c>"
+      "-DOSKEL_CC=${OSKEL_LSP_HOST_CC}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_lsp_oskl.cmake"
+    DEPENDS oskel oskelc oskel_frontend_c "${OSKEL_LSP_OSKL_SOURCE}"
+    VERBATIM)
+  if(WIN32)
+    # The Visual Studio generator puts the DLL in the configuration directory
+    # while the custom command writes the image at the build root. The loader
+    # searches the executable's directory, so keep the pair together.
+    add_custom_command(
+      OUTPUT "${OSKEL_LSP_OSKL_BINARY}"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:oskel_frontend_c>"
+        "${CMAKE_CURRENT_BINARY_DIR}/$<TARGET_FILE_NAME:oskel_frontend_c>"
+      APPEND)
+  endif()
+  add_custom_target(oskel_lsp_oskl ALL DEPENDS "${OSKEL_LSP_OSKL_BINARY}")
+  # The image and the ABI library travel together: the rpath baked into the
+  # image is `$ORIGIN` (or `@loader_path` on macOS), so the loader finds the
+  # library beside the executable after install, not only in the build tree.
+  install(PROGRAMS "${OSKEL_LSP_OSKL_BINARY}" DESTINATION bin
+    RENAME "oskel-lsp${CMAKE_EXECUTABLE_SUFFIX}")
+  install(TARGETS oskel_frontend_c
+    RUNTIME DESTINATION bin
+    LIBRARY DESTINATION bin
+    ARCHIVE DESTINATION lib)
+else()
+  install(TARGETS oskel-lsp RUNTIME DESTINATION bin)
+endif()
 
 # The standard library ships next to the binary: `standardLibraryDir` looks for
 # `../share/oskel/std` relative to the executable, so `import std.math` resolves
@@ -857,6 +915,26 @@ if(BUILD_TESTING)
       "-DOSKEL_LSP=$<TARGET_FILE:oskel-lsp>"
       "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_lsp_case.cmake")
+  if(OSKEL_LSP_OSKL_ENABLED)
+    add_test(NAME oskel.lsp_oskl
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_LSP=${OSKEL_LSP_OSKL_BINARY}"
+        "-DOSKEL_LIB_DIR=$<TARGET_FILE_DIR:oskel_frontend_c>"
+        "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_lsp_case.cmake")
+    set(OSKEL_LSP_INSTALL_CONFIG)
+    if(CMAKE_CONFIGURATION_TYPES)
+      set(OSKEL_LSP_INSTALL_CONFIG "-DOSKEL_CONFIG=$<CONFIG>")
+    endif()
+    add_test(NAME oskel.lsp_install
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_BUILD_DIR=${CMAKE_BINARY_DIR}"
+        "-DOSKEL_INSTALL_DIR=${CMAKE_CURRENT_BINARY_DIR}/lsp-install"
+        "-DOSKEL_EXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+        ${OSKEL_LSP_INSTALL_CONFIG}
+        "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_lsp_install_case.cmake")
+  endif()
   oskel_add_cpp_test(module_test)
   oskel_add_cpp_test(vm_test)
   oskel_add_cpp_test(jit_test)

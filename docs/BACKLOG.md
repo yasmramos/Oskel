@@ -1232,10 +1232,15 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     refusals documented in `docs/oskel-lsp.md`), tested by
     `tests/lsp_session.py`; the JSON-RPC framing and JSON value live in
     `tools/lsp_json.cpp` and the symbol/resolution index in
-    `tools/lsp_completion.cpp`. Remaining: cross-file navigation and rename,
-    signature help, incremental sync (the server asks for full documents
-    today); and workspace configuration for
-    `OSKEL_MODULE_ROOT`/`OSKEL_PACKAGES`. The first step of moving the server
-    itself to Oskel is the front end C ABI in `docs/tooling-migration.md`
-    (`include/oskel_frontend_c.h` and `liboskel_frontend_c`), with
-    `tools/lsp/spike/check.oskl` as the Phase 0 proof.
+    `tools/lsp_completion.cpp`. The Oskel server is
+    `tools/lsp/src/oskel_lsp/main.oskl`: it owns the protocol, document store,
+    capabilities, diagnostics, formatting and the dispatch of
+    completion/hover/definition/rename, while the language answers come from
+    the front end C ABI (`docs/tooling-migration.md`). CMake builds it as
+    `oskel-lsp-oskl` on x86-64 and `oskel.lsp_oskl` runs the same session; on
+    those platforms CMake installs it as `oskel-lsp` beside the private
+    `liboskel_frontend_c` and `oskel.lsp_install` drives the staged binary
+    without a library path. The C++ server remains the arm64 fallback.
+    Remaining: cross-file navigation and rename, signature help, incremental
+    sync (the server asks for full documents today); and workspace
+    configuration for `OSKEL_MODULE_ROOT`/`OSKEL_PACKAGES`.

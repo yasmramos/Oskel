@@ -1,14 +1,29 @@
 #include "oskel_frontend_c.h"
 
+#include <cerrno>
 #include <cstdio>
 #include <exception>
 #include <new>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "core/errors.h"
 #include "frontend/check.h"
 #include "frontend/format.h"
+#include "lsp_completion.h"
+#include "version.h"
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
+struct oskel_frontend_result {
+  std::string json;
+};
 
 namespace {
 
@@ -94,18 +109,114 @@ std::string errorJson(int line, int col, const std::string& message) {
   return out;
 }
 
-}  // namespace
+std::string positionJson(int line, int character) {
+  return "{\"line\":" + std::to_string(line) + ",\"character\":" + std::to_string(character) + "}";
+}
 
-struct oskel_frontend_result {
-  std::string json;
-};
+std::string rangeJson(const lsp_completion::Location& location) {
+  return "{\"start\":" + positionJson(location.line, location.col) +
+         ",\"end\":" + positionJson(location.endLine, location.endCol) + "}";
+}
+
+std::string completionJson(const std::vector<lsp_completion::Item>& items) {
+  std::string out = "{\"items\":[";
+  bool first = true;
+  for (const lsp_completion::Item& item : items) {
+    if (!first) out += ',';
+    first = false;
+    out += "{\"label\":\"";
+    out += jsonEscape(item.label);
+    out += "\",\"kind\":";
+    out += std::to_string(item.kind);
+    if (!item.detail.empty()) {
+      out += ",\"detail\":\"";
+      out += jsonEscape(item.detail);
+      out += "\"";
+    }
+    out += "}";
+  }
+  out += "]}";
+  return out;
+}
+
+std::string hoverJson(const lsp_completion::Hover& info) {
+  if (!info.found) return "{\"found\":false}";
+  return "{\"found\":true,\"contents\":\"" + jsonEscape(info.contents) +
+         "\",\"range\":" + rangeJson(info.range) + "}";
+}
+
+std::string definitionJson(const lsp_completion::Location& location) {
+  if (!location.valid) return "{\"valid\":false}";
+  return "{\"valid\":true,\"range\":" + rangeJson(location) + "}";
+}
+
+std::string prepareRenameJson(const lsp_completion::RenameTarget& target) {
+  if (!target.valid) return "{\"valid\":false}";
+  return "{\"valid\":true,\"placeholder\":\"" + jsonEscape(target.placeholder) +
+         "\",\"range\":" + rangeJson(target.range) + "}";
+}
+
+std::string renameJson(const lsp_completion::RenameResult& result) {
+  if (!result.valid) {
+    return "{\"valid\":false,\"error\":\"" + jsonEscape(result.error) + "\"}";
+  }
+  std::string out = "{\"valid\":true,\"locations\":[";
+  bool first = true;
+  for (const lsp_completion::Location& location : result.locations) {
+    if (!first) out += ',';
+    first = false;
+    out += rangeJson(location);
+  }
+  out += "]}";
+  return out;
+}
+
+std::string sourceText(const char* source) { return source != nullptr ? source : ""; }
+
+std::string sourceName(const char* name) { return name != nullptr ? name : "<lsp>"; }
+
+oskel_frontend_result* makeResult(std::string json) {
+  return new (std::nothrow) oskel_frontend_result{std::move(json)};
+}
+
+}  // namespace
 
 extern "C" int oskel_frontend_abi_version(void) { return OSKEL_FRONTEND_C_ABI_VERSION; }
 
+extern "C" const char* oskel_frontend_version(void) { return OSKEL_VERSION; }
+
+extern "C" oskel_frontend_result* oskel_frontend_read_stdin(int length) {
+  if (length < 0) return makeResult("{\"ok\":false,\"error\":\"negative length\"}");
+  std::string text(static_cast<std::size_t>(length), '\0');
+  std::size_t total = 0;
+#ifdef _WIN32
+  _setmode(_fileno(stdin), _O_BINARY);
+  while (total < text.size()) {
+    const int got = _read(0, &text[total], static_cast<unsigned>(text.size() - total));
+    if (got <= 0) break;
+    total += static_cast<std::size_t>(got);
+  }
+#else
+  while (total < text.size()) {
+    const ssize_t got = ::read(STDIN_FILENO, &text[total], text.size() - total);
+    if (got < 0) {
+      if (errno == EINTR) continue;
+      break;
+    }
+    if (got == 0) break;
+    total += static_cast<std::size_t>(got);
+  }
+#endif
+  if (total != text.size()) {
+    return makeResult("{\"ok\":false,\"error\":\"short message body\"}");
+  }
+  return makeResult("{\"ok\":true,\"text\":\"" + jsonEscape(text) + "\"}");
+}
+
 extern "C" oskel_frontend_result* oskel_frontend_check(const char* source, const char* name,
                                                        const char* argv0) {
-  const std::string text = source != nullptr ? source : "";
-  const std::string fileName = name != nullptr ? name : "<lsp>";
+  const std::string text = sourceText(source);
+  const std::string fileName = sourceName(name);
   const std::string executable = argv0 != nullptr ? argv0 : "oskel";
   std::string json;
   try {
@@ -116,11 +227,11 @@ extern "C" oskel_frontend_result* oskel_frontend_check(const char* source, const
   } catch (const std::exception& error) {
     json = errorJson(1, 1, error.what());
   }
-  return new (std::nothrow) oskel_frontend_result{std::move(json)};
+  return makeResult(std::move(json));
 }
 
 extern "C" oskel_frontend_result* oskel_frontend_format(const char* source) {
-  const std::string text = source != nullptr ? source : "";
+  const std::string text = sourceText(source);
   std::string json;
   try {
     const std::string formatted = oskel_fmt::formatSource(text);
@@ -132,7 +243,62 @@ extern "C" oskel_frontend_result* oskel_frontend_format(const char* source) {
   } catch (const std::exception& error) {
     json = errorJson(1, 1, error.what());
   }
-  return new (std::nothrow) oskel_frontend_result{std::move(json)};
+  return makeResult(std::move(json));
+}
+
+extern "C" oskel_frontend_result* oskel_frontend_complete(const char* source, const char* name,
+                                                          int line, int character) {
+  try {
+    return makeResult(completionJson(
+        lsp_completion::complete(sourceText(source), sourceName(name), line, character)));
+  } catch (const std::exception&) {
+    return makeResult("{\"items\":[]}");
+  }
+}
+
+extern "C" oskel_frontend_result* oskel_frontend_hover(const char* source, const char* name,
+                                                       int line, int character) {
+  try {
+    return makeResult(
+        hoverJson(lsp_completion::hover(sourceText(source), sourceName(name), line, character)));
+  } catch (const std::exception&) {
+    return makeResult("{\"found\":false}");
+  }
+}
+
+extern "C" oskel_frontend_result* oskel_frontend_definition(const char* source, const char* name,
+                                                            int line, int character) {
+  try {
+    return makeResult(definitionJson(
+        lsp_completion::definition(sourceText(source), sourceName(name), line, character)));
+  } catch (const std::exception&) {
+    return makeResult("{\"valid\":false}");
+  }
+}
+
+extern "C" oskel_frontend_result* oskel_frontend_prepare_rename(const char* source,
+                                                                const char* name, int line,
+                                                                int character) {
+  try {
+    return makeResult(prepareRenameJson(
+        lsp_completion::prepareRename(sourceText(source), sourceName(name), line, character)));
+  } catch (const std::exception&) {
+    return makeResult("{\"valid\":false}");
+  }
+}
+
+extern "C" oskel_frontend_result* oskel_frontend_rename(const char* source, const char* name,
+                                                        int line, int character,
+                                                        const char* new_name) {
+  if (new_name == nullptr) {
+    return makeResult("{\"valid\":false,\"error\":\"invalid rename\"}");
+  }
+  try {
+    return makeResult(renameJson(
+        lsp_completion::rename(sourceText(source), sourceName(name), line, character, new_name)));
+  } catch (const std::exception&) {
+    return makeResult("{\"valid\":false,\"error\":\"cannot rename this symbol\"}");
+  }
 }
 
 extern "C" const char* oskel_frontend_result_json(const oskel_frontend_result* result) {

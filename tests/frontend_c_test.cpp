@@ -12,6 +12,7 @@
 #include <string>
 
 #include "oskel_frontend_c.h"
+#include "version.h"
 
 namespace {
 
@@ -38,6 +39,25 @@ std::string callFormat(const std::string& source) {
 bool contains(const std::string& text, const std::string& needle) {
   return text.find(needle) != std::string::npos;
 }
+
+std::string resultText(oskel_frontend_result* result) {
+  assert(result != nullptr);
+  const char* json = oskel_frontend_result_json(result);
+  assert(json != nullptr);
+  std::string text(json);
+  oskel_frontend_result_free(result);
+  return text;
+}
+
+const std::string kNavigationSource =
+    "fn helper(value: int): int {\n"
+    "  return value;\n"
+    "}\n"
+    "\n"
+    "fn main(): void {\n"
+    "  let total: int = 0;\n"
+    "  print(helper(total));\n"
+    "}\n";
 
 void testAbiVersion() { assert(oskel_frontend_abi_version() == OSKEL_FRONTEND_C_ABI_VERSION); }
 
@@ -82,6 +102,52 @@ void testFormatEscapesJson() {
   assert(contains(json, "a\\\\\\\"b"));
 }
 
+void testVersion() { assert(std::string(oskel_frontend_version()) == OSKEL_VERSION); }
+
+void testCompletion() {
+  const std::string json =
+      resultText(oskel_frontend_complete(kNavigationSource.c_str(), "test.oskl", 6, 15));
+  assert(contains(json, "\"items\":["));
+  assert(contains(json, "\"label\":\"total\""));
+}
+
+void testHover() {
+  const std::string json =
+      resultText(oskel_frontend_hover(kNavigationSource.c_str(), "test.oskl", 6, 9));
+  assert(contains(json, "\"found\":true"));
+  assert(contains(json, "fn helper(value: int): int"));
+}
+
+void testDefinition() {
+  const std::string json =
+      resultText(oskel_frontend_definition(kNavigationSource.c_str(), "test.oskl", 6, 9));
+  assert(contains(json, "\"valid\":true"));
+  assert(contains(json, "\"line\":0"));
+}
+
+void testPrepareRename() {
+  const std::string json =
+      resultText(oskel_frontend_prepare_rename(kNavigationSource.c_str(), "test.oskl", 6, 9));
+  assert(contains(json, "\"valid\":true"));
+  assert(contains(json, "\"placeholder\":\"helper\""));
+}
+
+void testRename() {
+  const std::string json =
+      resultText(oskel_frontend_rename(kNavigationSource.c_str(), "test.oskl", 6, 9, "assist"));
+  assert(contains(json, "\"valid\":true"));
+  assert(contains(json, "\"locations\":["));
+  assert(contains(json, "\"line\":0"));
+  assert(contains(json, "\"line\":6"));
+}
+
+void testRenameRefusal() {
+  const std::string json =
+      resultText(oskel_frontend_rename(kNavigationSource.c_str(), "test.oskl", 6, 9, "print"));
+  assert(contains(json, "\"valid\":false"));
+  assert(contains(json, "\"error\":"));
+}
+
 void testFormatReportsALexError() {
   const std::string json = callFormat("let s = \"unterminated");
   assert(contains(json, "\"ok\":false"));
@@ -97,10 +163,17 @@ void testNullHandle() {
 
 int main() {
   testAbiVersion();
+  testVersion();
   testCleanCheck();
   testCheckReportsAnError();
   testCheckReportsAWarning();
   testCheckResolvesTheStandardLibrary();
+  testCompletion();
+  testHover();
+  testDefinition();
+  testPrepareRename();
+  testRename();
+  testRenameRefusal();
   testFormatReturnsCanonicalText();
   testFormatEscapesJson();
   testFormatReportsALexError();
