@@ -19,6 +19,14 @@ may change between minor versions.
   Oskel over the portable surface, so the VM, `oskel build` and WebAssembly
   agree on layout, display list, focus and interaction.
   `examples/ui/widgets_batch3.oskl` and its screenshot show the batch.
+- **References in the language server.** `textDocument/references` finds every
+  reference to a function, type, local, parameter, field, method or enum member
+  in the open document and, for an imported export, in its defining module.
+  `context.includeDeclaration` controls whether the declaration is listed. It
+  shares the resolver and the conservative refusals of rename, and is the ABI
+  endpoint `oskel_frontend_references_project`, shared by the C++ server and
+  the Oskel image.
+
 - **Workspace symbols in the language server.** `workspace/symbol` returns the
   public top-level declarations of every `.oskl` file under the workspace root,
   filtered by a case-insensitive substring, so a declaration is findable before

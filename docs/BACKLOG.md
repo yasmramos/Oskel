@@ -651,6 +651,30 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     narrower slot and a packed string removes it; the arena and the collector
     are already at their floor for this representation.
 
+    PHASE 14.11 took the one piece of the register-file traffic that needs no
+    allocator, because the emitters were already shaped for it: the operand
+    pair *is* rdi:rsi/rdx:rcx, and `ADD`/`SUB`/`MUL` answered in rax:rdx only
+    for the store to move the result back. The result now stays in rdi:rsi --
+    its tag is already `Int` there, because the tag check only falls through
+    when it is -- so the fast path is two instructions shorter, and
+    `lowerInstruction` carries the slot it wrote across the instructions whose
+    own emission leaves the pair alone (`LOADK`, `MOVE`, `GETLOCAL` and an
+    unchecked `GETGLOBAL`), which lets a consumer that reads that slot as its
+    left operand skip its two loads. Two rules keep it honest: a jump target
+    drops the carry (control can arrive with anything in the registers), and
+    `SETGLOBAL` is not in the transparent set because it stages its value in
+    rsi. Every image is 16..56 bytes smaller and the diff is exactly the
+    instructions above -- but the rows do not move: `fib` -0.9%, `classes`
+    -2.4%, `strings` -3.6%, `arith` +0.8%, `classes-shared` +3.6%, `arrays`
+    -3.1..+16.9% depending on where its root chunk lands. Which is the finding
+    worth keeping: **the timings of this suite are placement-bound, not
+    instruction-bound**. A 12-byte shift of the image moves `arith` from 6.2 ms
+    to 12.1 ms (same source, one padding function re-aligning the promoted
+    loop), and four top-level statements move `arrays` from 9 ms to 26 ms. Any
+    number measured on one layout is therefore worth ±2x, and the promoted
+    loops and calls the rows actually pay for are the ones this change does not
+    touch. The next lever is unchanged: the whole-body allocation of (a)/(b).
+
 43. **[P1] The signature rule is the default; the escape is the debt.**
     The language is heading to strong typing with `any` as the only dynamic
     type, so a signature must spell out every type. Every compile now rejects a
@@ -1267,8 +1291,9 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `oskel-frontend` and `oskel.lsp_install` drives the staged binary
     without a library path. The C++ server remains the arm64 fallback.
     Cross-file definition, hover and rename are implemented over the import
-    graph (the open document and its resolved modules), and `workspace/symbol`
-    scans the workspace root for declarations outside that graph. Incremental
+    graph (the open document and its resolved modules), references include the
+    declaration on request, and `workspace/symbol` scans the workspace root for
+    declarations outside that graph. Incremental
     sync (`change: 2`) is implemented, including UTF-16 range application, and
     `initializationOptions`/`workspace/didChangeConfiguration` set the
     `OSKEL_MODULE_ROOT` and `OSKEL_PACKAGES` roots through the ABI.

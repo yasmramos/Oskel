@@ -143,6 +143,15 @@ oskel_frontend_result* oskel_frontend_rename_project(const char* source, const c
                                                      const char* new_name);
 
 /*
+ * Every reference to the symbol under the cursor, including the declaration
+ * when `include_declaration` is non-zero. Answers the same
+ * `{"valid":...,"files":[{"file":...,"locations":[...]}]}` shape as rename.
+ */
+oskel_frontend_result* oskel_frontend_references_project(const char* source, const char* name,
+                                                         const char* argv0, int line, int character,
+                                                         int include_declaration);
+
+/*
  * Workspace configuration for the `_project` queries. `module_root` overrides
  * the document's directory and `$OSKEL_MODULE_ROOT`; `packages_dir` overrides
  * `$OSKEL_PACKAGES`. An empty string (or NULL) clears that override and falls

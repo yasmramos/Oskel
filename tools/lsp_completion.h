@@ -132,6 +132,10 @@ RenameTarget prepareRename(const std::string& source, const std::string& name, i
 RenameResult rename(const std::string& source, const std::string& name, int line, int character,
                     const std::string& newName);
 
+// Every reference to the symbol under the cursor, including its declaration.
+RenameResult references(const std::string& source, const std::string& name, int line,
+                        int character);
+
 // Signature help for the call whose argument list contains the cursor. The
 // callee is resolved from the token before the innermost unmatched `(`; a
 // member call resolves its receiver through the same type index as completion

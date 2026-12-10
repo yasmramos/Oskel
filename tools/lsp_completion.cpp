@@ -1167,26 +1167,10 @@ RenameTarget prepareRename(const std::string& source, const std::string& name, i
   return target;
 }
 
-RenameResult rename(const std::string& source, const std::string& name, int line, int character,
-                    const std::string& newName) {
+RenameResult collectReferences(const std::string& source, const std::string& name, int line,
+                               int character, const std::string& action,
+                               const std::string& failure) {
   RenameResult result;
-  if (!isIdentifierName(newName)) {
-    result.error = "the new name is not a valid identifier";
-    return result;
-  }
-  if (isKeywordName(newName)) {
-    result.error = "cannot rename to the keyword '" + newName + "'";
-    return result;
-  }
-  if (isBuiltinName(newName)) {
-    result.error = "cannot rename to the builtin '" + newName + "'";
-    return result;
-  }
-  if (isPrivateName(newName)) {
-    result.error = "cannot rename to a compiler-private name";
-    return result;
-  }
-
   const Parsed parsed = parse(source, name);
   if (!parsed.ok) {
     result.error = "the document does not parse";
@@ -1202,11 +1186,11 @@ RenameResult rename(const std::string& source, const std::string& name, int line
   const Snapshot cursorSnapshot = snapshotAt(parsed, token->line);
   const Resolved target = resolveToken(parsed, cursorSnapshot, *token);
   if (!target.found || !target.renameable || !hasDeclaration(target)) {
-    result.error = "this symbol cannot be renamed";
+    result.error = failure;
     return result;
   }
   if (isShadowedLocal(parsed, cursorSnapshot, target)) {
-    result.error = "cannot rename: '" + target.name + "' is shadowed in this scope";
+    result.error = "cannot " + action + ": '" + target.name + "' is shadowed in this scope";
     return result;
   }
 
@@ -1229,12 +1213,12 @@ RenameResult rename(const std::string& source, const std::string& name, int line
       }
       const Token* receiver = previousToken(parsed.tokens, previous);
       if (receiver == nullptr || receiver->type != Tok::Ident) {
-        result.error = "cannot rename: the receiver type is not known";
+        result.error = "cannot " + action + ": the receiver type is not known";
         return result;
       }
       const std::string type = typeOfName(snapshotFor(candidate.line), receiver->lexeme);
       if (type.empty() || baseType(type) == "any") {
-        result.error = "cannot rename: the type of '" + receiver->lexeme + "' is unknown";
+        result.error = "cannot " + action + ": the type of '" + receiver->lexeme + "' is unknown";
         return result;
       }
     }
@@ -1252,13 +1236,44 @@ RenameResult rename(const std::string& source, const std::string& name, int line
     result.locations.push_back(tokenLocation(candidate));
   }
   if (result.locations.empty()) {
-    result.error = "this symbol cannot be renamed";
+    result.error = failure;
     return result;
   }
   result.valid = true;
   return result;
 }
 
+RenameResult references(const std::string& source, const std::string& name, int line,
+                        int character) {
+  return collectReferences(source, name, line, character, "reference",
+                           "this symbol cannot be referenced");
+}
+
+RenameResult rename(const std::string& source, const std::string& name, int line, int character,
+                    const std::string& newName) {
+  if (!isIdentifierName(newName)) {
+    RenameResult result;
+    result.error = "the new name is not a valid identifier";
+    return result;
+  }
+  if (isKeywordName(newName)) {
+    RenameResult result;
+    result.error = "cannot rename to the keyword '" + newName + "'";
+    return result;
+  }
+  if (isBuiltinName(newName)) {
+    RenameResult result;
+    result.error = "cannot rename to the builtin '" + newName + "'";
+    return result;
+  }
+  if (isPrivateName(newName)) {
+    RenameResult result;
+    result.error = "cannot rename to a compiler-private name";
+    return result;
+  }
+  return collectReferences(source, name, line, character, "rename",
+                           "this symbol cannot be renamed");
+}
 int openCallBefore(const std::vector<Token>& tokens, int line, int col) {
   int depth = 0;
   for (int index = static_cast<int>(tokens.size()) - 1; index >= 0; --index) {
