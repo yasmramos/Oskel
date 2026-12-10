@@ -305,6 +305,8 @@ class Compiler {
     // jumping out: a 1-based scope count, so `emitDeferredBlocks(deferMinDepth)`
     // runs every scope from the innermost down to and including it.
     size_t deferMinDepth = 0;
+    // The name `label: loop` gave the loop, empty when it is unlabeled.
+    std::string label;
   };
 
   // Pushes the `Loop` for one loop body and pops it on scope exit. `finish()`
@@ -313,9 +315,11 @@ class Compiler {
   // stale loop on the stack.
   class LoopScope {
    public:
-    LoopScope(std::vector<Loop>& loops, size_t deferMinDepth) : loops_(loops) {
+    LoopScope(std::vector<Loop>& loops, size_t deferMinDepth, std::string label = {})
+        : loops_(loops) {
       loops_.push_back(Loop{});
       loops_.back().deferMinDepth = deferMinDepth;
+      loops_.back().label = std::move(label);
     }
     ~LoopScope() { loops_.pop_back(); }
     LoopScope(const LoopScope&) = delete;
@@ -1007,6 +1011,10 @@ class Compiler {
   // into it; answers the slot, or -1 when the loop is not eligible.
   int beginArenaScope();
   void endArenaScope(int markSlot);
+  // The index in `loops_` a `break`/`continue` targets: the innermost loop for
+  // an empty label, or the innermost enclosing loop with that label. Answers
+  // `loops_.size()` when no enclosing loop carries the label.
+  size_t loopTarget(const std::string& label) const;
   void compileBreak(const Stmt& stmt);
   void compileContinue(const Stmt& stmt);
   void compileDefer(const DeferStmt& stmt);
