@@ -249,11 +249,12 @@ class CommandPalette extends TextField {
       let textColor = row == self.highlight ? self.rowActiveColor : self.rowColor;
       let hint = command.hint == nil ? "" : command.hint;
       internal.push(out, "text", self.panelX + self.panelPadding,
-            top + self.rowHeight - 11, self.panelW - self.panelPadding * 2,
-            14, textColor, command.label, 14);
+            top + int(self.rowHeight / 2) - 1,
+            self.panelW - self.panelPadding * 2, 14, textColor,
+            command.label, 14);
       if (hint != "") {
         internal.push(out, "text", self.panelX + self.panelPadding,
-              top + self.rowHeight - 1,
+              top + self.rowHeight - 4,
               self.panelW - self.panelPadding * 2, 11, self.hintColor,
               hint, 11);
       }

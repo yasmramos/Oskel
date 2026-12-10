@@ -18,6 +18,15 @@ fn countKind(commands: array, kind: string): int {
   return count;
 }
 
+fn textY(commands: array, text: string): int {
+  for cmd in commands {
+    if (cmd.kind == "text" && cmd.text == text) {
+      return cmd.y;
+    }
+  }
+  return -1;
+}
+
 var accordionOpen = [];
 var drawerClosed = 0;
 var paletteRan = "";
@@ -137,6 +146,12 @@ palette.show();
 ui.layout(paletteRoot, 640, 480);
 assertEq(palette.open, true);
 assertEq(len(palette.filtered), 3);
+let paletteCommands = ui.commands(paletteRoot);
+let labelY = textY(paletteCommands, "Open file");
+let hintY = textY(paletteCommands, "Ctrl+O");
+assertEq(labelY > 0, true);
+assertEq(hintY > 0, true);
+assertEq(hintY - labelY >= 14, true);
 assertEq(palette.insert("o"), true);
 assertEq(palette.value, "o");
 assertEq(len(palette.filtered), 2);
