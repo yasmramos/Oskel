@@ -1,0 +1,137 @@
+// `std.ui.widgets.TimePicker` is a class module: one file, one public class.
+
+import std.ui.widgets.TextField as TextField;
+
+// A `HH:MM` field with arrow-key stepping. Typing stays free-form: the value
+// and the callback update only when the text is a valid time, so a partial
+// edit never raises. Up/Down step by `step` minutes and wrap at midnight.
+class TimePicker extends TextField {
+  hour: int = 0;
+  minute: int = 0;
+  step: int = 5;
+  onTime: any = nil;
+
+  fn init(value: any, onChange: function) {
+    let parsed = _timeParse(value == nil ? "12:00" : str(value));
+    super(_timeFormat(parsed[0], parsed[1]), "HH:MM", nil);
+    self.hour = parsed[0];
+    self.minute = parsed[1];
+    self.onTime = onChange;
+    self.onChange = (text: string) => {
+      _ = self._edited(text);
+    };
+  }
+
+  fn _edited(text: string): bool {
+    let parsed = _timeParse(text);
+    if (parsed[0] < 0) {
+      return false;
+    }
+    if (parsed[0] == self.hour && parsed[1] == self.minute) {
+      return false;
+    }
+    self.hour = parsed[0];
+    self.minute = parsed[1];
+    if (self.onTime != nil) {
+      self.onTime(self.text());
+    }
+    return true;
+  }
+
+  fn text(): string {
+    return _timeFormat(self.hour, self.minute);
+  }
+
+  fn withStep(minutes: int) {
+    self.step = minutes > 0 ? minutes : 1;
+    return self;
+  }
+
+  fn setTime(hour: int, minute: int): bool {
+    let parsed = _timeParse(_timeFormat(hour, minute));
+    if (parsed[0] < 0) {
+      return false;
+    }
+    if (parsed[0] == self.hour && parsed[1] == self.minute) {
+      return false;
+    }
+    self.hour = parsed[0];
+    self.minute = parsed[1];
+    self.value = self.text();
+    self.caret = len(self.value);
+    self.anchor = self.caret;
+    if (self.onTime != nil) {
+      self.onTime(self.text());
+    }
+    return true;
+  }
+
+  fn stepBy(delta: int): bool {
+    if (delta == 0) {
+      return false;
+    }
+    var total = self.hour * 60 + self.minute + delta * self.step;
+    total = ((total % 1440) + 1440) % 1440;
+    return self.setTime(total / 60, total % 60);
+  }
+
+  fn adjust(delta: int): bool {
+    if (self.disabled) {
+      return false;
+    }
+    return self.stepBy(delta);
+  }
+
+  fn submit(): bool {
+    let parsed = _timeParse(self.value);
+    if (parsed[0] >= 0) {
+      self.hour = parsed[0];
+      self.minute = parsed[1];
+      self.value = self.text();
+      self.caret = len(self.value);
+      self.anchor = self.caret;
+    } else {
+      self.value = self.text();
+      self.caret = len(self.value);
+      self.anchor = self.caret;
+    }
+    return super.submit();
+  }
+}
+
+fn _timeDigits(text: string): bool {
+  if (len(text) == 0) {
+    return false;
+  }
+  for c in text {
+    if (c < "0" || c > "9") {
+      return false;
+    }
+  }
+  return true;
+}
+
+fn _timeParse(text: string): array {
+  let parts = text.trim().split(":");
+  if (len(parts) != 2 || !_timeDigits(parts[0]) || !_timeDigits(parts[1])) {
+    return [-1, -1];
+  }
+  let h = int(parts[0]);
+  let m = int(parts[1]);
+  if (h < 0 || h > 23 || m < 0 || m > 59) {
+    return [-1, -1];
+  }
+  return [h, m];
+}
+
+fn _timeFormat(hour: int, minute: int): string {
+  var h = str(hour);
+  var m = str(minute);
+  if (len(h) < 2) {
+    h = "0" + h;
+  }
+  if (len(m) < 2) {
+    m = "0" + m;
+  }
+  return h + ":" + m;
+}

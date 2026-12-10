@@ -10,6 +10,12 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Time picker.** `std.ui.TimePicker` is a `TextField` for `HH:MM`:
+  `hour`/`minute`, `setTime`, `withStep` and Up/Down stepping that wraps at
+  midnight. A partial edit stays in the field without raising, and
+  `onChange(value)` runs only for a valid time. It is plain Oskel over the
+  portable surface; `examples/ui/time_picker.oskl` and its screenshot show a
+  scheduling form.
 
 - **Sparklines.** `std.ui.Sparkline` scales a series into a small chart and
   draws a continuous line or a row of bars. `withRange` pins the vertical
