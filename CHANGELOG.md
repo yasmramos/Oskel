@@ -16,6 +16,12 @@ may change between minor versions.
   `selectToday()` summarise the pair. It is plain Oskel over the portable
   surface; `examples/ui/date_range_picker.oskl` and its screenshot show a trip
   range.
+- **Time picker.** `std.ui.TimePicker` is a `TextField` for `HH:MM`:
+  `hour`/`minute`, `setTime`, `withStep` and Up/Down stepping that wraps at
+  midnight. A partial edit stays in the field without raising, and
+  `onChange(value)` runs only for a valid time. It is plain Oskel over the
+  portable surface; `examples/ui/time_picker.oskl` and its screenshot show a
+  scheduling form.
 
 - **Context menus.** `std.ui.ContextMenu` opens a `Menu` at a pointer
   position, clamps the panel to the viewport, closes on selection or an
