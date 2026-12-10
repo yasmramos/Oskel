@@ -14,6 +14,11 @@ may change between minor versions.
   clear control and a `withSearch(onSearch)` callback that runs on Return and
   on clear. It is plain Oskel over the portable surface;
   `examples/ui/search_field.oskl` and its screenshot show a package search.
+- **Number field.** `std.ui.NumberField` is an integer `TextField` with
+  minus/plus steppers. Free-form typing commits only when the text is a whole
+  number, `adjust(delta)` applies the step, and `setNumber(n)` clamps to the
+  range. It is plain Oskel over the portable surface;
+  `examples/ui/number_field.oskl` and its screenshot show a ticket form.
 - **Split button.** `std.ui.SplitButton` pairs a primary action with a
   chevron that opens a `Menu` of related actions. The menu flips and clamps
   to the viewport, closes on selection or an outside click, and keeps the

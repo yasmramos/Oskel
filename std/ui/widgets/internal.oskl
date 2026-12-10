@@ -8,6 +8,7 @@
 fn isTextInput(node: any): bool {
   let kind = type(node);
   return kind == "TextField" || kind == "Input" || kind == "SearchField" || kind == "Combobox" || kind == "CodeEditor" || kind == "CommandPalette" || kind == "TimePicker";
+  return kind == "TextField" || kind == "Input" || kind == "NumberField" || kind == "Combobox" || kind == "CodeEditor" || kind == "CommandPalette" || kind == "TimePicker";
 }
 
 fn max(a: any, b: any): any {
@@ -268,7 +269,10 @@ fn collectFocusable(node: any, out: array): void {
     return;
   }
   if (kind == "Button" || kind == "Checkbox" || kind == "TextField" ||
-      kind == "Input" || kind == "SearchField" || kind == "TimePicker" ||
+      kind == "Input" ||
+      kind == "SearchField" ||
+      kind == "TimePicker" ||
+      kind == "NumberField" ||
       kind == "Slider" || kind == "DoubleSlider" ||
       kind == "List" || kind == "TreeView" || kind == "Breadcrumb" ||
       kind == "Switch" || kind == "Radio" || kind == "Tabs" ||
