@@ -11,6 +11,11 @@ may change between minor versions.
 
 ### Added
 
+- **More `std.math` helpers.** `sign`, `log2`, `log10`, `hypot`, `lerp`,
+  `approxEqual`, `isNaN`, `isFinite`, `isInfinite`, `roundTo`, `gcd` and `lcm`,
+  plus the `TAU`, `LN2`, `LN10`, `INFINITY` and `NAN` constants; `log2`/`log10`
+  are `log` ratios, so they need no new host symbol.
+
 - **Time picker.** `std.ui.TimePicker` is a `TextField` for `HH:MM`:
   `hour`/`minute`, `setTime`, `withStep` and Up/Down stepping that wraps at
   midnight. A partial edit stays in the field without raising, and
