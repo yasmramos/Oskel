@@ -74,10 +74,10 @@ void testOperandTable() {
   assert(sameSet(readsOf(ins(OpCode::MOVE, 3, 4)), {4}));
   assert(sameSet(writesOf(ins(OpCode::MOVE, 3, 4)), {3}));
 
-  const OpCode binary[] = {OpCode::ADD, OpCode::SUB, OpCode::MUL, OpCode::DIV, OpCode::MOD,
+  const OpCode binary[] = {OpCode::ADD, OpCode::SUB,  OpCode::MUL, OpCode::DIV,  OpCode::MOD,
                            OpCode::POW, OpCode::BAND, OpCode::BOR, OpCode::BXOR, OpCode::SHL,
-                           OpCode::SHR, OpCode::EQ, OpCode::NEQ, OpCode::LT, OpCode::LTE,
-                           OpCode::GT, OpCode::GTE, OpCode::IN};
+                           OpCode::SHR, OpCode::EQ,   OpCode::NEQ, OpCode::LT,   OpCode::LTE,
+                           OpCode::GT,  OpCode::GTE,  OpCode::IN};
   for (OpCode op : binary) {
     assert(sameSet(readsOf(ins(op, 1, 2, 3)), {2, 3}));
     assert(sameSet(writesOf(ins(op, 1, 2, 3)), {1}));
@@ -175,11 +175,11 @@ void testBranch() {
 void testLoop() {
   // R1 = 0; loop: R1 = R1 + R2; if R1 < R3 then loop; return R1
   Bytecode code = proto({
-      ins(OpCode::LOADK, 1),         // 0
-      ins(OpCode::ADD, 1, 1, 2),     // 1  (R1 carries across the back edge)
-      ins(OpCode::LT, 4, 1, 3),      // 2
-      ins(OpCode::JMP_IF_TRUE, 4),   // 3 -> 1
-      ins(OpCode::RETURN, 1),        // 4
+      ins(OpCode::LOADK, 1),        // 0
+      ins(OpCode::ADD, 1, 1, 2),    // 1  (R1 carries across the back edge)
+      ins(OpCode::LT, 4, 1, 3),     // 2
+      ins(OpCode::JMP_IF_TRUE, 4),  // 3 -> 1
+      ins(OpCode::RETURN, 1),       // 4
   });
   code.code[3].jump = 1;
   const oskel::native::Liveness live = oskel::native::computeLiveness(code);
