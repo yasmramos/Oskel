@@ -10,6 +10,11 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Password field.** `std.ui.PasswordField` is a `TextField` that masks one
+  character per input and offers a `show`/`hide` control at its right edge.
+  `reveal`/`withReveal(true)` toggle it, while `text()` keeps returning the
+  real value. It is plain Oskel over the portable surface;
+  `examples/ui/password_field.oskl` and its screenshot show a sign-in form.
 - **Transfer list.** `std.ui.TransferList` shows two `List`s with move
   buttons between them. `items()` reads the picked column, the single and
   bulk moves keep both columns in sync, and `onChange` runs after every move.
