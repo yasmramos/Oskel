@@ -9,6 +9,8 @@
 #endif
 
 #include <cassert>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 #include "oskel_frontend_c.h"
@@ -166,6 +168,51 @@ void testFormatReportsALexError() {
   assert(contains(json, "\"message\":"));
 }
 
+void testProjectNavigation() {
+  const std::filesystem::path root =
+      std::filesystem::temp_directory_path() / "oskel-frontend-c-project";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(root);
+  {
+    std::ofstream helper(root / "helper.oskl", std::ios::binary);
+    helper << "fn greet(name: string): string {\n"
+              "  return name;\n"
+              "}\n";
+  }
+  const std::filesystem::path main = root / "main.oskl";
+  const std::string source =
+      "import helper;\n"
+      "\n"
+      "fn main(): void {\n"
+      "  print(helper.greet(\"world\"));\n"
+      "}\n";
+  const std::string name = main.string();
+  const std::string helperFile = (root / "helper.oskl").string();
+
+  const std::string definition = resultText(
+      oskel_frontend_definition_project(source.c_str(), name.c_str(), "oskel-lsp", 3, 16));
+  assert(contains(definition, "\"valid\":true"));
+  assert(contains(definition, helperFile));
+  assert(contains(definition, "\"line\":0"));
+
+  const std::string hover =
+      resultText(oskel_frontend_hover_project(source.c_str(), name.c_str(), "oskel-lsp", 3, 16));
+  assert(contains(hover, "\"found\":true"));
+  assert(contains(hover, "fn greet(name: string): string"));
+
+  const std::string prepared = resultText(
+      oskel_frontend_prepare_rename_project(source.c_str(), name.c_str(), "oskel-lsp", 3, 16));
+  assert(contains(prepared, "\"placeholder\":\"greet\""));
+
+  const std::string rename = resultText(
+      oskel_frontend_rename_project(source.c_str(), name.c_str(), "oskel-lsp", 3, 16, "welcome"));
+  assert(contains(rename, "\"valid\":true"));
+  assert(contains(rename, helperFile));
+  assert(contains(rename, name));
+
+  std::filesystem::remove_all(root);
+}
+
 void testNullHandle() {
   assert(oskel_frontend_result_json(nullptr) == nullptr);
   oskel_frontend_result_free(nullptr);
@@ -187,6 +234,7 @@ int main() {
   testPrepareRename();
   testRename();
   testRenameRefusal();
+  testProjectNavigation();
   testFormatReturnsCanonicalText();
   testFormatEscapesJson();
   testFormatReportsALexError();

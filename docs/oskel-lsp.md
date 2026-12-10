@@ -42,11 +42,9 @@ migration plan is in [tooling-migration.md](tooling-migration.md).
 | `textDocument/formatting` | One full-document edit from the `oskel-fmt` core, or `[]` when the buffer is already canonical or does not lex. |
 | `textDocument/completion` | Top-level declarations, locals and parameters in scope, members after `.`, keywords, builtins, annotations after `@`. |
 | `textDocument/signatureHelp` | The signature of a function, constructor or method call whose argument list contains the cursor, with the active parameter from the top-level comma count. |
-| `textDocument/hover` | A Markdown signature or type for the name under the cursor: functions, methods, fields, enum members, locals, parameters, types, keywords and builtins. |
-| `textDocument/definition` | The declaration of a top-level name, local, parameter, member or struct-literal field. |
-| `textDocument/prepareRename` / `textDocument/rename` | A same-document rename of a function, type, local, parameter, field, method or enum member. |
-
-Cross-file navigation is a later slice (BACKLOG §20 #22).
+| `textDocument/hover` | A Markdown signature or type for the name under the cursor: functions, methods, fields, enum members, locals, parameters, types, keywords and builtins. An imported name shows the declaration's signature from its module. |
+| `textDocument/definition` | The declaration of a top-level name, local, parameter, member or struct-literal field, including an imported export in another file. |
+| `textDocument/prepareRename` / `textDocument/rename` | A rename of a function, type, local, parameter, field, method or enum member; an imported export is renamed in its defining module and in every reference in the open document. |
 
 ## Completion
 
@@ -111,8 +109,33 @@ conservative: it refuses a builtin, a keyword, a compiler-private name, `self`,
 a local shadowed by another declaration in the same function, and a member
 reached through a receiver whose type is unknown (including `any`). Those
 refusals are errors rather than a partial edit, because a rename that misses a
-reference produces a program that no longer compiles. Cross-file renames and
-renames of import aliases are not supported yet.
+reference produces a program that no longer compiles. Renames of import aliases
+are not supported.
+
+### Cross-file navigation
+
+Definition and hover resolve through the document's import graph. The project
+index parses the open buffer, resolves every `import` with the compiler's own
+`ModuleResolver` (`$OSKEL_MODULE_ROOT`, the standard library and the installed
+packages, exactly as `oskel --check` does), and indexes each module's public
+top-level names. It understands all four import forms:
+
+- `import helper;` binds both `helper` and the full path (`std.math`) and
+  resolves `helper.greet` and `std.math.PI`;
+- `import helper as h;` resolves `h.greet`;
+- `import { greet } from helper;` resolves the imported name and its uses;
+- `import helper.*;` resolves a name exported by exactly one wildcard module.
+
+A module name itself goes to the module file, and a class module such as
+`import std.io.StringReader;` goes to the class declaration. A same-document
+declaration still wins over an imported name, so a local shadow keeps its own
+definition.
+
+Cross-file rename edits the defining module (through the same single-file
+resolver, so its private references move too) and the open document. It refuses
+when another loaded module imports the target module, because that reference
+would be left stale; a full workspace rename needs a workspace index, not the
+import graph of one open file.
 
 ## Signature help
 
@@ -185,8 +208,10 @@ as the fallback when the server is not installed.
   the declaration/outside-call refusals), hover on a function, field, local,
   parameter, enum member, type, keyword and builtin, definition of each, `self`
   and class members, prepare/rename of a function, field, parameter, local,
-  enum member, method and class, and the refusals (keyword, builtin, shadowed
-  local, unknown receiver),
+  enum member, method and class, the refusals (keyword, builtin, shadowed
+  local, unknown receiver), and a temporary imported module that exercises
+  cross-file definition, hover, qualified/selective/alias/wildcard imports and
+  a cross-file rename of both a qualified and a selective name,
   `shutdown` and `exit`. `oskel.lsp_install` repeats the session against
   `cmake --install` output with the library path variables unset, so a missing
   rpath or an unshipped library fails the suite. It is skipped where Python 3

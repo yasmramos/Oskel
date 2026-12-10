@@ -184,7 +184,8 @@ set_target_properties(oskel_frontend PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # second parser.
 add_library(oskel_frontend_c SHARED
   "${CMAKE_CURRENT_SOURCE_DIR}/src/frontend/frontend_c.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp_completion.cpp")
+  "${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp_completion.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp_project.cpp")
 target_link_libraries(oskel_frontend_c PRIVATE oskel_frontend)
 target_include_directories(oskel_frontend_c PUBLIC include)
 target_include_directories(oskel_frontend_c PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tools")
@@ -748,6 +749,7 @@ install(TARGETS oskel-fmt RUNTIME DESTINATION bin)
 # end only: no VM, no JIT and no AOT backend.
 add_executable(oskel-lsp "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskel_lsp_main.cpp"
                          "${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp_completion.cpp"
+                         "${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp_project.cpp"
                          "${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp_json.cpp")
 target_include_directories(oskel-lsp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tools")
 target_link_libraries(oskel-lsp PRIVATE oskel_frontend)
@@ -2989,6 +2991,15 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_clipboard.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # Text-field undo/redo is pure Oskel over the portable surface: the history,
+    # the shortcuts and selection restoration must agree under `oskel build`.
+    add_test(NAME oskel.build_binary_ui_undo
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_ui_undo"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_undo.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # The application widgets (Select, TabView, Spinner, Modal, Toast and
     # Tooltip) are plain Oskel over the same portable surface, so their layout,
     # display list and pointer behaviour must agree with the VM.
@@ -5014,6 +5025,17 @@ endif()
         "-DOSKEL_TEST_NAME=oskel.build_wasm_ui_clipboard"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_clipboard.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # Text-field undo/redo must also match the VM on the WebAssembly module.
+    add_test(NAME oskel.build_wasm_ui_undo
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_ui_undo"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_ui_undo.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"

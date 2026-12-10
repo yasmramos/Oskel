@@ -55,6 +55,21 @@ struct Item {
   std::vector<std::string> parameters;
 };
 
+// One public top-level declaration of a module, for cross-file navigation.
+// `line`/`col` are 1-based declaration-name positions, like the lexer's.
+struct Export {
+  std::string name;
+  std::string detail;
+  int kind = Text;
+  int line = 0;
+  int col = 0;
+};
+
+// The public top-level names of a module: functions, classes, structs, enums,
+// annotations, constants and `extern` declarations, with private names
+// (`_`/`$`/`__oskel`) omitted. A module that does not parse has no exports.
+std::vector<Export> exports(const std::string& source, const std::string& name);
+
 // A zero-based LSP range.
 struct Location {
   int line = 0;

@@ -1415,6 +1415,24 @@ fn pasteFocused(root: any, text: string): bool {
   return node.paste(text);
 }
 
+@MustUse
+fn undoFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.undo();
+}
+
+@MustUse
+fn redoFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.redo();
+}
+
 // PageUp/PageDown move the focused list, menu or multi-line Input by one
 // viewport. When that widget has no page action left (or the focus is a button,
 // checkbox, single-line field or slider), the nearest enclosing Scroll pages

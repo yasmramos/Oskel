@@ -4,6 +4,7 @@
 // same errors and the same layout as the CLI.
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <exception>
 #include <iostream>
@@ -21,6 +22,7 @@
 #include "frontend/cli_internal.h"
 #include "frontend/format.h"
 #include "lsp_completion.h"
+#include "lsp_project.h"
 #include "lsp_json.h"
 
 namespace {
@@ -182,6 +184,19 @@ lsp::Json fullRange(const std::string& text) {
   range.set("start", position(0, 0));
   range.set("end", position(static_cast<int>(last), utf16Length(lineAt(text, last))));
   return range;
+}
+
+std::string pathToUri(const std::string& path) {
+  std::string normalized = path;
+  for (char& c : normalized) {
+    if (c == '\\') c = '/';
+  }
+  if (normalized.size() >= 3 && normalized[0] == '/' &&
+      std::isalpha(static_cast<unsigned char>(normalized[1])) && normalized[2] == ':') {
+    normalized.erase(0, 1);
+  }
+  if (!normalized.empty() && normalized[0] == '/') return "file://" + normalized;
+  return "file:///" + normalized;
 }
 
 lsp::Json rangeJson(const lsp_completion::Location& location) {
@@ -593,8 +608,8 @@ int main(int argc, char** argv) {
       int character = 0;
       cursorPosition(message, line, character);
       try {
-        const lsp_completion::Hover info = lsp_completion::hover(
-            found->second.text, uriToPath(found->second.uri), line, character);
+        const lsp_project::Hover info = lsp_project::hover(
+            found->second.text, uriToPath(found->second.uri), argv[0], line, character);
         if (!info.found) {
           sendResult(*id, lsp::Json::nullValue());
           continue;
@@ -629,15 +644,15 @@ int main(int argc, char** argv) {
       int character = 0;
       cursorPosition(message, line, character);
       try {
-        const lsp_completion::Location location = lsp_completion::definition(
-            found->second.text, uriToPath(found->second.uri), line, character);
+        const lsp_project::Definition location = lsp_project::definition(
+            found->second.text, uriToPath(found->second.uri), argv[0], line, character);
         if (!location.valid) {
           sendResult(*id, lsp::Json::nullValue());
           continue;
         }
         lsp::Json target = obj();
-        target.set("uri", str(found->second.uri));
-        target.set("range", rangeJson(location));
+        target.set("uri", str(pathToUri(location.file)));
+        target.set("range", rangeJson(location.range));
         lsp::Json result = arr();
         result.array.push_back(std::move(target));
         sendResult(*id, result);
@@ -664,8 +679,8 @@ int main(int argc, char** argv) {
       int character = 0;
       cursorPosition(message, line, character);
       try {
-        const lsp_completion::RenameTarget target = lsp_completion::prepareRename(
-            found->second.text, uriToPath(found->second.uri), line, character);
+        const lsp_project::RenameTarget target = lsp_project::prepareRename(
+            found->second.text, uriToPath(found->second.uri), argv[0], line, character);
         if (!target.valid) {
           sendResult(*id, lsp::Json::nullValue());
           continue;
@@ -699,21 +714,24 @@ int main(int argc, char** argv) {
       int character = 0;
       cursorPosition(message, line, character);
       try {
-        const lsp_completion::RenameResult result = lsp_completion::rename(
-            found->second.text, uriToPath(found->second.uri), line, character, newName->string);
+        const lsp_project::RenameResult result =
+            lsp_project::rename(found->second.text, uriToPath(found->second.uri), argv[0], line,
+                                character, newName->string);
         if (!result.valid) {
           sendError(*id, -32602, result.error.empty() ? "cannot rename this symbol" : result.error);
           continue;
         }
-        lsp::Json edits = arr();
-        for (const lsp_completion::Location& location : result.locations) {
+        lsp::Json changes = obj();
+        for (const lsp_project::RenameEdit& location : result.edits) {
+          const std::string targetUri = pathToUri(location.file);
+          const lsp::Json* existing = changes.find(targetUri);
+          lsp::Json edits = existing != nullptr && existing->isArray() ? *existing : arr();
           lsp::Json edit = obj();
-          edit.set("range", rangeJson(location));
+          edit.set("range", rangeJson(location.range));
           edit.set("newText", str(newName->string));
           edits.array.push_back(std::move(edit));
+          changes.set(targetUri, std::move(edits));
         }
-        lsp::Json changes = obj();
-        changes.set(found->second.uri, std::move(edits));
         lsp::Json workspaceEdit = obj();
         workspaceEdit.set("changes", std::move(changes));
         sendResult(*id, workspaceEdit);

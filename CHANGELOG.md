@@ -21,6 +21,19 @@ may change between minor versions.
   layout, display list, focus and interaction. `examples/ui/widgets_batch2.oskl`
   and its screenshot show the batch on the dark theme.
 
+- **Cross-file navigation in the language server.** `textDocument/definition`
+  and `textDocument/hover` now resolve through the document's imports: a
+  qualified module member (`helper.greet`), a selective import
+  (`import { greet } from helper`), an alias and a wildcard. The project index
+  uses the compiler's `ModuleResolver`, so `$OSKEL_MODULE_ROOT`, the standard
+  library and installed packages resolve exactly as in `oskel --check`.
+  `textDocument/rename` renames an imported export in its defining module and
+  in every reference in the open document, and refuses when another loaded
+  module imports the same module. New ABI endpoints are
+  `oskel_frontend_definition_project`, `oskel_frontend_hover_project`,
+  `oskel_frontend_prepare_rename_project` and
+  `oskel_frontend_rename_project`; `tests/lsp_session.py` covers both servers.
+
 - **The first application-widget batch.** `std.ui` now exports `Icon`,
   `IconButton`, `Link`, `Avatar`, `Skeleton`, `EmptyState`, `Toolbar`,
   `StatusBar`, `SegmentedControl` and `ToggleButton`. They are plain Oskel over
@@ -94,6 +107,18 @@ may change between minor versions.
   SQL the engine refuses. Covered by `tests/101_std_sql.oskl`,
   `tests/native_build_sql.oskl`, `oskel.build_binary_101_std_sql` and
   `oskel.build_wasm_sql`.
+
+### Fixed
+
+- **Asynchronous socket reads decode a multibyte character split across two
+  reads.** `std.internal.net_async.recvExact` decoded each `recvSome` result on
+  its own and compared `len` (code points) with the requested byte count, so a
+  UTF-8 sequence whose bytes arrived in two reads failed with "the bytes are not
+  valid UTF-8" instead of decoding whole. It now accumulates the raw bytes and
+  decodes once at the end. `std.internal.net` gains `recvSomeBytes` and
+  `sendAllBytes`, the raw-byte pair the sync and async readers share, and
+  `tests/72_net_async.oskl` sends the two bytes of `é` in separate writes to pin
+  the split.
 
 ## [0.7.0] - 2026-12-09
 

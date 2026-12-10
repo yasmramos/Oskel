@@ -1,0 +1,123 @@
+// Undo and redo for the text fields: the browser shortcuts, the direct
+// `ui.undoFocused`/`ui.redoFocused` helpers, selection restoration and the
+// redo stack reset must agree on the VM, under `oskel build` and on WASM.
+import std.ui as ui;
+import std.ui.browser as browser;
+
+fn assert(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+var changed = "";
+fn onChange(value: string): void {
+  changed = value;
+}
+
+fn focusAt(root: any, node: any): void {
+  _ = browser.dispatch(root, browser.EVENT_POINTER_DOWN,
+                       node.x + 8, node.y + int(node.h / 2), 0);
+  _ = browser.dispatch(root, browser.EVENT_POINTER_UP,
+                       node.x + 8, node.y + int(node.h / 2), 0);
+}
+
+// A single-line field records each edit and restores value, caret and anchor.
+let field = ui.TextField("", "name", onChange);
+let root = ui.Window("Undo", 240, 120, ui.Padding(12, field));
+ui.layout(root, 240, 120);
+focusAt(root, field);
+assertEq(browser.dispatch(root, browser.EVENT_KEY_DOWN, browser.KEY_Z, browser.MOD_CTRL, 0), false);
+assertEq(browser.dispatch(root, browser.EVENT_KEY_DOWN, browser.KEY_Y, browser.MOD_CTRL, 0), false);
+assertEq(browser.dispatch(root, browser.EVENT_TEXT, 97, 0, 0), true);
+assertEq(field.value, "a");
+assertEq(changed, "a");
+assertEq(browser.dispatch(root, browser.EVENT_TEXT, 98, 0, 0), true);
+assertEq(field.value, "ab");
+assertEq(browser.dispatch(root, browser.EVENT_KEY_DOWN, browser.KEY_Z, browser.MOD_CTRL, 0), true);
+assertEq(field.value, "a");
+assertEq(field.caret, 1);
+assertEq(changed, "a");
+assertEq(browser.dispatch(root, browser.EVENT_KEY_DOWN, browser.KEY_Z, browser.MOD_CTRL, 0), true);
+assertEq(field.value, "");
+assertEq(field.caret, 0);
+assertEq(browser.dispatch(root, browser.EVENT_KEY_DOWN, browser.KEY_Z, browser.MOD_CTRL, 0), false);
+assertEq(browser.dispatch(root, browser.EVENT_KEY_DOWN, browser.KEY_Y, browser.MOD_CTRL, 0), true);
+assertEq(field.value, "a");
+assertEq(browser.dispatch(root, browser.EVENT_KEY_DOWN, browser.KEY_Z,
+                          browser.MOD_CTRL | browser.MOD_SHIFT, 0), true);
+assertEq(field.value, "ab");
+
+// A new edit after an undo drops the redo stack.
+assertEq(browser.dispatch(root, browser.EVENT_KEY_DOWN, browser.KEY_Z, browser.MOD_CTRL, 0), true);
+assertEq(field.value, "a");
+assertEq(ui.insertText(root, "c"), true);
+assertEq(field.value, "ac");
+assertEq(browser.dispatch(root, browser.EVENT_KEY_DOWN, browser.KEY_Y, browser.MOD_CTRL, 0), false);
+
+// Replacing a selection records the selection so undo restores it.
+assertEq(ui.selectAllFocused(root), true);
+assertEq(ui.insertText(root, "X"), true);
+assertEq(field.value, "X");
+assertEq(ui.undoFocused(root), true);
+assertEq(field.value, "ac");
+assert(field.hasSelection());
+assertEq(field.selectionStart(), 0);
+assertEq(field.selectionEnd(), 2);
+assertEq(ui.redoFocused(root), true);
+assertEq(field.value, "X");
+
+// Cut and undo restore the text and the selection it replaced.
+assertEq(ui.selectAllFocused(root), true);
+assertEq(field.cut(), "X");
+assertEq(field.value, "");
+assertEq(ui.undoFocused(root), true);
+assertEq(field.value, "X");
+assert(field.hasSelection());
+assertEq(ui.redoFocused(root), true);
+assertEq(field.value, "");
+assertEq(ui.undoFocused(root), true);
+assertEq(field.value, "X");
+assertEq(ui.insertText(root, "Z"), true);
+assertEq(field.value, "Z");
+assertEq(ui.redoFocused(root), false);
+
+// The history keeps its newest entries when the limit is reached.
+let limited = ui.TextField("", "", onChange);
+limited.historyLimit = 2;
+_ = limited.insert("a");
+_ = limited.insert("b");
+_ = limited.insert("c");
+assertEq(limited.value, "abc");
+assertEq(limited.undo(), true);
+assertEq(limited.value, "ab");
+assertEq(limited.undo(), true);
+assertEq(limited.value, "a");
+assertEq(limited.undo(), false);
+
+// Input inherits the same history and the browser maps Ctrl+Z, Ctrl+Shift+Z
+// and Ctrl+Y to it.
+let input = ui.Input("one\ntwo", "", (value: string) => nil);
+let inputRoot = ui.Window("InputUndo", 240, 160, ui.Padding(12, input));
+ui.layout(inputRoot, 240, 160);
+focusAt(inputRoot, input);
+assertEq(input.end(), true);
+assertEq(ui.insertText(inputRoot, "X"), true);
+assertEq(input.value, "one\ntwoX");
+assertEq(browser.dispatch(inputRoot, browser.EVENT_KEY_DOWN, browser.KEY_Z, browser.MOD_CTRL, 0), true);
+assertEq(input.value, "one\ntwo");
+assertEq(input.caret, 7);
+assertEq(browser.dispatch(inputRoot, browser.EVENT_KEY_DOWN, browser.KEY_Z,
+                          browser.MOD_CTRL | browser.MOD_SHIFT, 0), true);
+assertEq(input.value, "one\ntwoX");
+assertEq(browser.dispatch(inputRoot, browser.EVENT_KEY_DOWN, browser.KEY_Z, browser.MOD_CTRL, 0), true);
+assertEq(browser.dispatch(inputRoot, browser.EVENT_KEY_DOWN, browser.KEY_Y, browser.MOD_CTRL, 0), true);
+assertEq(input.value, "one\ntwoX");
+
+print("ui undo ok");

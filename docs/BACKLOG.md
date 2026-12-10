@@ -496,11 +496,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `Transfer-Encoding` whose final coding is `chunked` is decoded while the
     message is parsed (hexadecimal byte-counted chunks, `;extension` ignored,
     trailers folded into the fields, `Trailer`/`Content-Length` dropped), and
-    the socket helpers count UTF-8 bytes, so a multibyte body round-trips. Still
-    open: TLS (a crypto library the project does not vendor), and the async
-    `std.internal.net_async.recvExact` still compares `len` (code points) with a
-    byte count and decodes each read, so a multibyte stream split across reads
-    is a follow-up there (the sync client does not have that gap).
+    the socket helpers count UTF-8 bytes, so a multibyte body round-trips. The
+    async `recvExact` accumulates raw bytes and decodes once at the end (and
+    compares the byte length, not `len`), so a multibyte character split across
+    two reads decodes whole; `tests/72_net_async.oskl` sends the two bytes of
+    `é` in separate writes to pin it. Still open: TLS (a crypto library the
+    project does not vendor).
     arm64 macOS is a separate ABI case for the hosted image. A real-network test is still out of scope; the loopback fixture is
     the deterministic harness. `std.net` keeps the address half, so the text
     module never gains a host dependency.
@@ -1175,9 +1176,9 @@ closed item and a `§N #M` reference that is not in this file resolves there.
    text input, inline IME composition
    (with selection, commit, cancel, candidate-window placement, SDL composition
    reset and focus-loss handling), Home/End caret movement, Shift selection,
-   mouse click/drag selection and Ctrl+A/C/X/V clipboard editing, window-resize
-   handling, a clipped `Scroll` with vertical and opt-in horizontal scrolling
-   and draggable scrollbars, an `Image`
+   mouse click/drag selection, Ctrl+A/C/X/V clipboard editing, text-field
+   undo/redo, window-resize handling, a clipped `Scroll` with vertical and
+   opt-in horizontal scrolling and draggable scrollbars, an `Image`
    widget, and `Slider`, `List` and `Menu` widgets (Home/End/PageUp/PageDown page
    a focused list or menu, and PageUp/PageDown page the enclosing `Scroll` when
    a descendant has focus); image fitting (`fill`, `contain`, `cover`) and the
@@ -1261,6 +1262,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     those platforms CMake installs it as `oskel-lsp` beside the private
     `oskel-frontend` and `oskel.lsp_install` drives the staged binary
     without a library path. The C++ server remains the arm64 fallback.
-    Remaining: cross-file navigation and rename, incremental sync (the server
+    Cross-file definition, hover and rename are implemented over the import
+    graph (the open document and its resolved modules); a workspace-wide index
+    for files outside that graph remains. Remaining: incremental sync (the server
     asks for full documents today); and workspace configuration for
     `OSKEL_MODULE_ROOT`/`OSKEL_PACKAGES`.
