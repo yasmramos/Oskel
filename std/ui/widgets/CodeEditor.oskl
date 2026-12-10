@@ -1,0 +1,74 @@
+// `std.ui.widgets.CodeEditor` is a class module: one file, one public class.
+
+import std.ui.widgets.Input as Input;
+import std.ui.widgets.internal as internal;
+
+// A multi-line editor with a line-number gutter. It keeps every `Input`
+// editing, selection, clipboard and IME path; `insertTab()` inserts spaces and
+// the gutter follows the visible rows as the field scrolls. Syntax
+// highlighting is deliberately out of scope: a renderer can use the display
+// list and the source text for that.
+class CodeEditor extends Input {
+  gutterWidth: int = 40;
+  gutterBackground: int = 0xFFF9FAFB;
+  gutterColor: int = 0xFF9CA3AF;
+  tabSize: int = 2;
+  language: string = "";
+
+  fn init(value: string, placeholder: string, onChange: function) {
+    super(value, placeholder, onChange);
+    self.padding = self.gutterWidth + 12;
+  }
+
+  fn withGutter(width: int) {
+    self.gutterWidth = width > 0 ? width : 0;
+    self.padding = self.gutterWidth + 12;
+    return self;
+  }
+
+  fn withTabSize(tabSize: int) {
+    self.tabSize = tabSize > 0 ? tabSize : 2;
+    return self;
+  }
+
+  fn withLanguage(language: string) {
+    self.language = language;
+    return self;
+  }
+
+  fn lineCount(): int {
+    return len(self.value.split("\n"));
+  }
+
+  fn insertTab(): bool {
+    return self.insert(" ".repeat(self.tabSize));
+  }
+
+  fn collect(out: array) {
+    super.collect(out);
+    if (self.gutterWidth <= 0) {
+      return;
+    }
+    internal.push(out, "rect", self.x, self.y, self.gutterWidth, self.h,
+          self.gutterBackground, "", 0);
+    internal.push(out, "rect", self.x + self.gutterWidth, self.y, 1, self.h,
+          self.gutterColor, "", 0);
+    let top = self.y + self.padding - self.scrollY;
+    var i = 0;
+    while (i < len(self.lineTexts)) {
+      let y = top + i * self.lineHeight;
+      if (y + self.lineHeight >= self.y + self.padding &&
+          y <= self.y + self.h - self.padding) {
+        internal.push(out, "text", self.x + 4,
+              y + int((self.lineHeight + self.size) / 2),
+              self.gutterWidth - 8, self.size, self.gutterColor, str(i + 1),
+              self.size);
+      }
+      i = i + 1;
+    }
+    if (self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.h,
+            self.focusColor, "", self.focusWidth);
+    }
+  }
+}

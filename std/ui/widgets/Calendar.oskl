@@ -1,0 +1,377 @@
+// `std.ui.widgets.Calendar` is a class module: one file, one public class.
+
+import std.datetime as dt;
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+let _WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+
+// A month grid. `selected` is the selected day in the current month; a click
+// on a day selects it and calls `onChange(date)`, the header arrows change the
+// month, and Left/Right/Up/Down move the selection while focused. Home/End jump
+// to the first or last day of the month.
+class Calendar extends Component implements contracts.Interactive {
+  year: int;
+  month: int;
+  selected: int;
+  onChange: function;
+  cellSize: int = 32;
+  padding: int = 8;
+  headerHeight: int = 32;
+  weekdayHeight: int = 20;
+  size: int = 12;
+  background: int = 0xFFFFFFFF;
+  borderColor: int = 0xFFE5E7EB;
+  headerColor: int = 0xFF111827;
+  color: int = 0xFF374151;
+  mutedColor: int = 0xFF9CA3AF;
+  hoverBackground: int = 0xFFF3F4F6;
+  selectedBackground: int = 0xFF2563EB;
+  selectedColor: int = 0xFFFFFFFF;
+  disabledBackground: int = 0xFFF9FAFB;
+  disabledColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  cellWidth: int = 0;
+  hoverDay: int = 0;
+  pressedDay: int = 0;
+  hoverNav: int = 0;
+  pressedNav: int = 0;
+  measureFn: any = nil;
+
+  fn init(year: int, month: int, selected: int, onChange: function) {
+    self.year = year;
+    self.month = month;
+    self.selected = selected;
+    self.onChange = onChange;
+    self._clamp();
+  }
+
+  fn _days(): int {
+    return dt.daysInMonth(self.year, self.month);
+  }
+
+  fn _offset(): int {
+    return dt.weekday(dt.date(self.year, self.month, 1)) - 1;
+  }
+
+  fn _rows(): int {
+    return int((self._offset() + self._days() + 6) / 7);
+  }
+
+  fn _clamp() {
+    if (self.month < 1) {
+      self.month = 1;
+    }
+    if (self.month > 12) {
+      self.month = 12;
+    }
+    if (self.selected < 1) {
+      self.selected = 1;
+    }
+    if (self.selected > self._days()) {
+      self.selected = self._days();
+    }
+  }
+
+  fn _date(): any {
+    return dt.date(self.year, self.month, self.selected);
+  }
+
+  fn selectedDate(): any {
+    return self._date();
+  }
+
+  fn withSize(cellSize: int) {
+    self.cellSize = cellSize > 0 ? cellSize : 32;
+    return self;
+  }
+
+  fn withStyle(background: int, borderColor: int, color: int,
+               selectedBackground: int, selectedColor: int) {
+    self.background = background;
+    self.borderColor = borderColor;
+    self.color = color;
+    self.selectedBackground = selectedBackground;
+    self.selectedColor = selectedColor;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let width = self.cellSize * 7 + self.padding * 2;
+    let height = self.headerHeight + self.weekdayHeight +
+                 self._rows() * self.cellSize + self.padding * 2;
+    return [width, height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    self.measureFn = measure;
+    var cellWidth = int((w - self.padding * 2) / 7);
+    if (cellWidth < 1) {
+      cellWidth = 1;
+    }
+    self.cellWidth = cellWidth;
+    return self;
+  }
+
+  fn _gridTop(): int {
+    return self.y + self.padding + self.headerHeight + self.weekdayHeight;
+  }
+
+  fn _dayAt(x: int, y: int): int {
+    let top = self._gridTop();
+    if (x < self.x + self.padding || y < top) {
+      return 0;
+    }
+    let column = int((x - self.x - self.padding) / self.cellWidth);
+    if (column < 0 || column > 6) {
+      return 0;
+    }
+    let row = int((y - top) / self.cellSize);
+    if (row < 0 || row >= self._rows()) {
+      return 0;
+    }
+    let day = row * 7 + column - self._offset() + 1;
+    if (day < 1 || day > self._days()) {
+      return 0;
+    }
+    return day;
+  }
+
+  fn _navAt(x: int, y: int): int {
+    if (y < self.y + self.padding || y > self.y + self.padding + self.headerHeight) {
+      return 0;
+    }
+    if (x >= self.x + self.padding && x <= self.x + self.padding + 24) {
+      return -1;
+    }
+    if (x >= self.x + self.w - self.padding - 24 &&
+        x <= self.x + self.w - self.padding) {
+      return 1;
+    }
+    return 0;
+  }
+
+  fn _moveMonth(delta: int): bool {
+    var year = self.year;
+    var month = self.month + delta;
+    while (month < 1) {
+      month = month + 12;
+      year = year - 1;
+    }
+    while (month > 12) {
+      month = month - 12;
+      year = year + 1;
+    }
+    let day = self.selected;
+    self.year = year;
+    self.month = month;
+    if (day > self._days()) {
+      self.selected = self._days();
+    } else {
+      self.selected = day;
+    }
+    self.onChange(self._date());
+    return true;
+  }
+
+  fn _moveDay(delta: int): bool {
+    var day = self.selected + delta;
+    var year = self.year;
+    var month = self.month;
+    while (day < 1) {
+      month = month - 1;
+      if (month < 1) {
+        month = 12;
+        year = year - 1;
+      }
+      day = day + dt.daysInMonth(year, month);
+    }
+    while (day > dt.daysInMonth(year, month)) {
+      day = day - dt.daysInMonth(year, month);
+      month = month + 1;
+      if (month > 12) {
+        month = 1;
+        year = year + 1;
+      }
+    }
+    self.year = year;
+    self.month = month;
+    self.selected = day;
+    self.onChange(self._date());
+    return true;
+  }
+
+  fn selectDay(day: int): bool {
+    if (self.disabled || day < 1 || day > self._days() || day == self.selected) {
+      return false;
+    }
+    self.selected = day;
+    self.onChange(self._date());
+    return true;
+  }
+
+  fn select(year: int, month: int, day: int): bool {
+    if (self.disabled || month < 1 || month > 12 || day < 1 ||
+        day > dt.daysInMonth(year, month)) {
+      return false;
+    }
+    self.year = year;
+    self.month = month;
+    self.selected = day;
+    self.onChange(self._date());
+    return true;
+  }
+
+  fn collect(out: array) {
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
+          self.background, "", 0, self.radius);
+    internal.push(out, "rect", self.x, self.y + self.h - 1, self.w, 1,
+          self.borderColor, "", 0);
+    let title = dt.monthName(self._date()) + " " + str(self.year);
+    internal.push(out, "text", self.x + self.padding + 28,
+          self.y + self.padding + int((self.headerHeight + self.size) / 2),
+          self.w - self.padding * 2 - 56, self.size, self.headerColor, title,
+          self.size);
+    internal.push(out, "text", self.x + self.padding,
+          self.y + self.padding + int((self.headerHeight + self.size) / 2),
+          24, self.size, self.mutedColor, "<", self.size);
+    internal.push(out, "text", self.x + self.w - self.padding - 16,
+          self.y + self.padding + int((self.headerHeight + self.size) / 2),
+          24, self.size, self.mutedColor, ">", self.size);
+    var i = 0;
+    while (i < 7) {
+      let textWidth = self.measureFn == nil ? 0 :
+                      self.measureFn(_WEEKDAYS[i], self.size);
+      internal.push(out, "text",
+            self.x + self.padding + i * self.cellWidth +
+            int((self.cellWidth - textWidth) / 2),
+            self.y + self.padding + self.headerHeight + self.size,
+            self.cellWidth, self.size, self.mutedColor, _WEEKDAYS[i],
+            self.size);
+      i = i + 1;
+    }
+    let top = self._gridTop();
+    let offset = self._offset();
+    var day = 1;
+    while (day <= self._days()) {
+      let index = offset + day - 1;
+      let row = int(index / 7);
+      let column = index % 7;
+      let x = self.x + self.padding + column * self.cellWidth;
+      let y = top + row * self.cellSize;
+      var fill = 0;
+      if (!self.disabled && day == self.selected) {
+        fill = self.selectedBackground;
+      } else if (!self.disabled && day == self.hoverDay) {
+        fill = self.hoverBackground;
+      }
+      if (fill != 0) {
+        internal.pushRound(out, "rect", x + 1, y + 1, self.cellWidth - 2,
+              self.cellSize - 2, fill, "", 0, 4);
+      }
+      var textColor = day == self.selected ? self.selectedColor : self.color;
+      if (self.disabled) {
+        textColor = self.disabledColor;
+      }
+      let text = str(day);
+      let textWidth = self.measureFn == nil ? 0 :
+                      self.measureFn(text, self.size);
+      internal.push(out, "text", x + int((self.cellWidth - textWidth) / 2),
+            y + int((self.cellSize + self.size) / 2), self.cellWidth,
+            self.size, textColor, text, self.size);
+      day = day + 1;
+    }
+    if (self.focus && !self.disabled) {
+      let index = offset + self.selected - 1;
+      let row = int(index / 7);
+      let column = index % 7;
+      internal.push(out, "focus",
+            self.x + self.padding + column * self.cellWidth,
+            top + row * self.cellSize, self.cellWidth, self.cellSize,
+            self.focusColor, "", self.focusWidth);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (self.disabled || !internal.contains(self, x, y)) {
+      return nil;
+    }
+    return self;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = super.setHover(x, y);
+    let day = self.disabled ? 0 : self._dayAt(x, y);
+    let nav = self.disabled ? 0 : self._navAt(x, y);
+    if (self.hoverDay != day) {
+      self.hoverDay = day;
+      changed = true;
+    }
+    if (self.hoverNav != nav) {
+      self.hoverNav = nav;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    var changed = super.setPressed(x, y);
+    let day = self.disabled ? 0 : self._dayAt(x, y);
+    let nav = self.disabled ? 0 : self._navAt(x, y);
+    if (self.pressedDay != day) {
+      self.pressedDay = day;
+      changed = true;
+    }
+    if (self.pressedNav != nav) {
+      self.pressedNav = nav;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn activate(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    let nav = self.pressedNav;
+    let day = self.pressedDay;
+    self.pressedNav = 0;
+    self.pressedDay = 0;
+    if (nav != 0) {
+      return self._moveMonth(nav);
+    }
+    if (day != 0) {
+      return self.selectDay(day);
+    }
+    return false;
+  }
+
+  fn adjust(delta: int): bool {
+    if (self.disabled || delta == 0) {
+      return false;
+    }
+    return self._moveDay(delta);
+  }
+
+  fn selectFirst(): bool {
+    if (self.disabled || self.selected == 1) {
+      return false;
+    }
+    self.selected = 1;
+    self.onChange(self._date());
+    return true;
+  }
+
+  fn selectLast(): bool {
+    let last = self._days();
+    if (self.disabled || self.selected == last) {
+      return false;
+    }
+    self.selected = last;
+    self.onChange(self._date());
+    return true;
+  }
+}

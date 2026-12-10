@@ -7,7 +7,8 @@
 
 fn isTextInput(node: any): bool {
   let kind = type(node);
-  return kind == "TextField" || kind == "Input";
+  return kind == "TextField" || kind == "Input" || kind == "Combobox" ||
+         kind == "CodeEditor";
 }
 
 fn max(a: any, b: any): any {
@@ -235,7 +236,10 @@ fn collectFocusable(node: any, out: array): void {
       kind == "Rating" || kind == "Chip" || kind == "Pagination" ||
       kind == "Stepper" || kind == "Select" || kind == "IconButton" ||
       kind == "ToggleButton" || kind == "Link" ||
-      kind == "SegmentedControl") {
+      kind == "SegmentedControl" || kind == "Combobox" ||
+      kind == "Calendar" || kind == "DatePicker" ||
+      kind == "ColorPicker" || kind == "FilePicker" ||
+      kind == "CodeEditor") {
     if (!node.disabled) {
       out[len(out)] = node;
     }
@@ -324,7 +328,10 @@ fn focusHit(root: any, x: int, y: int): bool {
       kind != "Expander" && kind != "Rating" && kind != "Chip" &&
       kind != "Pagination" && kind != "Stepper" && kind != "Select" &&
       kind != "IconButton" && kind != "ToggleButton" && kind != "Link" &&
-      kind != "SegmentedControl") {
+      kind != "SegmentedControl" && kind != "Combobox" &&
+      kind != "Calendar" && kind != "DatePicker" &&
+      kind != "ColorPicker" && kind != "FilePicker" &&
+      kind != "CodeEditor") {
     return clearFocus(root);
   }
   let list = [];
