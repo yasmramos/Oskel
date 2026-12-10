@@ -1,0 +1,98 @@
+// `std.ui.widgets.StatusBar` is a class module: one file, one public class.
+
+import std.ui.widgets.Row as Row;
+import std.ui.widgets.internal as internal;
+
+// A compact horizontal strip for status text and small controls, with a
+// top rule. It is a Row for layout and focus purposes; `withHeight` pins the
+// strip height and `withStyle` replaces the surface and the rule.
+class StatusBar extends Row {
+  padding: int = 6;
+  height: int = 24;
+  background: int = 0xFFF9FAFB;
+  borderColor: int = 0xFFE5E7EB;
+  borderWidth: int = 1;
+
+  fn init(children: array) {
+    super(12, children);
+  }
+
+  fn withPadding(padding: int) {
+    self.padding = padding > 0 ? padding : 0;
+    return self;
+  }
+
+  fn withHeight(height: int) {
+    self.height = height > 0 ? height : 0;
+    return self;
+  }
+
+  fn withStyle(background: int, borderColor: int) {
+    self.background = background;
+    self.borderColor = borderColor;
+    return self;
+  }
+
+  fn withGap(gap: int) {
+    self.gap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var innerWidth = maxWidth - self.padding * 2;
+    if (innerWidth < 0) {
+      innerWidth = 0;
+    }
+    var width = 0;
+    var height = 0;
+    var first = true;
+    for child in self.children {
+      let size = child.measure(innerWidth, measure);
+      if (first) {
+        width = size[0];
+        first = false;
+      } else {
+        width = width + self.gap + size[0];
+      }
+      height = internal.max(height, size[1]);
+    }
+    if (self.height > 0) {
+      return [width + self.padding * 2, self.height];
+    }
+    return [width + self.padding * 2, height + self.padding * 2];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    self.x = x;
+    self.y = y;
+    self.w = w;
+    self.h = h;
+    var innerWidth = w - self.padding * 2;
+    var innerHeight = h - self.padding * 2;
+    if (innerWidth < 0) {
+      innerWidth = 0;
+    }
+    if (innerHeight < 0) {
+      innerHeight = 0;
+    }
+    var cursor = x + self.padding;
+    for child in self.children {
+      let size = child.measure(innerWidth, measure);
+      child.place(cursor, y + self.padding, size[0], innerHeight, measure);
+      cursor = cursor + size[0] + self.gap;
+    }
+    return self;
+  }
+
+  fn collect(out: array) {
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
+          self.background, "", 0, self.radius);
+    if (self.borderWidth > 0) {
+      internal.push(out, "rect", self.x, self.y, self.w, self.borderWidth,
+            self.borderColor, "", 0);
+    }
+    for child in self.children {
+      child.collect(out);
+    }
+  }
+}

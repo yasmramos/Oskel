@@ -167,3 +167,19 @@ print("case =", select({table: "people", columns: [
    otherwise: "adult", as: "group"}]}).sql);
 print("updateLimit =", update({table: "t", set: {a: 1},
   orderBy: [{column: "id"}], limit: 2}).sql);
+
+// --- the fluent builder -----------------------------------------------------
+
+let fluent = table("people").select(["id", "name"])
+  .where("active").eq(true)
+  .where("age").ge(18)
+  .or("role").eq("admin")
+  .orderDesc("name")
+  .limit(3)
+  .build();
+print("fluent =", fluent.sql, fluent.params);
+print("join =", table("people").alias("p").select(["p.id"])
+  .leftJoin("orders", "o").on("o.person_id").eqColumn("p.id")
+  .build().sql);
+print("write =", table("t").update({a: 1}).where("id").eq(1)
+  .limit(1).build().sql);

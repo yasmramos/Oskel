@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -2108,6 +2109,7 @@ bool instrWritesReg(const Instruction& in, int reg) {
     case OpCode::EQ:
     case OpCode::NEQ:
     case OpCode::GETLOCAL:
+    case OpCode::GETGLOBAL:
     case OpCode::CALL:
     case OpCode::ARENA_MARK:
       return in.a == reg;
@@ -3158,9 +3160,22 @@ std::unordered_set<std::size_t> checkedGlobalReads(
 // `Str`, and the last one calls `oskel_concat_parts`; a chain whose parts are
 // not all strings runs the individual `ADD`s instead, which is sound because
 // the fused path never writes the accumulator's slot until the very end.
+// A part the chain renders from an integer instead of from a string: `str(v)`
+// on an `int` operand would allocate a temporary the concatenation copies and
+// drops, so the fused path formats the digits into the result instead. The
+// call is emitted only on the path where the operand is not an `int`.
+struct ConcatIntPart {
+  std::size_t call = 0;  // the `CALL` instruction the fused path leaves out
+  int argSlot = -1;      // the register holding the operand
+};
+
 struct ConcatChain {
   std::vector<std::size_t> adds;  // every ADD, in order
   std::vector<int> parts;         // register slots, in concatenation order
+  std::unordered_map<std::size_t, ConcatIntPart> intParts;  // by part index
+  // The first instruction the fallback has to replay: a skipped `str` call sits
+  // before the first `ADD`, so the replay starts there instead.
+  std::size_t replayFrom = 0;
 };
 
 // One instruction of a fused chain: which part it stages and the two labels
@@ -3174,7 +3189,8 @@ struct ConcatStep {
 
 std::unordered_map<std::size_t, ConcatStep> concatChains(
     const Bytecode& proto, const std::unordered_set<std::size_t>& jumpTargets,
-    const std::vector<std::vector<SlotTy>>& types, CodeGen& cg) {
+    const std::vector<std::vector<SlotTy>>& types, CodeGen& cg,
+    std::unordered_set<std::size_t>& skipped) {
   std::unordered_map<std::size_t, ConcatStep> steps;
   const std::vector<Instruction>& code = proto.code;
   const std::size_t size = code.size();
@@ -3268,10 +3284,85 @@ std::unordered_map<std::size_t, ConcatStep> concatChains(
     }
     if (!isolated) continue;
     ConcatChain chain;
+    chain.replayFrom = adds.front();
     chain.parts.push_back(code[adds[0]].b);
     for (std::size_t idx : adds) chain.parts.push_back(code[idx].c);
 
     chain.adds = std::move(adds);
+    // A part whose only producer is `str(<int>)` is formatted straight into the
+    // result, so its temporary is never allocated. The call is then left out of
+    // the normal path, which is only sound while the slot it would have written
+    // is read by this chain and nothing else.
+    for (std::size_t k = 0; k < chain.adds.size(); ++k) {
+      const int partSlot = code[chain.adds[k]].c;
+      std::size_t callIndex = size;
+      for (std::size_t j = chain.adds[k]; j-- > 0;) {
+        if (jumpTargets.count(j) != 0) break;
+        if (instrWritesReg(code[j], partSlot)) {
+          callIndex = j;
+          break;
+        }
+      }
+      if (callIndex >= size) continue;
+      const Instruction& call = code[callIndex];
+      if (call.op != OpCode::CALL || call.b != 1) continue;
+      // No static type is required: the emitted step checks the operand's tag
+      // and falls back to the call, so an `int` renders without a temporary and
+      // anything else takes the string path unchanged.
+      const int argSlot = call.a + 1;
+      std::size_t calleeDef = size;
+      for (std::size_t j = callIndex; j-- > 0;) {
+        if (jumpTargets.count(j) != 0) break;
+        if (instrWritesReg(code[j], call.a)) {
+          calleeDef = j;
+          break;
+        }
+      }
+      if (calleeDef >= size || code[calleeDef].op != OpCode::GETGLOBAL) {
+        continue;
+      }
+      if (proto.constants.at(static_cast<std::size_t>(code[calleeDef].b)).asStr() != "str") {
+        continue;
+      }
+      bool shadowed = false;
+      bool readElsewhere = false;
+      for (std::size_t j = 0; j < size && !shadowed; ++j) {
+        if (code[j].op == OpCode::SETGLOBAL &&
+            proto.constants.at(static_cast<std::size_t>(code[j].b)).asStr() == "str") {
+          shadowed = true;
+        }
+      }
+      // The result is live until the next write of its slot: a read after that
+      // one sees a different value, so only the reads in between matter.
+      for (std::size_t j = callIndex + 1; j < size && !readElsewhere; ++j) {
+        if (jumpTargets.count(j) != 0) break;
+        if (instrWritesReg(code[j], call.a)) break;
+        if (instrReadsReg(code[j], call.a) && j != chain.adds[k]) readElsewhere = true;
+      }
+      // A call before the first `ADD` is outside the range the fallback
+      // replays, so the replay has to start at the call. That is only sound
+      // while everything from there to the first `ADD` is pure and leaves the
+      // accumulator alone, which the check below establishes.
+      if (callIndex < chain.adds.front()) {
+        bool replayable = true;
+        for (std::size_t j = callIndex; j < chain.adds.front() && replayable; ++j) {
+          if (jumpTargets.count(j) != 0) replayable = false;
+          const Instruction& in = code[j];
+          const bool pure = in.op == OpCode::LOADK || in.op == OpCode::MOVE ||
+                            in.op == OpCode::GETGLOBAL || (in.op == OpCode::CALL && pureCall(j));
+          if (!pure) replayable = false;
+          if (instrReadsReg(in, code[chain.adds.front()].a) ||
+              instrWritesReg(in, code[chain.adds.front()].a)) {
+            replayable = false;
+          }
+        }
+        if (!replayable) continue;
+        chain.replayFrom = std::min(chain.replayFrom, callIndex);
+      }
+      if (shadowed || readElsewhere) continue;
+      chain.intParts.emplace(k + 1, ConcatIntPart{callIndex, argSlot});
+      skipped.insert(callIndex);
+    }
     const CodeGen::Label fallback = cg.newLabel();
     const CodeGen::Label done = cg.newLabel();
     for (std::size_t k = 0; k < chain.adds.size(); ++k) {
@@ -3285,19 +3376,39 @@ std::unordered_map<std::size_t, ConcatStep> concatChains(
 // window and checks the accumulator's own part, every one stages its right
 // operand, and the last calls the helper and publishes the result.
 void emitConcatStep(CodeGen& cg, const Bytecode& proto, const ConcatStep& step,
-                    const AotRuntimeHandles& rt) {
+                    const AotRuntimeHandles& rt, const std::function<void(std::size_t)>& lowerOne) {
   const ConcatChain& chain = step.chain;
   const std::size_t count = chain.parts.size();
-  const std::size_t words = count + (count % 2);
-  const auto bytes = static_cast<std::int32_t>(8 * words);
+  // Each staged part is a `{kind, value}` pair: kind 0 is a string pointer,
+  // kind 1 an integer the helper renders itself.
+  const auto bytes = static_cast<std::int32_t>(16 * count);
   const std::size_t firstPart = step.index == 0 ? 0 : step.index + 1;
   if (step.index == 0) cg.subRegImm32(X64Reg::Rsp, bytes);
   for (std::size_t j = firstPart; j <= step.index + 1; ++j) {
+    const auto intIt = chain.intParts.find(j);
+    CodeGen::Label staged;
+    if (intIt != chain.intParts.end() && j != 0) {
+      // An `int` operand is staged as a number and its `str` call is left out;
+      // anything else falls through to the call and the string check.
+      CodeGen::Label stringPath = cg.newLabel();
+      staged = cg.newLabel();
+      cg.movFromMem(X64Reg::Rax, kFileBase, slotOffset(intIt->second.argSlot));
+      cg.cmpImm32(X64Reg::Rax, static_cast<std::int32_t>(AotTag::Int));
+      cg.jcc(Jcc::Ne, stringPath);
+      cg.movFromMem(X64Reg::Rdx, kFileBase, slotOffset(intIt->second.argSlot) + 8);
+      cg.movImmToMem(X64Reg::Rsp, static_cast<std::int64_t>(16 * j), 1);
+      cg.movToMem(X64Reg::Rsp, static_cast<std::int64_t>(16 * j) + 8, X64Reg::Rdx);
+      cg.jmp(staged);
+      cg.bind(stringPath);
+      lowerOne(intIt->second.call);
+    }
     cg.movFromMem(X64Reg::Rax, kFileBase, slotOffset(chain.parts[j]));
     cg.cmpImm32(X64Reg::Rax, static_cast<std::int32_t>(AotTag::Str));
     cg.jcc(Jcc::Ne, step.fallback);
     cg.movFromMem(X64Reg::Rdx, kFileBase, slotOffset(chain.parts[j]) + 8);
-    cg.movToMem(X64Reg::Rsp, static_cast<std::int64_t>(8 * j), X64Reg::Rdx);
+    cg.movImmToMem(X64Reg::Rsp, static_cast<std::int64_t>(16 * j), 0);
+    cg.movToMem(X64Reg::Rsp, static_cast<std::int64_t>(16 * j) + 8, X64Reg::Rdx);
+    if (intIt != chain.intParts.end() && j != 0) cg.bind(staged);
   }
   if (step.index + 1 != chain.adds.size()) return;
   cg.movReg(X64Reg::Rdi, X64Reg::Rsp);
@@ -3310,8 +3421,7 @@ void emitConcatStep(CodeGen& cg, const Bytecode& proto, const ConcatStep& step,
 
 // The staged window's size in bytes, rounded so `rsp` stays 16-byte aligned.
 std::int32_t concatWindowBytes(const ConcatChain& chain) {
-  const std::size_t count = chain.parts.size();
-  return static_cast<std::int32_t>(8 * (count + (count % 2)));
+  return static_cast<std::int32_t>(16 * chain.parts.size());
 }
 
 void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecode& proto,
@@ -4974,8 +5084,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     const std::vector<const Bytecode*> rootDirect =
         directCalls(proto, knownFunctions, functionWrites);
     const std::vector<PromotedLoop> rootPromoted = promotedLoops(proto, frame, jumpTargets);
+    std::unordered_set<std::size_t> rootSkipped;
     const std::unordered_map<std::size_t, ConcatStep> rootChains =
-        concatChains(proto, jumpTargets, rootTypes, cg);
+        concatChains(proto, jumpTargets, rootTypes, cg, rootSkipped);
     for (std::size_t i = 0; i < proto.code.size(); ++i) {
       const PromotedLoop* entering = promotedLoopEntering(rootPromoted, i);
       const PromotedLoop* leaving = promotedLoopLeaving(rootPromoted, i);
@@ -4995,11 +5106,16 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       const auto rootChainIt = rootChains.find(i);
       if (rootChainIt != rootChains.end()) {
         const ConcatStep& step = rootChainIt->second;
-        emitConcatStep(cg, proto, step, rt);
+        emitConcatStep(cg, proto, step, rt, [&](std::size_t k) {
+          lowerInstruction(k, proto.code[k], proto, cg, labels, rt, globals, frame, protoEntry,
+                           displayOf, stringConstants, checked, lastPublishedLine, lastPublishedCol,
+                           jumpTargets.count(k) != 0, rootFusedMembers, rootDirect,
+                           protoScalarEntry, rootTypes);
+        });
         if (step.index + 1 == step.chain.adds.size()) {
           cg.bind(step.fallback);
           cg.addImm32(X64Reg::Rsp, concatWindowBytes(step.chain));
-          for (std::size_t k = step.chain.adds.front(); k <= step.chain.adds.back(); ++k) {
+          for (std::size_t k = step.chain.replayFrom; k <= step.chain.adds.back(); ++k) {
             const Instruction& in = proto.code[k];
             if (std::find(step.chain.adds.begin(), step.chain.adds.end(), k) !=
                 step.chain.adds.end()) {
@@ -5016,6 +5132,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
         }
         continue;
       }
+      if (rootSkipped.count(i) != 0) continue;
       lowerInstruction(i, proto.code[i], proto, cg, labels, rt, globals, frame, protoEntry,
                        displayOf, stringConstants, checked, lastPublishedLine, lastPublishedCol,
                        jumpTargets.count(i) != 0, rootFusedMembers, rootDirect, protoScalarEntry,
@@ -5228,8 +5345,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     int lastPublishedLine = 0;
     int lastPublishedCol = 0;
     const std::vector<std::vector<SlotTy>> fnTypes = slotTypes(fn);
+    std::unordered_set<std::size_t> fnSkipped;
     const std::unordered_map<std::size_t, ConcatStep> fnChains =
-        concatChains(fn, jumpTargets, fnTypes, cg);
+        concatChains(fn, jumpTargets, fnTypes, cg, fnSkipped);
     const std::vector<int> fnFusedMembers = fusedMemberCalls(fn, jumpTargets);
     const std::vector<const Bytecode*> fnDirect = directCalls(fn, knownFunctions, functionWrites);
     for (std::size_t i = 0; i < fn.code.size(); ++i) {
@@ -5249,14 +5367,19 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       const auto chainIt = fnChains.find(i);
       if (chainIt != fnChains.end()) {
         const ConcatStep& step = chainIt->second;
-        emitConcatStep(cg, fn, step, rt);
+        emitConcatStep(cg, fn, step, rt, [&](std::size_t k) {
+          lowerInstruction(k, fn.code[k], fn, cg, labels, rt, globals, frame, protoEntry, displayOf,
+                           stringConstants, checked, lastPublishedLine, lastPublishedCol,
+                           jumpTargets.count(k) != 0, fnFusedMembers, fnDirect, protoScalarEntry,
+                           fnTypes);
+        });
         if (step.index + 1 == step.chain.adds.size()) {
           // The fused path never wrote the accumulator, so re-running the range
           // rebuilds exactly what the unfused code would have produced. The
           // instructions between the `ADD`s are pure, so repeating them is free.
           cg.bind(step.fallback);
           cg.addImm32(X64Reg::Rsp, concatWindowBytes(step.chain));
-          for (std::size_t k = step.chain.adds.front(); k <= step.chain.adds.back(); ++k) {
+          for (std::size_t k = step.chain.replayFrom; k <= step.chain.adds.back(); ++k) {
             const Instruction& in = fn.code[k];
             if (std::find(step.chain.adds.begin(), step.chain.adds.end(), k) !=
                 step.chain.adds.end()) {
@@ -5273,6 +5396,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
         }
         continue;
       }
+      if (fnSkipped.count(i) != 0) continue;
       lowerInstruction(i, fn.code[i], fn, cg, labels, rt, globals, frame, protoEntry, displayOf,
                        stringConstants, checked, lastPublishedLine, lastPublishedCol,
                        jumpTargets.count(i) != 0, fnFusedMembers, fnDirect, protoScalarEntry,

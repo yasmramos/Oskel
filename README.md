@@ -117,17 +117,18 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
   identifier, a dotted name, a literal and a value, and
   `placeholder`/`placeholders`/`parameterCount`/`bindNamed`/`tryBindNamed`
   number the parameters and rewrite `:name`/`@name`/`$name`/`?N` to positional
-  `?N` with the matching array. A query builder turns an options map into
-  `{sql, params}`: `select` with `alias`/`join`/`columns`/`where`/`groupBy`/
-  `having`/`orderBy`/`limit`/`offset`/`distinct`, `insert`/`insertMany`,
-  `upsert` (`ON CONFLICT ... DO UPDATE`), `update` and `deleteFrom`, over a
-  condition tree (`eq`, `in`, `between`, `like`, `isNull`, `exists`, `and`,
-  `or`, `not`, `column`, `raw`, ...), with every value bound and every name
-  quoted. `with` prefixes a statement with CTE entries and `returning` appends
-  a `RETURNING` clause to a write; a subquery condition takes another
-  builder's `{sql, params}` and its parameters are renumbered to follow. A
-  select column may be a searched `CASE`, `union` composes statements, and
-  `update`/`deleteFrom` take `orderBy`/`limit`/`offset` (never with
+  `?N` with the matching array. A statement is built from a fluent chain that
+  reads as the SQL it writes --
+  `table("people").select(["id"]).where("active").eq(true).build()` -- with
+  `insert`/`insertMany`/`upsert`/`update`/`delete`, the joins
+  (`innerJoin`/`leftJoin`/`rightJoin`/`fullJoin`/`crossJoin` with `on`), the
+  comparison terminals (`eq`, `ne`, `lt`, `le`, `gt`, `ge`, `like`, `between`,
+  `inList`, `inQuery`, `isNull`, `eqColumn`, ...), `groupBy`/`having`,
+  `orderBy`, `limit`/`offset`, `with` and `returning`; the same statements are
+  available as an options map, which is what the builder produces. Every value
+  is bound and every name quoted, a subquery renumbers its parameters to follow
+  the ones already bound, a select column may be a searched `CASE`, `union`
+  composes statements, and `update`/`delete` take `orderBy`/`limit` (never with
   `returning`).
   `minify` collapses a statement to one line without comments and `format`
   lays it out clause per line, both on the token stream. It opens no database

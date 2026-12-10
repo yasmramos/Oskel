@@ -5656,6 +5656,7 @@ two.
 | `parameterCount(text)` | The highest index SQLite would assign. |
 | `bindNamed(text, values)` / `tryBindNamed(text, values)` | `{sql, params}` with every parameter rewritten to `?N`. |
 | `splitQualified(name)` / `quoteName(name)` | `["main", "people"]`; `"main"."people"`. |
+| `table(name)` | A fluent builder: `table("t").select([...]).where("x").eq(1).build()` answers `{sql, params}`. |
 | `select(options)` | `SELECT` from `{table, alias, join, with, columns, where, groupBy, having, orderBy, limit, offset, distinct}`. |
 | `insert({table, row})` / `insertMany({table, columns, rows})` | `INSERT` for one row or many. |
 | `upsert({table, row, conflict, update})` | `INSERT ... ON CONFLICT ... DO UPDATE`, reading `excluded."column"`. |
@@ -5685,8 +5686,33 @@ no key. A malformed statement is a runtime error `std.sql: line:column: reason`,
 and a binding problem is `std.sql.bindNamed: reason`; the `try*` forms return
 the same text as a value.
 
-The query builder turns an options map into `{sql, params}` without putting a
-value in the text:
+A statement is built from a fluent chain, and the code reads as the SQL it
+writes:
+
+```oskl
+let q = table("people").select(["id", "name"])
+  .where("active").eq(true)
+  .where("age").ge(18)
+  .orderDesc("name")
+  .limit(10)
+  .build();
+// SELECT "id", "name" FROM "people" WHERE ("active" = ?1 AND "age" >= ?2)
+//   ORDER BY "name" DESC LIMIT 10      → [true, 18]
+```
+
+`table()` starts the statement, a verb (`select`, `insert`, `insertMany`,
+`upsert`, `update`, `delete`) chooses it, and the rest are clauses:
+`where`/`and`/`or` with a terminal (`eq`, `ne`, `lt`, `le`, `gt`, `ge`, `like`,
+`notLike`, `inList`, `notInList`, `inQuery`, `notInQuery`, `between`,
+`isNull`, `notNull`, `eqColumn`, `neColumn`), `innerJoin`/`leftJoin`/
+`rightJoin`/`fullJoin`/`crossJoin` with `on`, `alias`, `distinct`, `groupBy`,
+`having`/`havingOr`, `orderBy`/`orderAsc`/`orderDesc`, `limit`, `offset`,
+`with`, `returning` and `updateColumns`. `build()` answers `{sql, params}`; a
+table is a prototype, so one `table()` starts several statements. A value is
+always a `?N` parameter, so it never reaches the SQL text.
+
+The same statements are available as an options map, which is what the builder
+produces and what a condition assembled from data uses:
 
 ```oskl
 let q = select({table: "people", columns: ["id", "name"],
@@ -5694,8 +5720,6 @@ let q = select({table: "people", columns: ["id", "name"],
     {op: "eq", column: "active", value: true},
     {op: "ge", column: "age", value: 18}]},
   orderBy: [{column: "name"}, {column: "age", desc: true}], limit: 10});
-// SELECT "id", "name" FROM "people" WHERE ("active" = ?1 AND "age" >= ?2)
-//   ORDER BY "name", "age" DESC LIMIT 10
 ```
 
 `select` takes `table`, `columns`, `where`, `groupBy`, `having`, `orderBy`,

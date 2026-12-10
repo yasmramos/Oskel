@@ -64,6 +64,9 @@ EXAMPLES = [
     ("input_scroll", ROOT / "examples/ui/input_scroll.oskl",
      "Oskel Input scroll",
      ROOT / "examples/ui/screenshots/input_scroll.png"),
+    ("widgets_batch1", ROOT / "examples/ui/widgets_batch1.oskl",
+     "Oskel widget batch 1",
+     ROOT / "examples/ui/screenshots/widgets_batch1.png"),
 ]
 
 # GIFs are rendered at 2x and quantized to 256 colours: 128 colours left

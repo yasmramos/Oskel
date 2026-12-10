@@ -24,6 +24,13 @@ may change between minor versions.
   `oskel_frontend_prepare_rename_project` and
   `oskel_frontend_rename_project`; `tests/lsp_session.py` covers both servers.
 
+- **The first application-widget batch.** `std.ui` now exports `Icon`,
+  `IconButton`, `Link`, `Avatar`, `Skeleton`, `EmptyState`, `Toolbar`,
+  `StatusBar`, `SegmentedControl` and `ToggleButton`. They are plain Oskel over
+  the portable surface, so the VM, `oskel build` and WebAssembly agree on
+  layout, display list, focus and interaction. `examples/ui/widgets_batch1.oskl`
+  and its screenshot show the batch on the dark theme.
+
 - **Signature help in the language server.** `textDocument/signatureHelp`
   resolves the call whose argument list contains the cursor, including a
   function, a class constructor and a method on a receiver with a known type.
@@ -56,6 +63,40 @@ may change between minor versions.
   scroll, the wheel reaches the enclosing `Scroll`; `scrollBy(delta)` is the
   programmatic form. `examples/ui/input_scroll.oskl` shows the top and scrolled
   states.
+
+- **A fluent builder for `std.sql`.** A statement now reads as the SQL it
+  writes: `table("people").select(["id", "name"]).where("active").eq(true)
+  .where("age").ge(18).or("role").eq("admin").orderDesc("name").limit(10)
+  .build()` answers `{sql, params}`. The verb (`select`, `insert`,
+  `insertMany`, `upsert`, `update`, `delete`) starts the statement and a table
+  is a prototype, so one `table()` starts several; `where`/`and`/`or` start a
+  condition on a column and a terminal finishes it (`eq`, `ne`, `lt`, `le`,
+  `gt`, `ge`, `like`, `notLike`, `inList`, `notInList`, `inQuery`,
+  `notInQuery`, `between`, `isNull`, `notNull`, `eqColumn`, `neColumn`), with
+  `whereRaw`/`whereExists`/`whereNotExists` for the shapes without a column on
+  the left; `innerJoin`/`leftJoin`/`rightJoin`/`fullJoin`/`crossJoin` take the
+  kind as the method name and `on` starts a condition on the join. The rest of
+  the clauses are `alias`, `distinct`, `groupBy`, `having`/`havingOr`,
+  `orderBy`/`orderAsc`/`orderDesc`, `limit`, `offset`, `with`, `returning` and
+  `updateColumns`. An `or` groups with the condition before it, so the
+  precedence is explicit in the SQL, and a condition left without a comparison
+  is a clear error. The options-map functions stay public as the low-level
+  layer the builder produces, so an existing program is unchanged.
+  `tests/104_std_sql_builder.oskl` and `oskel.build_binary_104_std_sql_builder`
+  pin it on the VM and in a compiled binary.
+
+- **Compound statements, `CASE` and write limits in `std.sql`.**
+  `union({queries, all?, orderBy?, limit?, offset?})` composes two or more
+  statements with `UNION`/`UNION ALL`, renumbering each query's parameters and
+  applying the ordering and the limit to the whole compound. A select column
+  may be a searched `CASE` (`{cases: [{when, then}], otherwise, as}`), where
+  each `when` is an ordinary condition and each `then`/`otherwise` a bound
+  value. `update`/`deleteFrom` take `orderBy`/`limit`/`offset` (SQLite's
+  `SQLITE_ENABLE_UPDATE_DELETE_LIMIT` form); SQLite's grammar rejects
+  `RETURNING` on that form, so the builder reports the pair instead of emitting
+  SQL the engine refuses. Covered by `tests/101_std_sql.oskl`,
+  `tests/native_build_sql.oskl`, `oskel.build_binary_101_std_sql` and
+  `oskel.build_wasm_sql`.
 
 ## [0.7.0] - 2026-12-09
 
@@ -137,11 +178,6 @@ may change between minor versions.
   renumbered to follow the earlier ones, `recursive: true` writes
   `WITH RECURSIVE`) and `returning` appends a `RETURNING` clause to a write;
   `in`/`notIn` and `exists`/`notExists` take a `query` instead of values.
-  A select column may be a searched `CASE` (`{cases: [{when, then}],
-  otherwise, as}`), `union` composes two or more statements with
-  `UNION`/`UNION ALL`, and `update`/`deleteFrom` take `orderBy`/`limit`/
-  `offset` (SQLite's `SQLITE_ENABLE_UPDATE_DELETE_LIMIT` form, never with
-  `returning`).
   `minify` puts a statement on one line without comments and
   `format` lays it out one clause per line, both on the token stream. It opens
   no database and imports no driver, so it runs on the VM, under `oskel build`
