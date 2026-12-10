@@ -10,7 +10,7 @@
 # The package layout mirrors the staged tree under the filesystem root:
 #
 #   /usr/bin/oskel
-#   /usr/bin/liboskel_frontend_c.so   (the private LSP ABI library)
+#   /usr/bin/liboskel-frontend.so   (the private LSP ABI library)
 #   /usr/share/oskel/std/*.oskl
 #   /usr/share/oskelp/src/oskelp/*.oskl   (the Oskel oskelp implementation)
 #   /usr/lib/oskel/ui/*          (bundled SDL3 and Skia shim)
@@ -91,8 +91,8 @@ case "$version" in
 esac
 
 rpm_lsp_lib_line=""
-if [ -f "$stage/bin/liboskel_frontend_c.so" ]; then
-  rpm_lsp_lib_line="/usr/bin/liboskel_frontend_c.so"
+if [ -f "$stage/bin/liboskel-frontend.so" ]; then
+  rpm_lsp_lib_line="/usr/bin/liboskel-frontend.so"
 fi
 
 work="$(mktemp -d)"
@@ -131,8 +131,8 @@ install -m 0755 "$stage/bin/bindgen" "$root/usr/bin/bindgen"
 install -m 0755 "$stage/bin/oskelint" "$root/usr/bin/oskelint"
 install -m 0755 "$stage/bin/oskel-fmt" "$root/usr/bin/oskel-fmt"
 install -m 0755 "$stage/bin/oskel-lsp" "$root/usr/bin/oskel-lsp"
-if [ -f "$stage/bin/liboskel_frontend_c.so" ]; then
-  install -m 0755 "$stage/bin/liboskel_frontend_c.so" "$root/usr/bin/liboskel_frontend_c.so"
+if [ -f "$stage/bin/liboskel-frontend.so" ]; then
+  install -m 0755 "$stage/bin/liboskel-frontend.so" "$root/usr/bin/liboskel-frontend.so"
 fi
 cp -a "$stage/share/oskel/std" "$root/usr/share/oskel/std"
 cp -a "$stage/share/oskelp/src" "$root/usr/share/oskelp/src"
@@ -220,8 +220,8 @@ install -m 0755 "$stage/bin/bindgen" %{buildroot}/usr/bin/bindgen
 install -m 0755 "$stage/bin/oskelint" %{buildroot}/usr/bin/oskelint
 install -m 0755 "$stage/bin/oskel-fmt" %{buildroot}/usr/bin/oskel-fmt
 install -m 0755 "$stage/bin/oskel-lsp" %{buildroot}/usr/bin/oskel-lsp
-if [ -f "$stage/bin/liboskel_frontend_c.so" ]; then
-  install -m 0755 "$stage/bin/liboskel_frontend_c.so" %{buildroot}/usr/bin/liboskel_frontend_c.so
+if [ -f "$stage/bin/liboskel-frontend.so" ]; then
+  install -m 0755 "$stage/bin/liboskel-frontend.so" %{buildroot}/usr/bin/liboskel-frontend.so
 fi
 cp -a "$stage/share/oskel/std" %{buildroot}/usr/share/oskel/std
 cp -a "$stage/share/oskelp/src" %{buildroot}/usr/share/oskelp/src

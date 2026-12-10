@@ -1,7 +1,7 @@
 # Phase 0 of the tooling migration: build the Oskel spike against the C ABI and
 # run it. The spike is not the language server; it proves that an Oskel hosted
 # image can call the lexer/parser/checker/formatter through
-# `liboskel_frontend_c` without a C++ type crossing the boundary.
+# `oskel-frontend` without a C++ type crossing the boundary.
 #
 # Registered only on x86-64 hosts: the hosted image is x86-64, so an arm64
 # macOS host cannot link its arm64 dylib into it. The C++ `frontend_c_test`
@@ -38,7 +38,7 @@ if(WIN32)
   # The loader searches the executable's directory first. The build tree
   # already puts the DLL there; copy it only when the caller points elsewhere.
   if(NOT "${OSKEL_LIB_DIR}" STREQUAL "${CMAKE_CURRENT_BINARY_DIR}")
-    file(COPY "${OSKEL_LIB_DIR}/oskel_frontend_c.dll"
+    file(COPY "${OSKEL_LIB_DIR}/oskel-frontend.dll"
          DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
   endif()
 else()

@@ -11,7 +11,7 @@
 # /usr/local (the conventional prefix for hand-installed Unix software):
 #
 #   /usr/local/bin/oskel
-#   /usr/local/bin/liboskel_frontend_c.dylib   (the private LSP ABI library)
+#   /usr/local/bin/liboskel-frontend.dylib   (the private LSP ABI library)
 #   /usr/local/share/oskel/std/*.oskl
 #   /usr/local/share/oskelp/src/oskelp/*.oskl   (the Oskel oskelp implementation)
 #   /usr/local/lib/oskel/ui/*    (bundled SDL3 and Skia shim)
@@ -103,8 +103,8 @@ install -m 0755 "$stage/bin/bindgen" "$payload/usr/local/bin/bindgen"
 install -m 0755 "$stage/bin/oskelint" "$payload/usr/local/bin/oskelint"
 install -m 0755 "$stage/bin/oskel-fmt" "$payload/usr/local/bin/oskel-fmt"
 install -m 0755 "$stage/bin/oskel-lsp" "$payload/usr/local/bin/oskel-lsp"
-if [ -f "$stage/bin/liboskel_frontend_c.dylib" ]; then
-  install -m 0755 "$stage/bin/liboskel_frontend_c.dylib"     "$payload/usr/local/bin/liboskel_frontend_c.dylib"
+if [ -f "$stage/bin/liboskel-frontend.dylib" ]; then
+  install -m 0755 "$stage/bin/liboskel-frontend.dylib"     "$payload/usr/local/bin/liboskel-frontend.dylib"
 fi
 cp -a "$stage/share/oskel/std" "$payload/usr/local/share/oskel/std"
 cp -a "$stage/share/oskelp/src" "$payload/usr/local/share/oskelp/src"
@@ -161,8 +161,8 @@ install -m 0755 "$stage/bin/bindgen" "$dmg_src/bindgen"
 install -m 0755 "$stage/bin/oskelint" "$dmg_src/oskelint"
 install -m 0755 "$stage/bin/oskel-fmt" "$dmg_src/oskel-fmt"
 install -m 0755 "$stage/bin/oskel-lsp" "$dmg_src/oskel-lsp"
-if [ -f "$stage/bin/liboskel_frontend_c.dylib" ]; then
-  install -m 0755 "$stage/bin/liboskel_frontend_c.dylib"     "$dmg_src/liboskel_frontend_c.dylib"
+if [ -f "$stage/bin/liboskel-frontend.dylib" ]; then
+  install -m 0755 "$stage/bin/liboskel-frontend.dylib"     "$dmg_src/liboskel-frontend.dylib"
 fi
 cp -a "$stage/share" "$dmg_src/share"
 cp -a "$stage/lib" "$dmg_src/lib"

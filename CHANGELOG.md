@@ -14,12 +14,13 @@ may change between minor versions.
 - **The Oskel language server.** `tools/lsp/src/oskel_lsp/main.oskl` implements
   JSON-RPC framing, the document store, capabilities, diagnostics, formatting
   and the dispatch of completion/hover/definition/rename in Oskel. The compiler
-  and symbol index stay in C++ behind ABI version 2 of
-  `liboskel_frontend_c`, which now also exposes the navigation queries and an
+  and symbol index stay in C++ behind ABI version 2 of the
+  `oskel-frontend` library (`liboskel-frontend.so`/`.dylib`,
+  `oskel-frontend.dll`), which now also exposes the navigation queries and an
   exact `read_stdin`; CMake builds the image as `oskel-lsp-oskl` on x86-64 and
   `oskel.lsp_oskl` runs the same `tests/lsp_session.py` as the C++ server. On
   those platforms `oskel-lsp` is installed as the Oskel image beside its
-  private `liboskel_frontend_c` (rpath `$ORIGIN`/`@loader_path`), and
+  private `oskel-frontend` (rpath `$ORIGIN`/`@loader_path`), and
   `oskel.lsp_install` drives the staged binary with no library path. The C++
   server remains the fallback on arm64.
 
@@ -321,7 +322,7 @@ may change between minor versions.
 - **Front end C ABI for Oskel tooling.** `include/oskel_frontend_c.h` exposes
   `check` and `format` as versioned opaque-handle JSON results, so an Oskel
   program can use the compiler front end without a C++ type crossing the
-  boundary. `liboskel_frontend_c` links the static front end, and
+  boundary. `oskel-frontend` links the static front end, and
   `tools/lsp/spike/check.oskl` proves the hosted path end to end. This is the
   first step of the tooling migration in `docs/tooling-migration.md`; the
   compiler, VM and AOT backend stay in C++.

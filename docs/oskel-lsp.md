@@ -24,7 +24,7 @@ byte count for the body because JSON-RPC bodies are not newline-terminated.
 CMake builds the Oskel image as `oskel-lsp-oskl` on x86-64 and runs the same
 session against it (`oskel.lsp_oskl`). On those platforms the installed
 `oskel-lsp` **is** the Oskel image: the image and its private
-`liboskel_frontend_c` library are installed together, and the image carries an
+`oskel-frontend` library are installed together, and the image carries an
 rpath (`$ORIGIN` on Linux, `@loader_path` on macOS) so no
 `LD_LIBRARY_PATH`/`DYLD_LIBRARY_PATH` is needed. `oskel.lsp_install` runs the
 session from a staged install to prove that. The C++ server remains the

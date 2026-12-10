@@ -1247,7 +1247,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     the front end C ABI (`docs/tooling-migration.md`). CMake builds it as
     `oskel-lsp-oskl` on x86-64 and `oskel.lsp_oskl` runs the same session; on
     those platforms CMake installs it as `oskel-lsp` beside the private
-    `liboskel_frontend_c` and `oskel.lsp_install` drives the staged binary
+    `oskel-frontend` and `oskel.lsp_install` drives the staged binary
     without a library path. The C++ server remains the arm64 fallback.
     Remaining: cross-file navigation and rename, signature help, incremental
     sync (the server asks for full documents today); and workspace
