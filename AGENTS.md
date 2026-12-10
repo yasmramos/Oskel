@@ -2627,6 +2627,16 @@ corpus are clean.
   writes the loader, `Editors/text/x-oskel` and the node actions;
   `GrammarRegistration` writes the grammar entry; the three annotations plus
   `resources/layer.xml` (actions, options, kit) are the whole registration.
+- **The options category and its panel are two registrations.**
+  `@OptionsPanelController.ContainerRegistration` (on the package, in
+  `package-info.java`) creates the "Oskel" category and nothing else;
+  `@OptionsPanelController.SubRegistration(location = "Oskel")` on
+  `OskelOptionsPanelController` is what puts the panel inside it. The container
+  shipped without the sub-registration, so the category opened on an empty
+  panel while every check stayed green — the annotations are only processed by
+  the module build, and a `--nogui` run cannot see an empty panel. A GUI
+  session found it. `check_netbeans_module.cmake` now compares the container's
+  `id` with the controller's `location`, so the pair cannot drift apart again.
 - The classes that import nothing from NetBeans (`OskelCompiler`,
   `OskelDiagnostics`, `OskelPairing`, `OskelIndentation`) carry the logic, so
   they can be compiled and driven without an IDE. The NetBeans harness cannot

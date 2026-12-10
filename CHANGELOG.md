@@ -330,6 +330,15 @@ may change between minor versions.
 
 ### Fixed
 
+- **The NetBeans options panel is reachable.** The module declared the "Oskel"
+  category in the Options dialog with `@ContainerRegistration` and never
+  registered the panel inside it, so the category opened on an empty page and
+  the compiler path and the two check switches could not be set. A
+  `@OptionsPanelController.SubRegistration(location = "Oskel")` on
+  `OskelOptionsPanelController` fills it, and `netbeans_module` now compares the
+  container's id with the controller's location. Found in a real IDE: the
+  headless checks compile the annotations but cannot see an empty panel.
+
 - **The grammar's type-annotation rule is a regex Oniguruma can compile.**
   `editors/vscode/syntaxes/oskel.tmLanguage.json` matched a capitalised user
   type after a colon with `(?<=:\s*)[A-Z][A-Za-z0-9_]*\b`, a look-behind that
