@@ -69,6 +69,7 @@ import std.ui.widgets.Breadcrumb as BreadcrumbClass;
 import std.ui.widgets.Menu as MenuClass;
 import std.ui.widgets.MenuBar as MenuBarClass;
 import std.ui.widgets.TextField as TextFieldClass;
+import std.ui.widgets.OtpInput as OtpInputClass;
 import std.ui.widgets.SearchField as SearchFieldClass;
 import std.ui.widgets.PasswordField as PasswordFieldClass;
 import std.ui.widgets.NumberField as NumberFieldClass;
@@ -149,6 +150,7 @@ let Breadcrumb = BreadcrumbClass;
 let Menu = MenuClass;
 let MenuBar = MenuBarClass;
 let TextField = TextFieldClass;
+let OtpInput = OtpInputClass;
 let SearchField = SearchFieldClass;
 let PasswordField = PasswordFieldClass;
 let NumberField = NumberFieldClass;
@@ -371,6 +373,20 @@ fn _themeSelect(node: any, t: any): void {
 
 fn _applyThemeNode(node: any, t: any): void {
   let kind = type(node);
+  if (kind == "OtpInput") {
+    if (node.boxBackground == 0xFFF9FAFB) {
+      node.boxBackground = t.surface;
+    }
+    if (node.boxBorder == 0xFFE5E7EB) {
+      node.boxBorder = t.border;
+    }
+    if (node.boxColor == 0xFF111827) {
+      node.boxColor = t.text;
+    }
+    if (node.boxFocusColor == 0xFF111827) {
+      node.boxFocusColor = t.accent;
+    }
+  }
   if (kind == "Window") {
     if (node.background == 0xFFFFFFFF) {
       node.background = t.surface;
@@ -545,7 +561,7 @@ fn _applyThemeNode(node: any, t: any): void {
       node.color = t.text;
     }
     _themeRadius(node, t.radiusSmall);
-  } else if (kind == "TextField" || kind == "Input" || kind == "SearchField" || kind == "PasswordField" || kind == "NumberField" || kind == "TimePicker" ||
+  } else if (kind == "TextField" || kind == "Input" || kind == "OtpInput" || kind == "SearchField" || kind == "PasswordField" || kind == "NumberField" || kind == "TimePicker" ||
              kind == "Combobox" || kind == "CodeEditor") {
     if (node.background == 0xFFFFFFFF) {
       node.background = t.surface;

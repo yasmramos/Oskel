@@ -1,0 +1,66 @@
+// A fixed-length numeric code drawn as one box per digit.
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+var completed = "";
+var changes = 0;
+
+fn onComplete(code: string): void {
+  completed = code;
+}
+
+fn onChange(text: string): void {
+  changes = changes + 1;
+}
+
+fn main(): void {
+  let otp = ui.OtpInput(4, onChange).withComplete(onComplete);
+  let root = ui.Window("Code", 420, 240,
+    ui.Padding(24, ui.Column(12, [
+      ui.Text("Verification code", 18),
+      otp,
+    ])));
+  ui.layout(root, 420, 240);
+
+  assertEq(type(otp), "OtpInput");
+  assertEq(otp.digits, 4);
+  assertEq(otp.w > 0, true);
+  assertEq(otp.code(), "");
+
+  assertEq(otp.insert("12a3"), true);
+  assertEq(otp.code(), "123");
+  assertEq(completed, "");
+  assertEq(otp.insert("45"), true);
+  assertEq(otp.code(), "1234");
+  assertEq(completed, "1234");
+  assertEq(otp.insert("9"), false);
+
+  assertEq(otp.backspace(), true);
+  assertEq(otp.code(), "123");
+  assertEq(otp.insert("7"), true);
+  assertEq(otp.code(), "1237");
+  assertEq(completed, "1237");
+
+  assertEq(otp.setCode("12-98"), true);
+  assertEq(otp.code(), "1298");
+  assertEq(completed, "1298");
+
+  assertEq(otp.clear(), true);
+  assertEq(otp.code(), "");
+  assertEq(otp.clear(), false);
+
+  let theme = ui.darkTheme();
+  ui.applyTheme(root, theme);
+  assertEq(otp.background, theme.surface);
+  assertEq(otp.boxBackground, theme.surface);
+  assertEq(otp.boxFocusColor, theme.accent);
+
+  print("ui otp input ok");
+}
+
+main();
