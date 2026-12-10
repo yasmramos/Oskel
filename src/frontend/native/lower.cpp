@@ -566,8 +566,8 @@ void loadStringImmediate(CodeGen& cg, int index, CodeGen::Label dataLabel) {
 // rdx:rcx) plus a 64-bit selector in r8, and stores the returned `AotValue`
 // (rax:rdx) in register `dst`.
 void callBinaryWithSelector(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst,
-                            std::int64_t selector) {
-  loadValue(cg, lhs, X64Reg::Rdi, X64Reg::Rsi);
+                            std::int64_t selector, bool lhsInRegs) {
+  if (!lhsInRegs) loadValue(cg, lhs, X64Reg::Rdi, X64Reg::Rsi);
   loadValue(cg, rhs, X64Reg::Rdx, X64Reg::Rcx);
   cg.movImm(X64Reg::R8, selector);
   cg.callLabel(helper);
@@ -579,13 +579,23 @@ void callBinaryWithSelector(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs
 // run before anything is written, so a pair that is not int/int reaches the
 // helper with its operands untouched -- floats, strings and arrays concatenate
 // there, and so does the unsupported-operand message.
+//
+// The result is left in **rdi:rsi**, the pair the next instruction loads its
+// left operand from, and its tag is already `Int` in rdi: the check above only
+// falls through when it is. The fast path therefore stores the pair it holds
+// instead of moving it to rax:rdx first, and `lhsInRegs` is the other half of
+// the same trade -- the value of `lhs` is still in rdi:rsi from the instruction
+// just emitted, so it is not reloaded. The caller decides that: the value has
+// to really be there, so `lowerInstruction` keeps the carry only across the
+// instructions whose own emission leaves the pair alone, and drops it at a jump
+// target.
 enum class IntArith { Add, Sub, Mul };
 
 void emitIntArith(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst, IntArith op,
-                  std::int64_t selector) {
+                  std::int64_t selector, bool lhsInRegs) {
   CodeGen::Label slow = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
-  loadValue(cg, lhs, X64Reg::Rdi, X64Reg::Rsi);
+  if (!lhsInRegs) loadValue(cg, lhs, X64Reg::Rdi, X64Reg::Rsi);
   loadValue(cg, rhs, X64Reg::Rdx, X64Reg::Rcx);
   cg.cmpImm32(X64Reg::Rdi, static_cast<std::int32_t>(AotTag::Int));
   cg.jcc(Jcc::Ne, slow);
@@ -602,24 +612,25 @@ void emitIntArith(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst,
       cg.imulReg(X64Reg::Rsi, X64Reg::Rcx);
       break;
   }
-  cg.movReg(X64Reg::Rdx, X64Reg::Rsi);
-  cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Int));
   cg.jmp(done);
   cg.bind(slow);
   cg.movImm(X64Reg::R8, selector);
   cg.callLabel(helper);
+  // The helper answers in rax:rdx; the pair this function stores is rdi:rsi.
+  cg.movReg(X64Reg::Rdi, X64Reg::Rax);
+  cg.movReg(X64Reg::Rsi, X64Reg::Rdx);
   cg.bind(done);
-  storeValue(cg, dst, X64Reg::Rax, X64Reg::Rdx);
+  storeValue(cg, dst, X64Reg::Rdi, X64Reg::Rsi);
 }
 
 // `R[dst] = R[lhs] <cond> R[rhs]` for two ints, which the helper's ordering
 // path answers with a signed compare and a `{Bool, 0|1}` result. Every other
 // pair (numbers of mixed type, strings, bools, the error) stays in the helper.
 void emitIntCompare(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst,
-                    std::int64_t selector, Jcc cond) {
+                    std::int64_t selector, Jcc cond, bool lhsInRegs) {
   CodeGen::Label slow = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
-  loadValue(cg, lhs, X64Reg::Rdi, X64Reg::Rsi);
+  if (!lhsInRegs) loadValue(cg, lhs, X64Reg::Rdi, X64Reg::Rsi);
   loadValue(cg, rhs, X64Reg::Rdx, X64Reg::Rcx);
   cg.cmpImm32(X64Reg::Rdi, static_cast<std::int32_t>(AotTag::Int));
   cg.jcc(Jcc::Ne, slow);
@@ -650,15 +661,17 @@ void emitIntCompare(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int ds
 
 // Emits a call to a runtime helper that takes one `AotValue` (in rdi:rsi) and
 // returns one (in rax:rdx), then stores the result in register `dst`.
-void callUnary(CodeGen& cg, CodeGen::Label helper, int src, int dst) {
-  loadValue(cg, src, X64Reg::Rdi, X64Reg::Rsi);
+// `inRegs` says the operand is already in rdi:rsi, left there by the
+// instruction emitted immediately before this one (see `emitIntArith`).
+void callUnary(CodeGen& cg, CodeGen::Label helper, int src, int dst, bool inRegs) {
+  if (!inRegs) loadValue(cg, src, X64Reg::Rdi, X64Reg::Rsi);
   cg.callLabel(helper);
   storeValue(cg, dst, X64Reg::Rax, X64Reg::Rdx);
 }
 
 // Same, for a helper taking two `AotValue`s (rdi:rsi, rdx:rcx).
-void callBinary(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst) {
-  loadValue(cg, lhs, X64Reg::Rdi, X64Reg::Rsi);
+void callBinary(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst, bool lhsInRegs) {
+  if (!lhsInRegs) loadValue(cg, lhs, X64Reg::Rdi, X64Reg::Rsi);
   loadValue(cg, rhs, X64Reg::Rdx, X64Reg::Rcx);
   cg.callLabel(helper);
   storeValue(cg, dst, X64Reg::Rax, X64Reg::Rdx);
@@ -3424,6 +3437,37 @@ std::int32_t concatWindowBytes(const ConcatChain& chain) {
   return static_cast<std::int32_t>(16 * chain.parts.size());
 }
 
+// Whether the code `lowerInstruction` emits for `index` leaves rdi:rsi alone,
+// so a value a previous instruction parked there survives it. Only the emitters
+// that do all their work in the two temporary registers (rax:rdx) qualify, and
+// each one is named here rather than assumed: a new one belongs in this list
+// only after its body has been checked, and `instrWritesReg` has to know the
+// opcode too, because the caller uses it to drop a carry the instruction
+// overwrites. `SETGLOBAL` is the trap next door -- it stages its value in rsi.
+bool keepsCarryPair(const Bytecode& proto, std::size_t index,
+                    const std::unordered_set<std::size_t>& checkedReads) {
+  const Instruction& instr = proto.code[index];
+  switch (instr.op) {
+    case OpCode::LOADK:
+    case OpCode::MOVE:
+    case OpCode::GETLOCAL:
+      return true;
+    case OpCode::GETGLOBAL:
+      // The checked form stages the slot number in rdi and the message in rsi
+      // and calls the helper.
+      return checkedReads.count(index) == 0;
+    default:
+      return false;
+  }
+}
+
+// Lowers one instruction. `carrySlot` is the register slot whose value sits in
+// rdi:rsi, or -1: `emitIntArith` answers in that pair, so a later instruction
+// that reads the same slot as its left operand takes it from there instead of
+// from the register file. The state survives only the instructions whose own
+// emission leaves the pair alone (`keepsCarryPair`) and does not rewrite the
+// slot, and a jump target ignores it, because control can reach that address
+// with anything in the registers.
 void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecode& proto,
                       CodeGen& cg, const std::vector<CodeGen::Label>& labels,
                       const AotRuntimeHandles& rt, const GlobalSlots& globals,
@@ -3436,8 +3480,11 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
                       const std::vector<int>& fusedMembers,
                       const std::vector<const Bytecode*>& directCall,
                       const std::unordered_map<const Bytecode*, CodeGen::Label>& scalarEntry,
-                      const std::vector<std::vector<SlotTy>>& types) {
+                      const std::vector<std::vector<SlotTy>>& types, int& carrySlot) {
   const int fileRegisters = frame.fileRegisters;
+  const int carried = isJumpTarget ? -1 : carrySlot;
+  carrySlot = -1;
+  const bool lhsInRegs = carried >= 0 && carried == instr.b;
   // At a jump target the previous instruction emitted may belong to a
   // different path, so a deduplicated store could leave a stale line behind
   // (`if` inside a loop is enough to reach this). Publishing unconditionally
@@ -3490,35 +3537,35 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
 
     case OpCode::ADD:
       emitIntArith(cg, rt.arithValues, instr.b, instr.c, instr.a, IntArith::Add,
-                   static_cast<std::int64_t>(AotArithOp::Add));
+                   static_cast<std::int64_t>(AotArithOp::Add), lhsInRegs);
       break;
     case OpCode::SUB:
       emitIntArith(cg, rt.arithValues, instr.b, instr.c, instr.a, IntArith::Sub,
-                   static_cast<std::int64_t>(AotArithOp::Sub));
+                   static_cast<std::int64_t>(AotArithOp::Sub), lhsInRegs);
       break;
     case OpCode::MUL:
       emitIntArith(cg, rt.arithValues, instr.b, instr.c, instr.a, IntArith::Mul,
-                   static_cast<std::int64_t>(AotArithOp::Mul));
+                   static_cast<std::int64_t>(AotArithOp::Mul), lhsInRegs);
       break;
     case OpCode::DIV:
       callBinaryWithSelector(cg, rt.arithValues, instr.b, instr.c, instr.a,
-                             static_cast<std::int64_t>(AotArithOp::Div));
+                             static_cast<std::int64_t>(AotArithOp::Div), lhsInRegs);
       break;
     case OpCode::MOD:
       callBinaryWithSelector(cg, rt.arithValues, instr.b, instr.c, instr.a,
-                             static_cast<std::int64_t>(AotArithOp::Mod));
+                             static_cast<std::int64_t>(AotArithOp::Mod), lhsInRegs);
       break;
     case OpCode::POW:
-      callBinary(cg, rt.powValues, instr.b, instr.c, instr.a);
+      callBinary(cg, rt.powValues, instr.b, instr.c, instr.a, lhsInRegs);
       break;
 
     case OpCode::SHL:
       callBinaryWithSelector(cg, rt.shiftValues, instr.b, instr.c, instr.a,
-                             static_cast<std::int64_t>(AotShiftOp::Shl));
+                             static_cast<std::int64_t>(AotShiftOp::Shl), lhsInRegs);
       break;
     case OpCode::SHR:
       callBinaryWithSelector(cg, rt.shiftValues, instr.b, instr.c, instr.a,
-                             static_cast<std::int64_t>(AotShiftOp::Shr));
+                             static_cast<std::int64_t>(AotShiftOp::Shr), lhsInRegs);
       break;
 
     case OpCode::BAND:
@@ -3532,20 +3579,20 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
               ? AotBitwiseOp::And
               : (instr.op == OpCode::BOR ? AotBitwiseOp::Or : AotBitwiseOp::Xor);
       callBinaryWithSelector(cg, rt.bitwiseValues, instr.b, instr.c, instr.a,
-                             static_cast<std::int64_t>(op));
+                             static_cast<std::int64_t>(op), lhsInRegs);
       break;
     }
 
     case OpCode::UNOP: {
       switch (static_cast<UnaryOp>(instr.c)) {
         case UnaryOp::Negate:
-          callUnary(cg, rt.negateValue, instr.b, instr.a);
+          callUnary(cg, rt.negateValue, instr.b, instr.a, lhsInRegs);
           break;
         case UnaryOp::Not:
-          callUnary(cg, rt.notValue, instr.b, instr.a);
+          callUnary(cg, rt.notValue, instr.b, instr.a, lhsInRegs);
           break;
         case UnaryOp::BitNot:
-          callUnary(cg, rt.bitNotValue, instr.b, instr.a);
+          callUnary(cg, rt.bitNotValue, instr.b, instr.a, lhsInRegs);
           break;
         default:
           throw LoweringError("lowering: invalid UNOP selector " + std::to_string(instr.c));
@@ -3590,7 +3637,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
                        : instr.op == OpCode::GT  ? Jcc::Gt
                                                  : Jcc::Ge;
       emitIntCompare(cg, rt.compareValues, instr.b, instr.c, instr.a, static_cast<std::int64_t>(op),
-                     cond);
+                     cond, lhsInRegs);
       break;
     }
 
@@ -4155,6 +4202,15 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       }
       break;
     }
+  }
+  // `ADD`/`SUB`/`MUL` answer in rdi:rsi (see `emitIntArith`), so they always
+  // publish; any other instruction keeps a carry alive only when its own
+  // emission leaves the pair alone and does not rewrite the slot.
+  if (instr.op == OpCode::ADD || instr.op == OpCode::SUB || instr.op == OpCode::MUL) {
+    carrySlot = instr.a;
+  } else if (carried >= 0 && !instrWritesReg(instr, carried) &&
+             keepsCarryPair(proto, index, checkedReads)) {
+    carrySlot = carried;
   }
 }
 
@@ -5087,6 +5143,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     std::unordered_set<std::size_t> rootSkipped;
     const std::unordered_map<std::size_t, ConcatStep> rootChains =
         concatChains(proto, jumpTargets, rootTypes, cg, rootSkipped);
+    int carrySlot = -1;
     for (std::size_t i = 0; i < proto.code.size(); ++i) {
       const PromotedLoop* entering = promotedLoopEntering(rootPromoted, i);
       const PromotedLoop* leaving = promotedLoopLeaving(rootPromoted, i);
@@ -5099,10 +5156,14 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
           emitPromotedLoop(cg, proto, *entering, labels, jumpTargets);
         }
         i = entering->end;
+        carrySlot = -1;
         continue;
       }
       cg.bind(labels[i]);
-      if (leaving != nullptr) emitPromotedPublish(cg, *leaving, frame);
+      if (leaving != nullptr) {
+        emitPromotedPublish(cg, *leaving, frame);
+        carrySlot = -1;
+      }
       const auto rootChainIt = rootChains.find(i);
       if (rootChainIt != rootChains.end()) {
         const ConcatStep& step = rootChainIt->second;
@@ -5110,7 +5171,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
           lowerInstruction(k, proto.code[k], proto, cg, labels, rt, globals, frame, protoEntry,
                            displayOf, stringConstants, checked, lastPublishedLine, lastPublishedCol,
                            jumpTargets.count(k) != 0, rootFusedMembers, rootDirect,
-                           protoScalarEntry, rootTypes);
+                           protoScalarEntry, rootTypes, carrySlot);
         });
         if (step.index + 1 == step.chain.adds.size()) {
           cg.bind(step.fallback);
@@ -5120,23 +5181,27 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
             if (std::find(step.chain.adds.begin(), step.chain.adds.end(), k) !=
                 step.chain.adds.end()) {
               emitIntArith(cg, rt.arithValues, in.b, in.c, in.a, IntArith::Add,
-                           static_cast<std::int64_t>(AotArithOp::Add));
+                           static_cast<std::int64_t>(AotArithOp::Add), false);
             } else {
               lowerInstruction(k, in, proto, cg, labels, rt, globals, frame, protoEntry, displayOf,
                                stringConstants, checked, lastPublishedLine, lastPublishedCol,
                                jumpTargets.count(k) != 0, rootFusedMembers, rootDirect,
-                               protoScalarEntry, rootTypes);
+                               protoScalarEntry, rootTypes, carrySlot);
             }
           }
           cg.bind(step.done);
         }
+        carrySlot = -1;
         continue;
       }
-      if (rootSkipped.count(i) != 0) continue;
+      if (rootSkipped.count(i) != 0) {
+        carrySlot = -1;
+        continue;
+      }
       lowerInstruction(i, proto.code[i], proto, cg, labels, rt, globals, frame, protoEntry,
                        displayOf, stringConstants, checked, lastPublishedLine, lastPublishedCol,
                        jumpTargets.count(i) != 0, rootFusedMembers, rootDirect, protoScalarEntry,
-                       rootTypes);
+                       rootTypes, carrySlot);
     }
     // Falling off the end of the root chunk is an implicit nil result.
     cg.bind(labels.back());
@@ -5350,6 +5415,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
         concatChains(fn, jumpTargets, fnTypes, cg, fnSkipped);
     const std::vector<int> fnFusedMembers = fusedMemberCalls(fn, jumpTargets);
     const std::vector<const Bytecode*> fnDirect = directCalls(fn, knownFunctions, functionWrites);
+    int carrySlot = -1;
     for (std::size_t i = 0; i < fn.code.size(); ++i) {
       const PromotedLoop* entering = promotedLoopEntering(promoted, i);
       const PromotedLoop* leaving = promotedLoopLeaving(promoted, i);
@@ -5360,10 +5426,14 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
           emitPromotedLoop(cg, fn, *entering, labels, jumpTargets);
         }
         i = entering->end;
+        carrySlot = -1;
         continue;
       }
       cg.bind(labels[i]);
-      if (leaving != nullptr) emitPromotedPublish(cg, *leaving, frame);
+      if (leaving != nullptr) {
+        emitPromotedPublish(cg, *leaving, frame);
+        carrySlot = -1;
+      }
       const auto chainIt = fnChains.find(i);
       if (chainIt != fnChains.end()) {
         const ConcatStep& step = chainIt->second;
@@ -5371,7 +5441,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
           lowerInstruction(k, fn.code[k], fn, cg, labels, rt, globals, frame, protoEntry, displayOf,
                            stringConstants, checked, lastPublishedLine, lastPublishedCol,
                            jumpTargets.count(k) != 0, fnFusedMembers, fnDirect, protoScalarEntry,
-                           fnTypes);
+                           fnTypes, carrySlot);
         });
         if (step.index + 1 == step.chain.adds.size()) {
           // The fused path never wrote the accumulator, so re-running the range
@@ -5384,23 +5454,27 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
             if (std::find(step.chain.adds.begin(), step.chain.adds.end(), k) !=
                 step.chain.adds.end()) {
               emitIntArith(cg, rt.arithValues, in.b, in.c, in.a, IntArith::Add,
-                           static_cast<std::int64_t>(AotArithOp::Add));
+                           static_cast<std::int64_t>(AotArithOp::Add), false);
             } else {
               lowerInstruction(k, in, fn, cg, labels, rt, globals, frame, protoEntry, displayOf,
                                stringConstants, checked, lastPublishedLine, lastPublishedCol,
                                jumpTargets.count(k) != 0, fnFusedMembers, fnDirect,
-                               protoScalarEntry, fnTypes);
+                               protoScalarEntry, fnTypes, carrySlot);
             }
           }
           cg.bind(step.done);
         }
+        carrySlot = -1;
         continue;
       }
-      if (fnSkipped.count(i) != 0) continue;
+      if (fnSkipped.count(i) != 0) {
+        carrySlot = -1;
+        continue;
+      }
       lowerInstruction(i, fn.code[i], fn, cg, labels, rt, globals, frame, protoEntry, displayOf,
                        stringConstants, checked, lastPublishedLine, lastPublishedCol,
                        jumpTargets.count(i) != 0, fnFusedMembers, fnDirect, protoScalarEntry,
-                       fnTypes);
+                       fnTypes, carrySlot);
     }
     // Falling off the end of a function body is an implicit `return nil`.
     cg.bind(labels.back());
