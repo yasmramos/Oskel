@@ -105,6 +105,7 @@ import std.ui.widgets.ToggleButton as ToggleButtonClass;
 import std.ui.widgets.Combobox as ComboboxClass;
 import std.ui.widgets.Calendar as CalendarClass;
 import std.ui.widgets.DatePicker as DatePickerClass;
+import std.ui.widgets.TimePicker as TimePickerClass;
 import std.ui.widgets.ColorPicker as ColorPickerClass;
 import std.ui.widgets.FilePicker as FilePickerClass;
 import std.ui.widgets.CodeEditor as CodeEditorClass;
@@ -176,6 +177,7 @@ let ToggleButton = ToggleButtonClass;
 let Combobox = ComboboxClass;
 let Calendar = CalendarClass;
 let DatePicker = DatePickerClass;
+let TimePicker = TimePickerClass;
 let ColorPicker = ColorPickerClass;
 let FilePicker = FilePickerClass;
 let CodeEditor = CodeEditorClass;
@@ -513,7 +515,7 @@ fn _applyThemeNode(node: any, t: any): void {
       node.color = t.text;
     }
     _themeRadius(node, t.radiusSmall);
-  } else if (kind == "TextField" || kind == "Input" ||
+  } else if (kind == "TextField" || kind == "Input" || kind == "TimePicker" ||
              kind == "Combobox" || kind == "CodeEditor") {
     if (node.background == 0xFFFFFFFF) {
       node.background = t.surface;
@@ -1738,7 +1740,7 @@ fn adjustFocused(root: any, delta: int): bool {
   let kind = type(node);
   if (kind != "Slider" && kind != "DoubleSlider" && kind != "List" &&
       kind != "Table" && kind != "TreeView" && kind != "Breadcrumb" &&
-      kind != "Menu" && kind != "ContextMenu" && kind != "Input" &&
+      kind != "Menu" && kind != "Input" && kind != "TimePicker" && kind != "ContextMenu" &&
       kind != "MenuBar" &&
       kind != "Switch" && kind != "Radio" && kind != "Tabs" &&
       kind != "SegmentedControl" &&
