@@ -1,0 +1,64 @@
+// A start/end range over two inline calendars.
+import std.datetime as dt;
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+var changes = 0;
+var lastStart = "";
+var lastEnd = "";
+
+fn onRange(start: any, end: any): void {
+  changes = changes + 1;
+  lastStart = dt.iso(start);
+  lastEnd = dt.iso(end);
+}
+
+fn main(): void {
+  let picker = ui.DateRangePicker(dt.date(2026, 12, 10),
+    dt.date(2026, 12, 12), onRange);
+  let root = ui.Window("Range", 640, 380,
+    ui.Padding(24, ui.Column(16, [
+      ui.Text("Trip dates", 18),
+      picker,
+    ])));
+  ui.layout(root, 640, 380);
+
+  assertEq(type(picker), "DateRangePicker");
+  assertEq(picker.text(), "2026-12-10 .. 2026-12-12");
+  assertEq(picker.days(), 2);
+
+  assertEq(picker.startPicker.selectDay(15), true);
+  assertEq(picker.text(), "2026-12-15 .. 2026-12-15");
+  assertEq(changes, 1);
+  assertEq(lastStart, "2026-12-15");
+  assertEq(lastEnd, "2026-12-15");
+
+  assertEq(picker.startPicker.selectDay(20), true);
+  assertEq(picker.text(), "2026-12-20 .. 2026-12-20");
+
+  assertEq(picker.endPicker.selectDay(11), true);
+  assertEq(picker.text(), "2026-12-11 .. 2026-12-11");
+
+  assertEq(picker.startPicker.selectDay(5), true);
+  assertEq(picker.text(), "2026-12-05 .. 2026-12-11");
+  assertEq(picker.days(), 6);
+
+  assertEq(picker.selectToday(), true);
+  assertEq(picker.startPicker.text(), dt.iso(dt.today()));
+  assertEq(picker.endPicker.text(), dt.iso(dt.today()));
+  assertEq(picker.days(), 0);
+
+  let theme = ui.darkTheme();
+  ui.applyTheme(root, theme);
+  assertEq(picker.startPicker.background, theme.surface);
+  assertEq(picker.endPicker.selectedBackground, theme.accent);
+
+  print("ui date range picker ok");
+}
+
+main();

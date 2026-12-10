@@ -105,7 +105,9 @@ fn pushRound(out: array, kind: string, x: int, y: int, w: int, h: int,
 // containers walk the same way.
 fn isColumnLike(kind: string): bool {
   return kind == "Column" || kind == "Row" || kind == "RadioGroup" ||
-         kind == "FormField" || kind == "TagInput" ||
+         kind == "FormField" ||
+         kind == "DateRangePicker" ||
+         kind == "TagInput" ||
          kind == "FlexLayout" ||
          kind == "GridLayout" || kind == "StackLayout" ||
          kind == "SplitLayout" || kind == "TabView" || kind == "Overlay" ||
@@ -161,6 +163,10 @@ fn walk(node: any, visit: function): void {
     for key in node.submenus {
       walk(node.submenus[key], visit);
     }
+    return;
+  }
+  if (kind == "SplitButton") {
+    walk(node.menu, visit);
     return;
   }
   if (kind == "MenuBar") {
@@ -231,6 +237,15 @@ fn visibleModal(node: any): any {
 // a method every container has to forward.
 fn collectFocusable(node: any, out: array): void {
   let kind = type(node);
+  if (kind == "SplitButton") {
+    if (!node.disabled) {
+      out[len(out)] = node;
+    }
+    if (node.open) {
+      collectFocusable(node.menu, out);
+    }
+    return;
+  }
   if (kind == "Menu" || kind == "ContextMenu") {
     if (node.open != false && !node.disabled) {
       out[len(out)] = node;
@@ -621,6 +636,9 @@ fn dismissPopups(node: any): bool {
     return true;
   }
   if (kind == "Menu") {
+    return node.dismissPopups();
+  }
+  if (kind == "SplitButton") {
     return node.dismissPopups();
   }
   if (kind == "ContextMenu") {
