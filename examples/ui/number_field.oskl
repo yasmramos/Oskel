@@ -1,0 +1,44 @@
+// A ticket quantity with minus/plus steppers.
+//
+//   oskel examples/ui/number_field.oskl
+//   oskel examples/ui/number_field.oskl --dump
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 900;
+const HEIGHT = 600;
+
+let theme = ui.darkTheme();
+let tickets = ui.NumberField(3, 1, 10, 1, ((value: int) => nil));
+let seats = ui.NumberField(2, 0, 6, 2, ((value: int) => nil));
+
+let root = ui.Window("Oskel number field", WIDTH, HEIGHT,
+  ui.Padding(24, ui.Column(16, [
+    ui.Text("Book tickets", theme.fontHeading),
+    ui.Text("Use minus and plus, or type a number.", theme.fontBody)
+      .withColor(theme.muted),
+    ui.Panel(theme.surfaceAlt, 20, ui.Column(14, [
+      ui.Text("Tickets", theme.fontBody).withColor(theme.muted),
+      tickets,
+      ui.Text("Accessible seats", theme.fontBody).withColor(theme.muted),
+      seats,
+    ])).withSize(320, 190),
+    ui.Button("Continue", () => nil),
+  ])));
+root.background = theme.background;
+ui.applyTheme(root, theme);
+ui.layout(root, WIDTH, HEIGHT);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  ui_window.run("Oskel number field", root, WIDTH, HEIGHT, 0);
+}
