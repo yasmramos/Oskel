@@ -510,6 +510,77 @@ class TextField extends Component {
     return self._replaceRange(self.caret, self.caret + 1, "");
   }
 
+  fn _isWordChar(c: string): bool {
+    return c == "_" || (c >= "0" && c <= "9") || (c >= "A" && c <= "Z") ||
+           (c >= "a" && c <= "z") || ord(c) >= 128;
+  }
+
+  fn _wordLeft(index: int): int {
+    var i = index;
+    while (i > 0 && !self._isWordChar(self.value[i - 1])) {
+      i = i - 1;
+    }
+    while (i > 0 && self._isWordChar(self.value[i - 1])) {
+      i = i - 1;
+    }
+    return i;
+  }
+
+  fn _wordRight(index: int): int {
+    var i = index;
+    while (i < len(self.value) && !self._isWordChar(self.value[i])) {
+      i = i + 1;
+    }
+    while (i < len(self.value) && self._isWordChar(self.value[i])) {
+      i = i + 1;
+    }
+    return i;
+  }
+
+  fn wordLeft(): bool {
+    return self.setCaret(self._wordLeft(self.caret), false);
+  }
+
+  fn wordRight(): bool {
+    return self.setCaret(self._wordRight(self.caret), false);
+  }
+
+  fn selectWordLeft(): bool {
+    return self.setCaret(self._wordLeft(self.caret), true);
+  }
+
+  fn selectWordRight(): bool {
+    return self.setCaret(self._wordRight(self.caret), true);
+  }
+
+  fn deleteWordBackward(): bool {
+    if (self.disabled || self.composing()) {
+      return false;
+    }
+    if (self.hasSelection()) {
+      return self._replaceRange(self.selectionStart(), self.selectionEnd(), "");
+    }
+    let start = self._wordLeft(self.caret);
+    if (start == self.caret) {
+      return false;
+    }
+    return self._replaceRange(start, self.caret, "");
+  }
+
+  fn deleteWordForward(): bool {
+    if (self.disabled || self.composing()) {
+      return false;
+    }
+    if (self.hasSelection()) {
+      return self._replaceRange(self.selectionStart(), self.selectionEnd(), "");
+    }
+    let end = self._wordRight(self.caret);
+    if (end == self.caret) {
+      return false;
+    }
+    return self._replaceRange(self.caret, end, "");
+  }
+
   fn setCaret(index: int, extend: bool): bool {
     if (self.disabled) {
       return false;

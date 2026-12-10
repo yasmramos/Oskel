@@ -1176,8 +1176,9 @@ closed item and a `§N #M` reference that is not in this file resolves there.
    (with selection, commit, cancel, candidate-window placement, SDL composition
    reset and focus-loss handling), Home/End caret movement, Shift selection,
    mouse click/drag selection, Ctrl+A/C/X/V clipboard editing, text-field
-   undo/redo, window-resize handling, a clipped `Scroll` with vertical and
-   opt-in horizontal scrolling and draggable scrollbars, an `Image`
+   undo/redo, word-wise caret movement and deletion, window-resize handling, a
+   clipped `Scroll` with vertical and opt-in horizontal scrolling and
+   draggable scrollbars, an `Image`
    widget, and `Slider`, `List` and `Menu` widgets (Home/End/PageUp/PageDown page
    a focused list or menu, and PageUp/PageDown page the enclosing `Scroll` when
    a descendant has focus); image fitting (`fill`, `contain`, `cover`) and the

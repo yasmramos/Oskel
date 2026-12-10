@@ -1,0 +1,119 @@
+// Word-wise text editing: Ctrl+Left/Right move by word, Ctrl+Shift+Left/Right
+// extend the selection, and Ctrl+Backspace/Delete remove a word. The same
+// helpers must agree on the VM, under `oskel build` and on WASM.
+import std.ui as ui;
+import std.ui.browser as browser;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn onChange(value: string): void {
+}
+
+fn focusAt(root: any, node: any): void {
+  _ = browser.dispatch(root, browser.EVENT_POINTER_DOWN,
+                       node.x + 8, node.y + int(node.h / 2), 0);
+  _ = browser.dispatch(root, browser.EVENT_POINTER_UP,
+                       node.x + 8, node.y + int(node.h / 2), 0);
+}
+
+let text = "hello, world_test!";
+let field = ui.TextField(text, "", onChange);
+let root = ui.Window("Word", 320, 120, ui.Padding(12, field));
+ui.layout(root, 320, 120);
+focusAt(root, field);
+assertEq(field.caretTo(18), true);
+assertEq(field.caret, 18);
+assertEq(ui.wordLeftFocused(root), true);
+assertEq(field.caret, 7);
+assertEq(ui.wordLeftFocused(root), true);
+assertEq(field.caret, 0);
+assertEq(ui.wordLeftFocused(root), false);
+assertEq(ui.wordRightFocused(root), true);
+assertEq(field.caret, 5);
+assertEq(ui.wordRightFocused(root), true);
+assertEq(field.caret, 17);
+assertEq(ui.wordRightFocused(root), true);
+assertEq(field.caret, 18);
+assertEq(ui.wordRightFocused(root), false);
+
+// Underscore joins a word and the selection is the whole word.
+assertEq(field.caretTo(17), true);
+assertEq(ui.selectWordLeftFocused(root), true);
+assertEq(field.selectedText(), "world_test");
+assertEq(field.selectionStart(), 7);
+assertEq(field.selectionEnd(), 17);
+assertEq(ui.deleteWordBackwardFocused(root), true);
+assertEq(field.value, "hello, !");
+assertEq(ui.undoFocused(root), true);
+assertEq(field.value, text);
+
+// Ctrl+Delete removes the next word; punctuation before it stays.
+assertEq(field.caretTo(0), true);
+assertEq(ui.deleteWordForwardFocused(root), true);
+assertEq(field.value, ", world_test!");
+assertEq(ui.undoFocused(root), true);
+assertEq(field.value, text);
+
+// The browser bridge maps the same combinations.
+assertEq(field.caretTo(18), true);
+assertEq(browser.dispatch(root, browser.EVENT_KEY_DOWN,
+                          browser.KEY_LEFT, browser.MOD_CTRL, 0), true);
+assertEq(field.caret, 7);
+assertEq(browser.dispatch(root, browser.EVENT_KEY_DOWN,
+                          browser.KEY_BACKSPACE, browser.MOD_CTRL, 0), true);
+assertEq(field.value, "world_test!");
+assertEq(ui.undoFocused(root), true);
+assertEq(field.value, text);
+assertEq(field.caretTo(0), true);
+assertEq(browser.dispatch(root, browser.EVENT_KEY_DOWN,
+                          browser.KEY_DELETE, browser.MOD_CTRL, 0), true);
+assertEq(field.value, ", world_test!");
+assertEq(ui.undoFocused(root), true);
+assertEq(field.value, text);
+_ = field.caretTo(0);
+assertEq(field.caret, 0);
+assertEq(browser.dispatch(root, browser.EVENT_KEY_DOWN, browser.KEY_RIGHT,
+                          browser.MOD_CTRL | browser.MOD_SHIFT, 0), true);
+assertEq(field.selectedText(), "hello");
+assertEq(field.selectionStart(), 0);
+assertEq(field.selectionEnd(), 5);
+
+// Input inherits the same word boundaries across a newline.
+let input = ui.Input("one two\nthree", "", (value: string) => nil);
+let inputRoot = ui.Window("WordInput", 320, 160, ui.Padding(12, input));
+ui.layout(inputRoot, 320, 160);
+focusAt(inputRoot, input);
+assertEq(input.caretTo(13), true);
+assertEq(ui.wordLeftFocused(inputRoot), true);
+assertEq(input.caret, 8);
+assertEq(ui.wordLeftFocused(inputRoot), true);
+assertEq(input.caret, 4);
+assertEq(ui.selectWordRightFocused(inputRoot), true);
+assertEq(input.selectedText(), "two");
+assertEq(ui.deleteWordForwardFocused(inputRoot), true);
+assertEq(input.value, "one \nthree");
+assertEq(ui.undoFocused(inputRoot), true);
+assertEq(input.value, "one two\nthree");
+
+// A non-ASCII letter is a word character too.
+let unicode = ui.TextField("café au lait", "", onChange);
+let unicodeRoot = ui.Window("WordUnicode", 320, 120, ui.Padding(12, unicode));
+ui.layout(unicodeRoot, 320, 120);
+focusAt(unicodeRoot, unicode);
+_ = unicode.caretTo(12);
+assertEq(ui.wordLeftFocused(unicodeRoot), true);
+assertEq(unicode.caret, 8);
+assertEq(ui.wordLeftFocused(unicodeRoot), true);
+assertEq(unicode.caret, 5);
+assertEq(ui.wordLeftFocused(unicodeRoot), true);
+assertEq(unicode.caret, 0);
+assertEq(ui.wordRightFocused(unicodeRoot), true);
+assertEq(unicode.caret, 4);
+assertEq(ui.wordRightFocused(unicodeRoot), true);
+assertEq(unicode.caret, 7);
+
+print("ui word ok");

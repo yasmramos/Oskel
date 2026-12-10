@@ -1235,6 +1235,60 @@ fn extendCaretFocused(root: any, delta: int): bool {
 }
 
 @MustUse
+fn wordLeftFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.wordLeft();
+}
+
+@MustUse
+fn wordRightFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.wordRight();
+}
+
+@MustUse
+fn selectWordLeftFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.selectWordLeft();
+}
+
+@MustUse
+fn selectWordRightFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.selectWordRight();
+}
+
+@MustUse
+fn deleteWordBackwardFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.deleteWordBackward();
+}
+
+@MustUse
+fn deleteWordForwardFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.deleteWordForward();
+}
+
+@MustUse
 fn selectHomeFocused(root: any): bool {
   let node = internal.focusedNode(root);
   if (node == nil || !internal.isTextInput(node)) {
