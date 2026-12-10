@@ -1127,8 +1127,9 @@ closed item and a `§N #M` reference that is not in this file resolves there.
    the tutorial can use `examples/ui/window.oskl` as its starting point.
 
 9. **[P2]** UI input is incomplete. The SDL3 bindings, the Skia bridge,
-   `std/ui.oskl` and the window loop landed, including text wrapping, keyboard
-   focus, a single-line `TextField` with SDL text input, inline IME composition
+   `std/ui.oskl` and the window loop landed, including text wrapping, a
+   multi-line `Input` that soft-wraps long rows, keyboard focus, a single-line
+   `TextField` with SDL text input, inline IME composition
    (with selection, commit, cancel, candidate-window placement, SDL composition
    reset and focus-loss handling), Home/End caret movement, Shift selection,
    mouse click/drag selection and Ctrl+A/C/X/V clipboard editing, window-resize
