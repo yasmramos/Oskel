@@ -7,9 +7,10 @@ an options map, and normalises the whitespace of a statement.
 It opens no database and imports no driver, so it is part of the portable
 surface and runs on the VM, in a native image and on WebAssembly.
 
-The driver is a separate module. `std.sqlite` opens the connection, prepares the
-statements and binds the values; `std.sql` builds the text and the parameter
-array that go into it:
+The driver is a separate module. `std.database` is the standard driver layer
+([Database](database.md)); `std.database.sqlite` is its SQLite driver, and the
+lower-level `std.sqlite` opens the connection, prepares the statements and binds
+the values. `std.sql` builds the text and the parameter array that go into it:
 
 ```oskl
 import std.sql;

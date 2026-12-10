@@ -1551,6 +1551,17 @@ if(BUILD_TESTING)
           "-DC_COMPILER=${CMAKE_C_COMPILER}"
           "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_sqlite.cmake")
+      # `std.database` over the SQLite driver: the same VM/AOT parity, with the
+      # standard API exercising prepare/bind/step/transaction on the hosted
+      # image.
+      add_test(NAME oskel.build_hosted_database
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_database"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/107_std_database.oskl"
+          "-DC_COMPILER=${CMAKE_C_COMPILER}"
+          "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_sqlite.cmake")
     endif()
   endif()
 
@@ -1563,6 +1574,30 @@ if(BUILD_TESTING)
         "-DOSKEL_TEST_NAME=oskel.build_sqlite_freestanding"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_sqlite_freestanding.oskl"
+        "-DEXPECTED_MESSAGE=memcpy|sqlite3_"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+  endif()
+
+  # The standard database layer is portable; only its SQLite driver is hosted.
+  # WebAssembly has no host either, so the same fixture must be refused by the
+  # module target with its own message.
+  add_test(NAME oskel.build_database_rejects_wasm
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskel.build_database_rejects_wasm"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_database_freestanding.oskl"
+      "-DOSKEL_TARGET=wasm32-freestanding-wasm"
+      "-DEXPECTED_MESSAGE=memcpy|sqlite3_"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+
+  # A freestanding image has no host: the same fixture is refused there too.
+  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_test(NAME oskel.build_database_freestanding
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_database_freestanding"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_database_freestanding.oskl"
         "-DEXPECTED_MESSAGE=memcpy|sqlite3_"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
   endif()
@@ -2879,7 +2914,7 @@ if(BUILD_TESTING)
     # terminal styling -- are plain Oskel over the portable primitive surface,
     # so each fixture must build to a native binary and agree with the VM byte
     # for byte.
-    foreach(std_module cli glob hash http ini log net rand regex semver stats terminal url uuid)
+    foreach(std_module cli database glob hash http ini log net rand regex semver stats terminal url uuid)
       add_test(NAME oskel.build_binary_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -5289,7 +5324,7 @@ endif()
 
     # The same application stdlib fixtures on the module: each must agree with
     # the VM, so the three engines share one set of expectations.
-    foreach(std_module cli glob hash http ini log net rand regex semver stats terminal url uuid)
+    foreach(std_module cli database glob hash http ini log net rand regex semver stats terminal url uuid)
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_wasm_${std_module}"
@@ -5485,12 +5520,16 @@ endif()
     endif()
     # `std.sqlite` needs SQLite3 linked into the development engine; a build
     # without the library must skip the runtime fixture, not fail it.
-    if(name STREQUAL "80_std_sqlite" AND NOT OSKEL_SQLITE_FOUND)
+    if((name STREQUAL "80_std_sqlite" OR name STREQUAL "107_std_database") AND NOT OSKEL_SQLITE_FOUND)
       continue()
     endif()
     # `native_build_sqlite_freestanding` is a `oskel build` rejection fixture,
     # not a VM test: running it would need SQLite3 loaded.
     if(name STREQUAL "native_build_sqlite_freestanding")
+      continue()
+    endif()
+    # The same for the standard database layer's hosted driver.
+    if(name STREQUAL "native_build_database_freestanding")
       continue()
     endif()
     # `native_build_sdl_freestanding` is a `oskel build` rejection fixture, not

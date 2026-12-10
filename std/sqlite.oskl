@@ -291,6 +291,16 @@ class Statement {
     return sqlite3.sqlite3_column_count(self.handle);
   }
 
+  // The declared type of a column, or nil for an expression. SQLite stores it
+  // as the text the table was created with, not as a normalised SQL type.
+  fn declType(index: int): any {
+    let value = sqlite3.sqlite3_column_decltype(self.handle, index);
+    if (value == nil) {
+      return nil;
+    }
+    return cstr(value);
+  }
+
   // Binds the array positionally: `stmt.bind([1, "a"])` fills `?1`, `?2`.
   fn bind(params: array): any {
     if (type(params) != "array") {
@@ -301,6 +311,12 @@ class Statement {
       self._bindOne(i + 1, params[i]);
       i = i + 1;
     }
+    return self;
+  }
+
+  // Binds one position (1-based) without clearing the others.
+  fn set(index: int, value: any): any {
+    self._bindOne(index, value);
     return self;
   }
 
