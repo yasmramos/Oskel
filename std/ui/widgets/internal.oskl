@@ -7,7 +7,6 @@
 
 fn isTextInput(node: any): bool {
   let kind = type(node);
-  return kind == "TextField" || kind == "Input" || kind == "PasswordField" || kind == "Combobox" || kind == "CodeEditor" || kind == "CommandPalette" || kind == "TimePicker";
   return kind == "TextField" || kind == "Input" || kind == "NumberField" || kind == "Combobox" || kind == "CodeEditor" || kind == "CommandPalette" || kind == "TimePicker";
 }
 
@@ -185,6 +184,12 @@ fn walk(node: any, visit: function): void {
     walk(node.content, visit);
     return;
   }
+  if (kind == "TransferList") {
+    for child in node.children {
+      walk(child, visit);
+    }
+    return;
+  }
   if (isSingleChild(kind)) {
     // `visibleChild` hides a collapsed Expander's content from layout, but a
     // theme must reach it before the user expands the section.
@@ -269,10 +274,7 @@ fn collectFocusable(node: any, out: array): void {
     return;
   }
   if (kind == "Button" || kind == "Checkbox" || kind == "TextField" ||
-      kind == "Input" ||
-      kind == "PasswordField" ||
-      kind == "TimePicker" ||
-      kind == "NumberField" ||
+      kind == "Input" || kind == "NumberField" || kind == "TimePicker" ||
       kind == "Slider" || kind == "DoubleSlider" ||
       kind == "List" || kind == "TreeView" || kind == "Breadcrumb" ||
       kind == "Switch" || kind == "Radio" || kind == "Tabs" ||
