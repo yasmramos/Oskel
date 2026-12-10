@@ -499,7 +499,7 @@ fn buildQuery(pairs: any): string {
       panic("std.url.buildQuery: every pair must be a map");
     }
     parts[len(parts)] = encodeQueryComponent(str(pair.name))
-      + "=" + encodeQueryComponent(pair.value == nil ? "" : str(pair.value));
+      + "=" + encodeQueryComponent(str(pair.value ?? ""));
   }
   return parts.join("&");
 }
@@ -618,7 +618,7 @@ fn resolve(base: any, reference: any): string {
       target.port = b.port;
       if (r.path == "") {
         target.path = b.path;
-        target.query = r.query != nil ? r.query : b.query;
+        target.query = r.query ?? b.query;
       } else {
         if (r.path[0] == "/") {
           target.path = removeDotSegments(r.path);

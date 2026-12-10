@@ -233,8 +233,8 @@ fn parse(arguments: any, spec: any): map {
   if (type(arguments) != "array") {
     panic("std.cli: the arguments must be an array of strings");
   }
-  let options = spec.options != nil ? spec.options : [];
-  let positionals = spec.positionals != nil ? spec.positionals : [];
+  let options = spec.options ?? [];
+  let positionals = spec.positionals ?? [];
   let long = {};
   let short = {};
   let values = {};
@@ -400,9 +400,9 @@ fn _optionLabel(option: map): string {
 @MustUse
 fn usage(spec: any): string {
   _checkSpec(spec);
-  let name = spec.name != nil ? str(spec.name) : "program";
-  let options = spec.options != nil ? spec.options : [];
-  let positionals = spec.positionals != nil ? spec.positionals : [];
+  let name = str(spec.name ?? "program");
+  let options = spec.options ?? [];
+  let positionals = spec.positionals ?? [];
   var line = "Usage: " + name;
   if (len(options) > 0) {
     line = line + " [options]";
@@ -424,7 +424,7 @@ fn usage(spec: any): string {
   var width = 0;
   for option in options {
     let label = _optionLabel(option);
-    rows[len(rows)] = {label: label, text: option.help != nil ? str(option.help) : "",
+    rows[len(rows)] = {label: label, text: str(option.help ?? ""),
       def: option.def};
     if (len(label) > width) {
       width = len(label);
@@ -450,7 +450,7 @@ fn usage(spec: any): string {
   if (len(positionals) > 0) {
     out = out + "\n\nArguments:";
     for positional in positionals {
-      var text = positional.help != nil ? str(positional.help) : "";
+      var text = str(positional.help ?? "");
       if (positional.required == true) {
         text = text + (len(text) > 0 ? " " : "") + "(required)";
       }
