@@ -9,7 +9,7 @@ import std.ui as ui;
 import std.ui.window as ui_window;
 
 const WIDTH = 760;
-const HEIGHT = 420;
+const HEIGHT = 480;
 
 let theme = ui.darkTheme();
 let requests = ui.Sparkline([
