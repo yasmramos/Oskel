@@ -14,6 +14,7 @@ may change between minor versions.
   clear control and a `withSearch(onSearch)` callback that runs on Return and
   on clear. It is plain Oskel over the portable surface;
   `examples/ui/search_field.oskl` and its screenshot show a package search.
+
 - **Time picker.** `std.ui.TimePicker` is a `TextField` for `HH:MM`:
   `hour`/`minute`, `setTime`, `withStep` and Up/Down stepping that wraps at
   midnight. A partial edit stays in the field without raising, and
@@ -21,12 +22,41 @@ may change between minor versions.
   portable surface; `examples/ui/time_picker.oskl` and its screenshot show a
   scheduling form.
 
+- **Lazy log messages.** A `std.log` message may be a `() -> string` producer,
+  so `logger.info(() => "slow " + str(ms))` builds the text only when the
+  level is enabled. A plain string keeps working, and the fields map is
+  unchanged.
+
+- **A module default sink in `std.log`.** `setDefaultSink(sink)` replaces the
+  sink a logger without an explicit `sink` calls; the default is resolved when
+  a record is emitted, so a logger created before the call follows it.
+  `defaultSink()` reads it.
+
+- **Appenders in `std.log`.** A logger takes an `appenders` array of sinks or
+  `{name, level, append, close}` maps, fans a record out to every one above its
+  level, and exposes `addAppender` and `close`. `consoleAppender` writes to
+  stdout or stderr, and `std.log.file` adds `fileAppender` and
+  `rollingFileAppender` (size-based rotation with `maxBytes`/`maxFiles`).
+  `setDefaultAppenders`/`defaultAppenders` configure the module default.
+
 - **Context menus.** `std.ui.ContextMenu` opens a `Menu` at a pointer
   position, clamps the panel to the viewport, closes on selection or an
   outside click, and keeps the menu's separators, checks, submenus and
   keyboard navigation. It is plain Oskel over the portable surface.
   `examples/ui/context_menu.oskl` and its screenshot show the project-row
   actions.
+
+- **A NetBeans module.** `editors/netbeans` adds Oskel support to Apache
+  NetBeans: the TextMate grammar the VS Code extension ships (byte for byte, so
+  both editors highlight the same words), auto-closing pairs, Enter that indents
+  after an unclosed bracket and splits a pair onto three lines, code templates
+  mirroring the VS Code snippets, and `oskel -c` on save with the compiler's
+  errors and warnings as editor annotations. CTest `netbeans_module` keeps it in
+  step: the grammar copy, the MIME type across the annotations and the layer,
+  every template compiled by the real compiler, and the module's NetBeans-free
+  classes run against it (the diagnostic position is compared with the caret the
+  compiler prints).
+
 - **Labeled loops.** `label: for`/`while`/`do` names a loop, and
   `break label;`/`continue label;` leave or re-test that loop instead of the
   innermost one. A label may precede only a loop, is visible only inside its
@@ -48,6 +78,14 @@ may change between minor versions.
   Oskel over the portable surface, so the VM, `oskel build` and WebAssembly
   agree on layout, display list, focus and interaction.
   `examples/ui/widgets_batch3.oskl` and its screenshot show the batch.
+- **Document symbols in the language server.** `textDocument/documentSymbol`
+  returns the file outline: every top-level declaration, private names
+  included, with class, struct and enum members as children. Each node carries
+  the LSP `SymbolKind`, the declaration `range` and the name `selectionRange`,
+  so "go to symbol in file" lands on the name. The ABI endpoint is
+  `oskel_frontend_document_symbols`, shared by the C++ server and the Oskel
+  image.
+
 - **References in the language server.** `textDocument/references` finds every
   reference to a function, type, local, parameter, field, method or enum member
   in the open document and, for an imported export, in its defining module.
@@ -173,7 +211,10 @@ may change between minor versions.
   complete too: `insertFrom(query)` writes `INSERT INTO t SELECT ...` and
   `doNothing()` writes `ON CONFLICT DO NOTHING` on an insert, an insertMany or
   an upsert (the map layer's `insertSelect` and `nothing: true`), and
-  `groupBy` takes the same expressions as `orderBy`. The options-map functions stay public as the low-level
+  `groupBy` takes the same expressions as `orderBy`. Every argument that holds
+  a statement -- `with`, `inQuery`/`notInQuery`, `whereExists`/`whereNotExists`,
+  `whenExists`/`whenNotExists`, `union`/`unionAll`, `insertFrom` -- takes a
+  builder or a built map, so an inner statement never needs `build()`. The options-map functions stay public as the low-level
   layer the builder produces, so an existing program is unchanged.
   `tests/104_std_sql_builder.oskl` and `oskel.build_binary_104_std_sql_builder`
   pin it on the VM and in a compiled binary.
@@ -191,17 +232,37 @@ may change between minor versions.
   `tests/native_build_sql.oskl`, `oskel.build_binary_101_std_sql` and
   `oskel.build_wasm_sql`.
 
+- **JSON Pointer in `std.json`.** `pointer(document, path)`,
+  `tryPointer(document, path)` and `hasPointer(document, path)` resolve RFC 6901
+  pointers over a parsed document, with `~0`/`~1` escaping and the array-index
+  rules; a present `null` is a value, not a missing member.
+
+- **Text, collection and byte helpers.** `std.strings` adds `stripPrefix`,
+  `stripSuffix`, `capitalize`, `title`, `commonPrefix`, `commonSuffix` and the
+  `trimChars`/`trimStartChars`/`trimEndChars` cutset trimmers; `std.collections`
+  adds `unzip` and `indexBy`; `std.bytes` adds `zero`.
+
 - **Path helpers in `std.fs.dir`.** `makePath` creates a directory and every
   missing parent (idempotent, and a lost race with another process is not an
   error), `abspath` resolves a path against the current directory, `files`
   lists the regular files below a tree and `find(path, pattern)` filters them
   by basename with the glob syntax of `std.glob` (`*`, `?`, `[...]`, `{a,b}`).
   `removeTree` removes a tree recursively without following a symbolic link,
-  `copyTree` copies one, `std.path.toSlashes` is public now and `split` uses
-  `push`, and the path header no longer claims the AOT backend lacks the
-  collection methods.
+  `copyTree` copies one, `readLines`/`writeLines` read and write a file as an
+  array of lines, `std.path.toSlashes` is public now and `split` uses `push`,
+  and the path header no longer claims the AOT backend lacks the collection
+  methods.
 
 ### Changed
+
+- **`std.log` renders Logback's default pattern.** `format` prints
+  `HH:mm:ss.SSS [thread] LEVEL logger - message` with UTC time (second
+  resolution), the level padded to five characters, the logger name
+  abbreviated to 36 characters and the fields appended as `key=value`. The
+  record gains `thread`, `create` accepts `thread` (`"main"` by default) and
+  the default logger name is `root`; a hand-built record falls back to
+  `main`/`root`. `tests/native_build_log.oskl` pins the exact text on the VM,
+  the AOT backend and WebAssembly.
 
 - **A lambda no longer needs a type annotation.** The strict signature rule
   (BACKLOG item 43) rejected any `fn` or lambda that left a parameter or return

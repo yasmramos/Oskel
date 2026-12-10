@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project name="org.netbeans.modules.oskel" default="netbeans" basedir=".">
+    <description>
+        Builds the Oskel editor module (NBM) against an installed NetBeans IDE.
+        Set NETBEANS_HOME to the directory that holds `harness/` and `platform/`.
+    </description>
+
+    <property environment="env"/>
+
+    <fail message="NETBEANS_HOME is not set. Point it at a NetBeans installation, e.g. NETBEANS_HOME=/opt/netbeans ant netbeans">
+        <condition>
+            <not>
+                <isset property="env.NETBEANS_HOME"/>
+            </not>
+        </condition>
+    </fail>
+
+    <property file="nbproject/project.properties"/>
+    <property file="nbproject/platform.properties"/>
+
+    <!-- The harness validates project.xml against the NetBeans source tree's
+         XSDs when nb_all names one. A binary distribution has no source tree,
+         so this points at the installation and the validation is skipped. -->
+    <property name="nb_all" value="${nbplatform.default.netbeans.dest.dir}"/>
+
+    <fail message="NETBEANS_HOME does not name a NetBeans installation: ${nbplatform.default.harness.dir}/build.xml is missing">
+        <condition>
+            <not>
+                <available file="${nbplatform.default.harness.dir}/build.xml"/>
+            </not>
+        </condition>
+    </fail>
+
+    <import file="nbproject/build-impl.xml"/>
+</project>

@@ -1,0 +1,318 @@
+# Keeps the NetBeans module in step with the language and with the VS Code
+# extension.
+#
+# Everything that can drift silently is checked here:
+#
+#   1. the grammar the module ships is byte for byte the VS Code one, so the two
+#      editors cannot highlight different words;
+#   2. its `scopeName`/`fileTypes` still match what `@GrammarRegistration`
+#      publishes and what the extension mapping claims;
+#   3. the `MIME_TYPE` constant, the `@MIMEResolver.ExtensionRegistration` that
+#      maps `*.oskl` and the layer's `Editors/text/x-oskel` folder agree;
+#   4. every code template expands to code the real compiler accepts (the
+#      analogue of `check_vscode_snippets.cmake`), and every VS Code snippet has
+#      a template, so neither editor loses a construct;
+#   5. the module's NetBeans-free classes are compiled and exercised against the
+#      real compiler: the diagnostics parser is fed the compiler's own caret, so
+#      the UTF-8-byte-to-UTF-16 column conversion is pinned to what a reader
+#      sees.
+#
+# Step 5 needs `javac`/`java` and step 6 the NetBeans harness; a machine without
+# them reports the skip and the remaining checks still run. CI runners carry a
+# JDK, which is where step 5 must run, and setting `NETBEANS_HOME` turns on the
+# module build (step 6), the only place the NetBeans-facing classes are
+# compiled.
+#
+# Usage: cmake -DROOT=<root> -DOSKEL=<built oskel> -P tests/check_netbeans_module.cmake
+
+if(NOT DEFINED ROOT)
+  get_filename_component(ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+endif()
+if(NOT DEFINED OSKEL)
+  message(FATAL_ERROR "check_netbeans_module.cmake: OSKEL (path to the built binary) is required")
+endif()
+
+set(module "${ROOT}/editors/netbeans")
+set(grammar "${module}/src/org/netbeans/modules/oskel/oskel.tmLanguage.json")
+set(vscode_grammar "${ROOT}/editors/vscode/syntaxes/oskel.tmLanguage.json")
+set(templates "${module}/src/org/netbeans/modules/oskel/resources/code-templates/oskel.xml")
+set(snippets "${ROOT}/editors/vscode/snippets/oskel.json")
+set(layer "${module}/src/org/netbeans/modules/oskel/resources/layer.xml")
+set(dataobject "${module}/src/org/netbeans/modules/oskel/OskelDataObject.java")
+
+foreach(required "${grammar}" "${vscode_grammar}" "${templates}" "${snippets}"
+        "${layer}" "${dataobject}" "${OSKEL}")
+  if(NOT EXISTS "${required}")
+    message(FATAL_ERROR "check_netbeans_module.cmake: missing ${required}")
+  endif()
+endforeach()
+
+set(problems "")
+
+# --- 1. The grammar is the VS Code one -------------------------------------
+file(READ "${grammar}" netbeans_grammar)
+file(READ "${vscode_grammar}" vscode_grammar_text)
+if(NOT netbeans_grammar STREQUAL vscode_grammar_text)
+  list(APPEND problems
+    "  the module's oskel.tmLanguage.json is not identical to"
+    "  editors/vscode/syntaxes/oskel.tmLanguage.json; copy it again instead of"
+    "  editing the copy")
+endif()
+
+# --- 2. scopeName and fileTypes --------------------------------------------
+if(NOT netbeans_grammar MATCHES "\"scopeName\"[ \t\r\n]*:[ \t\r\n]*\"([^\"]+)\"")
+  list(APPEND problems "  the grammar has no scopeName")
+  set(scope "")
+else()
+  set(scope "${CMAKE_MATCH_1}")
+endif()
+if(NOT netbeans_grammar MATCHES "\"fileTypes\"[ \t\r\n]*:[ \t\r\n]*\\[[^]]*\"oskl\"")
+  list(APPEND problems "  the grammar's fileTypes does not list 'oskl'")
+endif()
+
+# --- 3. One MIME type everywhere -------------------------------------------
+file(READ "${dataobject}" dataobject_java_text)
+if(NOT dataobject_java_text MATCHES "MIME_TYPE = \"([^\"]+)\"")
+  list(APPEND problems "  OskelDataObject declares no MIME_TYPE constant")
+  set(mime "")
+else()
+  set(mime "${CMAKE_MATCH_1}")
+endif()
+file(READ "${layer}" layer_text)
+if(mime)
+  # The extension mapping is the annotation: a hand-written resolver XML under
+  # `Services/MIMEResolver` is ignored by the platform ("Ineffective
+  # registration ... use @MIMEResolver.Registration", bug #191777).
+  if(NOT dataobject_java_text MATCHES "@MIMEResolver\\.ExtensionRegistration")
+    list(APPEND problems "  OskelDataObject has no @MIMEResolver.ExtensionRegistration")
+  endif()
+  if(NOT dataobject_java_text MATCHES "extension = \\{\"oskl\"\\}")
+    list(APPEND problems "  the MIME resolver does not map *.oskl to '${mime}'")
+  endif()
+  string(REPLACE "/" ";" mime_parts "${mime}")
+  list(LENGTH mime_parts mime_part_count)
+  if(NOT mime_part_count EQUAL 2)
+    list(APPEND problems "  '${mime}' is not of the form <type>/<subtype>")
+  else()
+    list(GET mime_parts 0 mime_type)
+    list(GET mime_parts 1 mime_subtype)
+    if(NOT layer_text MATCHES "<folder name=\"${mime_type}\">[^!]*<folder name=\"${mime_subtype}\">")
+      list(APPEND problems "  layer.xml has no Editors/${mime_type}/${mime_subtype} folder")
+    endif()
+    # `@GrammarRegistration` publishes the grammar's own scopeName, and the
+    # grammar names its scope after the extension it claims.
+    if(NOT scope STREQUAL "source.${mime_subtype}" AND NOT scope STREQUAL "source.oskl")
+      list(APPEND problems
+        "  the grammar's scopeName is '${scope}'; the VS Code extension and the"
+        "  module both rely on it being 'source.oskl'")
+    endif()
+  endif()
+endif()
+
+# --- 4. The code templates compile -----------------------------------------
+# A `;` is CMake's list separator and every template has one, so semicolons are
+# swapped for a placeholder before any list operation and restored afterwards.
+file(READ "${templates}" template_text)
+
+
+# The context each construct needs to be a whole program; a template not listed
+# here is expected to be a complete top-level declaration.
+set(context_method "class C {\n%s\n}")
+set(context_catch "fn f(): int { return %s; }")
+set(context_try "fn f(): int { %s return 0; }")
+set(context_defer "fn f(): void { %s }")
+set(context_print "fn f(): void { let value = 1; %s }")
+set(context_assertEq "fn f(): void { let actual = 1; let expected = 1; %s }")
+set(context_lambda "fn f(): void { let g = %s; }")
+set(context_switch "fn f(): void { let subject = 0; %s }")
+set(context_import "fn f(): void {}")
+set(context_importw "fn f(): void {}")
+set(context_importfrom "fn f(): void {}")
+set(context_extern "fn f(): void {}")
+set(context_native "fn f(): void {}")
+
+file(READ "${snippets}" snippet_text)
+
+string(LENGTH "${template_text}" template_length)
+set(position 0)
+set(checked 0)
+while(position LESS template_length)
+  string(SUBSTRING "${template_text}" ${position} -1 remaining)
+  string(FIND "${remaining}" "<codetemplate abbreviation=\"" local_start)
+  if(local_start LESS 0)
+    break()
+  endif()
+  math(EXPR start "${position} + ${local_start}")
+  string(SUBSTRING "${template_text}" ${start} -1 tail)
+  string(FIND "${tail}" "</codetemplate>" local_stop)
+  if(local_stop LESS 0)
+    list(APPEND problems "  a <codetemplate> is not closed")
+    break()
+  endif()
+  math(EXPR length "${local_stop} + 15")
+  string(SUBSTRING "${tail}" 0 ${length} block)
+  math(EXPR position "${start} + ${length}")
+
+  if(NOT block MATCHES "<codetemplate abbreviation=\"([^\"]+)\"")
+    list(APPEND problems "  a <codetemplate> has no abbreviation")
+    continue()
+  endif()
+  set(abbreviation "${CMAKE_MATCH_1}")
+  if(NOT block MATCHES "<code>([^<]*)</code>")
+    list(APPEND problems "  '${abbreviation}' has no <code> body")
+    continue()
+  endif()
+  set(code "${CMAKE_MATCH_1}")
+  string(REPLACE "&lt;" "<" code "${code}")
+  string(REPLACE "&gt;" ">" code "${code}")
+  string(REPLACE "&quot;" "\"" code "${code}")
+  string(REPLACE "&amp;" "&" code "${code}")
+  string(REPLACE ";" "@OSKEL_SEMI@" code "${code}")
+
+  # Expand the way the editor does: `${NAME default="x"}` becomes `x`, and
+  # `${NAME}` / `${cursor}` become empty.
+  while(code MATCHES "\\$\\{[A-Za-z_]+ default=\"([^\"]*)\"\\}")
+    string(REGEX REPLACE "\\$\\{[A-Za-z_]+ default=\"([^\"]*)\"\\}" "\\1" code "${code}")
+  endwhile()
+  string(REGEX REPLACE "\\$\\{[A-Za-z_]+\\}" "" code "${code}")
+  string(REPLACE "@OSKEL_SEMI@" ";" code "${code}")
+
+  # `import*` cannot be a CMake variable name.
+  string(REPLACE "*" "w" key "${abbreviation}")
+  set(wrapper "%s")
+  if(DEFINED context_${key})
+    set(wrapper "${context_${key}}")
+  endif()
+  string(REPLACE "%s" "${code}" source "${wrapper}")
+
+  set(scratch "${CMAKE_CURRENT_BINARY_DIR}/netbeans_template_${checked}.oskl")
+  file(WRITE "${scratch}" "${source}\n")
+  execute_process(
+    COMMAND "${OSKEL}" -c "${scratch}"
+    RESULT_VARIABLE exit_code
+    OUTPUT_VARIABLE out
+    ERROR_VARIABLE err)
+  file(REMOVE "${scratch}")
+
+  if(NOT exit_code EQUAL 0)
+    string(STRIP "${out}${err}" message)
+    list(APPEND problems "  '${abbreviation}' expands to code the compiler rejects:\n${message}")
+  else()
+    math(EXPR checked "${checked} + 1")
+  endif()
+
+  # Every template must correspond to a snippet the VS Code extension offers.
+  if(NOT snippet_text MATCHES "\"${abbreviation}\"")
+    list(APPEND problems
+      "  '${abbreviation}' has no matching VS Code snippet; the two editors"
+      "  offer different constructs")
+  endif()
+endwhile()
+
+if(checked LESS 20)
+  list(APPEND problems "  only ${checked} code templates were checked; the file moved or its shape changed")
+endif()
+
+# --- 4b. Every VS Code snippet has a template -------------------------------
+# The loop above proves each template matches a snippet; this direction proves a
+# snippet added to the extension is not silently missing from the module.
+string(REGEX MATCHALL "\"prefix\"[ \t\r\n]*:[ \t\r\n]*\\[[^]]*\\]" prefix_arrays "${snippet_text}")
+foreach(prefix_array IN LISTS prefix_arrays)
+  string(REGEX REPLACE "\"prefix\"[ \t\r\n]*:[ \t\r\n]*\\[([^]]*)\\]" "\\1" prefix_list "${prefix_array}")
+  string(REPLACE "\"" "" prefix_list "${prefix_list}")
+  string(REPLACE "," ";" prefix_list "${prefix_list}")
+  foreach(prefix IN LISTS prefix_list)
+    string(STRIP "${prefix}" prefix)
+    if(prefix AND NOT template_text MATCHES "abbreviation=\"${prefix}\"")
+      list(APPEND problems "  the VS Code snippet '${prefix}' has no code template in the module")
+    endif()
+  endforeach()
+endforeach()
+
+# --- 5. The module's own logic, against the real compiler -------------------
+find_program(OSKEL_JAVAC NAMES javac)
+find_program(OSKEL_JAVA NAMES java)
+if(NOT OSKEL_JAVAC AND DEFINED ENV{JAVA_HOME})
+  find_program(OSKEL_JAVAC NAMES javac PATHS "$ENV{JAVA_HOME}/bin" NO_DEFAULT_PATH)
+  find_program(OSKEL_JAVA NAMES java PATHS "$ENV{JAVA_HOME}/bin" NO_DEFAULT_PATH)
+endif()
+if(NOT OSKEL_JAVAC OR NOT OSKEL_JAVA)
+  message(STATUS "check_netbeans_module: no javac/java on PATH, the module's unit checks are skipped")
+else()
+  set(classes "${CMAKE_CURRENT_BINARY_DIR}/netbeans_classes")
+  file(REMOVE_RECURSE "${classes}")
+  file(MAKE_DIRECTORY "${classes}")
+  execute_process(
+    COMMAND "${OSKEL_JAVAC}" -encoding UTF-8 -d "${classes}"
+            "${module}/src/org/netbeans/modules/oskel/OskelCompiler.java"
+            "${module}/src/org/netbeans/modules/oskel/OskelDiagnostics.java"
+            "${module}/src/org/netbeans/modules/oskel/OskelPairing.java"
+            "${module}/src/org/netbeans/modules/oskel/OskelIndentation.java"
+            "${module}/test/OskelSelfTest.java"
+    RESULT_VARIABLE javac_exit
+    OUTPUT_VARIABLE javac_out
+    ERROR_VARIABLE javac_err)
+  if(NOT javac_exit EQUAL 0)
+    string(STRIP "${javac_out}${javac_err}" message)
+    list(APPEND problems "  the module's classes do not compile:\n${message}")
+  else()
+    execute_process(
+      COMMAND "${OSKEL_JAVA}" -cp "${classes}" org.netbeans.modules.oskel.OskelSelfTest "${OSKEL}"
+      RESULT_VARIABLE java_exit
+      OUTPUT_VARIABLE java_out
+      ERROR_VARIABLE java_err)
+    if(NOT java_exit EQUAL 0)
+      string(STRIP "${java_out}${java_err}" message)
+      list(APPEND problems "  the module's self test failed:\n${message}")
+    else()
+      message(STATUS "check_netbeans_module: ${java_out}")
+    endif()
+    file(REMOVE_RECURSE "${classes}")
+  endif()
+endif()
+
+# --- 6. The module compiles, where a NetBeans installation is available -----
+# Building a NetBeans module needs the harness, ant and a JDK, so a machine
+# without them cannot build any module; the step reports the skip. Set
+# NETBEANS_HOME (the directory holding `harness/` and `platform/`) to turn it on,
+# which is how CI covers the Java sources that steps 1-5 only read.
+set(netbeans_home "")
+if(DEFINED NETBEANS_HOME)
+  set(netbeans_home "${NETBEANS_HOME}")
+elseif(DEFINED ENV{NETBEANS_HOME})
+  set(netbeans_home "$ENV{NETBEANS_HOME}")
+endif()
+find_program(OSKEL_ANT NAMES ant)
+set(java_home "")
+if(DEFINED ENV{JAVA_HOME})
+  set(java_home "$ENV{JAVA_HOME}")
+elseif(OSKEL_JAVAC)
+  get_filename_component(java_bin "${OSKEL_JAVAC}" DIRECTORY)
+  get_filename_component(java_home "${java_bin}" DIRECTORY)
+endif()
+if(NOT netbeans_home)
+  message(STATUS "check_netbeans_module: NETBEANS_HOME is unset, the module build is skipped")
+elseif(NOT OSKEL_ANT OR NOT java_home)
+  message(STATUS "check_netbeans_module: no ant or no JDK, the module build is skipped")
+else()
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E env "JAVA_HOME=${java_home}" "NETBEANS_HOME=${netbeans_home}"
+            "${OSKEL_ANT}" -f "${module}/build.xml" netbeans
+    WORKING_DIRECTORY "${module}"
+    RESULT_VARIABLE ant_exit
+    OUTPUT_VARIABLE ant_out
+    ERROR_VARIABLE ant_err)
+  if(NOT ant_exit EQUAL 0)
+    string(STRIP "${ant_out}${ant_err}" message)
+    list(APPEND problems "  the module does not build:\n${message}")
+  else()
+    message(STATUS "check_netbeans_module: the module builds against ${netbeans_home}")
+  endif()
+endif()
+
+if(problems)
+  string(REPLACE ";" "\n" problems "${problems}")
+  message(FATAL_ERROR "the NetBeans module is out of step:\n${problems}")
+endif()
+
+message(STATUS "NetBeans module: ${checked} code templates compile, MIME '${mime}', scope '${scope}'")

@@ -253,6 +253,29 @@ want("groupCase", table("t").select(["a"]).where("x").eq(1)
   "SELECT \"a\" FROM \"t\" WHERE \"x\" = ?1 GROUP BY CASE WHEN \"a\" = ?2 " +
   "THEN ?3 ELSE ?4 END", [1, 2, "two", "other"]);
 
+// A statement argument takes a builder or a built statement, so no inner
+// statement needs build().
+let inBuilder = table("t").select(["id"]).where("x")
+  .inQuery(table("u").select(["id"]).where("y").eq(5)).build();
+want("inQueryBuilder", inBuilder,
+  "SELECT \"id\" FROM \"t\" WHERE \"x\" IN (SELECT \"id\" FROM \"u\" " +
+  "WHERE \"y\" = ?1)", [5]);
+same("inQueryEquivalence", inBuilder, table("t").select(["id"]).where("x")
+  .inQuery(table("u").select(["id"]).where("y").eq(5).build()).build());
+want("existsBuilder", table("t").select(["id"]).where("n").gt(1)
+  .whereExists(table("u").select(["id"]).where("y").eq(5)).build(),
+  "SELECT \"id\" FROM \"t\" WHERE (\"n\" > ?1 AND EXISTS (SELECT \"id\" " +
+  "FROM \"u\" WHERE \"y\" = ?2))", [1, 5]);
+want("withBuilder", table("t").select(["id"]).with("r",
+  table("u").select(["id"]).where("y").eq(5), []).build(),
+  "WITH \"r\" AS (SELECT \"id\" FROM \"u\" WHERE \"y\" = ?1) SELECT " +
+  "\"id\" FROM \"t\"", [5]);
+want("whenExistsBuilder", table("t").select([case_("g")
+  .whenExists(table("u").select(["id"])).then("yes").otherwise("no").build()])
+  .build(),
+  "SELECT CASE WHEN EXISTS (SELECT \"id\" FROM \"u\") THEN ?1 ELSE ?2 END " +
+  "AS \"g\" FROM \"t\"", ["yes", "no"]);
+
 // `table()` is a prototype: a verb copies it, so two statements do not share
 // conditions, and `build()` never changes what the caller named.
 let base = table("people");
@@ -304,7 +327,7 @@ failed("unionNoStatement",
   "std.sql.table: no statement was started (call select, insert, insertFrom, " +
   "insertMany, upsert, update or delete)");
 failed("unionBadMember", pcall(() => table("a").select(["id"]).union(1)),
-  "std.sql.union: a member must be a statement or a builder");
+  "std.sql.union: a statement must be a {sql, params} map or a builder");
 failed("unionDirection", pcall(() => table("a").select(["id"])
   .union(table("b").select(["id"])).orderBy("x", "sideways")),
   "std.sql.union: an order direction must be 'asc' or 'desc'");

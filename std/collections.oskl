@@ -416,6 +416,24 @@ fn zip(a: array, b: array): array {
   return out;
 }
 
+// Splits `[a, b]` pairs into `[firsts, seconds]`. Every element must be an
+// array of at least two elements.
+//
+//   unzip([[1, "a"], [2, "b"]]) -> [[1, 2], ["a", "b"]]
+@MustUse
+fn unzip(pairs: array): array {
+  let firsts = [];
+  let seconds = [];
+  for pair in pairs {
+    if (type(pair) != "array" || len(pair) < 2) {
+      panic("unzip: expected [a, b] pairs");
+    }
+    firsts[len(firsts)] = pair[0];
+    seconds[len(seconds)] = pair[1];
+  }
+  return [firsts, seconds];
+}
+
 // Combines two arrays with `f(a[i], b[i])`, stopping at the shorter one.
 //
 //   zipWith([1, 2, 3], [10, 20], (a, b) => a + b) -> [11, 22]
@@ -519,6 +537,19 @@ fn groupBy(xs: array, key: function): map {
     }
     let bucket = out[k];
     bucket[len(bucket)] = x;
+  }
+  return out;
+}
+
+// A map from `str(key(element))` to the element. A later element with the same
+// key replaces the earlier one.
+//
+//   indexBy([{id: "a"}, {id: "b"}], x => x.id) -> {"a": {id: "a"}, "b": {id: "b"}}
+@MustUse
+fn indexBy(xs: array, key: function): map {
+  let out = {};
+  for x in xs {
+    out[str(key(x))] = x;
   }
   return out;
 }

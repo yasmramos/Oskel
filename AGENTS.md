@@ -2531,6 +2531,66 @@ corpus are clean.
 - Keep `package.json` free of a `dependencies` block: the extension ships as
   plain CommonJS.
 
+## The NetBeans module
+
+- `editors/netbeans` is a NetBeans module (`org.netbeans.modules.oskel`) that
+  gives the IDE the same language support the VS Code extension has: the
+  TextMate grammar, auto-closing pairs, Enter indentation, code templates and
+  `oskel -c` diagnostics. It is built with the NetBeans harness
+  (`ant netbeans`, `ant nbm`), not by CMake, and it has no third-party
+  dependency: the only program it runs is the engine, and only for diagnostics.
+- **There is one grammar, not two.** `src/org/netbeans/modules/oskel/oskel.tmLanguage.json`
+  is a byte-for-byte copy of `editors/vscode/syntaxes/oskel.tmLanguage.json`;
+  `tests/check_netbeans_module.cmake` (CTest `netbeans_module`) fails when they
+  differ. When the language grows a word, edit the VS Code grammar and copy it
+  over — never edit the copy. `@GrammarRegistration` reads the file's own
+  `scopeName` (`source.oskl`), so renaming the scope renames what both editors
+  bind.
+- The MIME mapping is `@MIMEResolver.ExtensionRegistration` on
+  `OskelDataObject`, not a resolver XML: a hand-written
+  `Services/MIMEResolver/*.xml` is ignored by the platform ("Ineffective
+  registration ... use @MIMEResolver.Registration", bug #191777) and only shows
+  up as a warning in `messages.log`, which is how it was found. `DataObject.Registration`
+  writes the loader, `Editors/text/x-oskel` and the node actions;
+  `GrammarRegistration` writes the grammar entry; the three annotations plus
+  `resources/layer.xml` (actions, options, kit) are the whole registration.
+- The classes that import nothing from NetBeans (`OskelCompiler`,
+  `OskelDiagnostics`, `OskelPairing`, `OskelIndentation`) carry the logic, so
+  they can be compiled and driven without an IDE. The NetBeans harness cannot
+  run a unit test here — a binary distribution does not ship `nbjunit` — so
+  `editors/netbeans/test/OskelSelfTest.java` is plain Java with a `main`, and
+  the CTest step compiles it with `javac` and runs it against the real engine.
+  Do not move that logic into the Swing/NetBeans classes: the test is what pins
+  it.
+- The diagnostic expectations are **not** hard-coded columns. The compiler
+  prints the offending line and a caret under the position, and the self test
+  reads the caret out of that snippet and compares it with what
+  `OskelDiagnostics.parse` produced. That is what pins the UTF-8 byte column
+  (the compiler's unit) to the UTF-16 column a Swing document needs; a
+  hard-coded number would drift silently the first time an error message moved.
+  `oskel -c` is the check — `oskelc -c` writes a `.oskc` image beside the
+  source, so a check on save would write into the user's tree.
+- Code templates are checked in **both** directions: every template, expanded
+  the way the editor expands it (`${NAME default="x"}` → `x`, `${NAME}` and
+  `${cursor}` → empty), is compiled with the real `oskel -c`, and every VS Code
+  snippet prefix must have a template, so neither editor silently loses a
+  construct. A template cannot spell Oskel's `${expr}` interpolation, because
+  that is NetBeans' own parameter syntax; the `print` template inserts a plain
+  string and says so.
+- `NETBEANS_HOME` turns on the last step of the check (the real `ant netbeans`,
+  which compiles every source and validates the layer). Without it — or without
+  `ant`/a JDK — the step reports the skip and the static checks still run. The
+  module build is where the NetBeans-facing classes (data object, kit, hooks,
+  actions, options panel) are compiled at all.
+- Headless smoke test, no display needed: build the cluster
+  (`ant netbeans`), copy `build/cluster` into an extra cluster and start
+  `netbeans --userdir ... --cachedir ... --nogui` with
+  `netbeans_extraclusters=<cluster>`. The module must appear enabled in
+  `<userdir>/var/log/messages.log` with no `WARNING` naming it and no
+  `Exception` anywhere. That is what caught the ineffective resolver
+  registration; a `--nogui` run does not exercise the editor UI, so a change to
+  the typing hooks still wants a GUI session.
+
 ## Release and artifacts
 
 - The maintainer checklist lives in `docs/RELEASING.md`; the release notes live
@@ -2940,7 +3000,11 @@ corpus are clean.
   `textDocument/references` shares the rename resolver through
   `oskel_frontend_references_project`; `includeDeclaration` removes the
   declaration from the answer, and an imported export is searched in its
-  defining module as well as the open document. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
+  defining module as well as the open document. `textDocument/documentSymbol`
+  returns the outline through `oskel_frontend_document_symbols`: every
+  top-level declaration, private names included, with class/struct/enum
+  members as children; `symbolKind` in `lsp_completion.cpp` is the single
+  CompletionItemKind -> SymbolKind mapping, shared with `workspace/symbol`. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
   `oskel.lsp_oskl` runs the same `tests/lsp_session.py` as the C++ server. On
   those platforms CMake installs the image as `oskel-lsp` beside its private
   `oskel-frontend` library; the image carries an `$ORIGIN` rpath (`@loader_path`
