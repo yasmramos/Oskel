@@ -629,7 +629,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     the pair straight back into a slot for the instruction that consumes it, so
     `fib` moved 19.7 -> 19.2 ms -- noise. A single value cannot be promoted out
     of a body that is not allocated; the register file has to be assigned for
-    the whole proto for any of it to pay.
+    the whole proto for any of it to pay. An alias that then lets the consumer
+    read the pair straight out of rbx:r12 (write-through, so the frame slot stays
+    current) added 1.2% on `fib`, 2.4% on `arrays` and nothing on `classes`: a
+    load from a slot the previous instruction just stored forwards in a few
+    cycles, so the slot traffic is not latency-bound either. What the rows pay
+    for is the shape of the code -- every operation is a helper call and every
+    value is a tagged pair -- and reaching C there is a backend driven by the
+    type system, not another lowering pass.
 
 43. **[P1] The signature rule is the default; the escape is the debt.**
     The language is heading to strong typing with `any` as the only dynamic
