@@ -213,7 +213,8 @@ starts several statements and `build()` never changes what the caller named.
 | `.select(columns)` | `SELECT`; a column is a name, `"*"`, `{sql, as}` or a CASE map. |
 | `.insert(row)` | One `INSERT`; the map's insertion order is the column order. |
 | `.insertMany(columns, rows)` | One `VALUES` tuple per row. |
-| `.upsert(row, conflict)` | `INSERT ... ON CONFLICT (...) DO UPDATE`; `.updateColumns([...])` narrows the update list. |
+| `.insertFrom(query)` | `INSERT INTO t SELECT ...`; the query may be a builder or a built statement. |
+| `.upsert(row, conflict)` | `INSERT ... ON CONFLICT (...) DO UPDATE`; `.updateColumns([...])` narrows the update list, and `.doNothing()` replaces the update with `DO NOTHING`. |
 | `.update(set)` | `UPDATE ... SET`. |
 | `.delete()` | `DELETE FROM`. |
 
@@ -338,6 +339,27 @@ table("open").select(["id"]).where("at").gt(10)
 `A UNION ALL B UNION ALL C`, never a mix of `UNION` and `UNION ALL` in one
 compound.
 
+### The insert side
+
+`insertFrom(query)` copies the rows a statement selects, and `doNothing()`
+turns an insert or an upsert into `ON CONFLICT DO NOTHING`, so a repeated key
+is kept instead of raising:
+
+```oskl
+table("archive").insertFrom(table("t").select(["id", "at"]).where("at").lt(cut));
+// INSERT INTO "archive" SELECT "id", "at" FROM "t" WHERE "at" < ?1
+
+table("t").insert({id: 1, name: "Ada"}).doNothing();
+// INSERT INTO "t" ("id", "name") VALUES (?1, ?2) ON CONFLICT DO NOTHING
+
+table("t").upsert({id: 1, name: "Ada"}, ["id"]).doNothing();
+// INSERT INTO "t" ("id", "name") VALUES (?1, ?2)
+//   ON CONFLICT ("id") DO NOTHING
+```
+
+`insertFrom` writes no column list: the target's column order is the
+statement's. The map layer's `insertSelect` takes one when you need it.
+
 ## The map layer
 
 The builder produces these calls, and they stay public for a condition that is
@@ -364,13 +386,17 @@ q.params  // [true, 18]
 | `select(options)` | `SELECT ... FROM ...` with the clauses below. |
 | `insert({table, row})` | One row; the map's insertion order is the column order. |
 | `insertMany({table, columns, rows})` | One `VALUES` tuple per row. |
+| `insertSelect({table, columns?, query})` | `INSERT INTO t [(columns)] SELECT ...`; the query's parameters become the statement's. |
 | `upsert({table, row, conflict?, update?})` | `INSERT ... ON CONFLICT ... DO UPDATE`, reading `excluded."column"`. |
 | `update({table, set, where?, orderBy?, limit?, offset?})` | `UPDATE ... SET ...`; no `where` updates every row. |
 | `deleteFrom({table, where?, orderBy?, limit?, offset?})` | `DELETE FROM ...`; no `where` deletes every row. |
 | `union({queries, all?, orderBy?, limit?, offset?})` | `UNION`/`UNION ALL` of two or more statements. |
 
 Every builder accepts `with` (a common table expression list), and every builder
-except `select` accepts `returning`; both are described below.
+except `select` accepts `returning`; both are described below. The inserts
+(`insert`, `insertMany`, `insertSelect` and `upsert`) also accept
+`nothing: true`, which appends `ON CONFLICT DO NOTHING` -- for `upsert` that
+replaces the `DO UPDATE` and cannot be combined with `update`.
 
 `select` options:
 

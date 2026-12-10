@@ -5660,6 +5660,7 @@ two.
 | `case_(alias)` | A searched `CASE` column: `case_("g").when("age").lt(18).then("minor").build()`. |
 | `select(options)` | `SELECT` from `{table, alias, join, with, columns, where, groupBy, having, orderBy, limit, offset, distinct}`. |
 | `insert({table, row})` / `insertMany({table, columns, rows})` | `INSERT` for one row or many. |
+| `insertSelect({table, columns?, query})` | `INSERT INTO t SELECT ...`; `nothing: true` appends `ON CONFLICT DO NOTHING`. |
 | `upsert({table, row, conflict, update})` | `INSERT ... ON CONFLICT ... DO UPDATE`, reading `excluded."column"`. |
 | `update({table, set, where})` / `deleteFrom({table, where})` | `UPDATE` and `DELETE`, with an optional `orderBy`/`limit`/`offset`. |
 | `union({queries, all, orderBy, limit, offset})` | `UNION`/`UNION ALL` of two or more statements. |
@@ -5701,15 +5702,15 @@ let q = table("people").select(["id", "name"])
 //   ORDER BY "name" DESC LIMIT 10      → [true, 18]
 ```
 
-`table()` starts the statement, a verb (`select`, `insert`, `insertMany`,
-`upsert`, `update`, `delete`) chooses it, and the rest are clauses:
+`table()` starts the statement, a verb (`select`, `insert`, `insertFrom`,
+`insertMany`, `upsert`, `update`, `delete`) chooses it, and the rest are clauses:
 `where`/`and`/`or` with a terminal (`eq`, `ne`, `lt`, `le`, `gt`, `ge`, `like`,
 `notLike`, `inList`, `notInList`, `inQuery`, `notInQuery`, `between`,
 `isNull`, `notNull`, `eqColumn`, `neColumn`), `innerJoin`/`leftJoin`/
 `rightJoin`/`fullJoin`/`crossJoin` with `on`, `alias`, `distinct`, `groupBy`,
-`having`/`havingOr`/`havingRaw`, `orderBy`/`orderAsc`/`orderDesc` (a column
-name, a `{sql}` expression or a `case_()` column), `limit`, `offset`, `with`,
-`returning` and `updateColumns`; `union`/`unionAll` compose a statement with
+`having`/`havingOr`/`havingRaw`, `groupBy`/`orderBy`/`orderAsc`/`orderDesc`
+(a column name, a `{sql}` expression or a `case_()` column), `limit`, `offset`,
+`with`, `returning`, `updateColumns` and `doNothing`; `union`/`unionAll` compose a statement with
 another and answer a compound with `with`/`orderBy`/`limit`/`offset`. A select column may be a searched
 `CASE` built by `case_(alias).when(column).lt(18).then(value).otherwise(other)`
 (`whenRaw`/`whenExists`/`whenNotExists` for a branch without a column).

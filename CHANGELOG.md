@@ -97,7 +97,11 @@ may change between minor versions.
   and its parameters bind after the ones the `WHERE` used; `havingRaw(sql)`
   covers an aggregate no column names; and `union(query)`/`unionAll(query)`
   append a member and answer a compound with `with`/`orderBy`/`limit`/`offset`,
-  so every statement the module builds has a fluent form. The options-map functions stay public as the low-level
+  so every statement the module builds has a fluent form. The insert side is
+  complete too: `insertFrom(query)` writes `INSERT INTO t SELECT ...` and
+  `doNothing()` writes `ON CONFLICT DO NOTHING` on an insert, an insertMany or
+  an upsert (the map layer's `insertSelect` and `nothing: true`), and
+  `groupBy` takes the same expressions as `orderBy`. The options-map functions stay public as the low-level
   layer the builder produces, so an existing program is unchanged.
   `tests/104_std_sql_builder.oskl` and `oskel.build_binary_104_std_sql_builder`
   pin it on the VM and in a compiled binary.

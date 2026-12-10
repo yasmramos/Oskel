@@ -120,7 +120,8 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
   `?N` with the matching array. A statement is built from a fluent chain that
   reads as the SQL it writes --
   `table("people").select(["id"]).where("active").eq(true).build()` -- with
-  `insert`/`insertMany`/`upsert`/`update`/`delete`, the joins
+  `insert`/`insertFrom`/`insertMany`/`upsert`/`update`/`delete` (with
+  `doNothing` for `ON CONFLICT DO NOTHING`), the joins
   (`innerJoin`/`leftJoin`/`rightJoin`/`fullJoin`/`crossJoin` with `on`), the
   comparison terminals (`eq`, `ne`, `lt`, `le`, `gt`, `ge`, `like`, `between`,
   `inList`, `inQuery`, `isNull`, `eqColumn`, ...), `groupBy`/`having`,
