@@ -1352,6 +1352,56 @@ RenameResult references(const std::string& source, const std::string& name, int 
                            "this symbol cannot be referenced");
 }
 
+bool isWriteOperator(Tok type) {
+  switch (type) {
+    case Tok::Eq:
+    case Tok::PlusEq:
+    case Tok::MinusEq:
+    case Tok::StarEq:
+    case Tok::SlashEq:
+    case Tok::PercentEq:
+    case Tok::StarStarEq:
+    case Tok::AmpEq:
+    case Tok::PipeEq:
+    case Tok::CaretEq:
+    case Tok::ShlEq:
+    case Tok::ShrEq:
+    case Tok::PlusPlus:
+    case Tok::MinusMinus:
+      return true;
+    default:
+      return false;
+  }
+}
+
+std::vector<DocumentHighlight> documentHighlights(const std::string& source,
+                                                  const std::string& name, int line,
+                                                  int character) {
+  std::vector<DocumentHighlight> result;
+  const RenameResult referencesResult = references(source, name, line, character);
+  if (!referencesResult.valid) return result;
+  const Parsed parsed = parse(source, name);
+  const Location declaration = definition(source, name, line, character);
+  for (const Location& location : referencesResult.locations) {
+    DocumentHighlight highlight;
+    highlight.range = location;
+    highlight.kind = 2;
+    if (declaration.valid && location.line == declaration.line && location.col == declaration.col) {
+      highlight.kind = 3;
+    } else if (parsed.ok) {
+      const Token* token = tokenAt(parsed.tokens, location.line + 1, location.col + 1);
+      if (token != nullptr) {
+        const size_t index = static_cast<size_t>(token - parsed.tokens.data());
+        if (index + 1 < parsed.tokens.size() && isWriteOperator(parsed.tokens[index + 1].type)) {
+          highlight.kind = 3;
+        }
+      }
+    }
+    result.push_back(std::move(highlight));
+  }
+  return result;
+}
+
 RenameResult rename(const std::string& source, const std::string& name, int line, int character,
                     const std::string& newName) {
   if (!isIdentifierName(newName)) {

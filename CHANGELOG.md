@@ -74,6 +74,13 @@ may change between minor versions.
   Oskel over the portable surface, so the VM, `oskel build` and WebAssembly
   agree on layout, display list, focus and interaction.
   `examples/ui/widgets_batch3.oskl` and its screenshot show the batch.
+- **Document highlights in the language server.** `textDocument/documentHighlight`
+  returns every occurrence of the symbol under the cursor in the open document.
+  It reuses the references resolver and marks the declaration and assignments
+  as writes, other uses as reads. The ABI endpoint is
+  `oskel_frontend_document_highlights`, shared by the C++ server and the Oskel
+  image.
+
 - **Document symbols in the language server.** `textDocument/documentSymbol`
   returns the file outline: every top-level declaration, private names
   included, with class, struct and enum members as children. Each node carries
