@@ -76,6 +76,9 @@ EXAMPLES = [
     ("transfer_list", ROOT / "examples/ui/transfer_list.oskl",
      "Oskel team roster",
      ROOT / "examples/ui/screenshots/transfer_list.png"),
+    ("context_menu", ROOT / "examples/ui/context_menu.oskl",
+     "Oskel context menu",
+     ROOT / "examples/ui/screenshots/context_menu.png"),
     ("popover", ROOT / "examples/ui/popover.oskl", "Oskel popover",
      ROOT / "examples/ui/screenshots/popover.png"),
 ]
