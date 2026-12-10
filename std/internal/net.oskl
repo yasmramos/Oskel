@@ -18,7 +18,10 @@
 //     owns the descriptor and closes it with `close`.
 //   - The receive helpers return text: the bytes are decoded as UTF-8, so a
 //     multibyte payload round-trips and a stream that is not valid UTF-8 is a
-//     runtime error rather than a string of replacement code points.
+//     runtime error rather than a string of replacement code points. The
+//     `recvSomeBytes`/`sendAllBytes` pair works in raw bytes, so a caller that
+//     frames a message by a byte count -- or joins a sequence split across
+//     reads -- can decode once it has every byte.
 //
 // A `sockaddr_in` is built and read with the pointer builtins, so no struct
 // crosses the FFI boundary. Linux uses:
@@ -226,6 +229,23 @@ fn sendAll(fd: int, text: string): int {
   return sent;
 }
 
+// Send every byte in `values`, or `SOCKET_ERROR` when the peer closes or a call
+// fails. A binary frame goes out whole, without a text encoding in between.
+fn sendAllBytes(fd: int, values: array): int {
+  let data = mem.fromBytes(values);
+  defer { data.close(); }
+  let size = data.length();
+  var sent = 0;
+  while (sent < size) {
+    let n = send(fd, data.ptrAt(sent), size - sent, 0);
+    if (n <= 0) {
+      return SOCKET_ERROR;
+    }
+    sent = sent + n;
+  }
+  return sent;
+}
+
 // Read exactly `count` bytes and decode them as UTF-8. A peer that closes
 // early returns the bytes that arrived, decoded; `count` is a byte count, so
 // `len` of the result may be smaller.
@@ -233,35 +253,31 @@ fn recvExact(fd: int, count: int): string {
   if (count <= 0) {
     return "";
   }
-  let data = buffer(count);
   let values = [];
-  var total = 0;
-  while (total < count) {
-    let n = recv(fd, data, count - total, 0);
-    if (n <= 0) {
+  while (len(values) < count) {
+    let part = recvSomeBytes(fd, count - len(values));
+    if (len(part) == 0) {
       return _decodeBytes(values, "std.internal.net.recvExact");
     }
-    var i = 0;
-    while (i < n) {
-      values.push(loadByte(data, i));
-      i = i + 1;
+    for value in part {
+      values.push(value);
     }
-    total = total + n;
   }
   return _decodeBytes(values, "std.internal.net.recvExact");
 }
 
-// Read up to `maxBytes` once and decode the bytes as UTF-8. An empty result
-// means EOF or a failed read; a stream may return fewer bytes than asked for,
-// so a caller that needs an exact count loops.
-fn recvSome(fd: int, maxBytes: int): string {
+// Read up to `maxBytes` once as raw byte values. An empty array means EOF or a
+// failed read; a stream may return fewer bytes than asked for, so a caller that
+// needs an exact count loops. Decoding is left to the caller, so a multibyte
+// sequence split across two reads is not decoded half at a time.
+fn recvSomeBytes(fd: int, maxBytes: int): array {
   if (maxBytes <= 0) {
-    return "";
+    return [];
   }
   let data = buffer(maxBytes);
   let n = recv(fd, data, maxBytes, 0);
   if (n <= 0) {
-    return "";
+    return [];
   }
   let values = [];
   var i = 0;
@@ -269,7 +285,14 @@ fn recvSome(fd: int, maxBytes: int): string {
     values.push(loadByte(data, i));
     i = i + 1;
   }
-  return _decodeBytes(values, "std.internal.net.recvSome");
+  return values;
+}
+
+// Read up to `maxBytes` once and decode the bytes as UTF-8. An empty result
+// means EOF or a failed read; a stream may return fewer bytes than asked for,
+// so a caller that needs an exact count loops.
+fn recvSome(fd: int, maxBytes: int): string {
+  return _decodeBytes(recvSomeBytes(fd, maxBytes), "std.internal.net.recvSome");
 }
 
 // Read until the peer closes, accumulating at most `limit` bytes, and decode

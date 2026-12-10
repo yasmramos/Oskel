@@ -11,9 +11,20 @@
 // expires, `"closed"` when the peer closes or the read fails, and nil on
 // success. `recvExact` keeps the bytes it already read when a later wait fails.
 
+import std.bytes as bytes;
 import std.internal.net as net;
 
-// Wait for `fd` to be readable, then read up to `maxBytes`.
+// Decode accumulated bytes as UTF-8. A stream that is not valid UTF-8 is a
+// runtime error naming the module, never a silently rewritten string.
+fn _decode(values: array): string {
+  let attempt = pcall(() => bytes.toString(values));
+  if (!attempt.ok) {
+    panic("std.internal.net_async: the bytes are not valid UTF-8");
+  }
+  return attempt.value;
+}
+
+// Wait for `fd` to be readable, then read up to `maxBytes` and decode them.
 async fn recvSome(fd: int, maxBytes: int, timeoutMs: int): map {
   if (maxBytes <= 0) {
     return {ok: true, data: "", error: nil};
@@ -22,27 +33,38 @@ async fn recvSome(fd: int, maxBytes: int, timeoutMs: int): map {
   if (!ready) {
     return {ok: false, data: "", error: "timeout"};
   }
-  let data = net.recvSome(fd, maxBytes);
-  if (data == "") {
+  let values = net.recvSomeBytes(fd, maxBytes);
+  if (len(values) == 0) {
     return {ok: false, data: "", error: "closed"};
   }
-  return {ok: true, data: data, error: nil};
+  return {ok: true, data: _decode(values), error: nil};
 }
 
 // Wait until `count` bytes have arrived, or report why the read stopped.
 // `timeoutMs` applies to each wait, so a slow but steady peer can take longer
 // than one timeout in total.
+//
+// The bytes are accumulated raw and decoded once at the end, so a multibyte
+// character split across two reads decodes whole instead of failing half at a
+// time. `count` is a byte count, so it is compared with the byte length, not
+// with `len` of the decoded text.
 async fn recvExact(fd: int, count: int, timeoutMs: int): map {
   if (count <= 0) {
     return {ok: true, data: "", error: nil};
   }
-  var data = "";
-  while (len(data) < count) {
-    let part = await recvSome(fd, count - len(data), timeoutMs);
-    if (!part.ok) {
-      return {ok: false, data: data, error: part.error};
+  let values = [];
+  while (len(values) < count) {
+    let ready = await awaitReady(fd, timeoutMs);
+    if (!ready) {
+      return {ok: false, data: _decode(values), error: "timeout"};
     }
-    data = data + part.data;
+    let part = net.recvSomeBytes(fd, count - len(values));
+    if (len(part) == 0) {
+      return {ok: false, data: _decode(values), error: "closed"};
+    }
+    for value in part {
+      values.push(value);
+    }
   }
-  return {ok: true, data: data, error: nil};
+  return {ok: true, data: _decode(values), error: nil};
 }

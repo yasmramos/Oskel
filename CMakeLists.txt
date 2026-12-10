@@ -184,7 +184,8 @@ set_target_properties(oskel_frontend PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # second parser.
 add_library(oskel_frontend_c SHARED
   "${CMAKE_CURRENT_SOURCE_DIR}/src/frontend/frontend_c.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp_completion.cpp")
+  "${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp_completion.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp_project.cpp")
 target_link_libraries(oskel_frontend_c PRIVATE oskel_frontend)
 target_include_directories(oskel_frontend_c PUBLIC include)
 target_include_directories(oskel_frontend_c PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tools")
@@ -748,6 +749,7 @@ install(TARGETS oskel-fmt RUNTIME DESTINATION bin)
 # end only: no VM, no JIT and no AOT backend.
 add_executable(oskel-lsp "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskel_lsp_main.cpp"
                          "${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp_completion.cpp"
+                         "${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp_project.cpp"
                          "${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp_json.cpp")
 target_include_directories(oskel-lsp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tools")
 target_link_libraries(oskel-lsp PRIVATE oskel_frontend)

@@ -16,6 +16,17 @@ async fn sendLater(fd: int): void {
   net.sendAll(fd, "llo");
 }
 
+// Send "a", then the two bytes of "é" in separate writes, then "b", so the
+// receiver reads the second byte of "é" in a different call from the first.
+async fn sendSplit(fd: int): void {
+  await sleep(20);
+  net.sendAllBytes(fd, [0x61]);
+  await sleep(15);
+  net.sendAllBytes(fd, [0xC3]);
+  await sleep(15);
+  net.sendAllBytes(fd, [0xA9, 0x62]);
+}
+
 async fn readOne(fd: int, timeoutMs: int): string {
   let result = await async_net.recvSome(fd, 5, timeoutMs);
   return (result.ok ? "ok:" : "no:") + result.data;
@@ -81,6 +92,31 @@ async fn main(): void {
   assert(multiMs < 500, "two-reader wait took " + str(multiMs) + "ms");
   assertEq(firstText, "no:");
   assertEq(secondText, "ok:two!!");
+
+  // A multibyte character split across two reads decodes whole: the bytes are
+  // accumulated before they are decoded, so the two halves of "é" are joined.
+  let mbClient = net.tcpSocket();
+  assertEq(net.connectIPv4(mbClient, "127.0.0.1", server.port), 0);
+  let mbPeer = net.accept(server.fd, nil, nil);
+  let mbSender = spawn sendSplit(mbPeer);
+  let mbGot = await async_net.recvExact(mbClient, 4, 1000);
+  await mbSender;
+  assertEq(mbGot.ok, true);
+  assertEq(mbGot.data, "aéb");
+  net.closeSocket(mbPeer);
+  net.closeSocket(mbClient);
+
+  // A peer that closes mid-message keeps the bytes already read.
+  let pcClient = net.tcpSocket();
+  assertEq(net.connectIPv4(pcClient, "127.0.0.1", server.port), 0);
+  let pcPeer = net.accept(server.fd, nil, nil);
+  assertEq(net.sendAll(pcPeer, "he"), 2);
+  net.closeSocket(pcPeer);
+  let pcGot = await async_net.recvExact(pcClient, 5, 1000);
+  assertEq(pcGot.ok, false);
+  assertEq(pcGot.error, "closed");
+  assertEq(pcGot.data, "he");
+  net.closeSocket(pcClient);
 
   net.closeSocket(aPeer);
   net.closeSocket(bPeer);

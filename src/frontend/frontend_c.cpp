@@ -12,6 +12,7 @@
 #include "frontend/check.h"
 #include "frontend/format.h"
 #include "lsp_completion.h"
+#include "lsp_project.h"
 #include "version.h"
 
 #ifdef _WIN32
@@ -175,6 +176,18 @@ std::string hoverJson(const lsp_completion::Hover& info) {
          "\",\"range\":" + rangeJson(info.range) + "}";
 }
 
+std::string definitionProjectJson(const lsp_project::Definition& definition) {
+  if (!definition.valid) return "{\"valid\":false}";
+  return "{\"valid\":true,\"file\":\"" + jsonEscape(definition.file) +
+         "\",\"range\":" + rangeJson(definition.range) + "}";
+}
+
+std::string hoverProjectJson(const lsp_project::Hover& info) {
+  if (!info.found) return "{\"found\":false}";
+  return "{\"found\":true,\"contents\":\"" + jsonEscape(info.contents) +
+         "\",\"range\":" + rangeJson(info.range) + "}";
+}
+
 std::string definitionJson(const lsp_completion::Location& location) {
   if (!location.valid) return "{\"valid\":false}";
   return "{\"valid\":true,\"range\":" + rangeJson(location) + "}";
@@ -184,6 +197,43 @@ std::string prepareRenameJson(const lsp_completion::RenameTarget& target) {
   if (!target.valid) return "{\"valid\":false}";
   return "{\"valid\":true,\"placeholder\":\"" + jsonEscape(target.placeholder) +
          "\",\"range\":" + rangeJson(target.range) + "}";
+}
+
+std::string renameProjectJson(const lsp_project::RenameResult& result) {
+  if (!result.valid) {
+    return "{\"valid\":false,\"error\":\"" + jsonEscape(result.error) + "\"}";
+  }
+  std::vector<std::pair<std::string, std::vector<lsp_completion::Location>>> files;
+  for (const lsp_project::RenameEdit& edit : result.edits) {
+    auto found = files.end();
+    for (auto it = files.begin(); it != files.end(); ++it) {
+      if (it->first == edit.file) {
+        found = it;
+        break;
+      }
+    }
+    if (found == files.end()) {
+      files.emplace_back(edit.file, std::vector<lsp_completion::Location>{});
+      found = files.end() - 1;
+    }
+    found->second.push_back(edit.range);
+  }
+  std::string out = "{\"valid\":true,\"files\":[";
+  bool firstFile = true;
+  for (const auto& entry : files) {
+    if (!firstFile) out += ',';
+    firstFile = false;
+    out += "{\"file\":\"" + jsonEscape(entry.first) + "\",\"locations\":[";
+    bool firstLocation = true;
+    for (const lsp_completion::Location& location : entry.second) {
+      if (!firstLocation) out += ',';
+      firstLocation = false;
+      out += rangeJson(location);
+    }
+    out += "]}";
+  }
+  out += "]}";
+  return out;
 }
 
 std::string renameJson(const lsp_completion::RenameResult& result) {
@@ -214,6 +264,38 @@ oskel_frontend_result* makeResult(std::string json) {
 extern "C" int oskel_frontend_abi_version(void) { return OSKEL_FRONTEND_C_ABI_VERSION; }
 
 extern "C" const char* oskel_frontend_version(void) { return OSKEL_VERSION; }
+
+extern "C" oskel_frontend_result* oskel_frontend_prepare_rename_project(const char* source,
+                                                                        const char* name,
+                                                                        const char* argv0, int line,
+                                                                        int character) {
+  try {
+    const lsp_project::RenameTarget target =
+        lsp_project::prepareRename(sourceText(source), sourceName(name),
+                                   argv0 != nullptr ? argv0 : "oskel-lsp", line, character);
+    if (!target.valid) return makeResult("{\"valid\":false}");
+    return makeResult("{\"valid\":true,\"placeholder\":\"" + jsonEscape(target.placeholder) +
+                      "\",\"range\":" + rangeJson(target.range) + "}");
+  } catch (const std::exception&) {
+    return makeResult("{\"valid\":false}");
+  }
+}
+
+extern "C" oskel_frontend_result* oskel_frontend_rename_project(const char* source,
+                                                                const char* name, const char* argv0,
+                                                                int line, int character,
+                                                                const char* new_name) {
+  if (new_name == nullptr) {
+    return makeResult("{\"valid\":false,\"error\":\"invalid rename\"}");
+  }
+  try {
+    return makeResult(renameProjectJson(lsp_project::rename(sourceText(source), sourceName(name),
+                                                            argv0 != nullptr ? argv0 : "oskel-lsp",
+                                                            line, character, new_name)));
+  } catch (const std::exception&) {
+    return makeResult("{\"valid\":false,\"error\":\"cannot rename this symbol\"}");
+  }
+}
 
 extern "C" oskel_frontend_result* oskel_frontend_read_stdin(int length) {
   if (length < 0) return makeResult("{\"ok\":false,\"error\":\"negative length\"}");
@@ -314,6 +396,31 @@ extern "C" oskel_frontend_result* oskel_frontend_definition(const char* source, 
         lsp_completion::definition(sourceText(source), sourceName(name), line, character)));
   } catch (const std::exception&) {
     return makeResult("{\"valid\":false}");
+  }
+}
+
+extern "C" oskel_frontend_result* oskel_frontend_definition_project(const char* source,
+                                                                    const char* name,
+                                                                    const char* argv0, int line,
+                                                                    int character) {
+  try {
+    return makeResult(definitionProjectJson(
+        lsp_project::definition(sourceText(source), sourceName(name),
+                                argv0 != nullptr ? argv0 : "oskel-lsp", line, character)));
+  } catch (const std::exception&) {
+    return makeResult("{\"valid\":false}");
+  }
+}
+
+extern "C" oskel_frontend_result* oskel_frontend_hover_project(const char* source, const char* name,
+                                                               const char* argv0, int line,
+                                                               int character) {
+  try {
+    return makeResult(hoverProjectJson(lsp_project::hover(sourceText(source), sourceName(name),
+                                                          argv0 != nullptr ? argv0 : "oskel-lsp",
+                                                          line, character)));
+  } catch (const std::exception&) {
+    return makeResult("{\"found\":false}");
   }
 }
 
