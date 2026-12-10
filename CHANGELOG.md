@@ -138,6 +138,12 @@ may change between minor versions.
   Oskel over the portable surface, so the VM, `oskel build` and WebAssembly
   agree on layout, display list, focus and interaction.
   `examples/ui/widgets_batch3.oskl` and its screenshot show the batch.
+- **Document highlights in the language server.** `textDocument/documentHighlight`
+  returns every occurrence of the symbol under the cursor in the open document.
+  It reuses the references resolver and marks the declaration and assignments
+  as writes, other uses as reads. The ABI endpoint is
+  `oskel_frontend_document_highlights`, shared by the C++ server and the Oskel
+  image.
 - **Folding ranges in the language server.** `textDocument/foldingRange`
   folds every multi-line brace block and each run of consecutive imports, with
   the closing brace left visible. It uses the lexer rather than the parser, so

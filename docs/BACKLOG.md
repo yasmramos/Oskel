@@ -1307,9 +1307,10 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     without a library path. The C++ server remains the arm64 fallback.
     Cross-file definition, hover and rename are implemented over the import
     graph (the open document and its resolved modules), references include the
-    declaration on request, the document outline lists every top-level
-    declaration with class/struct/enum members as children, folding covers
-    multi-line brace blocks and import runs, and `workspace/symbol` scans the
+    declaration on request, document highlights classify the occurrences in the
+    open document, the document outline lists every top-level declaration with
+    class/struct/enum members as children, folding covers multi-line brace
+    blocks and import runs, and `workspace/symbol` scans the
     workspace root for declarations outside that graph. Incremental
     sync (`change: 2`) is implemented, including UTF-16 range application, and
     `initializationOptions`/`workspace/didChangeConfiguration` set the
