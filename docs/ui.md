@@ -45,6 +45,13 @@ files, a line-numbered `CodeEditor` and an open `Combobox`.
 
 ![Oskel widget batch 3](../examples/ui/screenshots/widgets_batch3.png)
 
+`examples/ui/widgets_batch4.oskl` closes the visual coverage of the widget set:
+a `MenuBar` with three menus, a `Slider` and a `DoubleSlider`, a `Rating`, a
+`Tabs` strip, a success `Alert`, a `Pagination`, a `RadioGroup`, a `Stepper`,
+an `Expander`, a `TreeView` and an `Image` placeholder on one dark surface.
+
+![Oskel widget batch 4](../examples/ui/screenshots/widgets_batch4.png)
+
 `examples/ui/sparkline.oskl` shows two trend cards and a full-width line over
 the dark theme: a line sparkline for requests, a bar sparkline for errors and a
 pinned range for the latency series.

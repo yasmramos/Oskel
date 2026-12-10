@@ -10,6 +10,12 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **The fourth widget batch example.** `examples/ui/widgets_batch4.oskl` closes
+  the visual coverage of the widget set: a `MenuBar`, a `Slider` and a
+  `DoubleSlider`, a `Rating`, a `Tabs` strip, a success `Alert`, a `Pagination`,
+  a `RadioGroup`, a `Stepper`, an `Expander`, a `TreeView` and an `Image`
+  placeholder share one dark surface. `tests/native_build_ui_batch4.oskl` drives
+  the same widgets on the VM, `oskel build` and WebAssembly.
 - **Carousel.** `std.ui.Carousel` shows one slide at a time with `<`/`>`
   controls and an `n / total` label. `next()`, `previous()` and `goTo(i)` wrap
   in both directions, `current()`, `count()` and `index` read it, and
