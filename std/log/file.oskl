@@ -1,0 +1,125 @@
+// Standard library: file appenders for `std.log`.
+//
+// Imported as `import std.log.file;` (qualified: `std.log.file.fileAppender`),
+// `import std.log.file.*;` or `import { fileAppender } from std.log.file;`.
+//
+//   import std.log.*;
+//   import std.log.file.*;
+//
+//   let logger = create({name: "app", appenders: [fileAppender("app.log")]});
+//   logger.info("started");
+//   logger.close();
+//
+// These appenders write to the disk, so they need a target with a file system:
+// the VM, a freestanding Linux/Windows image and a hosted image. WebAssembly
+// has none, so a call there raises the file builtin's runtime error. The
+// module is separate from `std.log` on purpose: a program that only logs to
+// the console never pulls in `std.fs`.
+
+import std.bytes as _bytes;
+import std.fs as _fs;
+import std.fs.dir as _dir;
+import std.log as _log;
+
+// An appender that writes each record to `path`, one line per record. The file
+// is created when the appender is built; `append` (true by default) keeps the
+// existing content, false truncates it. `level` and `encoder` work as in
+// `consoleAppender`.
+@MustUse
+fn fileAppender(path: string, rest: any...): map {
+  var options = {};
+  if (len(rest) > 0 && rest[0] != nil) {
+    if (type(rest[0]) != "map") {
+      panic("std.log.file.fileAppender: expected an options map");
+    }
+    options = rest[0];
+  }
+  let append = options.append ?? true;
+  let encoder = options.encoder ?? _log.format;
+  if (type(encoder) != "function") {
+    panic("std.log.file.fileAppender: encoder must be a function taking a record");
+  }
+  var level = 0;
+  if (options.level != nil) {
+    level = _log.levelOf(options.level);
+  }
+  let file = _fs.File(path, append ? "a" : "w");
+  return {
+    name: "file",
+    level: level,
+    append: (record: any) => { file.writeln(encoder(record)); },
+    close: () => { file.close(); },
+  };
+}
+
+// An appender that writes to `path` and rotates it before a line would pass
+// `maxBytes` (default 1 MiB): the current file becomes `path.1`, `path.1`
+// becomes `path.2`, and so on up to `maxFiles` backups (default 3), and the
+// oldest backup is removed. A line larger than `maxBytes` goes into a fresh
+// file instead of looping.
+@MustUse
+fn rollingFileAppender(path: string, rest: any...): map {
+  var options = {};
+  if (len(rest) > 0 && rest[0] != nil) {
+    if (type(rest[0]) != "map") {
+      panic("std.log.file.rollingFileAppender: expected an options map");
+    }
+    options = rest[0];
+  }
+  let maxBytes = options.maxBytes ?? 1048576;
+  if (maxBytes <= 0) {
+    panic("std.log.file.rollingFileAppender: maxBytes must be positive");
+  }
+  let maxFiles = options.maxFiles ?? 3;
+  if (maxFiles < 1) {
+    panic("std.log.file.rollingFileAppender: maxFiles must be at least 1");
+  }
+  let encoder = options.encoder ?? _log.format;
+  if (type(encoder) != "function") {
+    panic("std.log.file.rollingFileAppender: encoder must be a function taking a record");
+  }
+  var level = 0;
+  if (options.level != nil) {
+    level = _log.levelOf(options.level);
+  }
+  let state = {file: _fs.File(path, "a"), size: 0};
+  state.size = state.file.size();
+  return {
+    name: "file",
+    level: level,
+    append: (record: any) => {
+      let line = encoder(record) + "\n";
+      let length = _bytes.byteLength(line);
+      if (state.size > 0 && state.size + length > maxBytes) {
+        state.file.close();
+        _rotate(path, maxFiles);
+        state.file = _fs.File(path, "w");
+        state.size = 0;
+      }
+      state.file.write(line);
+      state.size = state.size + length;
+    },
+    close: () => { state.file.close(); },
+  };
+}
+
+// Shifts `path` and its backups: the oldest is removed, `path.N` becomes
+// `path.N+1`, and `path` becomes `path.1`. The caller has closed its handle.
+fn _rotate(path: string, maxFiles: int): void {
+  let oldest = path + "." + str(maxFiles);
+  if (_dir.exists(oldest)) {
+    _dir.remove(oldest);
+  }
+  var i = maxFiles - 1;
+  while (i >= 1) {
+    let from = path + "." + str(i);
+    let to = path + "." + str(i + 1);
+    if (_dir.exists(from)) {
+      _dir.rename(from, to);
+    }
+    i = i - 1;
+  }
+  if (_dir.exists(path)) {
+    _dir.rename(path, path + ".1");
+  }
+}

@@ -89,6 +89,8 @@ print("sortBig =", sort(big));
 
 // --- import forms and composition -------------------------------------------
 
+print("unzip =", unzip(zip([1, 2, 3], ["a", "b"])));
+print("indexBy =", indexBy([{id: "a", n: 1}, {id: "b", n: 2}], x: any => x.id)["b"].n);
 print("qualified =", c.sum([1, 2, 3]), c.reverse([1, 2]));
 print("selective =", sort([2, 1]), groupBy([1, 2, 3, 4], x: any => x % 2));
 // The helpers chain without an intermediate variable.

@@ -76,6 +76,29 @@ int utf16ColumnToByte(const std::string& line, int character) {
   return static_cast<int>(index);
 }
 
+// Number of UTF-16 code units in a line, for the end column of an outline
+// range.
+int utf16Length(const std::string& line) {
+  int units = 0;
+  size_t index = 0;
+  while (index < line.size()) {
+    const unsigned char c = static_cast<unsigned char>(line[index]);
+    size_t length = 1;
+    if ((c & 0x80) == 0) {
+      length = 1;
+    } else if ((c & 0xE0) == 0xC0) {
+      length = 2;
+    } else if ((c & 0xF0) == 0xE0) {
+      length = 3;
+    } else if ((c & 0xF8) == 0xF0) {
+      length = 4;
+    }
+    units += length == 4 ? 2 : 1;
+    index += length;
+  }
+  return units;
+}
+
 std::string typeSpelling(const TypeRef& type) {
   if (type.name.empty()) return std::string();
   std::string out = type.name;
@@ -374,13 +397,13 @@ std::vector<Item> membersOf(const std::string& type,
 }
 
 void collectTopLevel(const Stmt& program, const std::vector<Token>& tokens, Context& context,
-                     std::vector<Symbol>& symbols) {
+                     std::vector<Symbol>& symbols, bool includePrivate = false) {
   const auto* block = std::get_if<BlockStmt>(&program.node);
   if (block == nullptr) return;
 
   for (const StmtPtr& child : block->stmts) {
     if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
-      if (!fn->isClassConstructor && isPrivateName(fn->name)) continue;
+      if (!includePrivate && !fn->isClassConstructor && isPrivateName(fn->name)) continue;
       Symbol symbol;
       symbol.line = child->line;
       symbol.col = child->col;
@@ -1128,6 +1151,86 @@ std::vector<Export> exports(const std::string& source, const std::string& name) 
     entry.line = symbol.nameLine;
     entry.col = symbol.nameCol;
     result.push_back(std::move(entry));
+  }
+  return result;
+}
+
+int symbolKind(int completionKind) {
+  switch (completionKind) {
+    case Method:
+      return 6;
+    case Function:
+      return 12;
+    case Constructor:
+      return 9;
+    case Field:
+      return 8;
+    case Variable:
+      return 13;
+    case Class:
+      return 5;
+    case Interface:
+      return 11;
+    case Module:
+      return 2;
+    case Enum:
+      return 10;
+    case EnumMember:
+      return 22;
+    case Constant:
+      return 14;
+    case Struct:
+      return 23;
+    default:
+      return 13;
+  }
+}
+
+namespace {
+
+Location outlineRange(const std::string& source, int line, int col, int endLine) {
+  Location range;
+  const int last = endLine > 0 ? endLine : line;
+  range.line = line - 1;
+  range.col = col - 1;
+  range.endLine = last - 1;
+  range.endCol = utf16Length(lineTextAt(source, last - 1));
+  range.valid = true;
+  return range;
+}
+
+DocumentSymbol outlineOf(const std::string& source, const Symbol& symbol) {
+  DocumentSymbol out;
+  out.name = symbol.label;
+  out.detail = symbol.detail;
+  out.kind = symbolKind(symbol.kind);
+  out.range = outlineRange(source, symbol.line, symbol.col, symbol.endLine);
+  out.selectionRange = locationOf(symbol.nameLine, symbol.nameCol, symbol.label.size());
+  for (const Item& member : symbol.members) {
+    if (member.line <= 0) continue;
+    DocumentSymbol child;
+    child.name = member.label;
+    child.detail = member.detail;
+    child.kind = symbolKind(member.kind);
+    child.range = outlineRange(source, member.line, member.col, member.line);
+    child.selectionRange = locationOf(member.line, member.col, member.label.size());
+    out.children.push_back(std::move(child));
+  }
+  return out;
+}
+
+}  // namespace
+
+std::vector<DocumentSymbol> documentSymbols(const std::string& source, const std::string& name) {
+  std::vector<DocumentSymbol> result;
+  const Parsed parsed = parse(source, name);
+  if (!parsed.ok) return result;
+  Context context;
+  std::vector<Symbol> symbols;
+  collectTopLevel(*parsed.program, parsed.tokens, context, symbols, true);
+  for (const Symbol& symbol : symbols) {
+    if (symbol.kind == Module) continue;
+    result.push_back(outlineOf(source, symbol));
   }
   return result;
 }
