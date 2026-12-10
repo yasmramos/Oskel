@@ -1,0 +1,47 @@
+// `Input` wheel scrolling is pure Oskel over the same portable surface as the
+// rest of `std.ui`, so the VM, `oskel build` and WebAssembly must agree.
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+// A wheel over an overflowing Input moves the viewport without moving the
+// caret. A second layout keeps that offset instead of snapping back to the
+// caret, and the next edit brings the caret back into view.
+let input = ui.Input("1\n2\n3\n4\n5\n6", "", (value: string) => nil).withRows(2);
+let root = ui.Window("Wheel", 200, 120, ui.Column(0, [input]));
+_ = input.caretTo(0);
+ui.layout(root, 200, 120);
+assertEq(input.scrollY, 0);
+assertEq(input.caret, 0);
+assertEq(ui.wheel(root, input.x + 10, input.y + 10, 40), true);
+assertEq(input.scrollY, 40);
+assertEq(input.caret, 0);
+ui.layout(root, 200, 120);
+assertEq(input.scrollY, 40);
+assertEq(ui.wheel(root, input.x + 10, input.y + 10, 1000), true);
+assertEq(input.scrollY, len(input.lineTexts) * input.lineHeight - 38);
+assertEq(ui.wheel(root, input.x + 10, input.y + 10, 1), false);
+
+// Typing clears the pin and brings the caret back into view.
+_ = input.insert("x");
+ui.layout(root, 200, 120);
+assertEq(input.scrollY, 0);
+
+assertEq(ui.wheel(root, input.x + 10, input.y + 10, 40), true);
+assertEq(ui.wheel(root, input.x + 10, input.y + 10, -1000), true);
+assertEq(input.scrollY, 0);
+
+// An Input with nothing to scroll leaves the wheel to an enclosing Scroll.
+let shortInput = ui.Input("one line", "", (value: string) => nil).withRows(1);
+let scroller = ui.Scroll(60, ui.Column(0, [shortInput, ui.Spacer(200)]));
+let nested = ui.Window("Nested", 200, 120, scroller);
+ui.layout(nested, 200, 120);
+assertEq(scroller.offset, 0);
+assertEq(ui.wheel(nested, shortInput.x + 10, shortInput.y + 10, 40), true);
+assertEq(scroller.offset > 0, true);
+
+print("ui input wheel ok");

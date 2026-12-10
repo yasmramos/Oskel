@@ -18,6 +18,9 @@ class Input extends TextField {
   compositionY: int = 0;
   preferredWidth: int = 240;
   measureFn: any = nil;
+  scrollPinned: bool = false;
+  lastCaret: int = 0;
+  lastValue: string = "";
 
   fn init(value: string, placeholder: string, onChange: function) {
     super(value, placeholder, onChange);
@@ -25,6 +28,7 @@ class Input extends TextField {
     self.lineHeight = int(self.size * 1.4);
     self.lineTexts = [];
     self.selectionRects = [];
+    self.lastValue = value;
   }
 
   fn withRows(rows: int) {
@@ -141,6 +145,11 @@ class Input extends TextField {
     self.h = h;
     self.measureFn = measure;
     self.lineHeight = int(self.size * 1.4);
+    if (self.caret != self.lastCaret || self.value != self.lastValue) {
+      self.scrollPinned = false;
+    }
+    self.lastCaret = self.caret;
+    self.lastValue = self.value;
     let shown = self.displayText();
     let lines = self._lines(shown);
     self.lineTexts = [];
@@ -187,12 +196,14 @@ class Input extends TextField {
     if (self.scrollX < 0) {
       self.scrollX = 0;
     }
-    let caretTop = y + self.padding + lineIndex * self.lineHeight - self.scrollY;
-    if (caretTop < y + self.padding) {
-      self.scrollY = lineIndex * self.lineHeight;
-    }
-    if (caretTop + self.lineHeight > y + h - self.padding) {
-      self.scrollY = (lineIndex + 1) * self.lineHeight - innerHeight;
+    if (!self.scrollPinned) {
+      let caretTop = y + self.padding + lineIndex * self.lineHeight - self.scrollY;
+      if (caretTop < y + self.padding) {
+        self.scrollY = lineIndex * self.lineHeight;
+      }
+      if (caretTop + self.lineHeight > y + h - self.padding) {
+        self.scrollY = (lineIndex + 1) * self.lineHeight - innerHeight;
+      }
     }
     var maxScrollY = len(lines) * self.lineHeight - innerHeight;
     if (maxScrollY < 0) {
@@ -505,6 +516,36 @@ class Input extends TextField {
 
   fn page(delta: int): bool {
     return self.adjust(delta * self.rows);
+  }
+
+  // Wheel scrolling moves the viewport without moving the caret. The next
+  // caret or value change clears the pin, so typing and keyboard navigation
+  // bring the caret back into view.
+  fn scrollBy(delta: int): bool {
+    if (self.disabled || delta == 0) {
+      return false;
+    }
+    var innerHeight = self.h - self.padding * 2;
+    if (innerHeight < 0) {
+      innerHeight = 0;
+    }
+    var maxScrollY = len(self.lineTexts) * self.lineHeight - innerHeight;
+    if (maxScrollY < 0) {
+      maxScrollY = 0;
+    }
+    var next = self.scrollY + delta;
+    if (next < 0) {
+      next = 0;
+    }
+    if (next > maxScrollY) {
+      next = maxScrollY;
+    }
+    if (next == self.scrollY) {
+      return false;
+    }
+    self.scrollY = next;
+    self.scrollPinned = true;
+    return true;
   }
 
   // Return inserts a newline unless an `onSubmit` callback was installed.

@@ -16,6 +16,13 @@ may change between minor versions.
   wrapped rows keep source indices, so caret movement, selection, composition,
   pointer hit testing and vertical scrolling follow the visual rows.
 
+- **`Input` scrolls with the mouse wheel without moving the caret.** The
+  viewport stays where the wheel left it across a relayout, and the next edit
+  or caret move brings the caret back into view. When the field has nothing to
+  scroll, the wheel reaches the enclosing `Scroll`; `scrollBy(delta)` is the
+  programmatic form. `examples/ui/input_scroll.oskl` shows the top and scrolled
+  states.
+
 ## [0.7.0] - 2026-12-09
 
 ### Fixed

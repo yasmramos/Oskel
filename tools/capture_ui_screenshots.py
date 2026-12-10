@@ -56,6 +56,9 @@ EXAMPLES = [
      ROOT / "examples/ui/screenshots/window.png"),
     ("gallery", ROOT / "examples/ui/gallery.oskl", "Oskel Gallery",
      ROOT / "examples/ui/screenshots/gallery.png"),
+    ("input_scroll", ROOT / "examples/ui/input_scroll.oskl",
+     "Oskel Input scroll",
+     ROOT / "examples/ui/screenshots/input_scroll.png"),
 ]
 
 # The UI modules only import these families. Restricting the stubs to them
