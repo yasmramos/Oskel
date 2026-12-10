@@ -193,10 +193,13 @@ changes took this row from 7.49 s to 2.43 s: `osklog` is within 4% of CPython's
 `json.loads` on this stream and about 1.2x faster than jq. A string equality
 also compares the value bytes in place: on a 1,000,000-record stream,
 `--where 'level = info'` fell from about 5.1 s to about 2.25 s, and
-`--where 'method = GET'` from about 5.1 s to about 2.25 s. An integer condition
-compares the parsed value directly (`status >= 500`: about 2.54 s to 2.25 s),
-and a double or a missing field still takes the general comparison. The memory
-result changed too: `--count` takes
+`--where 'method = GET'` from about 5.1 s to about 2.25 s. The escape check
+is one native `byteIndexOf(92, start + 1)` per value instead of a byte-by-byte
+walk, and only a backslash inside the compared value takes the decoder; on a
+1,000,000-record stream that cut `level` from 2.29 s to 2.13 s and `msg` from
+2.57 s to 2.29 s. An integer condition compares the parsed value directly
+(`status >= 500`: about 2.54 s to 2.25 s), and a double or a missing field still
+takes the general comparison. The memory result changed too: `--count` takes
 an explicit arena scope around each chunk and each line, so the AOT image holds
 near 10 MB instead of growing with the input. The scope is
 `arenaMark`/`arenaRelease` on each line (`handleJsonLine`) and on each chunk

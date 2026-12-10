@@ -72,6 +72,14 @@ fn comparesStringFieldsInPlace(): void {
   if (topLevelRawStringEquals(line, "\"msg\"", line.byteLength, "a\"b") != nil) {
     panic("an escaped value must take the decoding fallback");
   }
+  let escapedBefore = "{\"msg\":\"a\\\"b\",\"level\":\"info\"}";
+  let escapedBeforeLength = escapedBefore.byteLength;
+  if (topLevelRawStringEquals(escapedBefore, "\"level\"", escapedBeforeLength, "info") != true) {
+    panic("an escape before the value must not force the fallback");
+  }
+  if (topLevelRawStringEquals(escapedBefore, "\"msg\"", escapedBeforeLength, "a\"b") != nil) {
+    panic("an escaped value after another escape must still fall back");
+  }
   let parsed = parseWhere("level = info");
   if (!parsed.ok || !matchesWhereText(line, parsed.condition)) {
     panic("a string condition must match the line");
