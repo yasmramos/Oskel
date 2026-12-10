@@ -775,7 +775,8 @@ void dumpProto(const Bytecode& proto, std::string& out, bool withPlan) {
            " allocated=" + std::to_string(plan.allocated) + "\n";
     for (const oskel::native::ValueInterval& value : plan.values) {
       out += "  v" + std::to_string(value.reg) + "@" + std::to_string(value.def) + ".." +
-             std::to_string(value.last) + " cross=" + (value.crossesCall ? "yes" : "no") + " -> " +
+             std::to_string(value.last) + " cross=" + (value.crossesCall ? "yes" : "no") +
+             " straight=" + (value.straightLine ? "yes" : "no") + " -> " +
              (value.calleeSaved == 0 ? "rbx" : (value.calleeSaved == 1 ? "r12" : "slot")) + "\n";
     }
   }
