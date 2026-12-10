@@ -7,6 +7,7 @@
 import std.fs;
 import std.fs.File as DirectFile;
 import std.fs.dir;
+import std.path;
 
 fn cleanDir(path: string): void {
   if (std.fs.dir.exists(path)) {
@@ -100,6 +101,22 @@ fn main(): void {
   std.fs.dir.remove("c.txt");
   std.fs.dir.removeDir("sub");
   print(std.fs.dir.listDir("."));
+
+  std.fs.dir.makePath("nested/a/b");
+  print(std.fs.dir.isDir("nested/a/b"));
+  std.fs.writeText("nested/a/b/one.txt", "1");
+  std.fs.writeText("nested/a/b/two.log", "2");
+  std.fs.writeText("nested/a/b/a-b.txt", "3");
+  print(std.fs.dir.files("nested/a/b"));
+  print(std.fs.dir.find("nested/a/b", "*.txt"));
+  print(std.fs.dir.find("nested/a/b", "*a*b*"));
+  print(std.fs.dir.find("nested/a/b", "[ot]*"));
+  std.fs.dir.copyTree("nested/a/b", "nested-copy");
+  print(std.fs.dir.files("nested-copy"));
+  print(std.fs.readText("nested-copy/one.txt"));
+  std.fs.dir.removeTree("nested-copy");
+  print(!std.fs.dir.exists("nested-copy"));
+  print(std.fs.dir.abspath("nested") == std.path.normalize(std.path.join(std.fs.dir.currentDir(), "nested")));
 
   std.fs.dir.changeDir(original);
   cleanDir(dir);

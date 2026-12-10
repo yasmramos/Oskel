@@ -87,6 +87,7 @@ import std.ui.widgets.Select as SelectClass;
 import std.ui.widgets.TabView as TabViewClass;
 import std.ui.widgets.Spinner as SpinnerClass;
 import std.ui.widgets.Modal as ModalClass;
+import std.ui.widgets.ContextMenu as ContextMenuClass;
 import std.ui.widgets.Popover as PopoverClass;
 import std.ui.widgets.Toast as ToastClass;
 import std.ui.widgets.Tooltip as TooltipClass;
@@ -157,6 +158,7 @@ let Select = SelectClass;
 let TabView = TabViewClass;
 let Spinner = SpinnerClass;
 let Modal = ModalClass;
+let ContextMenu = ContextMenuClass;
 let Popover = PopoverClass;
 let Toast = ToastClass;
 let Tooltip = TooltipClass;
@@ -768,7 +770,7 @@ fn _applyThemeNode(node: any, t: any): void {
   } else if (kind == "Select") {
     _themeSelect(node, t);
   } else if (kind == "List" || kind == "Table" || kind == "TreeView" ||
-             kind == "Menu") {
+             kind == "Menu" || kind == "ContextMenu") {
     _themeList(node, t);
     if (kind == "Table") {
       if (node.headerBackground == 0xFFE5E7EB) {
@@ -798,12 +800,20 @@ fn _applyThemeNode(node: any, t: any): void {
         node.dropBackground = t.accentSoft;
       }
     }
-    if (kind == "Menu") {
+    if (kind == "Menu" || kind == "ContextMenu") {
       if (node.separatorColor == 0xFFE5E7EB) {
         node.separatorColor = t.border;
       }
       if (node.scrollbarColor == 0xFF9CA3AF) {
         node.scrollbarColor = t.muted;
+      }
+    }
+    if (kind == "ContextMenu") {
+      if (node.borderColor == 0xFFE5E7EB) {
+        node.borderColor = t.border;
+      }
+      if (node.shadowColor == 0x33000000) {
+        node.shadowColor = t.dark ? 0x66000000 : 0x22000000;
       }
     }
   } else if (kind == "MenuBar") {
@@ -1450,7 +1460,8 @@ fn homeFocused(root: any): bool {
     return node.home();
   }
   if (kind == "List" || kind == "Table" || kind == "TreeView" ||
-      kind == "Breadcrumb" || kind == "Menu" || kind == "Tabs" ||
+      kind == "Breadcrumb" || kind == "Menu" ||
+      kind == "ContextMenu" || kind == "Tabs" ||
       kind == "SegmentedControl" ||
       kind == "Rating" || kind == "Pagination" || kind == "Stepper" ||
       kind == "Select" || kind == "Calendar" || kind == "DatePicker" ||
@@ -1472,7 +1483,8 @@ fn endFocused(root: any): bool {
     return node.end();
   }
   if (kind == "List" || kind == "Table" || kind == "TreeView" ||
-      kind == "Breadcrumb" || kind == "Menu" || kind == "Tabs" ||
+      kind == "Breadcrumb" || kind == "Menu" ||
+      kind == "ContextMenu" || kind == "Tabs" ||
       kind == "SegmentedControl" ||
       kind == "Rating" || kind == "Pagination" || kind == "Stepper" ||
       kind == "Select" || kind == "Calendar" || kind == "DatePicker" ||
@@ -1666,7 +1678,7 @@ fn pageFocused(root: any, delta: int): bool {
   }
   let kind = type(node);
   if (kind == "List" || kind == "Table" || kind == "TreeView" ||
-      kind == "Menu") {
+      kind == "Menu" || kind == "ContextMenu") {
     if (node.page(delta)) {
       return true;
     }
@@ -1718,7 +1730,7 @@ fn adjustFocused(root: any, delta: int): bool {
   let kind = type(node);
   if (kind != "Slider" && kind != "DoubleSlider" && kind != "List" &&
       kind != "Table" && kind != "TreeView" && kind != "Breadcrumb" &&
-      kind != "Menu" && kind != "Input" && kind != "TimePicker" &&
+      kind != "Menu" && kind != "Input" && kind != "TimePicker" && kind != "ContextMenu" &&
       kind != "MenuBar" &&
       kind != "Switch" && kind != "Radio" && kind != "Tabs" &&
       kind != "SegmentedControl" &&
@@ -1744,7 +1756,7 @@ fn expandFocused(root: any): bool {
   if (kind == "Expander" || kind == "TreeView") {
     return node.expand();
   }
-  if (kind != "Menu" && kind != "MenuBar") {
+  if (kind != "Menu" && kind != "ContextMenu" && kind != "MenuBar") {
     return false;
   }
   return node.expand();
@@ -1760,7 +1772,7 @@ fn collapseFocused(root: any): bool {
   if (kind == "Expander" || kind == "TreeView") {
     return node.collapse();
   }
-  if (kind != "Menu" && kind != "MenuBar") {
+  if (kind != "Menu" && kind != "ContextMenu" && kind != "MenuBar") {
     return false;
   }
   return node.collapse();
