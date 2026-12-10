@@ -18,6 +18,19 @@ struct ProjectConfig {
 
 void setProjectConfig(const std::string& moduleRoot, const std::string& packagesDir);
 
+struct WorkspaceSymbol {
+  std::string name;
+  int kind = 0;
+  std::string file;
+  lsp_completion::Location range;
+};
+
+// Top-level declarations across every `.oskl` file under `root`, filtered by a
+// case-insensitive substring. Build artifacts, VCS metadata and dependency
+// directories are skipped; the result is capped so a huge tree cannot stall
+// the editor.
+std::vector<WorkspaceSymbol> workspaceSymbols(const std::string& root, const std::string& query);
+
 struct Definition {
   bool valid = false;
   std::string file;

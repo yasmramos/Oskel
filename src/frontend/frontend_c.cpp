@@ -251,6 +251,20 @@ std::string renameJson(const lsp_completion::RenameResult& result) {
   return out;
 }
 
+std::string workspaceSymbolsJson(const std::vector<lsp_project::WorkspaceSymbol>& symbols) {
+  std::string out = "{\"symbols\":[";
+  bool first = true;
+  for (const lsp_project::WorkspaceSymbol& symbol : symbols) {
+    if (!first) out += ',';
+    first = false;
+    out += "{\"name\":\"" + jsonEscape(symbol.name) + "\",\"kind\":" + std::to_string(symbol.kind) +
+           ",\"file\":\"" + jsonEscape(symbol.file) + "\",\"range\":" + rangeJson(symbol.range) +
+           "}";
+  }
+  out += "]}";
+  return out;
+}
+
 std::string sourceText(const char* source) { return source != nullptr ? source : ""; }
 
 std::string sourceName(const char* name) { return name != nullptr ? name : "<lsp>"; }
@@ -269,6 +283,16 @@ extern "C" void oskel_frontend_set_project_config(const char* module_root,
                                                   const char* packages_dir) {
   lsp_project::setProjectConfig(module_root != nullptr ? module_root : "",
                                 packages_dir != nullptr ? packages_dir : "");
+}
+
+extern "C" oskel_frontend_result* oskel_frontend_workspace_symbols(const char* root,
+                                                                   const char* query) {
+  try {
+    return makeResult(workspaceSymbolsJson(
+        lsp_project::workspaceSymbols(root != nullptr ? root : "", query != nullptr ? query : "")));
+  } catch (const std::exception&) {
+    return makeResult("{\"symbols\":[]}");
+  }
 }
 
 extern "C" oskel_frontend_result* oskel_frontend_prepare_rename_project(const char* source,

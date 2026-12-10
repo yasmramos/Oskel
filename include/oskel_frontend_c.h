@@ -150,6 +150,13 @@ oskel_frontend_result* oskel_frontend_rename_project(const char* source, const c
  */
 void oskel_frontend_set_project_config(const char* module_root, const char* packages_dir);
 
+/*
+ * Top-level declarations across every `.oskl` file under `root`, filtered by a
+ * case-insensitive substring. Answers
+ * `{"symbols":[{"name":...,"kind":...,"file":...,"range":...}]}`.
+ */
+oskel_frontend_result* oskel_frontend_workspace_symbols(const char* root, const char* query);
+
 /* Releases a result handle. NULL is accepted. */
 void oskel_frontend_result_free(oskel_frontend_result* result);
 

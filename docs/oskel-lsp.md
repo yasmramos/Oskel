@@ -45,6 +45,17 @@ migration plan is in [tooling-migration.md](tooling-migration.md).
 | `textDocument/hover` | A Markdown signature or type for the name under the cursor: functions, methods, fields, enum members, locals, parameters, types, keywords and builtins. An imported name shows the declaration's signature from its module. |
 | `textDocument/definition` | The declaration of a top-level name, local, parameter, member or struct-literal field, including an imported export in another file. |
 | `textDocument/prepareRename` / `textDocument/rename` | A rename of a function, type, local, parameter, field, method or enum member; an imported export is renamed in its defining module and in every reference in the open document. |
+| `workspace/symbol` | Top-level declarations across every `.oskl` file under the workspace root, filtered by a case-insensitive substring. VCS metadata, build output and dependency directories are skipped; the result is capped at 200. |
+
+## Workspace symbols
+
+`workspace/symbol` scans the workspace root for `.oskl` files, parses each with
+the compiler's parser and returns its public top-level declarations. It does
+not need the file to be imported by an open document, which is the gap the
+import-graph index leaves: a function in a sibling package is findable before
+any file references it. The query is a case-insensitive substring; an empty
+query lists the first 200 symbols. The scan skips `.git`, `.oskel`,
+`.openhands`, `node_modules`, `target`, `build`, `out` and `dist`.
 
 ## Workspace configuration
 
@@ -236,7 +247,8 @@ as the fallback when the server is not installed.
   cross-file definition, hover, qualified/selective/alias/wildcard imports,
   a cross-file rename of both a qualified and a selective name, incremental
   range edits including a UTF-16 insertion after an emoji, a workspace
-  `moduleRoot` supplied by `workspace/didChangeConfiguration`, and
+  `moduleRoot` supplied by `workspace/didChangeConfiguration`, a
+  `workspace/symbol` query over a file outside the import graph, and
   `shutdown`/`exit`. `oskel.lsp_install` repeats the session against
   `cmake --install` output with the library path variables unset, so a missing
   rpath or an unshipped library fails the suite. It is skipped where Python 3
