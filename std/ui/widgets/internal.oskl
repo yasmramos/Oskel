@@ -107,6 +107,7 @@ fn isColumnLike(kind: string): bool {
   return kind == "Column" || kind == "Row" || kind == "RadioGroup" ||
          kind == "FormField" ||
          kind == "Carousel" ||
+         kind == "DateRangePicker" ||
          kind == "TagInput" ||
          kind == "FlexLayout" ||
          kind == "GridLayout" || kind == "StackLayout" ||

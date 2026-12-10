@@ -15,6 +15,12 @@ may change between minor versions.
   in both directions, `current()`, `count()` and `index` read it, and
   `onChange(index)` runs after every move. It is plain Oskel over the portable
   surface; `examples/ui/carousel.oskl` and its screenshot show a small gallery.
+- **Date range picker.** `std.ui.DateRangePicker` puts two inline
+  `DatePicker`s side by side and keeps the range ordered: a start after the end
+  moves the end with it, and the reverse. `range()`, `days()`, `text()` and
+  `selectToday()` summarise the pair. It is plain Oskel over the portable
+  surface; `examples/ui/date_range_picker.oskl` and its screenshot show a trip
+  range.
 - **Tag input.** `std.ui.TagInput` shows removable `Chip`s over a
   `TextField`. A comma or Return commits the current word, a chip click removes
   it, and blanks and duplicates are ignored. `addTag`, `removeTag`, `setTags`,
