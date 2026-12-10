@@ -11,6 +11,15 @@ may change between minor versions.
 
 ### Added
 
+- **The third application-widget batch.** `std.ui` now exports `Accordion`,
+  `Timeline`, `Drawer` and `CommandPalette`. `Accordion` reports its open
+  sections and supports multiple expansion; `Timeline` renders status events;
+  `Drawer` is a dismissible side sheet over the window; `CommandPalette`
+  filters commands with text input and runs the highlighted one. They are plain
+  Oskel over the portable surface, so the VM, `oskel build` and WebAssembly
+  agree on layout, display list, focus and interaction.
+  `examples/ui/widgets_batch3.oskl` and its screenshot show the batch.
+
 - **The second application-widget batch.** `std.ui` now exports `Combobox`,
   `Calendar`, `DatePicker`, `ColorPicker`, `FilePicker` and `CodeEditor`.
   `Combobox` is an editable `TextField` with a filtered in-place suggestion

@@ -1,0 +1,180 @@
+// The third widget batch: a disclosure list, a timeline, a side drawer and a
+// searchable command palette.
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn countKind(commands: array, kind: string): int {
+  var count = 0;
+  for cmd in commands {
+    if (cmd.kind == kind) {
+      count = count + 1;
+    }
+  }
+  return count;
+}
+
+var accordionOpen = [];
+var drawerClosed = 0;
+var paletteRan = "";
+var paletteClosed = 0;
+
+fn onAccordion(open: array): void {
+  accordionOpen = open;
+}
+
+fn onDrawerClose(): void {
+  drawerClosed = drawerClosed + 1;
+}
+
+fn onPaletteRun(command: any): void {
+  paletteRan = command.label;
+}
+
+fn onPaletteClose(): void {
+  paletteClosed = paletteClosed + 1;
+}
+
+let accordion = ui.Accordion([
+  {title: "General", child: ui.Text("General settings", 14)},
+  {title: "Advanced", child: ui.Text("Advanced settings", 14)},
+  {title: "About", child: ui.Text("About this app", 14)},
+], [0], (open: array) => onAccordion(open)).withMultiple(true);
+
+let timeline = ui.Timeline([
+  {title: "Created", description: "The project was created", time: "09:00",
+   status: "done"},
+  {title: "Building", description: "Compiling the first image", time: "09:10",
+   status: "active"},
+  {title: "Publish", description: "Waiting for the release", time: "09:20",
+   status: "pending"},
+]);
+
+let drawer = ui.Drawer(
+  ui.Column(8, [ui.Text("Navigation", 18), ui.Text("Home", 14)]),
+  "right", 260, () => onDrawerClose()).withDismissible(true);
+
+let palette = ui.CommandPalette([
+  {label: "Open file", hint: "Ctrl+O"},
+  {label: "Toggle theme", hint: "Ctrl+T"},
+  {label: "Quit", hint: "Ctrl+Q"},
+], (command: any) => onPaletteRun(command))
+  .withWidth(480)
+  .withOnClose(() => onPaletteClose());
+
+let root = ui.Window("Widget batch 3", 900, 760,
+  ui.Padding(20, ui.Column(16, [accordion, timeline])));
+let drawerRoot = ui.Window("Drawer", 640, 480, ui.Text("Content", 14));
+let paletteRoot = ui.Window("Palette", 640, 480, ui.Text("Content", 14));
+drawerRoot.withOverlay(drawer, 0, 0);
+paletteRoot.withOverlay(palette, 0, 0);
+
+ui.layout(root, 900, 760);
+ui.layout(drawerRoot, 640, 480);
+ui.layout(paletteRoot, 640, 480);
+
+assertEq(type(accordion), "Accordion");
+assertEq(type(timeline), "Timeline");
+assertEq(type(drawer), "Drawer");
+assertEq(type(palette), "CommandPalette");
+assertEq(accordion.isOpen(0), true);
+assertEq(accordion.isOpen(1), false);
+assertEq(accordion.h > 0, true);
+assertEq(timeline.h > 0, true);
+assertEq(timeline.hitTest(timeline.x + 4, timeline.y + 4), nil);
+assertEq(drawer.open, false);
+assertEq(palette.open, false);
+
+let commands = ui.commands(root);
+assertEq(countKind(commands, "text") > 0, true);
+assertEq(countKind(commands, "rect") > 0, true);
+
+assertEq(ui.click(root, accordion.x + accordion.padding,
+                  accordion.y + accordion.rows[1].headerY + 10), true);
+assertEq(accordion.isOpen(1), true);
+assertEq(accordion.isOpen(0), true);
+assertEq(accordionOpen[0], 0);
+assertEq(accordionOpen[1], 1);
+assertEq(ui.click(root, accordion.x + accordion.padding,
+                  accordion.y + accordion.rows[0].headerY + 10), true);
+assertEq(accordion.isOpen(0), false);
+assertEq(accordionOpen[0], 1);
+assertEq(ui.click(root, accordion.x + accordion.padding,
+                  accordion.y + accordion.rows[2].headerY + 10), true);
+assertEq(accordion.isOpen(2), true);
+
+_ = ui.clearFocus(root);
+assertEq(type(ui.focusNext(root)), "Accordion");
+assertEq(ui.homeFocused(root), true);
+assertEq(accordion.pressedIndex, 0);
+assertEq(ui.adjustFocused(root, 1), true);
+assertEq(accordion.pressedIndex, 1);
+assertEq(ui.activateFocused(root), true);
+assertEq(accordion.isOpen(1), false);
+assertEq(ui.endFocused(root), true);
+assertEq(accordion.pressedIndex, 2);
+
+drawer.show();
+ui.layout(drawerRoot, 640, 480);
+assertEq(drawer.open, true);
+assertEq(drawer.panelW, 260);
+assertEq(drawer.panelX, 640 - 260);
+assertEq(ui.click(drawerRoot, 20, 20), true);
+assertEq(drawer.open, false);
+assertEq(drawerClosed, 1);
+
+drawer.show();
+ui.layout(drawerRoot, 640, 480);
+assertEq(ui.dismissPopups(drawerRoot), true);
+assertEq(drawer.open, false);
+assertEq(drawerClosed, 2);
+
+palette.show();
+ui.layout(paletteRoot, 640, 480);
+assertEq(palette.open, true);
+assertEq(len(palette.filtered), 3);
+assertEq(palette.insert("o"), true);
+assertEq(palette.value, "o");
+assertEq(len(palette.filtered), 2);
+assertEq(palette.commands[palette.filtered[0]].label, "Open file");
+assertEq(palette.adjust(1), true);
+assertEq(palette.highlight, 1);
+assertEq(palette.commands[palette.filtered[1]].label, "Toggle theme");
+assertEq(palette.submit(), true);
+assertEq(paletteRan, "Toggle theme");
+assertEq(palette.open, false);
+
+palette.show();
+ui.layout(paletteRoot, 640, 480);
+assertEq(ui.dismissPopups(paletteRoot), true);
+assertEq(palette.open, false);
+assertEq(paletteClosed, 1);
+
+palette.show();
+ui.layout(paletteRoot, 640, 480);
+_ = ui.clearFocus(paletteRoot);
+assertEq(type(ui.focusNext(paletteRoot)), "CommandPalette");
+assertEq(ui.insertText(paletteRoot, "op"), true);
+assertEq(palette.value, "op");
+assertEq(len(palette.filtered), 1);
+assertEq(palette.commands[palette.filtered[0]].label, "Open file");
+assertEq(ui.submitFocused(paletteRoot), true);
+assertEq(paletteRan, "Open file");
+
+let theme = ui.darkTheme();
+ui.applyTheme(root, theme);
+ui.applyTheme(drawerRoot, theme);
+ui.applyTheme(paletteRoot, theme);
+assertEq(accordion.background, theme.surface);
+assertEq(accordion.headerActive, theme.accentSoft);
+assertEq(timeline.lineColor, theme.border);
+assertEq(timeline.activeColor, theme.accent);
+assertEq(drawer.background, theme.surface);
+assertEq(palette.panelBackground, theme.surface);
+assertEq(palette.rowActive, theme.accentSoft);
+
+print("ui widget batch 3 ok");

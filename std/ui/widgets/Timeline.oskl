@@ -1,0 +1,182 @@
+// `std.ui.widgets.Timeline` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+// A vertical event timeline. Each event is `{title, description?, time?,
+// status?}`; `status` is `"done"`, `"active"`, `"error"` or `"pending"` and
+// selects the dot colour. It is display-only: `hitTest` returns nil.
+class Timeline extends Component {
+  events: array = [];
+  padding: int = 16;
+  gap: int = 14;
+  dotSize: int = 10;
+  lineWidth: int = 2;
+  titleSize: int = 14;
+  descriptionSize: int = 12;
+  timeSize: int = 11;
+  lineColor: int = 0xFFE5E7EB;
+  dotColor: int = 0xFF9CA3AF;
+  doneColor: int = 0xFF16A34A;
+  activeColor: int = 0xFF2563EB;
+  errorColor: int = 0xFFDC2626;
+  pendingColor: int = 0xFF9CA3AF;
+  titleColor: int = 0xFF111827;
+  descriptionColor: int = 0xFF6B7280;
+  timeColor: int = 0xFF9CA3AF;
+  disabledColor: int = 0xFF9CA3AF;
+  rows: array = [];
+
+  fn init(events: array) {
+    self.events = events;
+  }
+
+  fn withGap(gap: int) {
+    self.gap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  fn withPadding(padding: int) {
+    self.padding = padding > 0 ? padding : 0;
+    return self;
+  }
+
+  fn withDotSize(size: int) {
+    self.dotSize = size > 2 ? size : 10;
+    return self;
+  }
+
+  fn withStyle(titleColor: int, descriptionColor: int, timeColor: int,
+               lineColor: int) {
+    self.titleColor = titleColor;
+    self.descriptionColor = descriptionColor;
+    self.timeColor = timeColor;
+    self.lineColor = lineColor;
+    return self;
+  }
+
+  fn _statusColor(status: string): int {
+    if (status == "done") {
+      return self.doneColor;
+    }
+    if (status == "active") {
+      return self.activeColor;
+    }
+    if (status == "error") {
+      return self.errorColor;
+    }
+    return self.pendingColor;
+  }
+
+  fn _description(event: any): string {
+    if (event.description == nil) {
+      return "";
+    }
+    return event.description;
+  }
+
+  fn _time(event: any): string {
+    if (event.time == nil) {
+      return "";
+    }
+    return event.time;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    self.rows = [];
+    var width = 0;
+    var y = 0;
+    var i = 0;
+    while (i < len(self.events)) {
+      let event = self.events[i];
+      let title = event.title;
+      let description = self._description(event);
+      let stamp = self._time(event);
+      var rowWidth = self.dotSize + 14 + measure(title, self.titleSize);
+      if (description != "") {
+        rowWidth = internal.max(rowWidth,
+              self.dotSize + 14 + measure(description, self.descriptionSize));
+      }
+      if (stamp != "") {
+        rowWidth = rowWidth + 12 + measure(stamp, self.timeSize);
+      }
+      width = internal.max(width, rowWidth + self.padding * 2);
+      var rowHeight = self.titleSize + 6;
+      if (description != "") {
+        rowHeight = rowHeight + self.descriptionSize + 4;
+      }
+      if (stamp != "") {
+        rowHeight = internal.max(rowHeight, self.timeSize + 6);
+      }
+      let row = {index: i, y: y, h: rowHeight,
+                 timeW: stamp != "" ? measure(stamp, self.timeSize) : 0};
+      self.rows[len(self.rows)] = row;
+      y = y + rowHeight + self.gap;
+      i = i + 1;
+    }
+    if (len(self.rows) > 0) {
+      y = y - self.gap;
+    }
+    return [width, y];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    _ = self.measure(w, measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    if (len(self.rows) == 0) {
+      return;
+    }
+    let centerX = self.x + self.padding + self.dotSize / 2;
+    let first = self.rows[0];
+    let last = self.rows[len(self.rows) - 1];
+    let top = self.y + first.y + self.dotSize / 2;
+    let bottom = self.y + last.y + last.h - self.dotSize / 2;
+    if (bottom > top) {
+      internal.push(out, "rect", centerX - self.lineWidth / 2, top,
+            self.lineWidth, bottom - top, self.lineColor, "", 0);
+    }
+    var i = 0;
+    while (i < len(self.rows)) {
+      let row = self.rows[i];
+      let event = self.events[row.index];
+      let topY = self.y + row.y;
+      let dot = self._statusColor(event.status);
+      internal.pushRound(out, "rect", centerX - self.dotSize / 2,
+            topY + self.dotSize / 2, self.dotSize, self.dotSize,
+            self.disabled ? self.disabledColor : dot, "", 0,
+            self.dotSize / 2);
+      let textX = centerX + self.dotSize / 2 + 10;
+      let titleColor = self.disabled ? self.disabledColor : self.titleColor;
+      internal.push(out, "text", textX, topY + self.titleSize,
+            self.w - (textX - self.x) - self.padding - row.timeW - 12,
+            self.titleSize, titleColor, event.title, self.titleSize);
+      let description = self._description(event);
+      let descriptionY = topY + self.titleSize + 6;
+      if (description != "") {
+        let descriptionColor = self.disabled ? self.disabledColor :
+              self.descriptionColor;
+        internal.push(out, "text", textX, descriptionY + self.descriptionSize,
+              self.w - (textX - self.x) - self.padding,
+              self.descriptionSize, descriptionColor, description,
+              self.descriptionSize);
+      }
+      let stamp = self._time(event);
+      if (stamp != "") {
+        internal.push(out, "text",
+              self.x + self.w - self.padding - row.timeW,
+              topY + self.timeSize, row.timeW, self.timeSize,
+              self.disabled ? self.disabledColor : self.timeColor,
+              stamp, self.timeSize);
+      }
+      i = i + 1;
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    return nil;
+  }
+}

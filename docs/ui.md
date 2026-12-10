@@ -39,6 +39,12 @@ files, a line-numbered `CodeEditor` and an open `Combobox`.
 
 ![Oskel widget batch 2](../examples/ui/screenshots/widgets_batch2.png)
 
+`examples/ui/widgets_batch3.oskl` shows the third batch: a multi-section
+`Accordion`, a status `Timeline`, a right-side `Drawer` and a searchable
+`CommandPalette`, each on the dark theme.
+
+![Oskel widget batch 3](../examples/ui/screenshots/widgets_batch3.png)
+
 The gallery uses the dark palette and shows the application widgets together:
 `Select`, `Spinner`, `Badge`, `TabView`, `Breadcrumb` and a resizable `Table`
 in a rounded panel, with a progress bar, switch and checkbox footer and a
@@ -842,6 +848,19 @@ calendar form with the ISO value in a caption. `ColorPicker` and `FilePicker`
 are grids over caller data, so they stay portable: a file listing comes from
 `std.fs.dir` only when the application chooses to read one. `CodeEditor` adds a
 line-number gutter to `Input`; it deliberately does not parse a language.
+
+`Accordion` takes `{title, child, disabled?}` sections and reports the open
+indexes through `onChange`; `withMultiple(true)` keeps several sections open,
+while the arrow keys move the active header and Return/Space toggles it.
+`Timeline` is display-only and takes `{title, description?, time?, status?}`
+events; `status` is `done`, `active`, `error` or `pending`. `Drawer` is a side
+sheet for `Window.withOverlay`: `show`/`hide` drive it, the scrim closes it when
+`dismissible`, and its child receives the panel's inner box. `CommandPalette`
+is a searchable overlay over `{label, hint?, disabled?}` commands: text input
+filters it, the arrow keys move the highlight, Return or a row click runs
+`onRun(command)`, and `withOnClose` observes Escape, a scrim click and
+`close()`. All four stay on the portable surface, so the VM, AOT and WebAssembly
+share the same layout and interaction.
 
 ## Display list
 
