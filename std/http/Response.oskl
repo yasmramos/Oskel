@@ -32,7 +32,7 @@ class Response {
     self.status = status;
     self.reason = _status.statusText(status);
     self.headers = [];
-    self.body = body == nil ? "" : str(body);
+    self.body = str(body ?? "");
   }
 
   // Changes the code and refreshes the reason phrase from the table.

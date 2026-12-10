@@ -37,7 +37,7 @@ migration plan is in [tooling-migration.md](tooling-migration.md).
 | Capability | Behaviour |
 | --- | --- |
 | `initialize` / `shutdown` / `exit` | Standard lifecycle. `exit` after `shutdown` exits 0; before it exits 1. |
-| `textDocument/didOpen`, `didChange`, `didSave`, `didClose` | Full-document sync (`change: 1`). The last `contentChanges` entry is the new text. |
+| `textDocument/didOpen`, `didChange`, `didSave`, `didClose` | Incremental sync (`change: 2`). A `contentChanges` entry without `range` replaces the document; one with `range` applies that UTF-16 range in order, so a burst of edits from the editor is applied exactly. |
 | `textDocument/publishDiagnostics` | Parse errors, compile errors and compiler warnings, from the same `checkProgram` the `oskel --check` path uses. |
 | `textDocument/formatting` | One full-document edit from the `oskel-fmt` core, or `[]` when the buffer is already canonical or does not lex. |
 | `textDocument/completion` | Top-level declarations, locals and parameters in scope, members after `.`, keywords, builtins, annotations after `@`. |
@@ -45,6 +45,24 @@ migration plan is in [tooling-migration.md](tooling-migration.md).
 | `textDocument/hover` | A Markdown signature or type for the name under the cursor: functions, methods, fields, enum members, locals, parameters, types, keywords and builtins. An imported name shows the declaration's signature from its module. |
 | `textDocument/definition` | The declaration of a top-level name, local, parameter, member or struct-literal field, including an imported export in another file. |
 | `textDocument/prepareRename` / `textDocument/rename` | A rename of a function, type, local, parameter, field, method or enum member; an imported export is renamed in its defining module and in every reference in the open document. |
+
+## Workspace configuration
+
+The project queries resolve imports from a workspace root and a package root.
+Both can be set without restarting the server:
+
+- `initialize` reads `rootUri` (or the deprecated `rootPath`) as the default
+  module root and `initializationOptions` for overrides.
+- `workspace/didChangeConfiguration` reads `settings` with the same shape.
+- The accepted shape is `{"oskel": {"moduleRoot": "...", "packagesDir": "..."}}`
+  or the two keys at the top level.
+- `moduleRoot` overrides the document's directory and `$OSKEL_MODULE_ROOT`;
+  `packagesDir` overrides `$OSKEL_PACKAGES`. An omitted or empty value clears
+  that override and falls back to the environment/document directory.
+
+One server owns one workspace, so the last configuration wins. The setting is
+the ABI call `oskel_frontend_set_project_config`, which the C++ server reaches
+through `lsp_project::setProjectConfig` and the Oskel image through the C ABI.
 
 ## Completion
 
@@ -100,6 +118,11 @@ code fence: `fn helper(value: int): int`, `field x: int`,
 
 **Definition** returns the declaration's location. A builtin, a keyword, `self`
 and a map key have no declaration and answer `null`.
+
+The document store applies every `contentChanges` entry, not only the last one.
+A range edit is converted from LSP's UTF-16 columns to a byte offset in the
+UTF-8 buffer, so an emoji or an accent before the edit does not shift it. A
+full-document change (no `range`) still replaces the whole buffer.
 
 **Rename** returns a `WorkspaceEdit` with every occurrence that resolves to the
 same declaration. A field rename follows `obj.x`, `self.x` and the field name in
@@ -210,9 +233,11 @@ as the fallback when the server is not installed.
   and class members, prepare/rename of a function, field, parameter, local,
   enum member, method and class, the refusals (keyword, builtin, shadowed
   local, unknown receiver), and a temporary imported module that exercises
-  cross-file definition, hover, qualified/selective/alias/wildcard imports and
-  a cross-file rename of both a qualified and a selective name,
-  `shutdown` and `exit`. `oskel.lsp_install` repeats the session against
+  cross-file definition, hover, qualified/selective/alias/wildcard imports,
+  a cross-file rename of both a qualified and a selective name, incremental
+  range edits including a UTF-16 insertion after an emoji, a workspace
+  `moduleRoot` supplied by `workspace/didChangeConfiguration`, and
+  `shutdown`/`exit`. `oskel.lsp_install` repeats the session against
   `cmake --install` output with the library path variables unset, so a missing
   rpath or an unshipped library fails the suite. It is skipped where Python 3
   is absent, the same policy as the icon check.

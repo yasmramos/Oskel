@@ -49,24 +49,13 @@ fn levelOf(level: any): int {
     return level;
   }
   if (type(level) == "string") {
-    let name = level.lower();
-    if (name == "trace") {
-      return TRACE;
-    }
-    if (name == "debug") {
-      return DEBUG;
-    }
-    if (name == "info") {
-      return INFO;
-    }
-    if (name == "warn" || name == "warning") {
-      return WARN;
-    }
-    if (name == "error" || name == "err") {
-      return ERROR;
-    }
-    if (name == "off" || name == "none") {
-      return OFF;
+    switch (level.lower()) {
+      case "trace": { return TRACE; }
+      case "debug": { return DEBUG; }
+      case "info": { return INFO; }
+      case "warn": case "warning": { return WARN; }
+      case "error": case "err": { return ERROR; }
+      case "off": case "none": { return OFF; }
     }
   }
   panic("std.log: unknown level '" + str(level) + "'");
@@ -75,25 +64,15 @@ fn levelOf(level: any): int {
 // The name of a numeric level. An unknown number is `level(<n>)`.
 @MustUse
 fn levelName(level: int): string {
-  if (level == TRACE) {
-    return "trace";
+  switch (level) {
+    case TRACE: { return "trace"; }
+    case DEBUG: { return "debug"; }
+    case INFO: { return "info"; }
+    case WARN: { return "warn"; }
+    case ERROR: { return "error"; }
+    case OFF: { return "off"; }
+    default: { return "level(" + str(level) + ")"; }
   }
-  if (level == DEBUG) {
-    return "debug";
-  }
-  if (level == INFO) {
-    return "info";
-  }
-  if (level == WARN) {
-    return "warn";
-  }
-  if (level == ERROR) {
-    return "error";
-  }
-  if (level == OFF) {
-    return "off";
-  }
-  return "level(" + str(level) + ")";
 }
 
 // One field value as `key=value` text. A string is quoted only when it would
@@ -185,8 +164,8 @@ fn create(options: any): map {
   if (type(config) != "map") {
     panic("std.log.create: expected an options map");
   }
-  let level = levelOf(config.level != nil ? config.level : "info");
-  let name = config.name != nil ? str(config.name) : "";
+  let level = levelOf(config.level ?? "info");
+  let name = str(config.name ?? "");
   var clock = config.clock;
   if (clock == nil) {
     clock = () => time();

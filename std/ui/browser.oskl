@@ -242,21 +242,49 @@ fn dispatch(root: any, kind: int, a: int, b: int, c: int): bool {
     return ui.deleteFocused(root);
   }
   if (key == KEY_HOME) {
+    if ((mods & MOD_CTRL) != 0) {
+      if ((mods & MOD_SHIFT) != 0) {
+        if (ui.selectDocumentHomeFocused(root)) {
+          return true;
+        }
+      } else if (ui.documentHomeFocused(root)) {
+        return true;
+      }
+    }
     if ((mods & MOD_SHIFT) != 0) {
       return ui.selectHomeFocused(root);
     }
     return ui.homeFocused(root);
   }
   if (key == KEY_END) {
+    if ((mods & MOD_CTRL) != 0) {
+      if ((mods & MOD_SHIFT) != 0) {
+        if (ui.selectDocumentEndFocused(root)) {
+          return true;
+        }
+      } else if (ui.documentEndFocused(root)) {
+        return true;
+      }
+    }
     if ((mods & MOD_SHIFT) != 0) {
       return ui.selectEndFocused(root);
     }
     return ui.endFocused(root);
   }
   if (key == KEY_PAGE_UP) {
+    if ((mods & MOD_SHIFT) != 0) {
+      if (ui.selectPageFocused(root, -1)) {
+        return true;
+      }
+    }
     return ui.pageFocused(root, -1);
   }
   if (key == KEY_PAGE_DOWN) {
+    if ((mods & MOD_SHIFT) != 0) {
+      if (ui.selectPageFocused(root, 1)) {
+        return true;
+      }
+    }
     return ui.pageFocused(root, 1);
   }
   if (key == KEY_LEFT) {
@@ -274,9 +302,19 @@ fn dispatch(root: any, kind: int, a: int, b: int, c: int): bool {
            ui.adjustFocused(root, 1);
   }
   if (key == KEY_UP) {
+    if ((mods & MOD_SHIFT) != 0) {
+      if (ui.selectAdjustFocused(root, -1)) {
+        return true;
+      }
+    }
     return ui.adjustFocused(root, -1);
   }
   if (key == KEY_DOWN) {
+    if ((mods & MOD_SHIFT) != 0) {
+      if (ui.selectAdjustFocused(root, 1)) {
+        return true;
+      }
+    }
     return ui.adjustFocused(root, 1);
   }
   return false;

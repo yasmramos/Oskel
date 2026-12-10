@@ -265,6 +265,12 @@ extern "C" int oskel_frontend_abi_version(void) { return OSKEL_FRONTEND_C_ABI_VE
 
 extern "C" const char* oskel_frontend_version(void) { return OSKEL_VERSION; }
 
+extern "C" void oskel_frontend_set_project_config(const char* module_root,
+                                                  const char* packages_dir) {
+  lsp_project::setProjectConfig(module_root != nullptr ? module_root : "",
+                                packages_dir != nullptr ? packages_dir : "");
+}
+
 extern "C" oskel_frontend_result* oskel_frontend_prepare_rename_project(const char* source,
                                                                         const char* name,
                                                                         const char* argv0, int line,

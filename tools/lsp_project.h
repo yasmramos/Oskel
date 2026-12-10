@@ -7,6 +7,17 @@
 
 namespace lsp_project {
 
+// Workspace overrides for the project queries. Empty fields fall back to the
+// document's directory, `$OSKEL_MODULE_ROOT` and `$OSKEL_PACKAGES`. The LSP
+// server sets them from `initializationOptions`/`rootUri` and
+// `workspace/didChangeConfiguration`; one server owns one workspace.
+struct ProjectConfig {
+  std::string moduleRoot;
+  std::string packagesDir;
+};
+
+void setProjectConfig(const std::string& moduleRoot, const std::string& packagesDir);
+
 struct Definition {
   bool valid = false;
   std::string file;

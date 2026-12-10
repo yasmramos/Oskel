@@ -19,6 +19,24 @@ may change between minor versions.
   Oskel over the portable surface, so the VM, `oskel build` and WebAssembly
   agree on layout, display list, focus and interaction.
   `examples/ui/widgets_batch3.oskl` and its screenshot show the batch.
+- **Workspace configuration in the language server.** `oskel-lsp` reads
+  `rootUri`/`rootPath` and `initializationOptions` on `initialize`, and the same
+  shape from `workspace/didChangeConfiguration`. `moduleRoot` and `packagesDir`
+  (under an `oskel` object or at the top level) override the document directory,
+  `$OSKEL_MODULE_ROOT` and `$OSKEL_PACKAGES`; an empty value clears the
+  override. The setting is the ABI call
+  `oskel_frontend_set_project_config`, shared by the C++ server and the Oskel
+  image, and `tests/lsp_session.py` resolves an import through a configured
+  root on both.
+
+- **Incremental document sync in the language server.** `oskel-lsp` now
+  advertises `textDocumentSync.change: 2` and applies every `contentChanges`
+  entry, not only the last one. A range edit is converted from LSP's UTF-16
+  columns to a byte offset in the UTF-8 buffer, so an emoji or an accent before
+  the edit does not move it; a change without a range still replaces the whole
+  document. Both the C++ server and the Oskel image implement it, and
+  `tests/lsp_session.py` covers a range replacement and an insertion after an
+  emoji.
 
 - **The second application-widget batch.** `std.ui` now exports `Combobox`,
   `Calendar`, `DatePicker`, `ColorPicker`, `FilePicker` and `CodeEditor`.
@@ -118,6 +136,26 @@ may change between minor versions.
   SQL the engine refuses. Covered by `tests/101_std_sql.oskl`,
   `tests/native_build_sql.oskl`, `oskel.build_binary_101_std_sql` and
   `oskel.build_wasm_sql`.
+
+### Changed
+
+- **A lambda no longer needs a type annotation.** The strict signature rule
+  (BACKLOG item 43) rejected any `fn` or lambda that left a parameter or return
+  type out. A lambda is an expression whose parameter types come from context,
+  so it is now exempt: `xs.filter(n => n % 2 == 0)`, `let f = n => n * 2`,
+  `[n => n]` and `(n => n)(5)` compile, with the parameter dynamic when no
+  context supplies it (an explicit `(n: int)` is still checked against its
+  type). A named `fn` keeps the rule. The annotation is erased before the
+  bytecode, so the VM, AOT and WebAssembly stay identical;
+  `tests/103_lambda_inference.oskl` covers the shapes on all three engines.
+
+- **The standard library exercises `switch` and `??` where they read better.**
+  `std.http.status.statusText`, `std.log.levelOf`/`levelName` and
+  `std.terminal.code` dispatch one subject through a `switch` instead of an
+  `if`/`else if` chain, and `std.url`, `std.cli`, `std.log`, `std.semver` and
+  `std.http.Response` use `??` for a nil fallback instead of a ternary that
+  repeats its left side. Behaviour is unchanged, the modules stay on the
+  portable surface, and the VM, AOT and WebAssembly fixtures still agree.
 
 ### Fixed
 
