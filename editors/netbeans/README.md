@@ -38,6 +38,9 @@ There is no language server, and deliberately so: the compiler already prints
 diagnostic needs. Completion, hover and go-to-definition are not provided (the
 same scope decision the VS Code extension took).
 
+![The editor after a save: the type error is underlined, marked in the left
+margin and listed in the annotation bar](docs/diagnostics-on-save.png)
+
 ## Requirements
 
 - A recent Apache NetBeans release and JDK 17 or newer. The `.nbm` names the

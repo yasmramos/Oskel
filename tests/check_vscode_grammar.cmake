@@ -341,6 +341,21 @@ foreach(operator IN LISTS assignments)
   endif()
 endforeach()
 
+# --- every look-behind has a fixed length ---------------------------------
+# Oniguruma is the tokenizer of both editors (VS Code's vscode-oniguruma and
+# NetBeans' TM4E), and it rejects a look-behind that can match more than one
+# length. The failure is invisible where it happens: VS Code drops the rule and
+# highlights nothing, NetBeans throws while it rebuilds the token hierarchy, so
+# a file cannot even be edited. `(?<=:\s*)[A-Z]...` shipped that way.
+string(REGEX MATCHALL "\\(\\?<[=!][^)]*\\)" lookbehinds "${grammar}")
+foreach(lookbehind IN LISTS lookbehinds)
+  if(lookbehind MATCHES "[*+?{]")
+    list(APPEND problems
+      "  the grammar uses the variable-length look-behind '${lookbehind}'; "
+      "Oniguruma rejects it, so neither editor can tokenize that rule")
+  endif()
+endforeach()
+
 # --- every `#include` resolves --------------------------------------------
 string(REGEX MATCHALL "\"#[A-Za-z0-9_-]+\"" include_refs "${grammar}")
 list(REMOVE_DUPLICATES include_refs)

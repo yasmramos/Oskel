@@ -76,6 +76,8 @@ EXAMPLES = [
     ("password_field", ROOT / "examples/ui/password_field.oskl",
      "Oskel password field",
      ROOT / "examples/ui/screenshots/password_field.png"),
+    ("dialog", ROOT / "examples/ui/dialog.oskl", "Oskel dialog",
+     ROOT / "examples/ui/screenshots/dialog.png"),
     ("time_picker", ROOT / "examples/ui/time_picker.oskl",
      "Oskel time picker",
      ROOT / "examples/ui/screenshots/time_picker.png"),
