@@ -1391,14 +1391,15 @@ fn click(root: any, x: int, y: int): bool {
   return pointerUp(root, x, y);
 }
 
-// Advance every animated or timed widget in the tree (Spinner, Toast and
-// Tooltip). The window loop calls this once per frame; a headless test can
-// call it directly. Returns whether anything changed, so a caller may force a
-// repaint.
+// Advance every animated or timed widget in the tree (Spinner, Toast,
+// Tooltip and an indeterminate ProgressBar). The window loop calls this once
+// per frame; a headless test can call it directly. Returns whether anything
+// changed, so a caller may force a repaint.
 @MustUse
 fn tickAnimations(node: any): bool {
   let kind = type(node);
-  if (kind == "Spinner" || kind == "Toast" || kind == "Tooltip") {
+  if (kind == "Spinner" || kind == "Toast" || kind == "Tooltip" ||
+      kind == "ProgressBar") {
     return node.tick();
   }
   if (kind == "Animated") {
