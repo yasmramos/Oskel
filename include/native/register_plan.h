@@ -39,7 +39,7 @@ inline constexpr int kCalleeSavedRegisters = 2;
 struct RegisterPlan {
   std::size_t registers = 0;
   std::size_t calls = 0;
-  std::size_t crossing = 0;  // values live across a `CALL`
+  std::size_t crossing = 0;   // values live across a `CALL`
   std::size_t allocated = 0;  // crossing values that got a callee-saved register
   // Every definition in the proto, in instruction order.
   std::vector<ValueInterval> values;
