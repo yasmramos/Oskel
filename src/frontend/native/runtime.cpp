@@ -3295,17 +3295,29 @@ void emitConcat(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
   emitFailCall(cg, fail, msgOom);
 }
 
-// `AotValue oskel_concat_parts(AotString** parts, long count)`: one allocation
-// for a whole `a + b + c`. The caller checked that every part is a string, so
-// the helper totals the lengths, allocates the header plus the bytes once and
-// copies the parts back to back. `oskel_alloc` clobbers only rax and the
-// r10/r11 scratch pair, so the total is kept in the frame across it and the
-// parts cursor and counter live in r8/r9, which it leaves alone.
+// `AotValue oskel_concat_parts(AotPart* parts, long count)`: one allocation for
+// a whole `a + b + c`. Each part is a `{kind, value}` pair, 16 bytes: kind 0 is
+// an `AotString*`, kind 1 an integer the caller could not render without
+// allocating a temporary (`str(i)` inside the chain). The helper totals the
+// rendered lengths, allocates the header plus the bytes once, and copies the
+// strings or formats the integers straight into the result. `oskel_alloc`
+// clobbers only rax and the r10/r11 scratch pair, so the total is kept in the
+// frame across it and the parts cursor and counter live in r8/r9, which it
+// leaves alone.
 void emitConcatParts(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
                      CodeGen::Label fail, const DataBlob& msgOom) {
   CodeGen::Label totalLoop = cg.newLabel();
+  CodeGen::Label totalInt = cg.newLabel();
+  CodeGen::Label totalPos = cg.newLabel();
+  CodeGen::Label totalDigits = cg.newLabel();
+  CodeGen::Label totalNext = cg.newLabel();
   CodeGen::Label totalDone = cg.newLabel();
   CodeGen::Label copyLoop = cg.newLabel();
+  CodeGen::Label copyInt = cg.newLabel();
+  CodeGen::Label copyPos = cg.newLabel();
+  CodeGen::Label copyDigits = cg.newLabel();
+  CodeGen::Label copySign = cg.newLabel();
+  CodeGen::Label copyNext = cg.newLabel();
   CodeGen::Label copyDone = cg.newLabel();
   CodeGen::Label oom = cg.newLabel();
 
@@ -3314,7 +3326,7 @@ void emitConcatParts(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabe
   cg.movReg(Rbp, Rsp);
   cg.push(Rbx);
   cg.push(R12);
-  cg.subRegImm32(Rsp, 16);  // [rbp-24]: the total, kept across the allocation
+  cg.subRegImm32(Rsp, 48);  // [rbp-24] total, [rbp-32] sign, [rbp-64..] digits
   cg.movReg(Rbx, Rdi);      // parts
   cg.movReg(R12, Rsi);      // count
 
@@ -3325,9 +3337,31 @@ void emitConcatParts(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabe
   cg.testReg(R9);
   cg.jcc(Jcc::Eq, totalDone);
   cg.movFromMem(Rax, R8, 0);
-  cg.addImm32(R8, 8);
-  cg.movFromMem(R11, Rax, 0);  // the part's length
+  cg.addImm32(R8, 16);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, totalInt);
+  cg.movFromMem(Rax, R8, -8);  // the part's AotString*
+  cg.movFromMem(R11, Rax, 0);  // its length
   cg.addReg(R10, R11);
+  cg.jmp(totalNext);
+
+  cg.bind(totalInt);
+  cg.movFromMem(Rax, R8, -8);  // the integer
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ns, totalPos);
+  cg.addImm32(R10, 1);  // the sign
+  cg.negReg(Rax);
+  cg.bind(totalPos);
+  cg.addImm32(R10, 1);  // at least one digit
+  cg.bind(totalDigits);
+  cg.cmpImm32(Rax, 9);
+  cg.jcc(Jcc::Be, totalNext);
+  cg.movImm(R11, 10);
+  cg.divUnsigned(R11);
+  cg.addImm32(R10, 1);
+  cg.jmp(totalDigits);
+
+  cg.bind(totalNext);
   cg.subRegImm32(R9, 1);
   cg.jmp(totalLoop);
 
@@ -3347,11 +3381,51 @@ void emitConcatParts(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabe
   cg.testReg(R9);
   cg.jcc(Jcc::Eq, copyDone);
   cg.movFromMem(Rax, R8, 0);
-  cg.addImm32(R8, 8);
+  cg.addImm32(R8, 16);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, copyInt);
+  cg.movFromMem(Rax, R8, -8);
   cg.movFromMem(Rcx, Rax, 0);  // the part's length
   cg.movReg(Rsi, Rax);
   cg.addImm32(Rsi, static_cast<std::int32_t>(kAotStringHeaderSize));
   cg.repMovsb();
+  cg.jmp(copyNext);
+
+  // The digits are written backwards into a 21-byte stack scratch and copied
+  // forward, so an integer part never needs a temporary of its own. `INT64_MIN`
+  // negates to itself, which is its magnitude read as unsigned, and
+  // `divUnsigned` divides it as unsigned.
+  cg.bind(copyInt);
+  cg.movFromMem(Rax, R8, -8);
+  cg.movReg(Rsi, Rbp);
+  cg.subRegImm32(Rsi, 44);  // the end of the scratch
+  cg.movImmToMem(Rbp, -32, 0);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ns, copyPos);
+  cg.movImmToMem(Rbp, -32, 1);
+  cg.negReg(Rax);
+  cg.bind(copyPos);
+  cg.xorReg(Rcx, Rcx);  // digit count
+  cg.movImm(R10, 10);
+  cg.bind(copyDigits);
+  cg.xorReg(Rdx, Rdx);
+  cg.divUnsigned(R10);
+  cg.addImm32(Rdx, 48);
+  cg.subRegImm32(Rsi, 1);
+  cg.movToMemSized(Rsi, 0, Rdx, OperandSize::Byte);
+  cg.addImm32(Rcx, 1);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Ne, copyDigits);
+  cg.movFromMem(Rax, Rbp, -32);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, copySign);
+  cg.subRegImm32(Rsi, 1);
+  cg.movImmByteToMem(Rsi, 0, '-');
+  cg.addImm32(Rcx, 1);
+  cg.bind(copySign);
+  cg.repMovsb();
+
+  cg.bind(copyNext);
   cg.subRegImm32(R9, 1);
   cg.jmp(copyLoop);
 

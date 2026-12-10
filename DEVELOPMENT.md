@@ -3570,7 +3570,15 @@ three lowerings.
   instruction in between is a `LOADK`, `MOVE`, `GETGLOBAL` or a call to a
   builtin with no observable effect (`str`, `len`, `ord`, `chr`, `repr`,
   `bool`, `type`, none of them reassigned in the proto), which is what the
-  fallback may replay. Those last two
+  fallback may replay. A part whose only producer is `str(<int>)` is rendered
+  by the helper itself: the step checks the operand's tag, stages the integer
+  instead of the call and leaves the call out, so the temporary the
+  concatenation would copy and drop is never allocated. The call is only
+  skipped while its slot is read by this chain alone, and a call before the
+  first `ADD` widens the range the fallback replays to start at it (which
+  requires everything from there to the `ADD` to be pure). On the `memory` row
+  this took 19.12 MiB to 15.38 and 49.6 ms to 41.6, and `str(i)` in a chain is
+  the shape most string building takes. Those last two
   rules are what keep the fallback exact: a part that is not a string jumps to
   a replay of the whole range, which is sound because the fused path never
   writes the accumulator until the very end and the instructions it skipped are
