@@ -1,0 +1,42 @@
+// `std.ui.widgets.Icon` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+// A single glyph rendered with the same text primitive as `Text`. The widget
+// is display-only and takes no focus; `withSize` and `withColor` adjust it.
+// A renderer with an icon font can use the glyph as-is, and a caller without
+// one can use an emoji or a character from the host font.
+class Icon extends Component {
+  glyph: string;
+  size: int = 16;
+  color: int = 0xFF111827;
+
+  fn init(glyph: string) {
+    self.glyph = glyph;
+  }
+
+  fn withSize(size: int) {
+    self.size = size > 0 ? size : 16;
+    return self;
+  }
+
+  fn withColor(color: int) {
+    self.color = color;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [measure(self.glyph, self.size), int(self.size * 1.4)];
+  }
+
+  fn collect(out: array) {
+    internal.push(out, "text", self.x,
+          self.y + int((self.h + self.size) / 2), self.w, self.size,
+          self.color, self.glyph, self.size);
+  }
+
+  fn hitTest(x: int, y: int) {
+    return nil;
+  }
+}

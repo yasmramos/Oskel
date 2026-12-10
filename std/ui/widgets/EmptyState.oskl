@@ -1,0 +1,41 @@
+// `std.ui.widgets.EmptyState` is a class module: one file, one public class.
+
+import std.ui.widgets.Column as Column;
+import std.ui.widgets.Text as Text;
+
+// A titled empty-state block: a heading, a muted explanation and an optional
+// action widget. It is a Column, so it lays out and focus-walks like one.
+class EmptyState extends Column {
+  title: string;
+  message: string;
+  action;
+
+  fn init(title: string, message: string, action) {
+    self.title = title;
+    self.message = message;
+    self.action = action;
+    let children = [
+      Text(title, 18),
+      Text(message, 14).withColor(0xFF6B7280),
+    ];
+    if (action != nil) {
+      children[len(children)] = action;
+    }
+    super(8, children);
+  }
+
+  fn withGap(gap: int) {
+    self.gap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  fn withTitleColor(color: int) {
+    _ = self.children[0].withColor(color);
+    return self;
+  }
+
+  fn withMessageColor(color: int) {
+    _ = self.children[1].withColor(color);
+    return self;
+  }
+}

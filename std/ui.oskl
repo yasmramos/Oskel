@@ -89,6 +89,16 @@ import std.ui.widgets.Spinner as SpinnerClass;
 import std.ui.widgets.Modal as ModalClass;
 import std.ui.widgets.Toast as ToastClass;
 import std.ui.widgets.Tooltip as TooltipClass;
+import std.ui.widgets.Icon as IconClass;
+import std.ui.widgets.IconButton as IconButtonClass;
+import std.ui.widgets.Link as LinkClass;
+import std.ui.widgets.Avatar as AvatarClass;
+import std.ui.widgets.Skeleton as SkeletonClass;
+import std.ui.widgets.EmptyState as EmptyStateClass;
+import std.ui.widgets.Toolbar as ToolbarClass;
+import std.ui.widgets.StatusBar as StatusBarClass;
+import std.ui.widgets.SegmentedControl as SegmentedControlClass;
+import std.ui.widgets.ToggleButton as ToggleButtonClass;
 import std.ui.widgets.internal as internal;
 import std.ui.layout as layoutModule;
 import std.ui.theme as themeModule;
@@ -137,6 +147,16 @@ let Spinner = SpinnerClass;
 let Modal = ModalClass;
 let Toast = ToastClass;
 let Tooltip = TooltipClass;
+let Icon = IconClass;
+let IconButton = IconButtonClass;
+let Link = LinkClass;
+let Avatar = AvatarClass;
+let Skeleton = SkeletonClass;
+let EmptyState = EmptyStateClass;
+let Toolbar = ToolbarClass;
+let StatusBar = StatusBarClass;
+let SegmentedControl = SegmentedControlClass;
+let ToggleButton = ToggleButtonClass;
 let FlexLayout = layoutModule.FlexLayout;
 let GridLayout = layoutModule.GridLayout;
 let StackLayout = layoutModule.StackLayout;
@@ -301,7 +321,11 @@ fn _applyThemeNode(node: any, t: any): void {
     if (node.color == 0xFF000000) {
       node.color = t.text;
     }
-  } else if (kind == "Button") {
+    if (node.color == 0xFF6B7280) {
+      node.color = t.muted;
+    }
+  } else if (kind == "Button" || kind == "IconButton" ||
+             kind == "ToggleButton") {
     if (node.background == 0xFF2563EB) {
       node.background = t.accent;
     }
@@ -322,6 +346,20 @@ fn _applyThemeNode(node: any, t: any): void {
     }
     if (node.focusColor == 0xFF111827) {
       node.focusColor = t.accent;
+    }
+    if (kind == "ToggleButton") {
+      if (node.checkedBackground == 0xFFDBEAFE) {
+        node.checkedBackground = t.accentSoft;
+      }
+      if (node.checkedHoverBackground == 0xFFBFDBFE) {
+        node.checkedHoverBackground = t.accentSoft;
+      }
+      if (node.checkedPressedBackground == 0xFF93C5FD) {
+        node.checkedPressedBackground = t.accentSoft;
+      }
+      if (node.checkedColor == 0xFF1D4ED8) {
+        node.checkedColor = t.accent;
+      }
     }
     _themeRadius(node, t.radiusMedium);
   } else if (kind == "Checkbox") {
@@ -390,6 +428,42 @@ fn _applyThemeNode(node: any, t: any): void {
       node.focusColor = t.accent;
     }
     _themeRadius(node, t.radiusPill);
+  } else if (kind == "Icon") {
+    if (node.color == 0xFF111827) {
+      node.color = t.text;
+    }
+  } else if (kind == "Link") {
+    if (node.color == 0xFF2563EB) {
+      node.color = t.accent;
+    }
+    if (node.hoverColor == 0xFF1D4ED8) {
+      node.hoverColor = t.accentHover;
+    }
+    if (node.disabledColor == 0xFF9CA3AF) {
+      node.disabledColor = t.disabledText;
+    }
+    if (node.focusColor == 0xFF111827) {
+      node.focusColor = t.accent;
+    }
+  } else if (kind == "Avatar") {
+    if (node.background == 0xFFE5E7EB) {
+      node.background = t.surfaceAlt;
+    }
+    if (node.color == 0xFF111827) {
+      node.color = t.text;
+    }
+  } else if (kind == "Skeleton") {
+    if (node.color == 0xFFE5E7EB) {
+      node.color = t.border;
+    }
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Toolbar" || kind == "StatusBar") {
+    if (node.background == 0xFFF9FAFB) {
+      node.background = t.surfaceAlt;
+    }
+    if (node.borderColor == 0xFFE5E7EB) {
+      node.borderColor = t.border;
+    }
   } else if (kind == "Divider") {
     if (node.color == 0xFFE5E7EB) {
       node.color = t.border;
@@ -577,7 +651,7 @@ fn _applyThemeNode(node: any, t: any): void {
       node.focusColor = t.accent;
     }
     _themeRadius(node, t.radiusSmall);
-  } else if (kind == "Tabs") {
+  } else if (kind == "Tabs" || kind == "SegmentedControl") {
     if (node.background == 0xFFF3F4F6) {
       node.background = t.surfaceAlt;
     }
@@ -1114,6 +1188,7 @@ fn homeFocused(root: any): bool {
   }
   if (kind == "List" || kind == "Table" || kind == "TreeView" ||
       kind == "Breadcrumb" || kind == "Menu" || kind == "Tabs" ||
+      kind == "SegmentedControl" ||
       kind == "Rating" || kind == "Pagination" || kind == "Stepper" ||
       kind == "Select") {
     return node.selectFirst();
@@ -1133,6 +1208,7 @@ fn endFocused(root: any): bool {
   }
   if (kind == "List" || kind == "Table" || kind == "TreeView" ||
       kind == "Breadcrumb" || kind == "Menu" || kind == "Tabs" ||
+      kind == "SegmentedControl" ||
       kind == "Rating" || kind == "Pagination" || kind == "Stepper" ||
       kind == "Select") {
     return node.selectLast();
@@ -1243,6 +1319,7 @@ fn adjustFocused(root: any, delta: int): bool {
       kind != "Table" && kind != "TreeView" && kind != "Breadcrumb" &&
       kind != "Menu" && kind != "Input" && kind != "MenuBar" &&
       kind != "Switch" && kind != "Radio" && kind != "Tabs" &&
+      kind != "SegmentedControl" &&
       kind != "Rating" && kind != "Pagination" && kind != "Stepper" &&
       kind != "Select") {
     return false;

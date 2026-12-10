@@ -11,6 +11,13 @@ may change between minor versions.
 
 ### Added
 
+- **The first application-widget batch.** `std.ui` now exports `Icon`,
+  `IconButton`, `Link`, `Avatar`, `Skeleton`, `EmptyState`, `Toolbar`,
+  `StatusBar`, `SegmentedControl` and `ToggleButton`. They are plain Oskel over
+  the portable surface, so the VM, `oskel build` and WebAssembly agree on
+  layout, display list, focus and interaction. `examples/ui/widgets_batch1.oskl`
+  and its screenshot show the batch on the dark theme.
+
 - **Signature help in the language server.** `textDocument/signatureHelp`
   resolves the call whose argument list contains the cursor, including a
   function, a class constructor and a method on a receiver with a known type.

@@ -1,0 +1,51 @@
+// `std.ui.widgets.Skeleton` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+// A placeholder block for content that is still loading. A zero width fills
+// the width the parent assigns, which makes a text line easy to reserve.
+// Display-only; `withSize`, `withColor` and `withRadius` adjust it.
+class Skeleton extends Component {
+  width: int;
+  height: int;
+  color: int = 0xFFE5E7EB;
+
+  fn init(width: int, height: int) {
+    self.width = width;
+    self.height = height > 0 ? height : 12;
+  }
+
+  fn withSize(width: int, height: int) {
+    self.width = width > 0 ? width : 0;
+    self.height = height > 0 ? height : 12;
+    return self;
+  }
+
+  fn withColor(color: int) {
+    self.color = color;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [self.width > 0 ? self.width : maxWidth, self.height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    var actualWidth = self.width > 0 ? self.width : w;
+    if (actualWidth > w) {
+      actualWidth = w;
+    }
+    super.place(x, y, actualWidth, self.height, measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
+          self.color, "", 0, self.radius);
+  }
+
+  fn hitTest(x: int, y: int) {
+    return nil;
+  }
+}
