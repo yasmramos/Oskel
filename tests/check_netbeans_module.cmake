@@ -15,12 +15,14 @@
 #   5. the module's NetBeans-free classes are compiled and exercised against the
 #      real compiler: the diagnostics parser is fed the compiler's own caret, so
 #      the UTF-8-byte-to-UTF-16 column conversion is pinned to what a reader
-#      sees.
+#      sees;
+#   6. the options panel is registered inside the category the package
+#      declares -- a `@ContainerRegistration` alone leaves it unreachable.
 #
-# Step 5 needs `javac`/`java` and step 6 the NetBeans harness; a machine without
+# Step 5 needs `javac`/`java` and step 7 the NetBeans harness; a machine without
 # them reports the skip and the remaining checks still run. CI runners carry a
 # JDK, which is where step 5 must run, and setting `NETBEANS_HOME` turns on the
-# module build (step 6), the only place the NetBeans-facing classes are
+# module build (step 7), the only place the NetBeans-facing classes are
 # compiled.
 #
 # Usage: cmake -DROOT=<root> -DOSKEL=<built oskel> -P tests/check_netbeans_module.cmake
@@ -107,6 +109,35 @@ if(mime)
         "  module both rely on it being 'source.oskl'")
     endif()
   endif()
+endif()
+
+# The two editor features that hang off the MIME type: the fold manager is a
+# MIME-registered factory and the kit answers its own toggle-comment action.
+# Both are invisible to a static read of the layer, so a missing registration
+# only shows up as an editor that does nothing.
+set(fold_factory "${module}/src/org/netbeans/modules/oskel/OskelFoldManagerFactory.java")
+set(kit "${module}/src/org/netbeans/modules/oskel/OskelEditorKit.java")
+if(NOT EXISTS "${fold_factory}")
+  list(APPEND problems "  the fold manager factory is missing")
+else()
+  file(READ "${fold_factory}" fold_factory_text)
+  if(NOT fold_factory_text MATCHES "@MimeRegistration\\(mimeType = OskelDataObject\\.MIME_TYPE, service = FoldManagerFactory\\.class\\)")
+    list(APPEND problems "  OskelFoldManagerFactory is not registered for the module's MIME type")
+  endif()
+endif()
+if(NOT EXISTS "${kit}")
+  list(APPEND problems "  the editor kit is missing")
+else()
+  file(READ "${kit}" kit_text)
+  if(NOT kit_text MATCHES "getCustomActions" OR NOT kit_text MATCHES "OskelToggleCommentAction")
+    list(APPEND problems
+      "  the editor kit does not answer OskelToggleCommentAction from getCustomActions,"
+      "  so Ctrl-/ stays disabled")
+  endif()
+endif()
+file(READ "${module}/nbproject/project.xml" project_text)
+if(NOT project_text MATCHES "<code-name-base>org\\.netbeans\\.modules\\.editor\\.fold</code-name-base>")
+  list(APPEND problems "  the module does not declare the editor.fold dependency")
 endif()
 
 # --- 4. The code templates compile -----------------------------------------
@@ -248,6 +279,8 @@ else()
             "${module}/src/org/netbeans/modules/oskel/OskelDiagnostics.java"
             "${module}/src/org/netbeans/modules/oskel/OskelPairing.java"
             "${module}/src/org/netbeans/modules/oskel/OskelIndentation.java"
+            "${module}/src/org/netbeans/modules/oskel/OskelComments.java"
+            "${module}/src/org/netbeans/modules/oskel/OskelFolding.java"
             "${module}/test/OskelSelfTest.java"
     RESULT_VARIABLE javac_exit
     OUTPUT_VARIABLE javac_out
@@ -271,7 +304,37 @@ else()
   endif()
 endif()
 
-# --- 6. The module compiles, where a NetBeans installation is available -----
+# --- 6. The options panel is reachable -------------------------------------
+# A `@ContainerRegistration` creates the category and nothing else: without a
+# `@SubRegistration` whose `location` names it, the category opens on an empty
+# panel. That is what shipped -- the options panel was unreachable in a real
+# IDE while every check stayed green, because the annotations are only
+# processed by the module build.
+set(package_info "${module}/src/org/netbeans/modules/oskel/package-info.java")
+set(controller "${module}/src/org/netbeans/modules/oskel/OskelOptionsPanelController.java")
+foreach(required "${package_info}" "${controller}")
+  if(NOT EXISTS "${required}")
+    message(FATAL_ERROR "check_netbeans_module.cmake: missing ${required}")
+  endif()
+endforeach()
+file(READ "${package_info}" package_info_text)
+file(READ "${controller}" controller_text)
+if(NOT package_info_text MATCHES "ContainerRegistration\\([^)]*id[ \t\r\n]*=[ \t\r\n]*\"([^\"]+)\"")
+  list(APPEND problems "  package-info.java declares no @ContainerRegistration with an id")
+else()
+  set(options_id "${CMAKE_MATCH_1}")
+  if(NOT controller_text MATCHES "SubRegistration\\([^)]*location[ \t\r\n]*=[ \t\r\n]*\"([^\"]+)\"")
+    list(APPEND problems
+      "  OskelOptionsPanelController has no @SubRegistration, so the '${options_id}'"
+      "  category opens on an empty panel")
+  elseif(NOT CMAKE_MATCH_1 STREQUAL options_id)
+    list(APPEND problems
+      "  OskelOptionsPanelController registers under '${CMAKE_MATCH_1}' but the"
+      "  category is '${options_id}'; the panel would be unreachable")
+  endif()
+endif()
+
+# --- 7. The module compiles, where a NetBeans installation is available -----
 # Building a NetBeans module needs the harness, ant and a JDK, so a machine
 # without them cannot build any module; the step reports the skip. Set
 # NETBEANS_HOME (the directory holding `harness/` and `platform/`) to turn it on,

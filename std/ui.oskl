@@ -57,16 +57,23 @@ import std.ui.widgets.Scroll as ScrollClass;
 import std.ui.widgets.Image as ImageClass;
 import std.ui.widgets.Text as TextClass;
 import std.ui.widgets.Button as ButtonClass;
+import std.ui.widgets.SplitButton as SplitButtonClass;
 import std.ui.widgets.Checkbox as CheckboxClass;
 import std.ui.widgets.Slider as SliderClass;
 import std.ui.widgets.DoubleSlider as DoubleSliderClass;
 import std.ui.widgets.List as ListClass;
 import std.ui.widgets.Table as TableClass;
+import std.ui.widgets.TransferList as TransferListClass;
 import std.ui.widgets.TreeView as TreeViewClass;
 import std.ui.widgets.Breadcrumb as BreadcrumbClass;
 import std.ui.widgets.Menu as MenuClass;
 import std.ui.widgets.MenuBar as MenuBarClass;
 import std.ui.widgets.TextField as TextFieldClass;
+import std.ui.widgets.OtpInput as OtpInputClass;
+import std.ui.widgets.SearchField as SearchFieldClass;
+import std.ui.widgets.PasswordField as PasswordFieldClass;
+import std.ui.widgets.NumberField as NumberFieldClass;
+import std.ui.widgets.TagInput as TagInputClass;
 import std.ui.widgets.Input as InputClass;
 import std.ui.widgets.Divider as DividerClass;
 import std.ui.widgets.Badge as BadgeClass;
@@ -78,6 +85,7 @@ import std.ui.widgets.Tabs as TabsClass;
 import std.ui.widgets.Expander as ExpanderClass;
 import std.ui.widgets.Rating as RatingClass;
 import std.ui.widgets.Card as CardClass;
+import std.ui.widgets.Carousel as CarouselClass;
 import std.ui.widgets.FormField as FormFieldClass;
 import std.ui.widgets.Chip as ChipClass;
 import std.ui.widgets.Pagination as PaginationClass;
@@ -85,8 +93,10 @@ import std.ui.widgets.Stepper as StepperClass;
 import std.ui.widgets.Alert as AlertClass;
 import std.ui.widgets.Select as SelectClass;
 import std.ui.widgets.TabView as TabViewClass;
+import std.ui.widgets.Sparkline as SparklineClass;
 import std.ui.widgets.Spinner as SpinnerClass;
 import std.ui.widgets.Modal as ModalClass;
+import std.ui.widgets.Dialog as DialogClass;
 import std.ui.widgets.ContextMenu as ContextMenuClass;
 import std.ui.widgets.Popover as PopoverClass;
 import std.ui.widgets.Toast as ToastClass;
@@ -104,6 +114,7 @@ import std.ui.widgets.ToggleButton as ToggleButtonClass;
 import std.ui.widgets.Combobox as ComboboxClass;
 import std.ui.widgets.Calendar as CalendarClass;
 import std.ui.widgets.DatePicker as DatePickerClass;
+import std.ui.widgets.DateRangePicker as DateRangePickerClass;
 import std.ui.widgets.TimePicker as TimePickerClass;
 import std.ui.widgets.ColorPicker as ColorPickerClass;
 import std.ui.widgets.FilePicker as FilePickerClass;
@@ -128,16 +139,23 @@ let Scroll = ScrollClass;
 let Image = ImageClass;
 let Text = TextClass;
 let Button = ButtonClass;
+let SplitButton = SplitButtonClass;
 let Checkbox = CheckboxClass;
 let Slider = SliderClass;
 let DoubleSlider = DoubleSliderClass;
 let List = ListClass;
 let Table = TableClass;
+let TransferList = TransferListClass;
 let TreeView = TreeViewClass;
 let Breadcrumb = BreadcrumbClass;
 let Menu = MenuClass;
 let MenuBar = MenuBarClass;
 let TextField = TextFieldClass;
+let OtpInput = OtpInputClass;
+let SearchField = SearchFieldClass;
+let PasswordField = PasswordFieldClass;
+let NumberField = NumberFieldClass;
+let TagInput = TagInputClass;
 let Input = InputClass;
 let Divider = DividerClass;
 let Badge = BadgeClass;
@@ -149,6 +167,7 @@ let Tabs = TabsClass;
 let Expander = ExpanderClass;
 let Rating = RatingClass;
 let Card = CardClass;
+let Carousel = CarouselClass;
 let FormField = FormFieldClass;
 let Chip = ChipClass;
 let Pagination = PaginationClass;
@@ -156,8 +175,10 @@ let Stepper = StepperClass;
 let Alert = AlertClass;
 let Select = SelectClass;
 let TabView = TabViewClass;
+let Sparkline = SparklineClass;
 let Spinner = SpinnerClass;
 let Modal = ModalClass;
+let Dialog = DialogClass;
 let ContextMenu = ContextMenuClass;
 let Popover = PopoverClass;
 let Toast = ToastClass;
@@ -175,6 +196,7 @@ let ToggleButton = ToggleButtonClass;
 let Combobox = ComboboxClass;
 let Calendar = CalendarClass;
 let DatePicker = DatePickerClass;
+let DateRangePicker = DateRangePickerClass;
 let TimePicker = TimePickerClass;
 let ColorPicker = ColorPickerClass;
 let FilePicker = FilePickerClass;
@@ -222,6 +244,20 @@ fn imageRect(x: int, y: int, w: int, h: int,
   let fittedHeight = int(float(naturalHeight) * scale + 0.5);
   return [x + (w - fittedWidth) / 2, y + (h - fittedHeight) / 2,
           fittedWidth, fittedHeight];
+}
+
+// A Dialog with Cancel and a labelled confirm action. The confirm handler runs
+// before the dialog closes, so it can read or mutate the state the dialog was
+// about.
+fn ConfirmDialog(title: string, message: string, confirmLabel: string,
+                 onConfirm: function, onClose: any): any {
+  let dialog = Dialog(title, message, 380, 210, onClose);
+  let cancel = Button("Cancel", () => { _ = dialog.close(); });
+  let confirm = Button(confirmLabel, () => {
+    onConfirm();
+    _ = dialog.close();
+  });
+  return dialog.withButtons([cancel, confirm]);
 }
 
 // Copies a theme's palette and radii onto a widget tree. A field is replaced
@@ -339,6 +375,20 @@ fn _themeSelect(node: any, t: any): void {
 
 fn _applyThemeNode(node: any, t: any): void {
   let kind = type(node);
+  if (kind == "OtpInput") {
+    if (node.boxBackground == 0xFFF9FAFB) {
+      node.boxBackground = t.surface;
+    }
+    if (node.boxBorder == 0xFFE5E7EB) {
+      node.boxBorder = t.border;
+    }
+    if (node.boxColor == 0xFF111827) {
+      node.boxColor = t.text;
+    }
+    if (node.boxFocusColor == 0xFF111827) {
+      node.boxFocusColor = t.accent;
+    }
+  }
   if (kind == "Window") {
     if (node.background == 0xFFFFFFFF) {
       node.background = t.surface;
@@ -351,7 +401,7 @@ fn _applyThemeNode(node: any, t: any): void {
       node.color = t.muted;
     }
   } else if (kind == "Button" || kind == "IconButton" ||
-             kind == "ToggleButton") {
+             kind == "ToggleButton" || kind == "SplitButton") {
     if (node.background == 0xFF2563EB) {
       node.background = t.accent;
     }
@@ -372,6 +422,14 @@ fn _applyThemeNode(node: any, t: any): void {
     }
     if (node.focusColor == 0xFF111827) {
       node.focusColor = t.accent;
+    }
+    if (kind == "SplitButton") {
+      if (node.arrowBackground == 0xFF1D4ED8) {
+        node.arrowBackground = t.accentHover;
+      }
+      if (node.arrowHoverBackground == 0xFF1E40AF) {
+        node.arrowHoverBackground = t.accentPressed;
+      }
     }
     if (kind == "ToggleButton") {
       if (node.checkedBackground == 0xFFDBEAFE) {
@@ -505,7 +563,7 @@ fn _applyThemeNode(node: any, t: any): void {
       node.color = t.text;
     }
     _themeRadius(node, t.radiusSmall);
-  } else if (kind == "TextField" || kind == "Input" || kind == "TimePicker" ||
+  } else if (kind == "TextField" || kind == "Input" || kind == "OtpInput" || kind == "SearchField" || kind == "PasswordField" || kind == "NumberField" || kind == "TimePicker" ||
              kind == "Combobox" || kind == "CodeEditor") {
     if (node.background == 0xFFFFFFFF) {
       node.background = t.surface;
@@ -530,6 +588,14 @@ fn _applyThemeNode(node: any, t: any): void {
     }
     if (node.disabledColor == 0xFF9CA3AF) {
       node.disabledColor = t.disabledText;
+    }
+    if (kind == "NumberField") {
+      if (node.stepperBackground == 0xFFF3F4F6) {
+        node.stepperBackground = t.surfaceAlt;
+      }
+      if (node.stepperColor == 0xFF111827) {
+        node.stepperColor = t.text;
+      }
     }
     if (node.selectionColor == 0xFFDBEAFE) {
       node.selectionColor = t.accentSoft;
@@ -1077,7 +1143,7 @@ fn _applyThemeNode(node: any, t: any): void {
       node.titleColor = t.text;
     }
     _themeRadius(node, t.radiusLarge);
-  } else if (kind == "Modal") {
+  } else if (kind == "Modal" || kind == "Dialog") {
     if (node.background == 0xFFFFFFFF) {
       node.background = t.surface;
     }
@@ -1105,6 +1171,14 @@ fn _applyThemeNode(node: any, t: any): void {
       node.shadowColor = t.dark ? 0x66000000 : 0x22000000;
     }
     _themeRadius(node, t.radiusLarge);
+  } else if (kind == "Sparkline") {
+    if (node.color == 0xFF2563EB) {
+      node.color = t.accent;
+    }
+    if (node.lastColor == 0xFF1D4ED8) {
+      node.lastColor = t.accent;
+    }
+    _themeRadius(node, t.radiusSmall);
   } else if (kind == "Spinner") {
     if (node.color == 0xFF2563EB) {
       node.color = t.accent;

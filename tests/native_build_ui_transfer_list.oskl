@@ -1,0 +1,65 @@
+// A two-column transfer list over the portable surface.
+
+import std.json as json;
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any, line: int): void {
+  if (actual != expected) {
+    panic("line " + str(line) + ": expected " + str(expected) + ", got " +
+        str(actual));
+  }
+}
+
+let moves = [];
+let list = ui.TransferList(["Ada", "Grace", "Linus"], ((items: array) => {
+  moves[len(moves)] = len(items);
+}));
+assertEq(list.available, ["Ada", "Grace", "Linus"], 15);
+assertEq(list.picked, [], 16);
+assertEq(len(list.children), 3, 17);
+
+// Nothing selected: the move button is a no-op.
+assertEq(list.moveRight(), false, 20);
+assertEq(list.moveLeft(), false, 21);
+assertEq(len(moves), 0, 22);
+
+// Move Grace to the right list and back.
+assertEq(list.leftList.select(1), true, 25);
+assertEq(list.moveRight(), true, 26);
+assertEq(list.available, ["Ada", "Linus"], 27);
+assertEq(list.picked, ["Grace"], 28);
+assertEq(len(moves), 1, 29);
+assertEq(list.rightList.items, ["Grace"], 30);
+
+assertEq(list.rightList.select(0), true, 32);
+assertEq(list.moveLeft(), true, 33);
+assertEq(list.available, ["Ada", "Linus", "Grace"], 34);
+assertEq(list.picked, [], 35);
+
+// Move all, then all back.
+assertEq(list.moveAllRight(), true, 38);
+assertEq(list.available, [], 39);
+assertEq(list.picked, ["Ada", "Linus", "Grace"], 40);
+assertEq(list.moveAllLeft(), true, 41);
+assertEq(list.available, ["Ada", "Linus", "Grace"], 42);
+assertEq(list.picked, [], 43);
+
+// Titles and list width feed the rebuilt children.
+let renamed = ui.TransferList(["x"], nil)
+  .withTitles("Pool", "Chosen")
+  .withListWidth(220);
+assertEq(renamed.leftList.preferredWidth, 220, 49);
+assertEq(renamed.rightList.preferredWidth, 220, 50);
+
+// The widget measures and draws through the normal pipeline.
+let root = ui.Window("transfer", 640, 360,
+  ui.Padding(20, ui.Column(12, [renamed])));
+ui.applyTheme(root, ui.darkTheme());
+ui.layout(root, 640, 360);
+let commands = ui.commands(root);
+assertEq(len(commands) > 0, true, 58);
+let json1 = json.stringify(commands);
+let json2 = json.stringify(ui.commands(root));
+assertEq(json1 == json2, true, 61);
+
+print("ui transfer list ok");

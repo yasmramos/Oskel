@@ -1,0 +1,71 @@
+// An integer field with minus/plus steppers.
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+var changes = 0;
+var last = 0;
+
+fn onChange(value: int): void {
+  changes = changes + 1;
+  last = value;
+}
+
+fn main(): void {
+  let field = ui.NumberField(5, 0, 10, 2, onChange);
+  let root = ui.Window("Quantity", 420, 220,
+    ui.Padding(24, ui.Column(12, [
+      ui.Text("Tickets", 18),
+      field,
+    ])));
+  ui.layout(root, 420, 220);
+
+  assertEq(type(field), "NumberField");
+  assertEq(field.number(), 5);
+  assertEq(field.value, "5");
+
+  assertEq(field.adjust(1), true);
+  assertEq(field.number(), 7);
+  assertEq(field.value, "7");
+  assertEq(changes, 1);
+  assertEq(last, 7);
+
+  assertEq(field.adjust(5), true);
+  assertEq(field.number(), 10);
+  assertEq(field.value, "10");
+  assertEq(field.adjust(1), false);
+
+  assertEq(field.adjust(-10), true);
+  assertEq(field.number(), 0);
+  assertEq(field.adjust(-1), false);
+
+  _ = field.selectAll();
+  _ = field.insert("6");
+  assertEq(field.number(), 6);
+  assertEq(field.value, "6");
+
+  _ = field.selectAll();
+  _ = field.insert("nope");
+  assertEq(field.number(), 6);
+  _ = field.submit();
+  assertEq(field.value, "6");
+
+  assertEq(ui.click(root, field.x + field.w - 10, field.y + 10), true);
+  assertEq(field.number(), 8);
+
+  assertEq(ui.click(root, field.x + field.w - 36, field.y + 10), true);
+  assertEq(field.number(), 6);
+
+  let theme = ui.darkTheme();
+  ui.applyTheme(root, theme);
+  assertEq(field.background, theme.surface);
+  assertEq(field.stepperBackground, theme.surfaceAlt);
+
+  print("ui number field ok");
+}
+
+main();

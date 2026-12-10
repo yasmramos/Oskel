@@ -98,6 +98,18 @@ int symbolKind(int completionKind);
 // included, with class/struct/enum members as children.
 std::vector<DocumentSymbol> documentSymbols(const std::string& source, const std::string& name);
 
+// One `textDocument/foldingRange` result. Lines are zero-based, like LSP.
+struct FoldingRange {
+  int startLine = 0;
+  int endLine = 0;
+  std::string kind;
+};
+
+// Foldable regions: a multi-line brace block and a run of consecutive imports.
+// Uses the lexer rather than the parser, so a document with a syntax error still
+// folds.
+std::vector<FoldingRange> foldingRanges(const std::string& source, const std::string& name);
+
 struct Hover {
   bool found = false;
   std::string contents;
@@ -114,6 +126,13 @@ struct RenameResult {
   bool valid = false;
   std::string error;
   std::vector<Location> locations;
+};
+
+// One `textDocument/documentHighlight` result. `kind` is the LSP
+// `DocumentHighlightKind`: 1 Text, 2 Read, 3 Write.
+struct DocumentHighlight {
+  Location range;
+  int kind = 1;
 };
 
 struct SignatureParameter {
@@ -154,6 +173,12 @@ RenameResult rename(const std::string& source, const std::string& name, int line
 // Every reference to the symbol under the cursor, including its declaration.
 RenameResult references(const std::string& source, const std::string& name, int line,
                         int character);
+
+// Every occurrence of the symbol under the cursor in the open document,
+// classified as a read, a write or neutral text. Uses the same resolver and
+// refusals as references, so an unknown or shadowed symbol answers nothing.
+std::vector<DocumentHighlight> documentHighlights(const std::string& source,
+                                                  const std::string& name, int line, int character);
 
 // Signature help for the call whose argument list contains the cursor. The
 // callee is resolved from the token before the innermost unmatched `(`; a

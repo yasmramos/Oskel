@@ -3913,6 +3913,11 @@ onto Oskel's own values, so no new runtime type is introduced:
 | `pointer(document, path)` | The value `path` names, per RFC 6901; a missing member or index is a runtime error. |
 | `tryPointer(document, path)` | Resolves without aborting: `{ok, value, error}`. |
 | `hasPointer(document, path)` | `true` when `path` names a value (a `null` counts). |
+| `setPointer(document, path, value)` | The document with the value replaced; the input is not mutated. |
+| `addPointer(document, path, value)` | The document with the value added (`-` appends); the input is not mutated. |
+| `removePointer(document, path)` | The document without the value; the input is not mutated. |
+| `applyPatch(document, patch)` | Applies an RFC 6902 patch and returns the new document. |
+| `tryApplyPatch(document, patch)` | Applies without aborting: `{ok, value, error}`. |
 
 Details:
 
@@ -3945,6 +3950,28 @@ Details:
   `{ok: true, value: nil}`; a missing member is `{ok: false, ...}`. `pointer`
   raises on a missing member, an out-of-range index, a malformed escape and a
   step into a scalar.
+- A JSON Patch (RFC 6902) is an array of `{op, path, value?, from?}` maps.
+  `applyPatch` supports `add`, `remove`, `replace`, `test`, `copy` and `move`;
+  `add` on an array inserts at the index and `-` appends, `move` removes before
+  it adds, and a failed operation is a runtime error (`tryApplyPatch` answers
+  `{ok, value, error}` instead). Every patch function is **pure**: the input is
+  deep-copied, so a failed patch leaves it untouched, and `setPointer`,
+  `addPointer` and `removePointer` return the new document rather than mutating
+  it. `setPointer` replaces an existing value, `addPointer` follows `add`, and
+  `removePointer` follows `remove`; the root pointer `""` replaces the document
+  in `setPointer`/`addPointer` and is an error in `removePointer`.
+- A `JsonReader` reads a sequence of values from one string -- JSON Lines or
+  any whitespace-separated text -- without building an array:
+
+  | Method | Description |
+  | --- | --- |
+  | `next()` | The next value, or `nil` at the end. |
+  | `eof()` | `true` when no non-whitespace text is left. |
+  | `position()` | The position of the next unread character. |
+
+  `next()` answers `nil` both at the end and for a `null` value, so check
+  `eof()` to tell them apart; a malformed value is a `json.parse` runtime error
+  carrying its position.
 
 ```oskel
 import std.json.*;
@@ -4422,6 +4449,11 @@ so it also builds for bare metal:
 | `cwd()` / `chdir(path)` | Reads / changes the current working directory. |
 | `isWindows()`, `isLinux()`, `isMacOs()` | Platform predicates. |
 | `platform()`, `arch()`, `exit(code)` | Re-exported from the same builtins. |
+| `pathSeparator()` / `lineSeparator()` | `"/"` or `"\\"` / `"\n"` or `"\r\n"`, by platform. |
+| `envSeparator()` | `":"` or `";"`, the separator of a `PATH`-style list. |
+
+The separators are pure `platform()` checks, so they answer the same value on
+the VM and in a compiled binary and need no host.
 
 ```oskl
 import std.os;
@@ -4452,9 +4484,23 @@ freestanding-safe):
 | `env(name)` | The variable's value, or `""` when it is not set. |
 | `hasEnv(name)` | True when it is set, even to the empty string. |
 | `envOr(name, fallback)` | The value, or `fallback` when it is not set. |
+| `homeDir()` | The user's home directory (`HOME`; `USERPROFILE` on Windows). |
+| `tmpDir()` | The temporary directory (`TMPDIR`, `TMP`, `TEMP`; `/tmp` or `.`). |
+| `userName()` | The current user (`USER`; `USERNAME` on Windows). |
+| `homeDir()` | The user's home directory (`HOME`; `USERPROFILE` on Windows). |
+| `tmpDir()` | The temporary directory (`TMPDIR`, `TMP`, `TEMP`; `/tmp` or `.`). |
+| `userName()` | The current user (`USER`; `USERNAME` on Windows). |
 | `exec(command)` | Runs `command` through the host shell, inheriting stdio, and answers its exit code. |
 | `execArgs(program, args)` | `exec` with each argument quoted, so a value with a space stays one argument. |
 | `shellQuote(text)` | `text` as one shell word. |
+
+`homeDir`, `tmpDir` and `userName` are `getenv` wrappers: they answer `""`
+(and `tmpDir` its platform fallback) when the variable is unset, and they
+inherit the module's hosted requirement.
+
+`homeDir`, `tmpDir` and `userName` are `getenv` wrappers: they answer `""`
+(and `tmpDir` its platform fallback) when the variable is unset, and they
+inherit the module's hosted requirement.
 
 `exec` goes through the shell -- `/bin/sh -c` on Linux and macOS, `cmd /c` on
 Windows -- so its argument is a shell command line: a path with a space is two

@@ -1,0 +1,71 @@
+// Removable tag chips over a text entry.
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+var notified = 0;
+var last = [];
+
+fn onTags(tags: array): void {
+  notified = notified + 1;
+  last = tags;
+}
+
+fn main(): void {
+  let input = ui.TagInput(["rust", "zig", "rust", " "], "Add tag", onTags);
+  let root = ui.Window("Tags", 520, 260,
+    ui.Padding(24, ui.Column(12, [
+      ui.Text("Languages", 18),
+      input,
+    ])));
+  ui.layout(root, 520, 260);
+
+  assertEq(type(input), "TagInput");
+  assertEq(input.text(), "rust, zig");
+  assertEq(len(input.values()), 2);
+  assertEq(len(input.chipsRow.children), 2);
+
+  assertEq(input.addTag("go"), true);
+  assertEq(input.addTag("go"), false);
+  assertEq(input.addTag("  "), false);
+  assertEq(input.text(), "rust, zig, go");
+  assertEq(len(input.chipsRow.children), 3);
+  assertEq(notified, 1);
+  assertEq(last[2], "go");
+
+  assertEq(input.removeTag("zig"), true);
+  assertEq(input.removeTag("zig"), false);
+  assertEq(input.text(), "rust, go");
+  assertEq(len(input.chipsRow.children), 2);
+  assertEq(notified, 2);
+
+  _ = input.entry.insert("c, c++, go");
+  assertEq(input.text(), "rust, go, c, c++");
+  assertEq(input.entry.value, "go");
+  assertEq(notified, 4);
+
+  assertEq(input.commit(), false);
+  assertEq(input.text(), "rust, go, c, c++");
+  assertEq(input.entry.value, "");
+  _ = input.entry.insert("elixir");
+  assertEq(input.commit(), true);
+  assertEq(input.text(), "rust, go, c, c++, elixir");
+  assertEq(notified, 5);
+
+  assertEq(input.setTags(["a", "b", "a"]), true);
+  assertEq(input.text(), "a, b");
+  assertEq(input.setTags(["a", "b"]), false);
+
+  let theme = ui.darkTheme();
+  ui.applyTheme(root, theme);
+  assertEq(input.entry.background, theme.surface);
+  assertEq(input.chipsRow.children[0].selectedBackground, theme.accentSoft);
+
+  print("ui tag input ok");
+}
+
+main();

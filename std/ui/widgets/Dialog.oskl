@@ -1,0 +1,68 @@
+// `std.ui.widgets.Dialog` is a class module: one file, one public class.
+
+import std.ui.widgets.Column as Column;
+import std.ui.widgets.Modal as Modal;
+import std.ui.widgets.Row as Row;
+import std.ui.widgets.Text as Text;
+
+// A Modal with a message body and a caller-supplied button row. Build the
+// buttons after the dialog exists, so a handler can close it:
+//
+//   let dialog = ui.Dialog("Delete?", "This cannot be undone.", 380, 210,
+//                          close);
+//   dialog.withButtons([
+//     ui.Button("Cancel", () => dialog.close()),
+//     ui.Button("Delete", () => { remove(); dialog.close(); }),
+//   ]);
+class Dialog extends Modal {
+  message: string;
+  messageText;
+  actionRow;
+  messageColor: int = 0xFF6B7280;
+  messageSize: int = 14;
+
+  fn init(title: string, message: string, width: int, height: int,
+          onClose: any) {
+    self.message = message;
+    self.messageText = Text(message, 14).withWrap().withColor(self.messageColor);
+    self.actionRow = Row(8, []);
+    super(title, Column(14, [
+      self.messageText,
+      self.actionRow,
+    ]), width, height, onClose);
+  }
+
+  fn withButtons(buttons: array) {
+    self.actionRow.children = buttons;
+    return self;
+  }
+
+  // The message stays at the top of the card and the button row sits against
+  // the bottom-right corner, whatever the message measures.
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    if (!self.visible) {
+      return self;
+    }
+    var innerW = self.cardW - self.padding * 2;
+    if (innerW < 0) {
+      innerW = 0;
+    }
+    let size = self.actionRow.measure(innerW, measure);
+    let rowW = size[0];
+    let rowH = size[1];
+    let right = self.cardX + self.cardW - self.padding;
+    let bottom = self.cardY + self.cardH - self.padding;
+    self.actionRow.place(right - rowW, bottom - rowH, rowW, rowH, measure);
+    return self;
+  }
+
+  fn withMessageStyle(color: int, size: int) {
+    self.messageColor = color;
+    self.messageSize = size > 0 ? size : 14;
+    self.messageText.color = self.messageColor;
+    self.messageText.size = self.messageSize;
+    self.messageText.lineHeight = int(self.messageSize * 1.4);
+    return self;
+  }
+}

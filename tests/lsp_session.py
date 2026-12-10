@@ -127,6 +127,8 @@ def main():
         check(capabilities.get("definitionProvider") is True, "definition provider")
         check(capabilities.get("referencesProvider") is True, "references provider")
         check(capabilities.get("documentSymbolProvider") is True, "document symbol provider")
+        check(capabilities.get("documentHighlightProvider") is True, "document highlight provider")
+        check(capabilities.get("foldingRangeProvider") is True, "folding range provider")
         check(capabilities.get("workspaceSymbolProvider") is True, "workspace symbol provider")
         check(
             capabilities.get("renameProvider", {}).get("prepareProvider") is True,
@@ -436,6 +438,58 @@ def main():
                 "struct fields are children",
             )
             check(by_name.get("helper", {}).get("kind") == 12, "function symbol kind")
+
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "id": 97,
+                "method": "textDocument/documentHighlight",
+                "params": {
+                    "textDocument": {"uri": uri},
+                    "position": {"line": 13, "character": 11},
+                },
+            }
+        )
+        response = client.wait_for(lambda m: m.get("id") == 97, "document highlights")
+        highlights = response.get("result")
+        check(isinstance(highlights, list) and highlights, "document highlights are an array")
+        if isinstance(highlights, list):
+            check(
+                any(
+                    entry["range"]["start"]["line"] == 6 and entry["kind"] == 3
+                    for entry in highlights
+                ),
+                "declaration is a write highlight",
+            )
+            check(
+                any(
+                    entry["range"]["start"]["line"] == 13 and entry["kind"] == 2
+                    for entry in highlights
+                ),
+                "call is a read highlight",
+            )
+
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "id": 96,
+                "method": "textDocument/foldingRange",
+                "params": {"textDocument": {"uri": uri}},
+            }
+        )
+        response = client.wait_for(lambda m: m.get("id") == 96, "folding ranges")
+        ranges = response.get("result")
+        check(isinstance(ranges, list) and ranges, "folding ranges are an array")
+        if isinstance(ranges, list):
+            check(
+                any(
+                    entry.get("startLine") == 0
+                    and entry.get("endLine") == 2
+                    and entry.get("kind") == "region"
+                    for entry in ranges
+                ),
+                "struct block folds",
+            )
 
         def request(request_id, method, line, character, extra=None):
             params = {

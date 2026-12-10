@@ -1,0 +1,198 @@
+// `std.ui.widgets.NumberField` is a class module: one file, one public class.
+
+import std.ui.widgets.TextField as TextField;
+import std.ui.widgets.internal as internal;
+
+// An integer `TextField` with minus/plus controls. Typing stays free-form and
+// the value is committed only when the text is an integer, so a partial edit
+// never raises; `onChange(number)` sees every committed change.
+class NumberField extends TextField {
+  current: int = 0;
+  minimum: int = 0;
+  maximum: int = 100;
+  step: int = 1;
+  onNumber: function;
+  stepperWidth: int = 48;
+  stepperBackground: int = 0xFFF3F4F6;
+  stepperColor: int = 0xFF111827;
+  pendingUp: bool = false;
+  pendingDown: bool = false;
+
+  fn init(value: int, minimum: int, maximum: int, step: int,
+          onChange: function) {
+    super("0", "", nil);
+    self.minimum = minimum;
+    self.maximum = maximum;
+    self.step = step > 0 ? step : 1;
+    self.current = _numberClamp(value, minimum, maximum);
+    self.value = str(self.current);
+    self.caret = len(self.value);
+    self.anchor = self.caret;
+    self.onNumber = onChange;
+    self.onChange = (text: string) => {
+      _ = self._edited(text);
+    };
+  }
+
+  fn withStepper(background: int, color: int) {
+    self.stepperBackground = background;
+    self.stepperColor = color;
+    return self;
+  }
+
+  fn number(): int {
+    return self.current;
+  }
+
+  fn _edited(text: string): bool {
+    if (!_numberValid(text)) {
+      return false;
+    }
+    let parsed = int(text.trim());
+    let next = _numberClamp(parsed, self.minimum, self.maximum);
+    if (next == self.current) {
+      return false;
+    }
+    self.current = next;
+    if (self.onNumber != nil) {
+      self.onNumber(next);
+    }
+    return true;
+  }
+
+  fn setNumber(value: int): bool {
+    let next = _numberClamp(value, self.minimum, self.maximum);
+    if (next == self.current) {
+      return false;
+    }
+    self.current = next;
+    self.value = str(next);
+    self.caret = len(self.value);
+    self.anchor = self.caret;
+    if (self.onNumber != nil) {
+      self.onNumber(next);
+    }
+    return true;
+  }
+
+  fn adjust(delta: int): bool {
+    if (self.disabled || delta == 0) {
+      return false;
+    }
+    return self.setNumber(self.current + delta * self.step);
+  }
+
+  fn submit(): bool {
+    if (!_numberValid(self.value)) {
+      self.value = str(self.current);
+      self.caret = len(self.value);
+      self.anchor = self.caret;
+      return false;
+    }
+    let parsed = _numberClamp(int(self.value.trim()), self.minimum,
+      self.maximum);
+    let changed = self.setNumber(parsed);
+    if (!changed) {
+      self.value = str(self.current);
+      self.caret = len(self.value);
+      self.anchor = self.caret;
+    }
+    return changed || super.submit();
+  }
+
+  fn _upX(): int {
+    return self.x + self.w - self.stepperWidth / 2;
+  }
+
+  fn _insideUp(x: int, y: int): bool {
+    return x >= self._upX() && x < self.x + self.w &&
+           y >= self.y && y < self.y + self.h;
+  }
+
+  fn _insideDown(x: int, y: int): bool {
+    return x >= self.x + self.w - self.stepperWidth && x < self._upX() &&
+           y >= self.y && y < self.y + self.h;
+  }
+
+  fn collect(out: array) {
+    super.collect(out);
+    let half = self.stepperWidth / 2;
+    internal.pushRound(out, "rect", self.x + self.w - self.stepperWidth + 2,
+          self.y + 3, half - 2, self.h - 6, self.stepperBackground, "", 0,
+          self.radius);
+    internal.pushRound(out, "rect", self._upX() + 1, self.y + 3,
+          half - 3, self.h - 6, self.stepperBackground, "", 0, self.radius);
+    internal.push(out, "text", self.x + self.w - self.stepperWidth + 8,
+          self.y + int((self.h + self.size) / 2), half - 12, self.size,
+          self.stepperColor, "-", self.size);
+    internal.push(out, "text", self._upX() + 7,
+          self.y + int((self.h + self.size) / 2), half - 12, self.size,
+          self.stepperColor, "+", self.size);
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    if (self.disabled) {
+      return false;
+    }
+    self.pendingUp = self._insideUp(x, y);
+    self.pendingDown = self._insideDown(x, y);
+    if (self.pendingUp || self.pendingDown) {
+      self.pressed = true;
+      return true;
+    }
+    return super.setPressed(x, y);
+  }
+
+  fn clearPressed(): bool {
+    var changed = super.clearPressed();
+    if (self.pressed) {
+      self.pressed = false;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn activate(): bool {
+    if (self.pendingUp) {
+      self.pendingUp = false;
+      return self.adjust(1);
+    }
+    if (self.pendingDown) {
+      self.pendingDown = false;
+      return self.adjust(-1);
+    }
+    return super.activate();
+  }
+}
+
+fn _numberClamp(value: int, minimum: int, maximum: int): int {
+  if (value < minimum) {
+    return minimum;
+  }
+  if (value > maximum) {
+    return maximum;
+  }
+  return value;
+}
+
+fn _numberValid(text: string): bool {
+  let trimmed = text.trim();
+  if (len(trimmed) == 0) {
+    return false;
+  }
+  var i = 0;
+  if (trimmed[0] == "-") {
+    i = 1;
+  }
+  if (i >= len(trimmed)) {
+    return false;
+  }
+  while (i < len(trimmed)) {
+    let c = trimmed[i];
+    if (c < "0" || c > "9") {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}

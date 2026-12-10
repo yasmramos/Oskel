@@ -7,8 +7,7 @@
 
 fn isTextInput(node: any): bool {
   let kind = type(node);
-  return kind == "TextField" || kind == "Input" || kind == "TimePicker" ||
-         kind == "Combobox" || kind == "CodeEditor" || kind == "CommandPalette";
+  return kind == "TextField" || kind == "Input" || kind == "OtpInput" || kind == "SearchField" || kind == "PasswordField" || kind == "NumberField" || kind == "Combobox" || kind == "CodeEditor" || kind == "CommandPalette" || kind == "TimePicker";
 }
 
 fn max(a: any, b: any): any {
@@ -105,7 +104,11 @@ fn pushRound(out: array, kind: string, x: int, y: int, w: int, h: int,
 // containers walk the same way.
 fn isColumnLike(kind: string): bool {
   return kind == "Column" || kind == "Row" || kind == "RadioGroup" ||
-         kind == "FormField" || kind == "FlexLayout" ||
+         kind == "FormField" ||
+         kind == "DateRangePicker" ||
+         kind == "Carousel" ||
+         kind == "TagInput" ||
+         kind == "FlexLayout" ||
          kind == "GridLayout" || kind == "StackLayout" ||
          kind == "SplitLayout" || kind == "TabView" || kind == "Overlay" ||
          kind == "EmptyState" || kind == "Toolbar" || kind == "StatusBar";
@@ -117,15 +120,15 @@ fn isColumnLike(kind: string): bool {
 fn isSingleChild(kind: string): bool {
   return kind == "Padding" || kind == "Panel" || kind == "Scroll" ||
          kind == "Card" || kind == "Expander" || kind == "CenterLayout" ||
-         kind == "Modal" || kind == "Animated" || kind == "Drawer" ||
-         kind == "Popover";
+         kind == "Modal" || kind == "Dialog" || kind == "Animated" ||
+         kind == "Drawer" || kind == "Popover";
 }
 
 fn visibleChild(node: any): any {
   if (type(node) == "Expander" && !node.expanded) {
     return nil;
   }
-  if (type(node) == "Modal" && !node.visible) {
+  if ((type(node) == "Modal" || type(node) == "Dialog") && !node.visible) {
     return nil;
   }
   if (type(node) == "Drawer" && !node.open) {
@@ -162,6 +165,10 @@ fn walk(node: any, visit: function): void {
     }
     return;
   }
+  if (kind == "SplitButton") {
+    walk(node.menu, visit);
+    return;
+  }
   if (kind == "MenuBar") {
     for menu in node.menus {
       walk(menu, visit);
@@ -176,6 +183,12 @@ fn walk(node: any, visit: function): void {
   }
   if (kind == "Popover") {
     walk(node.content, visit);
+    return;
+  }
+  if (kind == "TransferList") {
+    for child in node.children {
+      walk(child, visit);
+    }
     return;
   }
   if (isSingleChild(kind)) {
@@ -195,7 +208,7 @@ fn walk(node: any, visit: function): void {
 // modal itself or a container that composes several layers.
 fn visibleModal(node: any): any {
   let kind = type(node);
-  if (kind == "Modal") {
+  if (kind == "Modal" || kind == "Dialog") {
     return node.visible ? node : nil;
   }
   if (kind == "CommandPalette") {
@@ -224,6 +237,15 @@ fn visibleModal(node: any): any {
 // a method every container has to forward.
 fn collectFocusable(node: any, out: array): void {
   let kind = type(node);
+  if (kind == "SplitButton") {
+    if (!node.disabled) {
+      out[len(out)] = node;
+    }
+    if (node.open) {
+      collectFocusable(node.menu, out);
+    }
+    return;
+  }
   if (kind == "Menu" || kind == "ContextMenu") {
     if (node.open != false && !node.disabled) {
       out[len(out)] = node;
@@ -253,7 +275,8 @@ fn collectFocusable(node: any, out: array): void {
     return;
   }
   if (kind == "Button" || kind == "Checkbox" || kind == "TextField" ||
-      kind == "Input" || kind == "TimePicker" ||
+      kind == "Input" || kind == "OtpInput" || kind == "SearchField" || kind == "PasswordField" ||
+      kind == "NumberField" || kind == "TimePicker" ||
       kind == "Slider" || kind == "DoubleSlider" ||
       kind == "List" || kind == "TreeView" || kind == "Breadcrumb" ||
       kind == "Switch" || kind == "Radio" || kind == "Tabs" ||
@@ -604,7 +627,7 @@ fn dismissPopups(node: any): bool {
   if (kind == "Select") {
     return node.collapse();
   }
-  if (kind == "Modal") {
+  if (kind == "Modal" || kind == "Dialog") {
     if (!node.visible) {
       return false;
     }
@@ -614,6 +637,9 @@ fn dismissPopups(node: any): bool {
     return true;
   }
   if (kind == "Menu") {
+    return node.dismissPopups();
+  }
+  if (kind == "SplitButton") {
     return node.dismissPopups();
   }
   if (kind == "ContextMenu") {

@@ -503,7 +503,9 @@ int main(int argc, char** argv) {
       capabilities.set("hoverProvider", boolean(true));
       capabilities.set("definitionProvider", boolean(true));
       capabilities.set("referencesProvider", boolean(true));
+      capabilities.set("documentHighlightProvider", boolean(true));
       capabilities.set("documentSymbolProvider", boolean(true));
+      capabilities.set("foldingRangeProvider", boolean(true));
       capabilities.set("workspaceSymbolProvider", boolean(true));
       lsp::Json renameProvider = obj();
       renameProvider.set("prepareProvider", boolean(true));
@@ -794,6 +796,37 @@ int main(int argc, char** argv) {
       continue;
     }
 
+    if (name == "textDocument/foldingRange") {
+      if (id == nullptr) continue;
+      const lsp::Json* document = textDocumentOf(message);
+      const lsp::Json* uri = document != nullptr ? document->find("uri") : nullptr;
+      if (uri == nullptr || !uri->isString()) {
+        sendResult(*id, lsp::Json::nullValue());
+        continue;
+      }
+      auto found = documents.find(uri->string);
+      if (found == documents.end()) {
+        sendResult(*id, lsp::Json::nullValue());
+        continue;
+      }
+      try {
+        const std::vector<lsp_completion::FoldingRange> ranges =
+            lsp_completion::foldingRanges(found->second.text, uriToPath(found->second.uri));
+        lsp::Json result = arr();
+        for (const lsp_completion::FoldingRange& range : ranges) {
+          lsp::Json node = obj();
+          node.set("startLine", lsp::Json::numberValue(range.startLine));
+          node.set("endLine", lsp::Json::numberValue(range.endLine));
+          node.set("kind", str(range.kind));
+          result.array.push_back(std::move(node));
+        }
+        sendResult(*id, result);
+      } catch (const std::exception&) {
+        sendResult(*id, lsp::Json::nullValue());
+      }
+      continue;
+    }
+
     if (name == "textDocument/documentSymbol") {
       if (id == nullptr) continue;
       const lsp::Json* document = textDocumentOf(message);
@@ -828,6 +861,40 @@ int main(int argc, char** argv) {
         lsp::Json result = arr();
         for (const lsp_completion::DocumentSymbol& symbol : symbols) {
           result.array.push_back(toJson(symbol));
+        }
+        sendResult(*id, result);
+      } catch (const std::exception&) {
+        sendResult(*id, lsp::Json::nullValue());
+      }
+      continue;
+    }
+
+    if (name == "textDocument/documentHighlight") {
+      if (id == nullptr) continue;
+      const lsp::Json* document = textDocumentOf(message);
+      const lsp::Json* uri = document != nullptr ? document->find("uri") : nullptr;
+      if (uri == nullptr || !uri->isString()) {
+        sendResult(*id, lsp::Json::nullValue());
+        continue;
+      }
+      auto found = documents.find(uri->string);
+      if (found == documents.end()) {
+        sendResult(*id, lsp::Json::nullValue());
+        continue;
+      }
+      int line = 0;
+      int character = 0;
+      cursorPosition(message, line, character);
+      try {
+        const std::vector<lsp_completion::DocumentHighlight> highlights =
+            lsp_completion::documentHighlights(found->second.text, uriToPath(found->second.uri),
+                                               line, character);
+        lsp::Json result = arr();
+        for (const lsp_completion::DocumentHighlight& highlight : highlights) {
+          lsp::Json node = obj();
+          node.set("range", rangeJson(highlight.range));
+          node.set("kind", lsp::Json::numberValue(highlight.kind));
+          result.array.push_back(std::move(node));
         }
         sendResult(*id, result);
       } catch (const std::exception&) {

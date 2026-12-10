@@ -255,6 +255,34 @@ std::string documentSymbolJson(const lsp_completion::DocumentSymbol& symbol) {
   return out;
 }
 
+std::string documentHighlightsJson(
+    const std::vector<lsp_completion::DocumentHighlight>& highlights) {
+  std::string out = "{\"highlights\":[";
+  bool first = true;
+  for (const lsp_completion::DocumentHighlight& highlight : highlights) {
+    if (!first) out += ',';
+    first = false;
+    out += "{\"range\":" + rangeJson(highlight.range) +
+           ",\"kind\":" + std::to_string(highlight.kind) + "}";
+  }
+  out += "]}";
+  return out;
+}
+
+std::string foldingRangesJson(const std::vector<lsp_completion::FoldingRange>& ranges) {
+  std::string out = "{\"ranges\":[";
+  bool first = true;
+  for (const lsp_completion::FoldingRange& range : ranges) {
+    if (!first) out += ',';
+    first = false;
+    out += "{\"startLine\":" + std::to_string(range.startLine) +
+           ",\"endLine\":" + std::to_string(range.endLine) + ",\"kind\":\"" +
+           jsonEscape(range.kind) + "\"}";
+  }
+  out += "]}";
+  return out;
+}
+
 std::string documentSymbolsJson(const std::vector<lsp_completion::DocumentSymbol>& symbols) {
   std::string out = "{\"symbols\":[";
   bool first = true;
@@ -354,6 +382,27 @@ extern "C" oskel_frontend_result* oskel_frontend_document_symbols(const char* so
         documentSymbolsJson(lsp_completion::documentSymbols(sourceText(source), sourceName(name))));
   } catch (const std::exception&) {
     return makeResult("{\"symbols\":[]}");
+  }
+}
+
+extern "C" oskel_frontend_result* oskel_frontend_document_highlights(const char* source,
+                                                                     const char* name, int line,
+                                                                     int character) {
+  try {
+    return makeResult(documentHighlightsJson(
+        lsp_completion::documentHighlights(sourceText(source), sourceName(name), line, character)));
+  } catch (const std::exception&) {
+    return makeResult("{\"highlights\":[]}");
+  }
+}
+
+extern "C" oskel_frontend_result* oskel_frontend_folding_ranges(const char* source,
+                                                                const char* name) {
+  try {
+    return makeResult(
+        foldingRangesJson(lsp_completion::foldingRanges(sourceText(source), sourceName(name))));
+  } catch (const std::exception&) {
+    return makeResult("{\"ranges\":[]}");
   }
 }
 

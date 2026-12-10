@@ -1,0 +1,85 @@
+// `std.ui.widgets.SearchField` is a class module: one file, one public class.
+
+import std.ui.widgets.TextField as TextField;
+import std.ui.widgets.internal as internal;
+
+// A `TextField` with a clear control and a search callback. `onSearch(value)`
+// runs on Return and on the clear control, so a caller can reset its results
+// without watching every keystroke.
+class SearchField extends TextField {
+  onSearch: function = nil;
+  clearWidth: int = 30;
+  pendingClear: bool = false;
+
+  fn init(value: string, placeholder: string, onChange: function) {
+    super(value, placeholder, onChange);
+  }
+
+  fn withSearch(callback: function) {
+    self.onSearch = callback;
+    return self;
+  }
+
+  fn clear(): bool {
+    if (self.value == "") {
+      return false;
+    }
+    _ = self._replaceRange(0, len(self.value), "");
+    if (self.onSearch != nil) {
+      self.onSearch(self.value);
+    }
+    return true;
+  }
+
+  fn submit(): bool {
+    var searched = false;
+    if (self.onSearch != nil) {
+      self.onSearch(self.value);
+      searched = true;
+    }
+    return super.submit() || searched;
+  }
+
+  fn collect(out: array) {
+    super.collect(out);
+    if (self.value != "" && !self.disabled) {
+      internal.push(out, "text", self.x + self.w - self.clearWidth,
+            self.y + int((self.h + self.size) / 2), self.clearWidth - 8,
+            self.size, self.placeholderColor, "x", self.size);
+    }
+  }
+
+  fn _insideClear(x: int, y: int): bool {
+    return self.value != "" && x >= self.x + self.w - self.clearWidth &&
+           x < self.x + self.w && y >= self.y && y < self.y + self.h;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    if (self.disabled) {
+      return false;
+    }
+    self.pendingClear = self._insideClear(x, y);
+    if (self.pendingClear) {
+      self.pressed = true;
+      return true;
+    }
+    return super.setPressed(x, y);
+  }
+
+  fn clearPressed(): bool {
+    var changed = super.clearPressed();
+    if (self.pressed) {
+      self.pressed = false;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn activate(): bool {
+    if (self.pendingClear) {
+      self.pendingClear = false;
+      return self.clear();
+    }
+    return super.activate();
+  }
+}

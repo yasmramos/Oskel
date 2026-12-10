@@ -2582,6 +2582,14 @@ corpus are clean.
 - `$`-prefixed builtins (`$str`, `$slice`, `$range`, `$isError`, `$nonNull`)
   are compiler-private: Oskel source cannot spell them, so the grammar must not
   offer them and the test skips them on purpose.
+- Every regex in the grammar runs on **Oniguruma** — VS Code's
+  vscode-oniguruma and NetBeans' TM4E alike — and Oniguruma has no
+  variable-length look-behind. `(?<=:\s*)[A-Z][A-Za-z0-9_]*` shipped that way:
+  VS Code dropped the rule without a word (an annotation was never
+  highlighted), and NetBeans threw while it rebuilt the token hierarchy, so the
+  file could not even be typed into. Match the delimiter and capture the token
+  instead; `vscode_grammar` fails on any look-behind whose body can match more
+  than one length, so a new rule cannot reintroduce one.
 - **Diagnostics** are the compiler's own, not a language server's. On save (and
   on `Oskel: Check file`) `extension.js` runs `oskel -c <file>` and turns its
   stderr into a `DiagnosticCollection`; `src/diagnostics.js` does the parsing and
@@ -2631,10 +2639,11 @@ corpus are clean.
 
 - `editors/netbeans` is a NetBeans module (`org.netbeans.modules.oskel`) that
   gives the IDE the same language support the VS Code extension has: the
-  TextMate grammar, auto-closing pairs, Enter indentation, code templates and
-  `oskel -c` diagnostics. It is built with the NetBeans harness
-  (`ant netbeans`, `ant nbm`), not by CMake, and it has no third-party
-  dependency: the only program it runs is the engine, and only for diagnostics.
+  TextMate grammar, auto-closing pairs, Enter indentation, code templates,
+  toggle comment, folding and `oskel -c` diagnostics. It is built with the
+  NetBeans harness (`ant netbeans`, `ant nbm`), not by CMake, and it has no
+  third-party dependency: the only program it runs is the engine, and only for
+  diagnostics.
 - **There is one grammar, not two.** `src/org/netbeans/modules/oskel/oskel.tmLanguage.json`
   is a byte-for-byte copy of `editors/vscode/syntaxes/oskel.tmLanguage.json`;
   `tests/check_netbeans_module.cmake` (CTest `netbeans_module`) fails when they
@@ -2650,9 +2659,20 @@ corpus are clean.
   writes the loader, `Editors/text/x-oskel` and the node actions;
   `GrammarRegistration` writes the grammar entry; the three annotations plus
   `resources/layer.xml` (actions, options, kit) are the whole registration.
+- **The options category and its panel are two registrations.**
+  `@OptionsPanelController.ContainerRegistration` (on the package, in
+  `package-info.java`) creates the "Oskel" category and nothing else;
+  `@OptionsPanelController.SubRegistration(location = "Oskel")` on
+  `OskelOptionsPanelController` is what puts the panel inside it. The container
+  shipped without the sub-registration, so the category opened on an empty
+  panel while every check stayed green — the annotations are only processed by
+  the module build, and a `--nogui` run cannot see an empty panel. A GUI
+  session found it. `check_netbeans_module.cmake` now compares the container's
+  `id` with the controller's `location`, so the pair cannot drift apart again.
 - The classes that import nothing from NetBeans (`OskelCompiler`,
-  `OskelDiagnostics`, `OskelPairing`, `OskelIndentation`) carry the logic, so
-  they can be compiled and driven without an IDE. The NetBeans harness cannot
+  `OskelDiagnostics`, `OskelPairing`, `OskelIndentation`, `OskelComments`,
+  `OskelFolding`) carry the logic, so they can be compiled and driven without an
+  IDE. The NetBeans harness cannot
   run a unit test here — a binary distribution does not ship `nbjunit` — so
   `editors/netbeans/test/OskelSelfTest.java` is plain Java with a `main`, and
   the CTest step compiles it with `javac` and runs it against the real engine.
@@ -2678,6 +2698,30 @@ corpus are clean.
   `ant`/a JDK — the step reports the skip and the static checks still run. The
   module build is where the NetBeans-facing classes (data object, kit, hooks,
   actions, options panel) are compiled at all.
+- **`toggle-comment` is the kit's own action, not the platform's.** The base
+  kit builds its action around a line-comment prefix that a kit without a syntax
+  support never has, so the Source menu showed "Toggle Comment" greyed out and
+  `Ctrl-/` did nothing. `OskelEditorKit.getCustomActions()` answers
+  `OskelToggleCommentAction` under the name `ExtKit.toggleCommentAction`; the
+  actions a kit answers from `getCustomActions` are merged **last**, so one that
+  carries a platform action's name replaces it for this MIME type only, and the
+  key binding and the menu item find it unchanged. The action edits through
+  `AbstractDocument`, not `BaseDocument`: one `replace` is already an atomic,
+  undoable edit, and the plain Swing type keeps the module from depending on the
+  editor's document implementation (using `BaseDocument` here needs
+  `LineDocument` and `CustomUndoDocument` on the compile classpath).
+- **Folding is a `FoldManager` behind a MIME-registered factory**
+  (`@MimeRegistration(service = FoldManagerFactory.class)`), and it *diffs*
+  instead of rebuilding: a range that is still one of the ranges
+  `OskelFolding.regions` finds is left alone, so an expanded block stays
+  expanded while the text around it is edited. Braces inside a string or a
+  comment must not open a block — that is why the scan is a state machine and
+  why the fixture pins `var s = "{"` — and a marker pair that starts inside a
+  block and ends outside it is dropped rather than added, because the fold
+  hierarchy cannot hold ranges that cross. The module declares
+  `org.netbeans.modules.editor.fold` in `nbproject/project.xml`; the dependency
+  travels in the jar manifest (`OpenIDE-Module-Module-Dependencies`), which is
+  what the running IDE reads.
 - Headless smoke test, no display needed: build the cluster
   (`ant netbeans`), copy `build/cluster` into an extra cluster and start
   `netbeans --userdir ... --cachedir ... --nogui` with
@@ -3100,7 +3144,16 @@ corpus are clean.
   returns the outline through `oskel_frontend_document_symbols`: every
   top-level declaration, private names included, with class/struct/enum
   members as children; `symbolKind` in `lsp_completion.cpp` is the single
-  CompletionItemKind -> SymbolKind mapping, shared with `workspace/symbol`. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
+  CompletionItemKind -> SymbolKind mapping, shared with `workspace/symbol`.
+  `textDocument/documentHighlight` reuses the references resolver through
+  `oskel_frontend_document_highlights`; the declaration comes from
+  `definition`, not from `prepareRename` (the cursor's own range is the use, so
+  that mistake marked the call as a write), and a following assignment
+  operator or `++`/`--` is what makes an occurrence a write. `textDocument/foldingRange`
+  answers through `oskel_frontend_folding_ranges`: a multi-line brace block
+  folds to the line before its closing brace, and consecutive imports fold as
+  one `imports` region. It lexes instead of parsing, so a syntax error does not
+  disable folding. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
   `oskel.lsp_oskl` runs the same `tests/lsp_session.py` as the C++ server. On
   those platforms CMake installs the image as `oskel-lsp` beside its private
   `oskel-frontend` library; the image carries an `$ORIGIN` rpath (`@loader_path`

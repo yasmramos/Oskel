@@ -1,0 +1,47 @@
+// A primary action with a menu of related deployment targets.
+//
+//   oskel examples/ui/split_button.oskl
+//   oskel examples/ui/split_button.oskl --dump
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 900;
+const HEIGHT = 600;
+
+let theme = ui.darkTheme();
+let split = ui.SplitButton("Deploy", (() => nil),
+  ["Preview", "Staging", "Production"], ((index: int) => nil))
+  .withMenuWidth(190);
+
+let root = ui.Window("Oskel split button", WIDTH, HEIGHT,
+  ui.Padding(24, ui.Column(16, [
+    ui.Text("Release", theme.fontHeading),
+    ui.Text("Deploy to the selected environment.", theme.fontBody)
+      .withColor(theme.muted),
+    ui.Panel(theme.surfaceAlt, 20, ui.Column(14, [
+      ui.Text("Current branch: main", theme.fontBody),
+      ui.Row(12, [
+        split,
+        ui.Button("Cancel", () => nil).withStyle(theme.surface, theme.text),
+      ]),
+    ])).withSize(430, 120),
+  ])));
+root.background = theme.background;
+ui.applyTheme(root, theme);
+ui.layout(root, WIDTH, HEIGHT);
+split.open = true;
+split.menu.selectFirst();
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  ui_window.run("Oskel split button", root, WIDTH, HEIGHT, 0);
+}

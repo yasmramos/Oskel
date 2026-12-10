@@ -232,17 +232,17 @@ fn _topLevelValueStart(text: string, quoted: string, n: int): int {
 // must fall back to the decoding path.
 @MustUse
 fn _stringRangeEquals(text: string, start: int, end: int, expected: string): any {
-  var i = start + 1;
-  while (i < end - 1) {
-    if (text.byteAt(i) == 92) {
-      return nil;
-    }
-    i = i + 1;
+  // One native scan for the first escape is cheaper than walking the value
+  // byte by byte. Only a backslash inside this value takes the decoder; one in
+  // another field leaves the in-place comparison valid.
+  let slash = text.byteIndexOf(92, start + 1);
+  if (slash >= 0 && slash < end - 1) {
+    return nil;
   }
   if (end - start - 2 != expected.byteLength) {
     return false;
   }
-  i = start + 1;
+  var i = start + 1;
   var k = 0;
   while (i < end - 1) {
     if (text.byteAt(i) != expected.byteAt(k)) {

@@ -10,6 +10,59 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Carousel.** `std.ui.Carousel` shows one slide at a time with `<`/`>`
+  controls and an `n / total` label. `next()`, `previous()` and `goTo(i)` wrap
+  in both directions, `current()`, `count()` and `index` read it, and
+  `onChange(index)` runs after every move. It is plain Oskel over the portable
+  surface; `examples/ui/carousel.oskl` and its screenshot show a small gallery.
+- **One-time-code input.** `std.ui.OtpInput` draws a fixed-length numeric
+  code as one box per digit. It stays a `TextField`, so focus, paste and undo
+  keep working; `insert` drops non-digits and stops at the length,
+  `withComplete(onComplete)` runs once the last box fills, and `code()`,
+  `setCode()` and `clear()` read or replace it. It is plain Oskel over the
+  portable surface; `examples/ui/otp_input.oskl` and its screenshot show a
+  verification screen.
+- **Search field.** `std.ui.SearchField` extends `TextField` with an `x`
+  clear control and a `withSearch(onSearch)` callback that runs on Return and
+  on clear. It is plain Oskel over the portable surface;
+  `examples/ui/search_field.oskl` and its screenshot show a package search.
+- **Password field.** `std.ui.PasswordField` is a `TextField` that masks one
+  character per input and offers a `show`/`hide` control at its right edge.
+  `reveal`/`withReveal(true)` toggle it, while `text()` keeps returning the
+  real value. It is plain Oskel over the portable surface;
+  `examples/ui/password_field.oskl` and its screenshot show a sign-in form.
+- **Transfer list.** `std.ui.TransferList` shows two `List`s with move
+  buttons between them. `items()` reads the picked column, the single and
+  bulk moves keep both columns in sync, and `onChange` runs after every move.
+  It is plain Oskel over the portable surface; `examples/ui/transfer_list.oskl`
+  and its screenshot show a team roster.
+- **Number field.** `std.ui.NumberField` is an integer `TextField` with
+  minus/plus steppers. Free-form typing commits only when the text is a whole
+  number, `adjust(delta)` applies the step, and `setNumber(n)` clamps to the
+  range. It is plain Oskel over the portable surface;
+  `examples/ui/number_field.oskl` and its screenshot show a ticket form.
+- **Split button.** `std.ui.SplitButton` pairs a primary action with a
+  chevron that opens a `Menu` of related actions. The menu flips and clamps
+  to the viewport, closes on selection or an outside click, and keeps the
+  menu's separators, checks, submenus and keyboard navigation. It is plain
+  Oskel over the portable surface; `examples/ui/split_button.oskl` and its
+  screenshot show a deployment menu.
+- **Date range picker.** `std.ui.DateRangePicker` puts two inline
+  `DatePicker`s side by side and keeps the range ordered: a start after the end
+  moves the end with it, and the reverse. `range()`, `days()`, `text()` and
+  `selectToday()` summarise the pair. It is plain Oskel over the portable
+  surface; `examples/ui/date_range_picker.oskl` and its screenshot show a trip
+  range.
+- **Tag input.** `std.ui.TagInput` shows removable `Chip`s over a
+  `TextField`. A comma or Return commits the current word, a chip click removes
+  it, and blanks and duplicates are ignored. `addTag`, `removeTag`, `setTags`,
+  `values()` and `text()` edit or read the list, and `onTags(tags)` receives a
+  copy after every change. It is plain Oskel over the portable surface;
+  `examples/ui/tag_input.oskl` and its screenshot show a language filter.
+
+- **Home, temporary directory and user in `std.os.process`.** `homeDir()`,
+  `tmpDir()` and `userName()` wrap `getenv` with the POSIX and Windows variable
+  names, and `tmpDir()` falls back to `/tmp` or `.`.
 
 - **The standard database API (`std.database`).** A JDBC-style, driver-based
   layer: `Driver`/`Connection`/`Statement`/`ResultSet`, a URL scheme registry,
@@ -42,6 +95,19 @@ may change between minor versions.
   portable surface; `examples/ui/time_picker.oskl` and its screenshot show a
   scheduling form.
 
+- **Sparklines.** `std.ui.Sparkline` scales a series into a small chart and
+  draws a continuous line or a row of bars. `withRange` pins the vertical
+  scale, `withStyle` sets the line and background, and `withGap`, `withPadding`,
+  `withLineWidth` and `withLastPoint` tune the plot. It is plain Oskel over the
+  portable display list, so the VM, `oskel build` and WebAssembly agree on
+  every rect. `examples/ui/sparkline.oskl` and its screenshot show a trend
+  dashboard.
+- **Dialogs.** `std.ui.Dialog` wraps `Modal` with a wrapped message and a
+  caller-supplied button row, and `std.ui.ConfirmDialog` is the Cancel/confirm
+  helper over it. Both stay on the portable Oskel surface, so the VM,
+  `oskel build` and WebAssembly share the layout, focus trap and close paths.
+  `examples/ui/dialog.oskl` and its screenshot show the destructive
+  confirmation case.
 - **Lazy log messages.** A `std.log` message may be a `() -> string` producer,
   so `logger.info(() => "slow " + str(ms))` builds the text only when the
   level is enabled. A plain string keeps working, and the fields map is
@@ -76,6 +142,14 @@ may change between minor versions.
   every template compiled by the real compiler, and the module's NetBeans-free
   classes run against it (the diagnostic position is compared with the caret the
   compiler prints).
+- **NetBeans: toggle comment and folding.** `Ctrl-/` comments the caret's line
+  or the selection, after the indentation, and uncomments a selection that is
+  already commented; it replaces the platform action, which stays disabled for
+  a kit that declares no comment syntax. `{ … }` blocks, multi-line block
+  comments and the `// region` … `// endregion` markers fold from the gutter,
+  and the fold pass is a diff, so an expanded block stays expanded while the
+  text around it is edited. The grammar copy is untouched: the markers are the
+  ones the VS Code extension's `folding` entry already declares.
 
 - **Labeled loops.** `label: for`/`while`/`do` names a loop, and
   `break label;`/`continue label;` leave or re-test that loop instead of the
@@ -98,6 +172,18 @@ may change between minor versions.
   Oskel over the portable surface, so the VM, `oskel build` and WebAssembly
   agree on layout, display list, focus and interaction.
   `examples/ui/widgets_batch3.oskl` and its screenshot show the batch.
+- **Document highlights in the language server.** `textDocument/documentHighlight`
+  returns every occurrence of the symbol under the cursor in the open document.
+  It reuses the references resolver and marks the declaration and assignments
+  as writes, other uses as reads. The ABI endpoint is
+  `oskel_frontend_document_highlights`, shared by the C++ server and the Oskel
+  image.
+- **Folding ranges in the language server.** `textDocument/foldingRange`
+  folds every multi-line brace block and each run of consecutive imports, with
+  the closing brace left visible. It uses the lexer rather than the parser, so
+  a document with a syntax error still folds. The ABI endpoint is
+  `oskel_frontend_folding_ranges`, shared by the C++ server and the Oskel image.
+
 - **Document symbols in the language server.** `textDocument/documentSymbol`
   returns the file outline: every top-level declaration, private names
   included, with class, struct and enum members as children. Each node carries
@@ -252,6 +338,20 @@ may change between minor versions.
   `tests/native_build_sql.oskl`, `oskel.build_binary_101_std_sql` and
   `oskel.build_wasm_sql`.
 
+- **`JsonReader` in `std.json`.** A forward-only reader over a string of JSON
+  values (JSON Lines or whitespace-separated): `next()`, `eof()` and
+  `position()`, so a stream is parsed one value at a time without an
+  intermediate array.
+
+- **JSON Patch in `std.json`.** `setPointer`, `addPointer`, `removePointer` and
+  `applyPatch`/`tryApplyPatch` (RFC 6902: `add`, `remove`, `replace`, `test`,
+  `copy`, `move`) work on a deep copy, so the input is never mutated and a
+  failed patch leaves it untouched.
+
+- **OS separators in `std.os`.** `pathSeparator()`, `lineSeparator()` and
+  `envSeparator()` answer the platform's separators from `platform()`, so they
+  are identical on the VM and in a binary and need no host.
+
 - **JSON Pointer in `std.json`.** `pointer(document, path)`,
   `tryPointer(document, path)` and `hasPointer(document, path)` resolve RFC 6901
   pointers over a parsed document, with `~0`/`~1` escaping and the array-index
@@ -303,6 +403,32 @@ may change between minor versions.
   portable surface, and the VM, AOT and WebAssembly fixtures still agree.
 
 ### Fixed
+
+- **`Dialog` places its actions at the bottom-right.** The message and button
+  row shared a `Column`, so the buttons followed the message and stayed at the
+  top of the card; the close glyph was also drawn against the top of its hit
+  box instead of its centre. `Dialog` now re-places the action row against the
+  inner bottom-right corner, and `Modal` centres the close glyph vertically.
+  `ui_dialog` pins both positions.
+
+- **The NetBeans options panel is reachable.** The module declared the "Oskel"
+  category in the Options dialog with `@ContainerRegistration` and never
+  registered the panel inside it, so the category opened on an empty page and
+  the compiler path and the two check switches could not be set. A
+  `@OptionsPanelController.SubRegistration(location = "Oskel")` on
+  `OskelOptionsPanelController` fills it, and `netbeans_module` now compares the
+  container's id with the controller's location. Found in a real IDE: the
+  headless checks compile the annotations but cannot see an empty panel.
+
+- **The grammar's type-annotation rule is a regex Oniguruma can compile.**
+  `editors/vscode/syntaxes/oskel.tmLanguage.json` matched a capitalised user
+  type after a colon with `(?<=:\s*)[A-Z][A-Za-z0-9_]*\b`, a look-behind that
+  can match more than one length; Oniguruma — the tokenizer of both VS Code and
+  NetBeans — rejects it. VS Code dropped the rule silently, so the annotation
+  was never highlighted, and the NetBeans module threw while it rebuilt the
+  token hierarchy, which left an `.oskl` file impossible to type into. The colon
+  is now part of the match and only the identifier is captured, and
+  `check_vscode_grammar.cmake` fails on any variable-length look-behind.
 
 - **Asynchronous socket reads decode a multibyte character split across two
   reads.** `std.internal.net_async.recvExact` decoded each `recvSome` result on
