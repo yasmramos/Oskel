@@ -171,4 +171,61 @@ assert(!std.json.tryPointer(doc, "/a/b/0/x").ok);
 assert(!std.json.tryPointer(doc, "/a/~2").ok);
 assertEq(std.json.tryPointer(doc, "/a/b/1").value, 20);
 
+// --- JSON Patch (RFC 6902) --------------------------------------------------
+
+let patched = std.json.applyPatch(
+  {"a": {"b": [1, 2]}, "x": 1},
+  [
+    {"op": "add", "path": "/a/b/-", "value": 3},
+    {"op": "replace", "path": "/a/b/0", "value": 10},
+    {"op": "remove", "path": "/x"},
+    {"op": "add", "path": "/y", "value": {"z": true}},
+    {"op": "test", "path": "/y/z", "value": true},
+  ]);
+assertEq(patched, {"a": {"b": [10, 2, 3]}, "y": {"z": true}});
+
+let original = {"a": [1, 2]};
+let replaced = std.json.setPointer(original, "/a/1", 9);
+assertEq(replaced, {"a": [1, 9]});
+assertEq(original, {"a": [1, 2]});
+
+assertEq(std.json.addPointer({"a": [1]}, "/a/1", 2), {"a": [1, 2]});
+assertEq(std.json.addPointer({"a": [1]}, "/a/-", 2), {"a": [1, 2]});
+assertEq(std.json.addPointer({"a": [1]}, "/a/0", 0), {"a": [0, 1]});
+assertEq(std.json.removePointer({"a": [1, 2], "b": 3}, "/b"), {"a": [1, 2]});
+
+assertEq(std.json.applyPatch({"a": {"n": 1}}, [{"op": "copy", "from": "/a", "path": "/b"}]),
+  {"a": {"n": 1}, "b": {"n": 1}});
+assertEq(std.json.applyPatch({"a": [1, 2, 3]}, [{"op": "move", "from": "/a/0", "path": "/a/2"}]),
+  {"a": [2, 3, 1]});
+assertEq(std.json.applyPatch({"a": 1}, [{"op": "replace", "path": "", "value": 2}]), 2);
+
+let failed = std.json.tryApplyPatch({"a": 1}, [{"op": "remove", "path": "/b"}]);
+assert(!failed.ok);
+assert(failed.error.contains("is not in the object"));
+let badOp = std.json.tryApplyPatch({}, [{"op": "nope", "path": ""}]);
+assert(!badOp.ok);
+assert(badOp.error.contains("unknown operation"));
+let failedTest = std.json.tryApplyPatch({"a": 1}, [{"op": "test", "path": "/a", "value": 2}]);
+assert(!failedTest.ok);
+assert(failedTest.error.contains("test failed"));
+
+// --- JsonReader -------------------------------------------------------------
+
+let reader = std.json.JsonReader("1\n[2, 3]\n{\"a\": 4}\nnull\n");
+assertEq(reader.next(), 1);
+assertEq(reader.next(), [2, 3]);
+assertEq(reader.next().a, 4);
+assertEq(reader.next(), nil);
+assert(reader.eof());
+assert(!std.json.JsonReader("null").eof());
+let emptyReader = std.json.JsonReader("   ");
+assert(emptyReader.eof());
+assertEq(emptyReader.next(), nil);
+let badReader = std.json.JsonReader("1 x");
+assertEq(badReader.next(), 1);
+let badNext = pcall(() => badReader.next());
+assert(!badNext.ok);
+assert(badNext.error.message.contains("json.parse"));
+
 print("std.json ok");
