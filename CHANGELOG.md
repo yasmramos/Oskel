@@ -112,6 +112,16 @@ may change between minor versions.
 
 ### Changed
 
+- **A lambda no longer needs a type annotation.** The strict signature rule
+  (BACKLOG item 43) rejected any `fn` or lambda that left a parameter or return
+  type out. A lambda is an expression whose parameter types come from context,
+  so it is now exempt: `xs.filter(n => n % 2 == 0)`, `let f = n => n * 2`,
+  `[n => n]` and `(n => n)(5)` compile, with the parameter dynamic when no
+  context supplies it (an explicit `(n: int)` is still checked against its
+  type). A named `fn` keeps the rule. The annotation is erased before the
+  bytecode, so the VM, AOT and WebAssembly stay identical;
+  `tests/103_lambda_inference.oskl` covers the shapes on all three engines.
+
 - **The standard library exercises `switch` and `??` where they read better.**
   `std.http.status.statusText`, `std.log.levelOf`/`levelName` and
   `std.terminal.code` dispatch one subject through a `switch` instead of an
