@@ -13,14 +13,14 @@
 // The separator is `/` on every platform. Windows accepts `/` in every API
 // this language reaches (the file builtins and the C runtime both do), so a
 // single separator keeps the module deterministic and portable; a Windows path
-// that already uses `\` is normalised to `/` on the way in (see `_toSlashes`).
+// that already uses `\` is normalised to `/` on the way in (see `toSlashes`).
 //
 // The module is pure Oskel over the portable primitive surface (indexing,
-// slicing, `len`, `ord`/`chr`, `str`, `panic`, `for ... in`, closures), so it
-// behaves identically on the development VM and under `oskel build` on every
-// AOT target. It deliberately avoids the collection and string methods
-// (`.split`, `.join`, ...) and the `pcall` builtin, which the AOT
-// backend does not implement yet (DEVELOPMENT.md PHASE 7f).
+// slicing, `len`, `ord`/`chr`, `str`, `panic`, `for ... in`, closures and
+// `push`), so it behaves identically on the development VM, under `oskel build`
+// and on WebAssembly. It avoids the string methods (`.split`, `.join`, ...)
+// that would build intermediate arrays, and the `pcall` builtin it does not
+// need.
 //
 // Deviations from POSIX `posixpath`, all deliberate:
 //   - `basename("a/b/")` is `"b"`, not `""`: a trailing separator is ignored,
@@ -38,10 +38,12 @@
 
 const _SEP = "/";
 
-// Windows spells the separator `\`. The file builtins and the C runtime accept
-// `/` everywhere, so a `\` is folded to `/` before anything else looks at the
-// path; a drive letter (`C:\a`) keeps its colon and becomes `C:/a`.
-fn _toSlashes(p: string): string {
+// Folds a Windows `\` separator to `/`, the separator every function here
+// uses. `normalize`, `join` and `split` call it before they look at the path;
+// a caller that hands a path to a builtin directly can use it too. A drive
+// letter (`C:\a`) keeps its colon and becomes `C:/a`.
+@MustUse
+fn toSlashes(p: string): string {
   var out = "";
   for c in p {
     out = out + (c == "\\" ? _SEP : c);
@@ -80,7 +82,7 @@ fn _isWindows(): bool {
 // no root. The argument is usually already in slash form; folding it again is
 // idempotent.
 fn _root(p: string): string {
-  let text = _toSlashes(p);
+  let text = toSlashes(p);
   if (len(text) == 0) {
     return "";
   }
@@ -133,7 +135,7 @@ fn join(rest: string...): string {
     }
     raw = raw + part;
   }
-  return _collapseSlashes(_toSlashes(raw));
+  return _collapseSlashes(toSlashes(raw));
 }
 
 // --- components ------------------------------------------------------------
@@ -147,7 +149,7 @@ fn join(rest: string...): string {
 //   basename("a")          -> "a"
 @MustUse
 fn basename(p: string): string {
-  let text = _toSlashes(p);
+  let text = toSlashes(p);
   if (text == "") {
     return "";
   }
@@ -171,7 +173,7 @@ fn basename(p: string): string {
 //   dirname("a")          -> "."
 @MustUse
 fn dirname(p: string): string {
-  let text = _toSlashes(p);
+  let text = toSlashes(p);
   if (text == "") {
     return ".";
   }
@@ -290,13 +292,13 @@ fn _replaceName(p: string, name: string): string {
 //   split("")     -> []
 @MustUse
 fn split(p: string): array {
-  let text = _toSlashes(p);
+  let text = toSlashes(p);
   let parts = [];
   if (text == "") {
     return parts;
   }
   if (text[0] == _SEP) {
-    parts[len(parts)] = _SEP;
+    parts.push(_SEP);
   }
   var i = 0;
   while (i < len(text)) {
@@ -310,7 +312,7 @@ fn split(p: string): array {
     while (i < len(text) && text[i] != _SEP) {
       i = i + 1;
     }
-    parts[len(parts)] = text[start:i];
+    parts.push(text[start:i]);
   }
   return parts;
 }
