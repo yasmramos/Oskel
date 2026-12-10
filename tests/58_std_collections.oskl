@@ -258,4 +258,16 @@ for k, group in byParity {
 }
 assertEq(sort(groupSizes), [3, 5]);
 
+// `unzip` is the inverse of `zip`, and `indexBy` keeps the last element per key.
+assertEq(unzip(zip([1, 2, 3], ["a", "b"])), [[1, 2], ["a", "b"]]);
+assertEq(unzip([]), [[], []]);
+let byId = indexBy([{id: "a", n: 1}, {id: "b", n: 2}], x: any => x.id);
+assertEq(byId["a"].n, 1);
+assertEq(byId["b"].n, 2);
+let lastWins = indexBy([{id: "a", n: 1}, {id: "a", n: 2}], x: any => x.id);
+assertEq(lastWins["a"].n, 2);
+let badPair = pcall(() => unzip([[1]]));
+assert(!badPair.ok);
+assert(badPair.error.message.contains("expected [a, b] pairs"));
+
 print("collections ok");
