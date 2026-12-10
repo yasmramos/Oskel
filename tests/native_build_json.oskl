@@ -36,3 +36,5 @@ print("patch =", patched, std.json.pointer(patched, "/a/2"));
 print("setPointer =", std.json.setPointer({"a": 1}, "/a", 2));
 print("removePointer =", std.json.removePointer({"a": 1, "b": 2}, "/b"));
 print("tryApplyPatch =", std.json.tryApplyPatch({}, [{"op": "nope", "path": ""}]).ok);
+let reader = std.json.JsonReader("1 2 {\"a\": 3}");
+print("reader =", reader.next(), reader.next(), reader.next().a, reader.eof());

@@ -932,3 +932,46 @@ fn stringify(value: any, rest: int...): string {
   }
   return _encode(value, indent, 0);
 }
+
+// --- public: JsonReader -----------------------------------------------------
+
+// Reads a sequence of JSON values from one string -- JSON Lines, or any text
+// with several whitespace-separated values. `next()` parses one value and
+// advances; `eof()` tells the end of the input apart from a `null` value.
+//
+//   let r = JsonReader("1 2 {\"a\": 3}");
+//   r.next()   // 1
+//   r.next()   // 2
+//   r.next().a // 3
+//   r.eof()    // true
+class JsonReader {
+  state: map;
+
+  fn init(text: string): void {
+    self.state = {text: text, pos: 0, error: nil};
+  }
+
+  // True when no non-whitespace text is left.
+  fn eof(): bool {
+    _skipSpace(self.state);
+    return self.state.pos >= len(self.state.text);
+  }
+
+  // The next value, or `nil` at the end of the input. Check `eof()` to tell a
+  // `null` value from the end.
+  fn next(): any {
+    if (self.eof()) {
+      return nil;
+    }
+    let value = _parseValue(self.state, 0);
+    if (self.state.error != nil) {
+      panic("json.parse: " + self.state.error + " (at position " + str(self.state.pos) + ")");
+    }
+    return value;
+  }
+
+  // The position of the next unread character.
+  fn position(): int {
+    return self.state.pos;
+  }
+}

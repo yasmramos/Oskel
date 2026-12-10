@@ -3959,6 +3959,18 @@ Details:
   it. `setPointer` replaces an existing value, `addPointer` follows `add`, and
   `removePointer` follows `remove`; the root pointer `""` replaces the document
   in `setPointer`/`addPointer` and is an error in `removePointer`.
+- A `JsonReader` reads a sequence of values from one string -- JSON Lines or
+  any whitespace-separated text -- without building an array:
+
+  | Method | Description |
+  | --- | --- |
+  | `next()` | The next value, or `nil` at the end. |
+  | `eof()` | `true` when no non-whitespace text is left. |
+  | `position()` | The position of the next unread character. |
+
+  `next()` answers `nil` both at the end and for a `null` value, so check
+  `eof()` to tell them apart; a malformed value is a `json.parse` runtime error
+  carrying its position.
 
 ```oskel
 import std.json.*;

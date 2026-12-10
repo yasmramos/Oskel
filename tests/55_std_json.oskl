@@ -210,4 +210,22 @@ let failedTest = std.json.tryApplyPatch({"a": 1}, [{"op": "test", "path": "/a", 
 assert(!failedTest.ok);
 assert(failedTest.error.contains("test failed"));
 
+// --- JsonReader -------------------------------------------------------------
+
+let reader = std.json.JsonReader("1\n[2, 3]\n{\"a\": 4}\nnull\n");
+assertEq(reader.next(), 1);
+assertEq(reader.next(), [2, 3]);
+assertEq(reader.next().a, 4);
+assertEq(reader.next(), nil);
+assert(reader.eof());
+assert(!std.json.JsonReader("null").eof());
+let emptyReader = std.json.JsonReader("   ");
+assert(emptyReader.eof());
+assertEq(emptyReader.next(), nil);
+let badReader = std.json.JsonReader("1 x");
+assertEq(badReader.next(), 1);
+let badNext = pcall(() => badReader.next());
+assert(!badNext.ok);
+assert(badNext.error.message.contains("json.parse"));
+
 print("std.json ok");
