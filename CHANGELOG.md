@@ -15,6 +15,12 @@ may change between minor versions.
   in both directions, `current()`, `count()` and `index` read it, and
   `onChange(index)` runs after every move. It is plain Oskel over the portable
   surface; `examples/ui/carousel.oskl` and its screenshot show a small gallery.
+- **Split button.** `std.ui.SplitButton` pairs a primary action with a
+  chevron that opens a `Menu` of related actions. The menu flips and clamps
+  to the viewport, closes on selection or an outside click, and keeps the
+  menu's separators, checks, submenus and keyboard navigation. It is plain
+  Oskel over the portable surface; `examples/ui/split_button.oskl` and its
+  screenshot show a deployment menu.
 - **Date range picker.** `std.ui.DateRangePicker` puts two inline
   `DatePicker`s side by side and keeps the range ordered: a start after the end
   moves the end with it, and the reverse. `range()`, `days()`, `text()` and
