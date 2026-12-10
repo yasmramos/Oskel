@@ -23,7 +23,8 @@ The public UI examples render as:
 and after a wheel scroll, without moving its caret. The GIF is the useful
 view: the right field moves while the left one stays at the top.
 
-![Oskel Input scroll](../examples/ui/screenshots/input_scroll.gif)
+<img src="../examples/ui/screenshots/input_scroll.gif" width="520"
+     alt="Oskel Input scroll">
 
 The gallery uses the dark palette and shows the application widgets together:
 `Select`, `Spinner`, `Badge`, `TabView`, `Breadcrumb` and a resizable `Table`
@@ -45,8 +46,9 @@ image stays reproducible.
 default `display-list` renderer runs the example with `--dump`, which prints
 the widget display list as JSON, and paints it with `skia-python`; the wheel is
 installed into `.tools/screenshot-venv`, and no SDL3 or Skia build is needed.
-`--gif` dumps `input_scroll` once per scroll offset and assembles the frames
-with Pillow.
+`--gif` dumps `input_scroll` once per 8 px scroll offset, renders each frame at
+2x and assembles the frames with Pillow at 256 colours, so text stays sharp and
+the palette does not add coloured fringes.
 The `native` renderer builds the real vcpkg bundle with
 `tools/prepare_ui_deps.py`, runs the example under Xvfb and captures the actual
 window with ImageMagick.
