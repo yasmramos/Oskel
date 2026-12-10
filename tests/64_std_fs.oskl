@@ -9,7 +9,22 @@ import std.fs.File as DirectFile;
 import std.fs.dir;
 import std.path;
 
-let dir = "oskel_fs_test_dir";
+// The VM run and the AOT image of this fixture run concurrently under `ctest`,
+// so each process takes its own directory: `makeDir` is atomic, and the loser
+// of the race moves to the next name.
+fn _uniqueDir(): string {
+  var i = 0;
+  while (i < 1000) {
+    let candidate = "oskel_fs_test_dir_" + str(i);
+    if (pcall(() => std.fs.dir.makeDir(candidate)).ok) {
+      return candidate;
+    }
+    i = i + 1;
+  }
+  panic("64_std_fs: cannot create a test directory");
+}
+
+let dir = _uniqueDir();
 
 // `clean` has to be recursive: the fixture builds a nested `walkdir`, and a
 // `remove` on a directory fails, so a second run in the same tree -- the VM and
@@ -59,6 +74,25 @@ fn testFileClass(): void {
   assertEq(reader.size(), 8);
   assertEq(reader.position(), 3);
   reader.close();
+}
+
+fn testLines(): void {
+  std.fs.writeLines("lines2.txt", ["one", "two", ""]);
+  assertEq(std.fs.readText("lines2.txt"), "one\ntwo\n\n");
+  assertEq(std.fs.readLines("lines2.txt"), ["one", "two", ""]);
+
+  std.fs.writeLines("empty.txt", []);
+  assertEq(std.fs.readText("empty.txt"), "");
+  assertEq(std.fs.readLines("empty.txt"), []);
+
+  let bad = pcall(() => std.fs.writeLines("bad.txt", ["a\nb"]));
+  assert(!bad.ok);
+  assert(bad.error.message.contains("must not contain a newline"));
+
+  let notString = pcall(() => std.fs.writeLines("bad.txt", [1]));
+  assert(!notString.ok);
+  assert(notString.error.message.contains("expected a string"));
+  assert(!std.fs.exists("bad.txt"));
 }
 
 fn testCopyFile(): void {
@@ -233,6 +267,7 @@ fn main(): void {
   testCopyFile();
   testWalk();
   testDirectories();
+  testLines();
   testPathHelpers();
   testErrors();
 
