@@ -15,6 +15,11 @@
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
+// <windows.h> redefines `IN` (the input-annotation macro) after
+// `bytecode.h` has cleared it, and the liveness dump names that opcode.
+#ifdef IN
+#undef IN
+#endif
 #else
 #include <csignal>
 #include <spawn.h>
