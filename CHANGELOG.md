@@ -42,6 +42,13 @@ may change between minor versions.
   portable surface; `examples/ui/time_picker.oskl` and its screenshot show a
   scheduling form.
 
+- **Sparklines.** `std.ui.Sparkline` scales a series into a small chart and
+  draws a continuous line or a row of bars. `withRange` pins the vertical
+  scale, `withStyle` sets the line and background, and `withGap`, `withPadding`,
+  `withLineWidth` and `withLastPoint` tune the plot. It is plain Oskel over the
+  portable display list, so the VM, `oskel build` and WebAssembly agree on
+  every rect. `examples/ui/sparkline.oskl` and its screenshot show a trend
+  dashboard.
 - **Dialogs.** `std.ui.Dialog` wraps `Modal` with a wrapped message and a
   caller-supplied button row, and `std.ui.ConfirmDialog` is the Cancel/confirm
   helper over it. Both stay on the portable Oskel surface, so the VM,

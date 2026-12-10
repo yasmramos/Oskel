@@ -86,6 +86,7 @@ import std.ui.widgets.Stepper as StepperClass;
 import std.ui.widgets.Alert as AlertClass;
 import std.ui.widgets.Select as SelectClass;
 import std.ui.widgets.TabView as TabViewClass;
+import std.ui.widgets.Sparkline as SparklineClass;
 import std.ui.widgets.Spinner as SpinnerClass;
 import std.ui.widgets.Modal as ModalClass;
 import std.ui.widgets.Dialog as DialogClass;
@@ -159,6 +160,7 @@ let Stepper = StepperClass;
 let Alert = AlertClass;
 let Select = SelectClass;
 let TabView = TabViewClass;
+let Sparkline = SparklineClass;
 let Spinner = SpinnerClass;
 let Modal = ModalClass;
 let Dialog = DialogClass;
@@ -1123,6 +1125,14 @@ fn _applyThemeNode(node: any, t: any): void {
       node.shadowColor = t.dark ? 0x66000000 : 0x22000000;
     }
     _themeRadius(node, t.radiusLarge);
+  } else if (kind == "Sparkline") {
+    if (node.color == 0xFF2563EB) {
+      node.color = t.accent;
+    }
+    if (node.lastColor == 0xFF1D4ED8) {
+      node.lastColor = t.accent;
+    }
+    _themeRadius(node, t.radiusSmall);
   } else if (kind == "Spinner") {
     if (node.color == 0xFF2563EB) {
       node.color = t.accent;
