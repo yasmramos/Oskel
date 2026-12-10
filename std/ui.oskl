@@ -541,8 +541,7 @@ fn _applyThemeNode(node: any, t: any): void {
       node.color = t.text;
     }
     _themeRadius(node, t.radiusSmall);
-  } else if (kind == "TextField" || kind == "Input" || kind == "SearchField" || kind == "TimePicker" ||
-  } else if (kind == "TextField" || kind == "Input" || kind == "NumberField" || kind == "TimePicker" ||
+  } else if (kind == "TextField" || kind == "Input" || kind == "SearchField" || kind == "NumberField" || kind == "TimePicker" ||
              kind == "Combobox" || kind == "CodeEditor") {
     if (node.background == 0xFFFFFFFF) {
       node.background = t.surface;
