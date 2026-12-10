@@ -11,6 +11,12 @@ may change between minor versions.
 
 ### Added
 
+- **Dialogs.** `std.ui.Dialog` wraps `Modal` with a wrapped message and a
+  caller-supplied button row, and `std.ui.ConfirmDialog` is the Cancel/confirm
+  helper over it. Both stay on the portable Oskel surface, so the VM,
+  `oskel build` and WebAssembly share the layout, focus trap and close paths.
+  `examples/ui/dialog.oskl` and its screenshot show the destructive
+  confirmation case.
 - **The third application-widget batch.** `std.ui` now exports `Accordion`,
   `Timeline`, `Drawer` and `CommandPalette`. `Accordion` reports its open
   sections and supports multiple expansion; `Timeline` renders status events;
