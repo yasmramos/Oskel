@@ -59,3 +59,79 @@ print("truthy nil", truthy(nil));
 print("truthy false", truthy(false));
 print("truthy true", truthy(true));
 print("truthy array", truthy([]));
+
+// `ADD`/`SUB`/`MUL` leave their result in the register pair the next
+// instruction loads its left operand from, and the slot loads the compiler puts
+// between the two (`GETLOCAL`, `GETGLOBAL`, `LOADK`) leave that pair alone, so
+// `a + b + c` and `(a + b) % c` take the intermediate from the register instead
+// of from the register file. The shapes below pin every consumer of that pair:
+//
+//   * the left-deep chains, which always have one slot load in between;
+//   * the operators that only the runtime helper implements (`%`, `/`, `<<`,
+//     `&`, `|`, `^`, `**`, unary `-` and `~`) and the comparisons;
+//   * the non-`int` pairs, which reach the helper from the same pair and answer
+//     in rax:rdx, so the slow path has to move the result back.
+fn chain(a: int, b: int, c: int): int { return a + b + c; }
+fn chainSub(a: int, b: int, c: int): int { return a + b - c; }
+fn chainMul(a: int, b: int, c: int): int { return a * b * c; }
+fn sumMod(a: int, b: int, c: int): int { return (a + b) % c; }
+fn sumDiv(a: int, b: int, c: int): int { return (a + b) / c; }
+fn sumShift(a: int, b: int, c: int): int { return (a + b) << c; }
+fn sumAnd(a: int, b: int, c: int): int { return (a + b) & c; }
+fn sumOr(a: int, b: int, c: int): int { return (a + b) | c; }
+fn sumXor(a: int, b: int, c: int): int { return (a + b) ^ c; }
+fn sumPow(a: int, b: int): int { return (a + b) ** 2; }
+fn sumLt(a: int, b: int, c: int): bool { return (a + b) < c; }
+fn sumEq(a: int, b: int, c: int): bool { return (a + b) == c; }
+fn sumNeg(a: int, b: int): int { return -(a + b); }
+fn sumBitNot(a: int, b: int): int { return ~(a + b); }
+
+print("chain", chain(1, 2, 3), chain(-5, 7, -11));
+print("chain sub", chainSub(10, 4, 3), chainSub(-2, -8, 5));
+print("chain mul", chainMul(2, 3, 4), chainMul(-3, 5, -2));
+print("sum mod", sumMod(17, 5, 7), sumMod(-17, 5, 7));
+print("sum div", sumDiv(17, 5, 3), sumDiv(-17, 5, 3));
+print("sum shift", sumShift(1, 2, 3), sumShift(5, 3, 1));
+print("sum and", sumAnd(12, 10, 9), sumOr(12, 10, 9), sumXor(12, 10, 9));
+print("sum pow", sumPow(2, 3), sumPow(-4, 4));
+print("sum cmp", sumLt(1, 2, 4), sumLt(3, 2, 4), sumEq(1, 2, 3), sumEq(1, 2, 4));
+print("sum unary", sumNeg(3, 4), sumBitNot(0, 0));
+
+// The same pair through the helper on both sides: a string concatenation whose
+// result is compared, and one that reaches an operator that rejects it. A
+// carried value that was not moved back from rax:rdx names the wrong type here.
+fn floatChain(a: any, b: any, c: any): any { return (a + b) * c; }
+fn textEq(a: any, b: any, c: any): bool { return (a + b) == c; }
+fn textMod(a: any, b: any, c: any): any { return (a + b) % c; }
+
+print("float chain", floatChain(1.5, 2.25, 2.0), floatChain(1, 0.5, 4));
+print("text eq", textEq("ab", "cd", "abcd"), textEq("ab", "cd", "abce"));
+print("text mod", pcall(textMod, "a", "b", 2));
+
+// The loop shapes: `loopMod` calls a function, so the loop stays in the
+// interpreter, and `loopChain` is the body the promotion takes over.
+fn bump(v: int): int { return v; }
+
+fn loopMod(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) {
+    acc = (acc + i) % 997;
+    acc = bump(acc);
+    i = i + 1;
+  }
+  return acc;
+}
+
+fn loopChain(n: int): int {
+  var acc = 0;
+  var i = 0;
+  while (i < n) {
+    acc = acc + i * 2;
+    i = i + 1;
+  }
+  return acc;
+}
+
+print("loop mod", loopMod(2000), loopMod(0), loopMod(1));
+print("loop chain", loopChain(2000), loopChain(0), loopChain(1));
