@@ -34,10 +34,18 @@ fn testProcess(): void {
   assertEq(std.os.cwd(), std.fs.dir.currentDir());
 }
 
+fn testSeparators(): void {
+  let windows = std.os.isWindows();
+  assertEq(std.os.pathSeparator(), windows ? "\\" : "/");
+  assertEq(std.os.lineSeparator(), windows ? "\r\n" : "\n");
+  assertEq(std.os.envSeparator(), windows ? ";" : ":");
+}
+
 fn main(): void {
   testPlatform();
   testArchitecture();
   testProcess();
+  testSeparators();
   print("std.os/std.sys ok");
 }
 

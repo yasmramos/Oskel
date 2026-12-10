@@ -76,6 +76,8 @@ EXAMPLES = [
     ("otp_input", ROOT / "examples/ui/otp_input.oskl",
      "Oskel verification code",
      ROOT / "examples/ui/screenshots/otp_input.png"),
+    ("dialog", ROOT / "examples/ui/dialog.oskl", "Oskel dialog",
+     ROOT / "examples/ui/screenshots/dialog.png"),
     ("time_picker", ROOT / "examples/ui/time_picker.oskl",
      "Oskel time picker",
      ROOT / "examples/ui/screenshots/time_picker.png"),
