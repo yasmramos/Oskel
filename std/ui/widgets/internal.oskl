@@ -185,6 +185,12 @@ fn walk(node: any, visit: function): void {
     walk(node.content, visit);
     return;
   }
+  if (kind == "TransferList") {
+    for child in node.children {
+      walk(child, visit);
+    }
+    return;
+  }
   if (isSingleChild(kind)) {
     // `visibleChild` hides a collapsed Expander's content from layout, but a
     // theme must reach it before the user expands the section.

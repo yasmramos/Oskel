@@ -1,0 +1,156 @@
+// `std.ui.widgets.TransferList` is a class module: one file, one public class.
+
+import std.ui.widgets.Button as Button;
+import std.ui.widgets.Column as Column;
+import std.ui.widgets.List as List;
+import std.ui.widgets.Row as Row;
+import std.ui.widgets.Text as Text;
+import std.ui.widgets.internal as internal;
+
+// Two lists with a set of buttons between them: the left list holds the items
+// that can be picked, the right list the picked ones. `onChange` receives the
+// selected items after every move.
+class TransferList extends Row {
+  available: array;
+  picked: array;
+  onChange: any = nil;
+  leftTitle: string = "Available";
+  rightTitle: string = "Selected";
+  listWidth: int = 180;
+  leftList;
+  rightList;
+  leftIndex: int = -1;
+  rightIndex: int = -1;
+
+  fn init(items: array, onChange: any) {
+    self.available = items;
+    self.picked = [];
+    self.onChange = onChange;
+    super(8, []);
+    self._rebuild();
+  }
+
+  fn withTitles(leftTitle: string, rightTitle: string) {
+    self.leftTitle = leftTitle;
+    self.rightTitle = rightTitle;
+    self._rebuild();
+    return self;
+  }
+
+  fn withListWidth(width: int) {
+    if (width >= 80) {
+      self.listWidth = width;
+    }
+    self._rebuild();
+    return self;
+  }
+
+  fn items(): array {
+    return self.picked;
+  }
+
+  fn moveRight(): bool {
+    return self._move(self.leftIndex, true);
+  }
+
+  fn moveLeft(): bool {
+    return self._move(self.rightIndex, false);
+  }
+
+  fn moveAllRight(): bool {
+    if (len(self.available) == 0) {
+      return false;
+    }
+    for item in self.available {
+      self.picked[len(self.picked)] = item;
+    }
+    self.available = [];
+    self.leftIndex = -1;
+    self._changed();
+    return true;
+  }
+
+  fn moveAllLeft(): bool {
+    if (len(self.picked) == 0) {
+      return false;
+    }
+    for item in self.picked {
+      self.available[len(self.available)] = item;
+    }
+    self.picked = [];
+    self.rightIndex = -1;
+    self._changed();
+    return true;
+  }
+
+  fn _move(index: int, fromLeft: bool): bool {
+    let from = fromLeft ? self.available : self.picked;
+    if (index < 0 || index >= len(from)) {
+      return false;
+    }
+    let item = from[index];
+    let next = [];
+    var i = 0;
+    while (i < len(from)) {
+      if (i != index) {
+        next[len(next)] = from[i];
+      }
+      i = i + 1;
+    }
+    if (fromLeft) {
+      self.available = next;
+      self.picked[len(self.picked)] = item;
+      self.leftIndex = -1;
+    } else {
+      self.picked = next;
+      self.available[len(self.available)] = item;
+      self.rightIndex = -1;
+    }
+    self._changed();
+    return true;
+  }
+
+  fn _changed() {
+    self._rebuild();
+    if (self.onChange != nil) {
+      self.onChange(self.picked);
+    }
+  }
+
+  fn _rebuild() {
+    self.leftList = List(self.available, self.leftIndex, ((index: int) => {
+      self.leftIndex = index;
+    })).withStyle(0xFFFFFFFF, 0xFFF3F4F6, 0xFFDBEAFE, 0xFF111827,
+        0xFF1D4ED8);
+    self.leftList.preferredWidth = self.listWidth;
+    self.rightList = List(self.picked, self.rightIndex, ((index: int) => {
+      self.rightIndex = index;
+    })).withStyle(0xFFFFFFFF, 0xFFF3F4F6, 0xFFDBEAFE, 0xFF111827,
+        0xFF1D4ED8);
+    self.rightList.preferredWidth = self.listWidth;
+    self.children = [
+      Column(6, [
+        Text(self.leftTitle, 14),
+        self.leftList,
+      ]),
+      Column(6, [
+        Button(">", ((text: string) => {
+          _ = self.moveRight();
+        })),
+        Button("<", ((text: string) => {
+          _ = self.moveLeft();
+        })),
+        Button(">>", ((text: string) => {
+          _ = self.moveAllRight();
+        })),
+        Button("<<", ((text: string) => {
+          _ = self.moveAllLeft();
+        })),
+      ]),
+      Column(6, [
+        Text(self.rightTitle, 14),
+        self.rightList,
+      ]),
+    ];
+  }
+}
