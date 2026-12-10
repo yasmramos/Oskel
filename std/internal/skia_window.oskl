@@ -267,30 +267,62 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
           }
         } else if (key == sdl.SDLK_HOME) {
           var changed = false;
-          if (sdl.shiftDown()) {
-            changed = ui.selectHomeFocused(root);
-          } else {
-            changed = ui.homeFocused(root);
+          if (sdl.ctrlDown()) {
+            if (sdl.shiftDown()) {
+              changed = ui.selectDocumentHomeFocused(root);
+            } else {
+              changed = ui.documentHomeFocused(root);
+            }
+          }
+          if (!changed) {
+            if (sdl.shiftDown()) {
+              changed = ui.selectHomeFocused(root);
+            } else {
+              changed = ui.homeFocused(root);
+            }
           }
           if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_END) {
           var changed = false;
-          if (sdl.shiftDown()) {
-            changed = ui.selectEndFocused(root);
-          } else {
-            changed = ui.endFocused(root);
+          if (sdl.ctrlDown()) {
+            if (sdl.shiftDown()) {
+              changed = ui.selectDocumentEndFocused(root);
+            } else {
+              changed = ui.documentEndFocused(root);
+            }
+          }
+          if (!changed) {
+            if (sdl.shiftDown()) {
+              changed = ui.selectEndFocused(root);
+            } else {
+              changed = ui.endFocused(root);
+            }
           }
           if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_PAGEUP) {
-          if (ui.pageFocused(root, -1)) {
+          var changed = false;
+          if (sdl.shiftDown()) {
+            changed = ui.selectPageFocused(root, -1);
+          }
+          if (!changed) {
+            changed = ui.pageFocused(root, -1);
+          }
+          if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_PAGEDOWN) {
-          if (ui.pageFocused(root, 1)) {
+          var changed = false;
+          if (sdl.shiftDown()) {
+            changed = ui.selectPageFocused(root, 1);
+          }
+          if (!changed) {
+            changed = ui.pageFocused(root, 1);
+          }
+          if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_LEFT) {
@@ -336,11 +368,25 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_UP) {
-          if (ui.adjustFocused(root, -1)) {
+          var changed = false;
+          if (sdl.shiftDown()) {
+            changed = ui.selectAdjustFocused(root, -1);
+          }
+          if (!changed) {
+            changed = ui.adjustFocused(root, -1);
+          }
+          if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         } else if (key == sdl.SDLK_DOWN) {
-          if (ui.adjustFocused(root, 1)) {
+          var changed = false;
+          if (sdl.shiftDown()) {
+            changed = ui.selectAdjustFocused(root, 1);
+          }
+          if (!changed) {
+            changed = ui.adjustFocused(root, 1);
+          }
+          if (changed) {
             ui.layoutWith(root, viewWidth, viewHeight, measure);
           }
         }

@@ -473,11 +473,11 @@ class Input extends TextField {
     return self.selectTo(lines[index].end);
   }
 
-  // Move the caret by one row, preserving the horizontal offset as closely as
-  // the target row allows.
-  fn adjust(delta: int): bool {
+  // The caret index one row away, preserving the horizontal offset as closely
+  // as the target row allows; -1 means the caret cannot move.
+  fn _rowTarget(delta: int): int {
     if (self.disabled || delta == 0) {
-      return false;
+      return -1;
     }
     let lines = self._lines(self.value);
     let current = self._lineIndex(lines, self.caret);
@@ -489,7 +489,7 @@ class Input extends TextField {
       target = len(lines) - 1;
     }
     if (target == current) {
-      return false;
+      return -1;
     }
     let currentInfo = lines[current];
     var column = self.caret - currentInfo.start;
@@ -515,11 +515,35 @@ class Input extends TextField {
       }
       i = i + 1;
     }
-    return self.caretTo(targetInfo.start + best);
+    return targetInfo.start + best;
+  }
+
+  fn adjust(delta: int): bool {
+    let target = self._rowTarget(delta);
+    if (target < 0) {
+      return false;
+    }
+    return self.caretTo(target);
+  }
+
+  fn adjustSelect(delta: int): bool {
+    let target = self._rowTarget(delta);
+    if (target < 0) {
+      return false;
+    }
+    return self.selectTo(target);
   }
 
   fn page(delta: int): bool {
     return self.adjust(delta * self.rows);
+  }
+
+  fn pageSelect(delta: int): bool {
+    let target = self._rowTarget(delta * self.rows);
+    if (target < 0) {
+      return false;
+    }
+    return self.selectTo(target);
   }
 
   // Wheel scrolling moves the viewport without moving the caret. The next
