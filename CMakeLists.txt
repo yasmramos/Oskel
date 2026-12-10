@@ -1304,6 +1304,23 @@ if(BUILD_TESTING)
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_vscode_diagnostics.cmake")
 
+  # --- The NetBeans module matches the language and the VS Code extension ---
+  # `editors/netbeans` is a second editor for the same grammar. Building it needs
+  # the NetBeans harness, so it is not part of this suite; what is checked here
+  # is everything that drifts silently: the grammar copy is byte for byte the VS
+  # Code one, the MIME type agrees across the Java sources, the resolver and the
+  # layer, every code template expands to code the compiler accepts, the template
+  # set covers every VS Code snippet, and the module's NetBeans-free classes are
+  # compiled and run against the real compiler (the diagnostics parser is fed the
+  # compiler's own caret, which pins the UTF-8 column to the character column).
+  # The last step needs a JDK; without one the check reports the skip and the
+  # remaining assertions still run.
+  add_test(NAME netbeans_module
+    COMMAND ${CMAKE_COMMAND}
+      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -DOSKEL=$<TARGET_FILE:oskel>
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_netbeans_module.cmake")
+
   # --- The language reference's sections agree with themselves ---
   # `docs/language.md` numbers every section and nothing else reads those
   # numbers, so a duplicate, a section left under the wrong chapter, a `§N.M`
