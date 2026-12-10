@@ -1,0 +1,71 @@
+package org.netbeans.modules.oskel;
+
+import javax.swing.text.BadLocationException;
+import javax.swing.text.Document;
+import javax.swing.text.JTextComponent;
+import org.netbeans.api.editor.mimelookup.MimePath;
+import org.netbeans.api.editor.mimelookup.MimeRegistration;
+import org.netbeans.spi.editor.typinghooks.TypedTextInterceptor;
+
+/**
+ * Auto-closing brackets and quotes, the half of the VS Code extension's
+ * {@code language-configuration.json} that is not a setting.
+ *
+ * <p>The decision is in {@link OskelPairing}; this class only moves the caret and
+ * rewrites the typed text, so the rules stay unit-testable.
+ */
+public final class OskelTypedTextInterceptor implements TypedTextInterceptor {
+
+    @MimeRegistration(mimeType = OskelDataObject.MIME_TYPE, service = TypedTextInterceptor.Factory.class)
+    public static final class Factory implements TypedTextInterceptor.Factory {
+
+        @Override
+        public TypedTextInterceptor createTypedTextInterceptor(MimePath mimePath) {
+            return new OskelTypedTextInterceptor();
+        }
+    }
+
+    @Override
+    public boolean beforeInsert(Context context) throws BadLocationException {
+        String text = context.getText();
+        if (text.length() != 1) {
+            return false;
+        }
+        Document document = context.getDocument();
+        int offset = context.getOffset();
+        char typed = text.charAt(0);
+        char before = offset > 0 ? document.getText(offset - 1, 1).charAt(0) : 0;
+        char after = offset < document.getLength() ? document.getText(offset, 1).charAt(0) : 0;
+        if (OskelPairing.decide(typed, before, after) == OskelPairing.Action.SKIP_CLOSER) {
+            JTextComponent component = context.getComponent();
+            component.setCaretPosition(Math.min(offset + 1, document.getLength()));
+            return true;
+        }
+        return false;
+    }
+
+    @Override
+    public void insert(MutableContext context) throws BadLocationException {
+        String text = context.getText();
+        if (text.length() != 1) {
+            return;
+        }
+        Document document = context.getDocument();
+        int offset = context.getOffset();
+        char typed = text.charAt(0);
+        char before = offset > 0 ? document.getText(offset - 1, 1).charAt(0) : 0;
+        char after = offset < document.getLength() ? document.getText(offset, 1).charAt(0) : 0;
+        char closer = OskelPairing.closerFor(typed);
+        if (closer != 0 && OskelPairing.decide(typed, before, after) == OskelPairing.Action.INSERT_PAIR) {
+            context.setText(new String(new char[]{typed, closer}), 1);
+        }
+    }
+
+    @Override
+    public void afterInsert(Context context) throws BadLocationException {
+    }
+
+    @Override
+    public void cancelled(Context context) {
+    }
+}

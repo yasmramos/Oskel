@@ -7,8 +7,24 @@
 import std.fs;
 import std.fs.File as DirectFile;
 import std.fs.dir;
+import std.path;
 
-let dir = "oskel_fs_test_dir";
+// The VM run and the AOT image of this fixture run concurrently under `ctest`,
+// so each process takes its own directory: `makeDir` is atomic, and the loser
+// of the race moves to the next name.
+fn _uniqueDir(): string {
+  var i = 0;
+  while (i < 1000) {
+    let candidate = "oskel_fs_test_dir_" + str(i);
+    if (pcall(() => std.fs.dir.makeDir(candidate)).ok) {
+      return candidate;
+    }
+    i = i + 1;
+  }
+  panic("64_std_fs: cannot create a test directory");
+}
+
+let dir = _uniqueDir();
 
 // `clean` has to be recursive: the fixture builds a nested `walkdir`, and a
 // `remove` on a directory fails, so a second run in the same tree -- the VM and
@@ -58,6 +74,25 @@ fn testFileClass(): void {
   assertEq(reader.size(), 8);
   assertEq(reader.position(), 3);
   reader.close();
+}
+
+fn testLines(): void {
+  std.fs.writeLines("lines2.txt", ["one", "two", ""]);
+  assertEq(std.fs.readText("lines2.txt"), "one\ntwo\n\n");
+  assertEq(std.fs.readLines("lines2.txt"), ["one", "two", ""]);
+
+  std.fs.writeLines("empty.txt", []);
+  assertEq(std.fs.readText("empty.txt"), "");
+  assertEq(std.fs.readLines("empty.txt"), []);
+
+  let bad = pcall(() => std.fs.writeLines("bad.txt", ["a\nb"]));
+  assert(!bad.ok);
+  assert(bad.error.message.contains("must not contain a newline"));
+
+  let notString = pcall(() => std.fs.writeLines("bad.txt", [1]));
+  assert(!notString.ok);
+  assert(notString.error.message.contains("expected a string"));
+  assert(!std.fs.exists("bad.txt"));
 }
 
 fn testCopyFile(): void {
@@ -138,6 +173,51 @@ fn testDirectories(): void {
   assertEq(std.fs.dir.listDir("."), ["lines.txt"]);
 }
 
+fn testPathHelpers(): void {
+  std.fs.dir.makePath("deep/tree/sub");
+  assert(std.fs.dir.isDir("deep/tree"));
+  assert(std.fs.dir.isDir("deep/tree/sub"));
+  std.fs.dir.makePath("deep/tree");
+
+  std.fs.writeText("deep/tree/a.txt", "a");
+  std.fs.writeText("deep/tree/b.log", "b");
+  std.fs.writeText("deep/tree/a-b.txt", "ab");
+  std.fs.writeText("deep/tree/sub/c.txt", "c");
+
+  assertEq(std.fs.dir.files("deep/tree"),
+           ["deep/tree/a-b.txt", "deep/tree/a.txt", "deep/tree/b.log", "deep/tree/sub/c.txt"]);
+  assertEq(std.fs.dir.find("deep/tree", "*.txt"),
+           ["deep/tree/a-b.txt", "deep/tree/a.txt", "deep/tree/sub/c.txt"]);
+  assertEq(std.fs.dir.find("deep/tree", "*a*b*"), ["deep/tree/a-b.txt"]);
+  assertEq(std.fs.dir.find("deep/tree", "*.log"), ["deep/tree/b.log"]);
+  assertEq(std.fs.dir.find("deep/tree", "[ab]*.txt"), ["deep/tree/a-b.txt", "deep/tree/a.txt"]);
+  assertEq(std.fs.dir.find("deep/tree", "{a,b}.txt"), ["deep/tree/a.txt"]);
+  assertEq(std.fs.dir.find("deep/tree", "*.{txt,log}"),
+           ["deep/tree/a-b.txt", "deep/tree/a.txt", "deep/tree/b.log", "deep/tree/sub/c.txt"]);
+
+  std.fs.dir.copyTree("deep/tree", "copy");
+  assertEq(std.fs.readText("copy/a.txt"), "a");
+  assertEq(std.fs.readText("copy/sub/c.txt"), "c");
+  assertEq(std.fs.dir.files("copy"),
+           ["copy/a-b.txt", "copy/a.txt", "copy/b.log", "copy/sub/c.txt"]);
+  std.fs.dir.removeTree("copy");
+  assert(!std.fs.dir.exists("copy"));
+
+  std.fs.dir.removeTree("missing");
+  std.fs.writeText("solo.txt", "x");
+  std.fs.dir.removeTree("solo.txt");
+  assert(!std.fs.exists("solo.txt"));
+
+  assertEq(std.fs.dir.abspath("deep/tree"),
+           std.path.normalize(std.path.join(std.fs.dir.currentDir(), "deep/tree")));
+  assertEq(std.fs.dir.abspath("."), std.path.normalize(std.fs.dir.currentDir()));
+
+  std.fs.writeText("afile", "x");
+  let bad = pcall(() => std.fs.dir.makePath("afile/sub"));
+  assert(!bad.ok);
+  assert(bad.error.message.contains("cannot create"));
+}
+
 fn testErrors(): void {
   let missing = pcall(() => std.fs.open("does-not-exist.txt", "r"));
   assert(!missing.ok);
@@ -187,6 +267,8 @@ fn main(): void {
   testCopyFile();
   testWalk();
   testDirectories();
+  testLines();
+  testPathHelpers();
   testErrors();
 
   std.fs.dir.changeDir(original);

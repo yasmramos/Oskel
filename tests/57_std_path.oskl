@@ -219,4 +219,9 @@ assertEq(dirname(file), "build/tmp");
 assertEq(basename(file), "probe.txt");
 assertEq(extension(file), ".txt");
 
+// Windows separators fold to `/`; the canonical separator is unchanged.
+assertEq(toSlashes("C:\\a\\b"), "C:/a/b");
+assertEq(toSlashes("a/b"), "a/b");
+assertEq(toSlashes(""), "");
+
 print("path ok");

@@ -1,0 +1,85 @@
+// A context menu opened at a pointer position, with clamping and dismissal.
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn assert(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+var chosen = -1;
+var closed = 0;
+
+fn onSelect(index: int): void {
+  chosen = index;
+}
+
+fn onClose(): void {
+  closed = closed + 1;
+}
+
+fn main(): void {
+  let menu = ui.ContextMenu(["Open", "Rename", "Delete"], onSelect)
+    .withWidth(180).withOnClose(onClose);
+  let root = ui.Window("Context menu", 640, 480,
+    ui.Text("Right click anywhere", 14));
+  _ = root.withOverlay(menu, 0, 0);
+  _ = menu.openAt(100, 100);
+  ui.layout(root, 640, 480);
+
+  assertEq(type(menu), "ContextMenu");
+  assertEq(menu.open, true);
+  assertEq(menu.panelX, 100);
+  assertEq(menu.panelY, 100);
+  assertEq(menu.panelW, 180);
+  assertEq(menu.panelH, 88);
+
+  assertEq(ui.click(root, menu.panelX + 10,
+                    menu.panelY + menu.padding + menu.rowHeight + 5), true);
+  assertEq(chosen, 1);
+  assertEq(closed, 1);
+  assert(!menu.open);
+
+  _ = menu.openAt(100, 100);
+  ui.layout(root, 640, 480);
+  _ = ui.focusNext(root);
+  assert(menu.focus);
+  assertEq(ui.adjustFocused(root, 1), true);
+  assertEq(menu.selected, 0);
+  assertEq(ui.activateFocused(root), true);
+  assertEq(chosen, 0);
+  assertEq(closed, 2);
+  assert(!menu.open);
+
+  _ = menu.openAt(100, 100);
+  ui.layout(root, 640, 480);
+  assertEq(ui.click(root, 600, 420), true);
+  assertEq(closed, 3);
+  assert(!menu.open);
+
+  _ = menu.openAt(620, 460);
+  ui.layout(root, 640, 480);
+  assertEq(menu.panelX, 460);
+  assertEq(menu.panelY, 392);
+
+  _ = menu.openAt(100, 100);
+  ui.layout(root, 640, 480);
+  assertEq(ui.dismissPopups(root), true);
+  assertEq(closed, 4);
+  assert(!menu.open);
+
+  let theme = ui.darkTheme();
+  ui.applyTheme(root, theme);
+  assertEq(menu.background, theme.surface);
+  assertEq(menu.borderColor, theme.border);
+
+  print("ui context menu ok");
+}
+
+main();

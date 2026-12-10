@@ -4027,6 +4027,7 @@ Oskel, so it runs identically on the VM and under `oskel build`.
 | `isAbsolute(p)` / `isRelative(p)` | Whether the path starts with `/`. |
 | `normalize(p)` | Resolves `.` and `..` and collapses separators, lexically. |
 | `relative(from, to)` | The path that reaches `to` from `from`. |
+| `toSlashes(p)` | Folds a Windows `\` to `/`, the module's canonical separator. |
 
 ```oskl
 import std.path.*;
@@ -4043,8 +4044,9 @@ print(relative("/a", "/a/b/c"));       // b/c
 ```
 
 The separator is `/` on every platform, and a `\` is folded to `/` on the way
-in, so the module is deterministic and its results are the same on Linux, macOS
-and Windows. Three cases deviate from POSIX `posixpath`, all deliberately:
+in (`toSlashes` exposes that fold for a path handed to a builtin directly), so
+the module is deterministic and its results are the same on Linux, macOS and
+Windows. Three cases deviate from POSIX `posixpath`, all deliberately:
 `basename("a/b/")` is `b` (a trailing separator is ignored, as Rust's
 `Path::file_name` does, so `basename` and `dirname` stay inverse),
 `dirname("a")` is `.` (the parent of a bare name is the current directory), and
@@ -4088,11 +4090,13 @@ other free functions.
 | `sliding(xs, size)` | Overlapping windows of exactly `size` elements, advancing one at a time. |
 | `zip(a, b)` | Pairs of elements, stopping at the shorter array. |
 | `zipWith(a, b, f)` | `f(a[i], b[i])`, stopping at the shorter array. |
+| `unzip(pairs)` | `[firsts, seconds]` from `[a, b]` pairs. |
 | `flatten(xs)` | One level of nesting removed. |
 | `intersperse(xs, separator)` | `separator` between consecutive elements. |
 | `reverse(xs)` | The elements in reverse order. |
 | `unique(xs)` / `uniqueBy(xs, key)` | The elements with duplicates removed, keeping the first. |
 | `groupBy(xs, key)` | A map from `str(key(element))` to the elements that produced it. |
+| `indexBy(xs, key)` | A map from `str(key(element))` to the element; the last duplicate wins. |
 | `countBy(xs, key)` | A map from `str(key(element))` to how many produced it. |
 | `sort(xs)` / `sortBy(xs, less)` / `sortByKey(xs, key)` | A new sorted array. `sort` is stable. |
 
@@ -4120,7 +4124,9 @@ mutually comparable: numbers with numbers, strings with strings.
 per element). `sliding` rejects a `size` below 1 and returns `[]` when `size`
 exceeds the array. `flatMap` expects `f` to return an array; `zipWith` stops at
 the shorter input like `zip`. `intersperse` returns a copy unchanged for an
-empty or single-element array.
+empty or single-element array. `unzip` rejects an element that is not an array
+of at least two elements; `indexBy` keeps the last element for a duplicate
+key.
 
 ### 12.13 Text
 
@@ -4145,6 +4151,10 @@ print(map(lines, l => truncate(l.trim(), 12, "...")));  // ["a long li...", "sho
 | `containsAny(s, needles)` | `true` when at least one needle occurs (`false` for an empty array). |
 | `padBoth(s, width, fill)` | Centers `s` in `width` code points, repeating `fill` and clipping it. |
 | `truncate(s, width, ellipsis)` | Shortens `s` to at most `width` code points, ending with `ellipsis`. |
+| `stripPrefix(s, prefix)` / `stripSuffix(s, suffix)` | Removes the affix when present; `s` unchanged otherwise. |
+| `capitalize(s)` / `title(s)` | Uppercases the first code point / every whitespace-separated word. |
+| `commonPrefix(a, b)` / `commonSuffix(a, b)` | The longest common prefix / suffix, in code points. |
+| `trimChars(s, chars)` / `trimStartChars` / `trimEndChars` | Trims the characters of the cutset `chars`. |
 
 Every length and index is a **code-point** count, so a multi-byte character
 counts as one. `words` and `isBlank` use the ASCII whitespace family `trim()`
@@ -4165,9 +4175,18 @@ unchanged; when the ellipsis itself does not fit it is clipped to `width`
 first `width` characters. A negative width and an empty `padBoth` fill are
 runtime errors.
 
+`stripPrefix`/`stripSuffix` return `s` unchanged when the affix is absent, and
+an empty affix is a no-op. `capitalize` upper-cases the first code point and
+leaves the rest alone; `title` upper-cases the first code point of every
+whitespace-separated word and lower-cases the rest, keeping the separators.
+Both use the `upper`/`lower` methods, so the Unicode simple mapping applies.
+`commonPrefix`/`commonSuffix` compare code points. `trimChars`,
+`trimStartChars` and `trimEndChars` take a **cutset**, not a substring:
+`trimChars("a.b.", ".a")` is `"b"`, and an empty cutset trims nothing.
+
 The module is pure Oskel over the portable primitive surface (indexing,
-slicing, `len`, `for ... in`, closures, `panic`), so it behaves identically on
-the development VM, under `oskel build` and on WebAssembly.
+slicing, `len`, `for ... in`, `upper`/`lower`, closures, `panic`), so it behaves
+identically on the development VM, under `oskel build` and on WebAssembly.
 
 ### 12.14 I/O
 
@@ -4297,6 +4316,8 @@ The streaming half is deliberately small and works on both engines:
 | `writeText(path, text)` | Creates or truncates `path` and writes `text`. |
 | `appendText(path, text)` | Creates `path` if needed and appends `text`. |
 | `copyFile(from, to)` | Copies in 64 KiB chunks; `to` is created or truncated. |
+| `readLines(path)` | The file as an array of lines, without the newline. |
+| `writeLines(path, lines)` | Creates or truncates `path` and writes one line per element. |
 | `exists(path)` | True when `path` can be opened for reading. |
 | `File.read(count)` | Up to `count` bytes; a negative count reads to the end. |
 | `File.readAll()` | The rest of the file. |
@@ -4321,12 +4342,21 @@ fn main() {
 ```
 
 `std.fs.dir` holds the operations that need a host directory API:
-`remove`, `rename`, `makeDir`, `removeDir`, `listDir`, `walk`, `stat`,
-`exists`, `isDir`, `currentDir` and `changeDir`. `stat` returns
+`remove`, `rename`, `makeDir`, `makePath`, `removeDir`, `removeTree`,
+`copyTree`, `listDir`, `walk`, `files`, `find`, `stat`, `exists`, `isDir`,
+`currentDir`, `abspath` and `changeDir`. `makePath` creates every missing
+parent (idempotent, and a lost race with another process is not an error).
+`removeTree` removes a tree recursively (a missing path is a no-op, and a
+symbolic link is removed rather than followed); `copyTree` copies one
+recursively (a symbolic link is followed, and a tree deeper than 64 levels is
+reported). `stat` returns
 `{size, modified, isFile, isDir}` with `modified` in epoch seconds. `walk`
 returns every entry below a directory, recursively, as paths joined to that
 directory (the root itself is not included); directories are included and the
-result is sorted.
+result is sorted. `files` filters `walk` to regular files,
+`find(path, pattern)` filters them by basename with `std.glob`'s syntax (`*`,
+`?`, `[...]`, `{a,b}`; `**` is a whole segment), and `abspath` makes a path
+absolute against the current directory and normalises it.
 
 **Engine support.** Both surfaces are implemented by the VM and by
 `oskel build` on every target with a file system: freestanding Linux, Windows
@@ -4458,6 +4488,7 @@ without raising.
 | `concat`, `slice`, `reversed`, `repeat` | New arrays; never mutate the input. |
 | `indexOf`, `contains`, `startsWith`, `endsWith` | Sub-array search with `-1` for a missing index. |
 | `equals`, `compare` | Structural equality and lexicographic order (`-1`, `0`, `1`). |
+| `zero(count)` | A new array of `count` zero bytes. |
 | `isAscii(bytes)` | True when every byte is below `0x80`. |
 
 ```oskl
@@ -4475,8 +4506,8 @@ print(std.bytes.readU16LE(frame, 0), std.bytes.readU32BE(frame, 2));
 The fixed-width readers and writers use a **signed 64-bit `int`**. An unsigned
 32-bit value fits; a 64-bit unsigned value does not, so there is no `readU64`.
 A read outside the array, an odd hexadecimal length, a non-hexadecimal digit,
-an invalid Base64 character, a negative repeat count and a value outside the
-declared width are runtime errors.
+an invalid Base64 character, a negative repeat count, a negative `zero` count
+and a value outside the declared width are runtime errors.
 
 The module is pure Oskel over indexing, slicing, `len`, `ord`/`chr`, `str`,
 `type`, `panic`, `for ... in` and closures, so it behaves identically on the
@@ -4788,19 +4819,36 @@ db.error("failed", {code: 500});
 ```
 
 The levels are `trace` (10), `debug` (20), `info` (30), `warn` (40), `error`
-(50) and `off` (100). A record below the level is dropped before the clock is
-read or the sink is called. `create` accepts `level`, `name`, `clock` (a
-`() -> int` returning epoch seconds, `time` by default) and `sink` (a
-`(record) -> nil`, `print(format(record))` by default). A record is
-`{level, levelValue, name, message, time, fields}`; `format` renders
-`[2026-11-26T20:38:00Z] INFO  app: started ms=120 path=/a`. `child(name)` keeps
-the level, clock and sink and prefixes the name; `enabled(level)` tests a level
-without building a record; `setLevel` changes it.
+(50) and `off` (100). A record below the level is dropped before the message
+producer runs, the clock is read or an appender is called. `create` accepts
+`level`, `name` (`"root"` by default), `thread` (`"main"` by default), `clock`
+(a `() -> int` returning epoch seconds, `time` by default), `sink` (one
+appender) or `appenders` (an array of them). An appender is a
+`(record) -> nil` function or a `{name, level, append, close}` map; a record
+is handed to every appender whose own `level` accepts it, and `addAppender`
+and `close` manage the list. `consoleAppender({target, level, encoder})`
+writes to `"stdout"` (the default) or `"stderr"`; `std.log.file` adds
+`fileAppender(path, {append, level, encoder})` and
+`rollingFileAppender(path, {maxBytes, maxFiles, level, encoder})`, which
+rotates the file into `path.1`, `path.2`, ... (the file appenders need a target
+with a file system). `setDefaultSink(sink)` and `setDefaultAppenders(list)`
+replace the module default for every logger without explicit appenders,
+including one created before the call, because the default is resolved when a
+record is emitted; `defaultSink()` and `defaultAppenders()` read it. A record
+is `{level, levelValue, name, thread, message, time, fields}`; `format` renders
+Logback's default pattern,
+`22:13:20.000 [main] INFO  app - started ms=120 path=/a`: UTC time with second
+resolution, the level padded to five characters, the logger name abbreviated
+to 36 characters and the fields appended as `key=value`. A message may be a
+`() -> string` producer, so `logger.info(() => "slow " + str(ms))` builds no
+text when `info` is off. `child(name)` keeps the level, thread, clock and
+appenders and prefixes the name; `enabled(level)` tests a level without
+building a record; `setLevel` changes it.
 
 A test passes `clock: () => 1700000000` and a sink that writes to a
-`std.io.StringWriter`, so the output is deterministic. The default sink prints
-to standard output. The module is plain Oskel over maps, closures, `time` and
-`std.datetime`.
+`std.io.StringWriter`, so the output is deterministic. The default appender
+prints to standard output. The module is plain Oskel over maps, closures,
+`time` and `std.datetime`.
 
 ### 12.25 Semantic versions
 

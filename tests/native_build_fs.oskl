@@ -7,6 +7,7 @@
 import std.fs;
 import std.fs.File as DirectFile;
 import std.fs.dir;
+import std.path;
 
 fn cleanDir(path: string): void {
   if (std.fs.dir.exists(path)) {
@@ -22,6 +23,20 @@ fn cleanDir(path: string): void {
     }
     std.fs.dir.removeDir(path);
   }
+}
+
+// The VM, freestanding and hosted runs of this fixture run concurrently under
+// `ctest`, so each process takes its own directory with an atomic `makeDir`.
+fn _uniqueDir(): string {
+  var i = 0;
+  while (i < 1000) {
+    let candidate = "oskel_native_fs_dir_fixture_" + str(i);
+    if (pcall(() => std.fs.dir.makeDir(candidate)).ok) {
+      return candidate;
+    }
+    i = i + 1;
+  }
+  panic("native_build_fs: cannot create a test directory");
 }
 
 fn main(): void {
@@ -54,7 +69,13 @@ fn main(): void {
   print(std.fs.exists(path));
   print(std.fs.exists("oskel_native_fs_missing.txt"));
 
-  let dir = "oskel_native_fs_dir_fixture";
+  std.fs.writeLines("lines.txt", ["one", "two", ""]);
+  print(std.fs.readLines("lines.txt"));
+  print(std.fs.readText("lines.txt"));
+  std.fs.dir.remove("lines.txt");
+
+  let dir = _uniqueDir();
+  cleanDir(dir);
   // Seed the shape an interrupted earlier run leaves behind: a non-empty
   // nested directory. `cleanDir` must remove it, not fail on it.
   if (!std.fs.dir.exists(dir)) {
@@ -100,6 +121,22 @@ fn main(): void {
   std.fs.dir.remove("c.txt");
   std.fs.dir.removeDir("sub");
   print(std.fs.dir.listDir("."));
+
+  std.fs.dir.makePath("nested/a/b");
+  print(std.fs.dir.isDir("nested/a/b"));
+  std.fs.writeText("nested/a/b/one.txt", "1");
+  std.fs.writeText("nested/a/b/two.log", "2");
+  std.fs.writeText("nested/a/b/a-b.txt", "3");
+  print(std.fs.dir.files("nested/a/b"));
+  print(std.fs.dir.find("nested/a/b", "*.txt"));
+  print(std.fs.dir.find("nested/a/b", "*a*b*"));
+  print(std.fs.dir.find("nested/a/b", "[ot]*"));
+  std.fs.dir.copyTree("nested/a/b", "nested-copy");
+  print(std.fs.dir.files("nested-copy"));
+  print(std.fs.readText("nested-copy/one.txt"));
+  std.fs.dir.removeTree("nested-copy");
+  print(!std.fs.dir.exists("nested-copy"));
+  print(std.fs.dir.abspath("nested") == std.path.normalize(std.path.join(std.fs.dir.currentDir(), "nested")));
 
   std.fs.dir.changeDir(original);
   cleanDir(dir);

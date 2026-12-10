@@ -1,0 +1,13 @@
+Manifest-Version: 1.0
+OpenIDE-Module: org.netbeans.modules.oskel
+OpenIDE-Module-Localizing-Bundle: org/netbeans/modules/oskel/Bundle.properties
+OpenIDE-Module-Layer: org/netbeans/modules/oskel/resources/layer.xml
+OpenIDE-Module-Specification-Version: 0.1
+OpenIDE-Module-Short-Description: Oskel language support: highlighting,
+ templates and compiler diagnostics.
+OpenIDE-Module-Long-Description: Oskel (.oskl) support for the NetBeans
+ IDE. The syntax highlighting reuses the TextMate grammar the VS Code
+ extension ships, the editor gets the language's indentation, code
+ templates and auto-closing pairs, and saving a file runs `oskel -c` and
+ shows what the compiler reports as editor annotations.
+AutoUpdate-Show-In-Client: true

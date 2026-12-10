@@ -1,0 +1,48 @@
+// `std.log.file`: the file and rolling appenders (VM/AOT parity).
+import std.fs as fs;
+import std.fs.dir as dir;
+import std.log.*;
+import std.log.file.*;
+
+let plain = "log_appender_test.log";
+let rolling = "log_rolling_test.log";
+
+fn cleanup(): void {
+  if (dir.exists(plain)) {
+    dir.remove(plain);
+  }
+  if (dir.exists(rolling)) {
+    dir.remove(rolling);
+  }
+  var i = 1;
+  while (i <= 2) {
+    let name = rolling + "." + str(i);
+    if (dir.exists(name)) {
+      dir.remove(name);
+    }
+    i = i + 1;
+  }
+}
+
+cleanup();
+
+let file = create({name: "file", level: "info", clock: () => 0, appenders: [fileAppender(plain, {append: false})]});
+file.info("first", {n: 1});
+file.warn("second");
+file.close();
+print("file =");
+print(fs.readText(plain));
+
+let rollingLogger = create({name: "roll", level: "info", clock: () => 0, appenders: [rollingFileAppender(rolling, {maxBytes: 60, maxFiles: 2})]});
+var i = 0;
+while (i < 6) {
+  rollingLogger.info("line " + str(i));
+  i = i + 1;
+}
+rollingLogger.close();
+print("current =", fs.readText(rolling));
+print(".1 =", fs.readText(rolling + ".1"));
+print(".2 =", fs.readText(rolling + ".2"));
+
+cleanup();
+print("log file ok");
