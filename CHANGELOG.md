@@ -404,6 +404,13 @@ may change between minor versions.
 
 ### Fixed
 
+- **Three UI examples fit their content.** `sparkline.oskl` grows to 480
+  pixels so the P95 panel is no longer cut at the window edge,
+  `widgets_batch2.oskl` grows to 840 so the line-numbered editor and the
+  combobox end inside the window, and `password_field.oskl` gives its card 240
+  pixels so the Continue button keeps the card's bottom padding. The three
+  screenshots are regenerated.
+
 - **`SearchField` centres its clear glyph.** The `x` was drawn at the left
   edge of its 30-pixel hit box, leaving 23 pixels of dead space before the
   field's right border. It is now centred in the box, so the glyph sits at the

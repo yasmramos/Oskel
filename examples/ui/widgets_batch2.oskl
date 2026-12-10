@@ -10,7 +10,7 @@ import std.ui as ui;
 import std.ui.window as ui_window;
 
 const WIDTH = 900;
-const HEIGHT = 760;
+const HEIGHT = 840;
 
 let theme = ui.darkTheme();
 let calendar = ui.Calendar(2026, 12, 7, (date: any) => nil).withSize(34);
