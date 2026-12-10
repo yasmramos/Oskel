@@ -68,6 +68,7 @@ import std.ui.widgets.Breadcrumb as BreadcrumbClass;
 import std.ui.widgets.Menu as MenuClass;
 import std.ui.widgets.MenuBar as MenuBarClass;
 import std.ui.widgets.TextField as TextFieldClass;
+import std.ui.widgets.NumberField as NumberFieldClass;
 import std.ui.widgets.TagInput as TagInputClass;
 import std.ui.widgets.Input as InputClass;
 import std.ui.widgets.Divider as DividerClass;
@@ -144,6 +145,7 @@ let Breadcrumb = BreadcrumbClass;
 let Menu = MenuClass;
 let MenuBar = MenuBarClass;
 let TextField = TextFieldClass;
+let NumberField = NumberFieldClass;
 let TagInput = TagInputClass;
 let Input = InputClass;
 let Divider = DividerClass;
@@ -537,7 +539,7 @@ fn _applyThemeNode(node: any, t: any): void {
       node.color = t.text;
     }
     _themeRadius(node, t.radiusSmall);
-  } else if (kind == "TextField" || kind == "Input" || kind == "TimePicker" ||
+  } else if (kind == "TextField" || kind == "Input" || kind == "NumberField" || kind == "TimePicker" ||
              kind == "Combobox" || kind == "CodeEditor") {
     if (node.background == 0xFFFFFFFF) {
       node.background = t.surface;
@@ -562,6 +564,14 @@ fn _applyThemeNode(node: any, t: any): void {
     }
     if (node.disabledColor == 0xFF9CA3AF) {
       node.disabledColor = t.disabledText;
+    }
+    if (kind == "NumberField") {
+      if (node.stepperBackground == 0xFFF3F4F6) {
+        node.stepperBackground = t.surfaceAlt;
+      }
+      if (node.stepperColor == 0xFF111827) {
+        node.stepperColor = t.text;
+      }
     }
     if (node.selectionColor == 0xFFDBEAFE) {
       node.selectionColor = t.accentSoft;

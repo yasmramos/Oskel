@@ -10,6 +10,11 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Number field.** `std.ui.NumberField` is an integer `TextField` with
+  minus/plus steppers. Free-form typing commits only when the text is a whole
+  number, `adjust(delta)` applies the step, and `setNumber(n)` clamps to the
+  range. It is plain Oskel over the portable surface;
+  `examples/ui/number_field.oskl` and its screenshot show a ticket form.
 - **Split button.** `std.ui.SplitButton` pairs a primary action with a
   chevron that opens a `Menu` of related actions. The menu flips and clamps
   to the viewport, closes on selection or an outside click, and keeps the
