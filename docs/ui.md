@@ -20,9 +20,10 @@ The public UI examples render as:
 | ![Oskel UI window](../examples/ui/screenshots/window.png) | ![Oskel Todo](../examples/ui/screenshots/todo.png) | ![Oskel Gallery](../examples/ui/screenshots/gallery.png) |
 
 `examples/ui/input_scroll.oskl` shows the same multi-line `Input` at the top
-and after a wheel scroll, without moving its caret:
+and after a wheel scroll, without moving its caret. The GIF is the useful
+view: the right field moves while the left one stays at the top.
 
-![Oskel Input scroll](../examples/ui/screenshots/input_scroll.png)
+![Oskel Input scroll](../examples/ui/screenshots/input_scroll.gif)
 
 The gallery uses the dark palette and shows the application widgets together:
 `Select`, `Spinner`, `Badge`, `TabView`, `Breadcrumb` and a resizable `Table`
@@ -33,16 +34,19 @@ in a rounded panel, with a progress bar, switch and checkbox footer and a
 ## Screenshots
 
 A pull request that changes what a widget draws, how it lays out, or how it
-responds must include at least one screenshot of the new state in its body; an
-interaction-only change includes two frames or a short capture. Generate the
-image from a real example with `tools/capture_ui_screenshots.py --only <name>`
-and commit it beside the example, so the PR shows the UI and the image stays
-reproducible.
+responds must include at least one screenshot of the new state in its body. An
+interaction-only change needs motion: attach a short GIF, or two before/after
+frames when a GIF is not practical. Generate it from a real example with
+`tools/capture_ui_screenshots.py --only <name>` (add `--gif` for the animated
+examples) and commit it beside the example, so the PR shows the UI and the
+image stays reproducible.
 
 `tools/capture_ui_screenshots.py` regenerates the images above. The
 default `display-list` renderer runs the example with `--dump`, which prints
 the widget display list as JSON, and paints it with `skia-python`; the wheel is
 installed into `.tools/screenshot-venv`, and no SDL3 or Skia build is needed.
+`--gif` dumps `input_scroll` once per scroll offset and assembles the frames
+with Pillow.
 The `native` renderer builds the real vcpkg bundle with
 `tools/prepare_ui_deps.py`, runs the example under Xvfb and captures the actual
 window with ImageMagick.
@@ -50,6 +54,7 @@ window with ImageMagick.
 ```sh
 python3 tools/capture_ui_screenshots.py
 python3 tools/capture_ui_screenshots.py --only gallery
+python3 tools/capture_ui_screenshots.py --only input_scroll --gif
 python3 tools/capture_ui_screenshots.py --renderer native --only todo
 ```
 

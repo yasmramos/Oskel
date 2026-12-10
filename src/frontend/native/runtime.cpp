@@ -3314,11 +3314,11 @@ void emitConcatParts(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabe
   cg.movReg(Rbp, Rsp);
   cg.push(Rbx);
   cg.push(R12);
-  cg.subRegImm32(Rsp, 16);       // [rbp-24]: the total, kept across the allocation
-  cg.movReg(Rbx, Rdi);           // parts
-  cg.movReg(R12, Rsi);           // count
+  cg.subRegImm32(Rsp, 16);  // [rbp-24]: the total, kept across the allocation
+  cg.movReg(Rbx, Rdi);      // parts
+  cg.movReg(R12, Rsi);      // count
 
-  cg.xorReg(R10, R10);           // total
+  cg.xorReg(R10, R10);  // total
   cg.movReg(R8, Rbx);
   cg.movReg(R9, R12);
   cg.bind(totalLoop);
@@ -3326,7 +3326,7 @@ void emitConcatParts(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabe
   cg.jcc(Jcc::Eq, totalDone);
   cg.movFromMem(Rax, R8, 0);
   cg.addImm32(R8, 8);
-  cg.movFromMem(R11, Rax, 0);    // the part's length
+  cg.movFromMem(R11, Rax, 0);  // the part's length
   cg.addReg(R10, R11);
   cg.subRegImm32(R9, 1);
   cg.jmp(totalLoop);
@@ -3338,7 +3338,7 @@ void emitConcatParts(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabe
   cg.callLabel(allocLabel);
   cg.testReg(Rax);
   cg.jcc(Jcc::Eq, oom);
-  cg.movReg(R11, Rax);           // the result's base
+  cg.movReg(R11, Rax);  // the result's base
   cg.movReg(Rdi, Rax);
   cg.addImm32(Rdi, static_cast<std::int32_t>(kAotStringHeaderSize));
   cg.movReg(R8, Rbx);
@@ -3348,7 +3348,7 @@ void emitConcatParts(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabe
   cg.jcc(Jcc::Eq, copyDone);
   cg.movFromMem(Rax, R8, 0);
   cg.addImm32(R8, 8);
-  cg.movFromMem(Rcx, Rax, 0);    // the part's length
+  cg.movFromMem(Rcx, Rax, 0);  // the part's length
   cg.movReg(Rsi, Rax);
   cg.addImm32(Rsi, static_cast<std::int32_t>(kAotStringHeaderSize));
   cg.repMovsb();
@@ -3357,7 +3357,7 @@ void emitConcatParts(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabe
 
   cg.bind(copyDone);
   cg.movFromMem(R10, Rbp, -24);
-  cg.movToMem(R11, 0, R10);      // the combined length
+  cg.movToMem(R11, 0, R10);  // the combined length
   cg.movReg(Rdx, R11);
   cg.movImm(Rax, kTagStr);
   cg.movReg(Rsp, Rbp);

@@ -3,7 +3,10 @@
 // `--dump` to regenerate its screenshot through the headless renderer.
 //
 //   oskel examples/ui/input_scroll.oskl
-//   oskel examples/ui/input_scroll.oskl --dump
+//   oskel examples/ui/input_scroll.oskl --dump 120
+//
+// The second `--dump` argument is the right field's scroll offset, which the
+// screenshot tool varies to render the animated GIF.
 
 import std.json as json;
 import std.ui as ui;
@@ -34,10 +37,14 @@ let root = ui.Window("Oskel Input scroll", WIDTH, HEIGHT,
   ])));
 
 ui.layout(root, WIDTH, HEIGHT);
-_ = scrolled.scrollBy(76);
+let argv = args();
+var dumpScroll = 76;
+if (len(argv) > 1) {
+  dumpScroll = int(argv[1]);
+}
+_ = scrolled.scrollBy(dumpScroll);
 ui.layout(root, WIDTH, HEIGHT);
 
-let argv = args();
 if (len(argv) > 0 && argv[0] == "--dump") {
   print(json.stringify({
     "width": WIDTH,
