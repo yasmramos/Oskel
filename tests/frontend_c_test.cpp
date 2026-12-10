@@ -18,6 +18,18 @@
 
 namespace {
 
+// A path reaches the JSON through `jsonEscape`, so on Windows `C:\dir\file`
+// arrives as `C:\\dir\\file` and a raw comparison never matches.
+std::string jsonPath(const std::string& path) {
+  std::string out;
+  out.reserve(path.size() + 8);
+  for (char c : path) {
+    if (c == '\\' || c == '"') out += '\\';
+    out += c;
+  }
+  return out;
+}
+
 std::string callCheck(const std::string& source, const std::string& name = "test.oskl") {
   oskel_frontend_result* result = oskel_frontend_check(source.c_str(), name.c_str(), "oskel");
   assert(result != nullptr);
@@ -187,7 +199,8 @@ void testProjectNavigation() {
       "  print(helper.greet(\"world\"));\n"
       "}\n";
   const std::string name = main.string();
-  const std::string helperFile = (root / "helper.oskl").string();
+  const std::string helperFile = jsonPath((root / "helper.oskl").string());
+  const std::string escapedName = jsonPath(name);
 
   const std::string definition = resultText(
       oskel_frontend_definition_project(source.c_str(), name.c_str(), "oskel-lsp", 3, 16));
@@ -199,13 +212,13 @@ void testProjectNavigation() {
       oskel_frontend_references_project(source.c_str(), name.c_str(), "oskel-lsp", 3, 16, 1));
   assert(contains(references, "\"valid\":true"));
   assert(contains(references, helperFile));
-  assert(contains(references, name));
+  assert(contains(references, escapedName));
   assert(contains(references, "\"locations\":"));
 
   const std::string withoutDeclaration = resultText(
       oskel_frontend_references_project(source.c_str(), name.c_str(), "oskel-lsp", 3, 16, 0));
   assert(contains(withoutDeclaration, "\"valid\":true"));
-  assert(contains(withoutDeclaration, name));
+  assert(contains(withoutDeclaration, escapedName));
 
   const std::string hover =
       resultText(oskel_frontend_hover_project(source.c_str(), name.c_str(), "oskel-lsp", 3, 16));
