@@ -1,0 +1,254 @@
+// `std.ui.widgets.SplitButton` is a class module: one file, one public class.
+
+import std.ui.widgets.Button as Button;
+import std.ui.widgets.Menu as Menu;
+import std.ui.widgets.internal as internal;
+
+// A primary button with a chevron that opens an action menu. The left side
+// runs `onClick`; the right side toggles `menu`. Selecting a row closes it.
+class SplitButton extends Button {
+  items: array;
+  onSelect: function;
+  menu: any;
+  open: bool = false;
+  arrowWidth: int = 30;
+  arrowBackground: int = 0xFF1D4ED8;
+  arrowHoverBackground: int = 0xFF1E40AF;
+  menuWidth: int = 180;
+  pressedArrow: bool = false;
+  pressedOutside: bool = false;
+  pendingArrow: bool = false;
+  pendingOutside: bool = false;
+  hoverArrow: bool = false;
+
+  fn init(label: string, onClick: function, items: array, onSelect: function) {
+    super(label, onClick);
+    self.items = items;
+    self.onSelect = onSelect;
+    self.menu = Menu(items, (index: int) => {
+      self.open = false;
+      onSelect(index);
+    });
+    self.menu.preferredWidth = self.menuWidth;
+  }
+
+  fn withMenuWidth(width: int) {
+    self.menuWidth = width > 0 ? width : 0;
+    self.menu.preferredWidth = self.menuWidth;
+    return self;
+  }
+
+  fn withArrowStyle(background: int, hoverBackground: int) {
+    self.arrowBackground = background;
+    self.arrowHoverBackground = hoverBackground;
+    return self;
+  }
+
+  fn _arrowX(): int {
+    return self.x + self.w - self.arrowWidth;
+  }
+
+  fn _insideArrow(x: int, y: int): bool {
+    return x >= self._arrowX() && x < self.x + self.w &&
+           y >= self.y && y < self.y + self.h;
+  }
+
+  fn _insideButton(x: int, y: int): bool {
+    return x >= self.x && x < self.x + self.w &&
+           y >= self.y && y < self.y + self.h;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let size = super.measure(maxWidth, measure);
+    return [size[0] + self.arrowWidth, size[1]];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    self.menu.withViewport(self.viewX, self.viewY, self.viewW, self.viewH);
+    let size = self.menu.measure(w, measure);
+    var menuW = self.menuWidth;
+    var menuH = size[1];
+    if (self.viewW > 0 && menuW > self.viewW) {
+      menuW = self.viewW;
+    }
+    if (self.viewH > 0 && menuH > self.viewH) {
+      menuH = self.viewH;
+    }
+    var px = self.x + self.w - menuW;
+    var py = self.y + self.h + 4;
+    if (self.viewW > 0) {
+      if (px + menuW > self.viewX + self.viewW) {
+        px = self.viewX + self.viewW - menuW;
+      }
+      if (px < self.viewX) {
+        px = self.viewX;
+      }
+    } else if (px < 0) {
+      px = self.x;
+    }
+    if (self.viewH > 0) {
+      if (py + menuH > self.viewY + self.viewH) {
+        py = self.y - menuH - 4;
+      }
+      if (py < self.viewY) {
+        py = self.viewY;
+      }
+    }
+    self.menu.place(px, py, menuW, menuH, measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    var fill = self.background;
+    if (self.disabled) {
+      fill = self.disabledBackground;
+    } else if (self.pressed && !self.pressedArrow) {
+      fill = self.pressedBackground;
+    } else if (self.hover && !self.hoverArrow) {
+      fill = self.hoverBackground;
+    }
+    let textColor = self.disabled ? self.disabledColor : self.color;
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0,
+          self.radius);
+    internal.push(out, "text", self.x + 12,
+          self.y + int((self.h + self.size) / 2),
+          self.w - 24 - self.arrowWidth, self.size, textColor, self.label,
+          self.size);
+    var arrowFill = self.arrowBackground;
+    if (self.disabled) {
+      arrowFill = self.disabledBackground;
+    } else if (self.pressedArrow) {
+      arrowFill = self.pressedBackground;
+    } else if (self.hoverArrow) {
+      arrowFill = self.arrowHoverBackground;
+    }
+    internal.pushRound(out, "rect", self._arrowX() + 1, self.y + 3,
+          self.arrowWidth - 4, self.h - 6, arrowFill, "", 0, self.radius);
+    internal.push(out, "text", self._arrowX() + 10,
+          self.y + int((self.h + self.size) / 2), self.arrowWidth - 16,
+          self.size, textColor, "v", self.size);
+    if (self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.h,
+            self.focusColor, "", self.focusWidth);
+    }
+    if (self.open) {
+      self.menu.collect(out);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (self.open) {
+      let hit = self.menu.hitTest(x, y);
+      if (hit != nil) {
+        return hit;
+      }
+    }
+    if (self._insideButton(x, y)) {
+      return self;
+    }
+    if (self.open) {
+      return self;
+    }
+    return nil;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = false;
+    if (self.menu.setHover(x, y)) {
+      changed = true;
+    }
+    let overArrow = !self.disabled && self._insideArrow(x, y);
+    if (self.hoverArrow != overArrow) {
+      self.hoverArrow = overArrow;
+      changed = true;
+    }
+    let over = self._insideButton(x, y) && !overArrow;
+    if (self.hover != over) {
+      self.hover = over;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    if (self.disabled) {
+      return false;
+    }
+    if (self.open && self.menu.hitTest(x, y) != nil) {
+      return self.menu.setPressed(x, y);
+    }
+    let arrow = self._insideArrow(x, y);
+    let over = self._insideButton(x, y);
+    let outside = self.open && !over;
+    var changed = false;
+    if (self.pressedOutside != outside) {
+      self.pressedOutside = outside;
+      changed = true;
+    }
+    self.pendingOutside = outside;
+    if (outside) {
+      self.pressed = true;
+      return changed;
+    }
+    self.pendingArrow = arrow;
+    if (self.pressedArrow != arrow) {
+      self.pressedArrow = arrow;
+      changed = true;
+    }
+    if (self.pressed != over) {
+      self.pressed = over;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn clearPressed(): bool {
+    var changed = self.menu.clearPressed();
+    if (self.pressed) {
+      self.pressed = false;
+      changed = true;
+    }
+    if (self.pressedArrow) {
+      self.pressedArrow = false;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn activate(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    if (self.pendingOutside) {
+      self.pendingOutside = false;
+      self.pendingArrow = false;
+      self.open = false;
+      return true;
+    }
+    if (self.pendingArrow) {
+      self.pendingArrow = false;
+      self.open = !self.open;
+      if (self.open) {
+        self.menu.selectFirst();
+      }
+      return true;
+    }
+    self.open = false;
+    self.onClick();
+    return true;
+  }
+
+  fn close(): bool {
+    if (!self.open) {
+      return false;
+    }
+    self.open = false;
+    self.menu.selected = -1;
+    return true;
+  }
+
+  fn dismissPopups(): bool {
+    return self.close();
+  }
+}

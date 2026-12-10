@@ -1,0 +1,83 @@
+// A primary action with a chevron that opens a menu of related actions.
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn assert(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+var primary = 0;
+var chosen = -1;
+
+fn onClick(): void {
+  primary = primary + 1;
+}
+
+fn onSelect(index: int): void {
+  chosen = index;
+}
+
+fn main(): void {
+  let split = ui.SplitButton("Deploy", onClick,
+    ["Preview", "Production"], onSelect).withMenuWidth(190);
+  let root = ui.Window("Split button", 640, 360,
+    ui.Padding(24, ui.Column(16, [
+      ui.Text("Release", 18),
+      split,
+    ])));
+  ui.layout(root, 640, 360);
+
+  assertEq(type(split), "SplitButton");
+  assertEq(split.open, false);
+  assertEq(split.menu.preferredWidth, 190);
+
+  assertEq(ui.click(root, split.x + 12, split.y + 10), true);
+  assertEq(primary, 1);
+  assertEq(split.open, false);
+
+  assertEq(ui.click(root, split.x + split.w - 10, split.y + 10), true);
+  assertEq(split.open, true);
+  assertEq(split.menu.y, split.y + split.h + 4);
+
+  assertEq(ui.click(root, split.menu.x + 10,
+                    split.menu.y + split.menu.padding +
+                    split.menu.rowHeight + 5), true);
+  assertEq(chosen, 1);
+  assertEq(split.open, false);
+
+  _ = ui.click(root, split.x + split.w - 10, split.y + 10);
+  assertEq(split.open, true);
+  assertEq(ui.click(root, 600, 300), true);
+  assertEq(split.open, false);
+
+  _ = ui.click(root, split.x + split.w - 10, split.y + 10);
+  assertEq(ui.dismissPopups(root), true);
+  assertEq(split.open, false);
+
+  chosen = -1;
+  _ = ui.click(root, split.x + split.w - 10, split.y + 10);
+  _ = ui.focusNext(root);
+  assert(split.focus);
+  _ = ui.focusNext(root);
+  assert(split.menu.focus);
+  assertEq(ui.adjustFocused(root, 1), true);
+  assertEq(ui.activateFocused(root), true);
+  assertEq(chosen, 1);
+  assertEq(split.open, false);
+
+  let theme = ui.darkTheme();
+  ui.applyTheme(root, theme);
+  assertEq(split.background, theme.accent);
+  assertEq(split.arrowBackground, theme.accentHover);
+
+  print("ui split button ok");
+}
+
+main();
