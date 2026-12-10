@@ -1,0 +1,5 @@
+// expect-exit: 65
+// A label must name an enclosing loop; a name no loop declares is an error.
+for (i in 0..2) {
+  break nope;
+}

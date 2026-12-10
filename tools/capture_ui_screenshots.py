@@ -76,6 +76,8 @@ EXAMPLES = [
     ("password_field", ROOT / "examples/ui/password_field.oskl",
      "Oskel password field",
      ROOT / "examples/ui/screenshots/password_field.png"),
+    ("popover", ROOT / "examples/ui/popover.oskl", "Oskel popover",
+     ROOT / "examples/ui/screenshots/popover.png"),
 ]
 
 # GIFs are rendered at 2x and quantized to 256 colours: 128 colours left
