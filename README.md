@@ -125,7 +125,10 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
   `or`, `not`, `column`, `raw`, ...), with every value bound and every name
   quoted. `with` prefixes a statement with CTE entries and `returning` appends
   a `RETURNING` clause to a write; a subquery condition takes another
-  builder's `{sql, params}` and its parameters are renumbered to follow.
+  builder's `{sql, params}` and its parameters are renumbered to follow. A
+  select column may be a searched `CASE`, `union` composes statements, and
+  `update`/`deleteFrom` take `orderBy`/`limit`/`offset` (never with
+  `returning`).
   `minify` collapses a statement to one line without comments and `format`
   lays it out clause per line, both on the token stream. It opens no database
   and imports no driver; `std.sqlite` remains the driver, and the two compose.

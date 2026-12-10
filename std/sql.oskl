@@ -23,7 +23,8 @@
 // options map: `select`, `insert`, `insertMany`, `upsert`, `update` and
 // `deleteFrom` return `{sql, params}`, with every value bound as `?N` and
 // every name quoted. A builder takes `with` (a `{name, query, columns}` CTE
-// list), a condition takes a `query` for `IN (SELECT ...)` and `EXISTS`, and a
+// list), a condition takes a `query` for `IN (SELECT ...)` and `EXISTS`, a
+// select column takes a searched `CASE`, `union` composes statements, and a
 // write takes `returning`. `minify` and `format` normalise the whitespace of a
 // statement that is already written.
 //
@@ -1118,6 +1119,21 @@ fn _checkParamCount(sql: string, values: array, who: string): void {
   }
 }
 
+// SQLite's grammar does not allow `RETURNING` on the `ORDER BY`/`LIMIT` form
+// of `UPDATE`/`DELETE`, so the pair is rejected instead of emitted.
+fn _checkReturningLimit(options: map, who: string): void {
+  let hasOrder = "orderBy" in options && options["orderBy"] != nil;
+  let hasLimit = "limit" in options && options["limit"] != nil;
+  let hasOffset = "offset" in options && options["offset"] != nil;
+  if (!(hasOrder || hasLimit || hasOffset)) {
+    return;
+  }
+  if ("returning" in options && options["returning"] != nil) {
+    panic(who + ": 'returning' cannot be combined with 'orderBy', 'limit' " +
+      "or 'offset'");
+  }
+}
+
 fn _appendParams(st: map, values: array): void {
   var i = 0;
   while (i < len(values)) {
@@ -1204,7 +1220,24 @@ fn _optionInt(options: map, key: string, who: string): int {
 }
 
 @MustUse
-fn _renderColumn(entry: any, who: string): string {
+fn _renderLimitOffset(options: map, who: string): string {
+  let hasLimit = "limit" in options && options["limit"] != nil;
+  let hasOffset = "offset" in options && options["offset"] != nil;
+  if (hasOffset && !hasLimit) {
+    panic(who + ": an 'offset' needs a 'limit'");
+  }
+  var sql = "";
+  if (hasLimit) {
+    sql = sql + " LIMIT " + str(_optionInt(options, "limit", who));
+  }
+  if (hasOffset) {
+    sql = sql + " OFFSET " + str(_optionInt(options, "offset", who));
+  }
+  return sql;
+}
+
+@MustUse
+fn _renderColumn(entry: any, st: map, who: string): string {
   if (type(entry) == "string") {
     if (entry == "*") {
       return "*";
@@ -1212,7 +1245,12 @@ fn _renderColumn(entry: any, who: string): string {
     return quoteName(entry);
   }
   if (type(entry) == "map") {
-    let text = _sqlField(entry, who);
+    var text = "";
+    if ("cases" in entry && entry["cases"] != nil) {
+      text = _renderCase(entry, st, who);
+    } else {
+      text = _sqlField(entry, who);
+    }
     if ("as" in entry && entry["as"] != nil) {
       let alias = entry["as"];
       if (type(alias) != "string") {
@@ -1222,19 +1260,51 @@ fn _renderColumn(entry: any, who: string): string {
     }
     return text;
   }
-  panic(who + ": a column must be a name or {sql, as}");
+  panic(who + ": a column must be a name, {sql, as} or {cases, otherwise, as}");
   return "";
 }
 
+// A searched `CASE`: every branch's `when` is a condition and its `then` is a
+// bound value, so the parameters follow the order of the SQL text.
 @MustUse
-fn _renderColumns(entries: array, who: string): string {
+fn _renderCase(entry: map, st: map, who: string): string {
+  let branches = _optionArray(entry, "cases", who);
+  if (len(branches) == 0) {
+    panic(who + ": 'cases' needs at least one branch");
+  }
+  let parts = [];
+  var i = 0;
+  while (i < len(branches)) {
+    let branch = branches[i];
+    if (type(branch) != "map") {
+      panic(who + ": a 'cases' entry must be a {when, then} map");
+    }
+    if (!("when" in branch) || branch["when"] == nil) {
+      panic(who + ": a 'cases' entry needs a 'when' condition");
+    }
+    if (!("then" in branch)) {
+      panic(who + ": a 'cases' entry needs a 'then' value");
+    }
+    parts[len(parts)] = "WHEN " + _renderCondition(branch["when"], st) + " THEN " +
+      _param(st, branch["then"]);
+    i = i + 1;
+  }
+  var sql = "CASE " + parts.join(" ");
+  if ("otherwise" in entry && entry["otherwise"] != nil) {
+    sql = sql + " ELSE " + _param(st, entry["otherwise"]);
+  }
+  return sql + " END";
+}
+
+@MustUse
+fn _renderColumns(entries: array, st: map, who: string): string {
   if (len(entries) == 0) {
     panic(who + ": 'columns' needs at least one entry");
   }
   let out = [];
   var i = 0;
   while (i < len(entries)) {
-    out[len(out)] = _renderColumn(entries[i], who);
+    out[len(out)] = _renderColumn(entries[i], st, who);
     i = i + 1;
   }
   return out.join(", ");
@@ -1524,6 +1594,7 @@ fn select(options: map): map {
     columns = _optionArray(options, "columns", who);
   }
   var sql = "SELECT ";
+  let st = _newState();
   if ("distinct" in options && options["distinct"] != nil) {
     let distinct = options["distinct"];
     if (type(distinct) != "bool") {
@@ -1533,11 +1604,10 @@ fn select(options: map): map {
       sql = sql + "DISTINCT ";
     }
   }
-  sql = sql + _renderColumns(columns, who) + " FROM " + quoteName(table);
+  sql = sql + _renderColumns(columns, st, who) + " FROM " + quoteName(table);
   if ("alias" in options && options["alias"] != nil) {
     sql = sql + " AS " + quoteIdent(_aliasField(options, "alias", who));
   }
-  let st = _newState();
   if ("join" in options && options["join"] != nil) {
     let joins = _optionArray(options, "join", who);
     if (len(joins) == 0) {
@@ -1563,17 +1633,7 @@ fn select(options: map): map {
     sql = sql + " ORDER BY " +
       _renderOrderBy(_optionArray(options, "orderBy", who), who);
   }
-  let hasLimit = "limit" in options && options["limit"] != nil;
-  let hasOffset = "offset" in options && options["offset"] != nil;
-  if (hasOffset && !hasLimit) {
-    panic(who + ": an 'offset' needs a 'limit'");
-  }
-  if (hasLimit) {
-    sql = sql + " LIMIT " + str(_optionInt(options, "limit", who));
-  }
-  if (hasOffset) {
-    sql = sql + " OFFSET " + str(_optionInt(options, "offset", who));
-  }
+  sql = sql + _renderLimitOffset(options, who);
   return _withStatement(options, sql, st.params, who);
 }
 
@@ -1783,6 +1843,7 @@ fn update(options: map): map {
     panic(who + ": 'set' must be a map of column to value");
   }
   let st = _newState();
+  _checkReturningLimit(options, who);
   let parts = [];
   for column, value in assignments {
     parts[len(parts)] = quoteIdent(column) + " = " + _param(st, value);
@@ -1794,6 +1855,11 @@ fn update(options: map): map {
   if ("where" in options && options["where"] != nil) {
     sql = sql + " WHERE " + _renderCondition(options["where"], st);
   }
+  if ("orderBy" in options && options["orderBy"] != nil) {
+    sql = sql + " ORDER BY " +
+      _renderOrderBy(_optionArray(options, "orderBy", who), who);
+  }
+  sql = sql + _renderLimitOffset(options, who);
   sql = sql + _returningClause(options, who);
   return _withStatement(options, sql, st.params, who);
 }
@@ -1807,11 +1873,72 @@ fn deleteFrom(options: map): map {
   }
   let table = _optionText(options, "table", who);
   let st = _newState();
+  _checkReturningLimit(options, who);
   var sql = "DELETE FROM " + quoteName(table);
   if ("where" in options && options["where"] != nil) {
     sql = sql + " WHERE " + _renderCondition(options["where"], st);
   }
+  if ("orderBy" in options && options["orderBy"] != nil) {
+    sql = sql + " ORDER BY " +
+      _renderOrderBy(_optionArray(options, "orderBy", who), who);
+  }
+  sql = sql + _renderLimitOffset(options, who);
   sql = sql + _returningClause(options, who);
+  return _withStatement(options, sql, st.params, who);
+}
+
+// Builds a compound statement from `{queries, all?, orderBy?, limit?,
+// offset?}`. Every query is a `{sql, params}` map; their parameters are
+// renumbered to follow the earlier ones, and `orderBy`/`limit`/`offset` apply
+// to the whole compound.
+@MustUse
+fn union(options: map): map {
+  let who = "std.sql.union";
+  if (type(options) != "map") {
+    panic(who + ": expected an options map");
+  }
+  let queries = _optionArray(options, "queries", who);
+  if (len(queries) < 2) {
+    panic(who + ": 'queries' needs at least two statements");
+  }
+  var joiner = " UNION ";
+  if ("all" in options && options["all"] != nil) {
+    let all = options["all"];
+    if (type(all) != "bool") {
+      panic(who + ": 'all' must be a boolean");
+    }
+    if (all) {
+      joiner = " UNION ALL ";
+    }
+  }
+  let st = _newState();
+  let parts = [];
+  var i = 0;
+  while (i < len(queries)) {
+    let query = queries[i];
+    if (type(query) != "map") {
+      panic(who + ": a 'queries' entry must be a {sql, params} map");
+    }
+    let sql = _textField(query, "sql", who);
+    var values = [];
+    if ("params" in query && query["params"] != nil) {
+      let params = query["params"];
+      if (type(params) != "array") {
+        panic(who + ": a 'queries' entry's 'params' must be an array");
+      }
+      values = params;
+    }
+    _checkParamCount(sql, values, who);
+    parts[len(parts)] = _shiftParams(sql, len(st.params), who);
+    _appendParams(st, values);
+    i = i + 1;
+  }
+  var sql = parts.join(joiner);
+  if ("orderBy" in options && options["orderBy"] != nil) {
+    sql = sql + " ORDER BY " +
+      _renderOrderBy(_optionArray(options, "orderBy", who), who);
+  }
+  sql = sql + _renderLimitOffset(options, who);
   return _withStatement(options, sql, st.params, who);
 }
 

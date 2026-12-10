@@ -5659,7 +5659,8 @@ two.
 | `select(options)` | `SELECT` from `{table, alias, join, with, columns, where, groupBy, having, orderBy, limit, offset, distinct}`. |
 | `insert({table, row})` / `insertMany({table, columns, rows})` | `INSERT` for one row or many. |
 | `upsert({table, row, conflict, update})` | `INSERT ... ON CONFLICT ... DO UPDATE`, reading `excluded."column"`. |
-| `update({table, set, where})` / `deleteFrom({table, where})` | `UPDATE` and `DELETE`. |
+| `update({table, set, where})` / `deleteFrom({table, where})` | `UPDATE` and `DELETE`, with an optional `orderBy`/`limit`/`offset`. |
+| `union({queries, all, orderBy, limit, offset})` | `UNION`/`UNION ALL` of two or more statements. |
 | `with` / `returning` | A CTE list on any builder; a `RETURNING` clause on the writes. |
 | `minify(text)` / `format(text)` | One line with comments dropped; a layout pass that keeps the tokens and the comments. |
 
@@ -5712,6 +5713,10 @@ follow the ones already rendered.
 quote a dotted name part by part. `with` prefixes any statement with
 `{name, query, columns}` CTE entries (`recursive: true` writes
 `WITH RECURSIVE`) and `returning` appends a `RETURNING` clause to a write.
+A select column may be a searched `CASE` (`{cases: [{when, then}], otherwise,
+as}`), `union` composes two or more statements, and `update`/`deleteFrom` take
+`orderBy`/`limit`/`offset` (which SQLite accepts only when built with
+`SQLITE_ENABLE_UPDATE_DELETE_LIMIT`, and never together with `returning`).
 `minify` drops the comments and puts the statement on one line; `format` lays
 it out one clause per line, keeps the comments and leaves the keyword case
 alone.

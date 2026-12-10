@@ -153,3 +153,17 @@ print("returning =", upsert({table: "people", row: {id: 1, name: "Ada"},
   conflict: ["id"], returning: ["id"]}).sql);
 print("returningMany =", insertMany({table: "t", columns: ["a"], rows: [[1], [2]],
   returning: [{sql: "count(*)"}]}).sql);
+
+// --- compound statements, CASE and write limits -----------------------------
+
+let left = select({table: "t", columns: ["id"],
+  where: {op: "eq", column: "x", value: 1}});
+let right = select({table: "u", columns: ["id"],
+  where: {op: "eq", column: "y", value: 2}});
+print("union =", union({queries: [left, right], all: true,
+  orderBy: [{column: "id"}], limit: 3}).sql);
+print("case =", select({table: "people", columns: [
+  {cases: [{when: {op: "lt", column: "age", value: 18}, then: "minor"}],
+   otherwise: "adult", as: "group"}]}).sql);
+print("updateLimit =", update({table: "t", set: {a: 1},
+  orderBy: [{column: "id"}], limit: 2}).sql);

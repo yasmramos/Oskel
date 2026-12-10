@@ -205,8 +205,9 @@ q.params  // [true, 18]
 | `insert({table, row})` | One row; the map's insertion order is the column order. |
 | `insertMany({table, columns, rows})` | One `VALUES` tuple per row. |
 | `upsert({table, row, conflict?, update?})` | `INSERT ... ON CONFLICT ... DO UPDATE`, reading `excluded."column"`. |
-| `update({table, set, where?})` | `UPDATE ... SET ...`; no `where` updates every row. |
-| `deleteFrom({table, where?})` | `DELETE FROM ...`; no `where` deletes every row. |
+| `update({table, set, where?, orderBy?, limit?, offset?})` | `UPDATE ... SET ...`; no `where` updates every row. |
+| `deleteFrom({table, where?, orderBy?, limit?, offset?})` | `DELETE FROM ...`; no `where` deletes every row. |
+| `union({queries, all?, orderBy?, limit?, offset?})` | `UNION`/`UNION ALL` of two or more statements. |
 
 Every builder accepts `with` (a common table expression list), and every builder
 except `select` accepts `returning`; both are described below.
@@ -219,7 +220,7 @@ except `select` accepts `returning`; both are described below.
 | `alias` | An alias for `table`. |
 | `join` | Array of `{table, kind?, alias?, on?}`. |
 | `with` | Array of `{name, query, columns?}` CTE entries. |
-| `columns` | Names, `"*"` or `{sql, as}`. Default `["*"]`. |
+| `columns` | Names, `"*"`, `{sql, as}` or `{cases, otherwise, as}`. Default `["*"]`. |
 | `distinct` | A boolean. |
 | `where` | A condition. |
 | `groupBy` | Names or `{sql}`. |
@@ -286,6 +287,53 @@ takes no alias, so an `as` is rejected:
 insert({table: "people", row: {name: "Ada"}, returning: ["id"]});
 // INSERT INTO "people" ("name") VALUES (?1) RETURNING "id"
 ```
+
+## Compound statements
+
+`union({queries, all?, orderBy?, limit?, offset?})` joins two or more
+statements; `all: true` keeps duplicates. The queries' parameters are
+concatenated in order and renumbered, and `orderBy`/`limit`/`offset` apply to
+the whole compound:
+
+```oskl
+let a = select({table: "t", columns: ["id"], where: {op: "eq", column: "x", value: 1}});
+let b = select({table: "u", columns: ["id"], where: {op: "eq", column: "y", value: 2}});
+union({queries: [a, b], all: true, orderBy: [{column: "id"}], limit: 3});
+// SELECT "id" FROM "t" WHERE "x" = ?1 UNION ALL
+//   SELECT "id" FROM "u" WHERE "y" = ?2 ORDER BY "id" LIMIT 3
+```
+
+## CASE
+
+A `select` column may be a searched `CASE`: `{cases: [{when, then}, ...],
+otherwise?, as?}`. Each `when` is an ordinary condition and each `then` (and
+`otherwise`) is a bound value, so the parameters follow the text:
+
+```oskl
+select({table: "people", columns: [
+  {cases: [
+    {when: {op: "lt", column: "age", value: 18}, then: "minor"},
+    {when: {op: "ge", column: "age", value: 65}, then: "senior"}],
+   otherwise: "adult", as: "group"}]});
+// SELECT CASE WHEN "age" < ?1 THEN ?2 WHEN "age" >= ?3 THEN ?4 ELSE ?5 END
+//   AS "group" FROM "people"   → params [18, "minor", 65, "senior", "adult"]
+```
+
+## Ordering and limiting a write
+
+`update` and `deleteFrom` also take `orderBy`, `limit` and `offset`; SQLite
+accepts that form only when the library is built with
+`SQLITE_ENABLE_UPDATE_DELETE_LIMIT`:
+
+```oskl
+deleteFrom({table: "t", where: {op: "eq", column: "a", value: 1},
+  orderBy: [{column: "id"}], limit: 1});
+// DELETE FROM "t" WHERE "a" = ?1 ORDER BY "id" LIMIT 1
+```
+
+SQLite's grammar does not allow `RETURNING` on that form, so the builder
+rejects `returning` together with `orderBy`, `limit` or `offset` instead of
+emitting SQL the engine refuses.
 
 A column, group or order entry that is a map carries raw SQL
 (`{sql: "count(*)", as: "n"}`). An expression is copied verbatim, so it must
