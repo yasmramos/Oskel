@@ -76,6 +76,8 @@ EXAMPLES = [
     ("search_field", ROOT / "examples/ui/search_field.oskl",
      "Oskel search",
      ROOT / "examples/ui/screenshots/search_field.png"),
+    ("popover", ROOT / "examples/ui/popover.oskl", "Oskel popover",
+     ROOT / "examples/ui/screenshots/popover.png"),
 ]
 
 # GIFs are rendered at 2x and quantized to 256 colours: 128 colours left

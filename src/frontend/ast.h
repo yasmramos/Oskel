@@ -689,6 +689,9 @@ struct IfStmt {
 struct WhileStmt {
   ExprPtr condition;
   StmtPtr body;
+  // `outer: while ...` names the loop, so `break outer;`/`continue outer;`
+  // inside a nested loop can target it. Empty for an unlabeled loop.
+  std::string label;
 };
 
 // `do { ... } while (cond);` (PHASE 6.5): a post-test loop. The body runs once
@@ -698,6 +701,7 @@ struct WhileStmt {
 struct DoWhileStmt {
   StmtPtr body;
   ExprPtr condition;
+  std::string label;
 };
 
 struct ForStmt {
@@ -709,6 +713,7 @@ struct ForStmt {
   ExprPtr condition;  // may be null: loop runs until break/return
   ExprPtr step;       // may be null
   StmtPtr body;
+  std::string label;
 };
 
 struct ForInStmt {
@@ -722,11 +727,18 @@ struct ForInStmt {
   std::string valueVar;
   ExprPtr iterable;
   StmtPtr body;
+  std::string label;
 };
 
-struct BreakStmt {};
+struct BreakStmt {
+  // Empty targets the innermost loop; a name targets the innermost enclosing
+  // loop declared with that label.
+  std::string label;
+};
 
-struct ContinueStmt {};
+struct ContinueStmt {
+  std::string label;
+};
 
 struct ReturnStmt {
   ExprPtr value;  // may be null
