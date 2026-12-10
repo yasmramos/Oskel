@@ -145,4 +145,30 @@ assertEq(std.json.isValid(nest(50)), true);
 assertEq(std.json.isValid(nest(300)), false);
 assertEq(std.json.tryParse(nest(300)).ok, false);
 
+// --- JSON Pointer (RFC 6901) ------------------------------------------------
+
+let doc = std.json.parse("{\"a\": {\"b\": [10, 20, {\"c\": null}]}, \"\": 1, \"x/y\": 2, \"m~n\": 3}");
+
+assertEq(std.json.pointer(doc, ""), doc);
+assertEq(std.json.pointer(doc, "/a/b/0"), 10);
+assertEq(std.json.pointer(doc, "/a/b/2/c"), nil);
+assertEq(std.json.pointer(doc, "/"), 1);
+assertEq(std.json.pointer(doc, "/x~1y"), 2);
+assertEq(std.json.pointer(doc, "/m~0n"), 3);
+
+assert(std.json.hasPointer(doc, "/a/b/1"));
+assert(!std.json.hasPointer(doc, "/a/b/3"));
+assert(!std.json.hasPointer(doc, "/nope"));
+assert(std.json.hasPointer(doc, "/a/b/2/c"));
+
+let badPointer = std.json.tryPointer(doc, "a");
+assert(!badPointer.ok);
+assert(badPointer.error.contains("must start with '/'"));
+assert(!std.json.tryPointer(doc, "/a/b/01").ok);
+assert(!std.json.tryPointer(doc, "/a/b/-").ok);
+assert(!std.json.tryPointer(doc, "/a/b/3").ok);
+assert(!std.json.tryPointer(doc, "/a/b/0/x").ok);
+assert(!std.json.tryPointer(doc, "/a/~2").ok);
+assertEq(std.json.tryPointer(doc, "/a/b/1").value, 20);
+
 print("std.json ok");

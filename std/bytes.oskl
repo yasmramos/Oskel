@@ -740,6 +740,21 @@ fn repeat(bytes: array, count: int): array {
   return out;
 }
 
+// A new array of `count` zero bytes. A negative count is a runtime error.
+@MustUse
+fn zero(count: int): array {
+  if (count < 0) {
+    panic("std.bytes.zero: count must not be negative");
+  }
+  let out = [];
+  var i = 0;
+  while (i < count) {
+    out[len(out)] = 0;
+    i = i + 1;
+  }
+  return out;
+}
+
 // True when every byte is below `0x80`.
 @MustUse
 fn isAscii(bytes: array): bool {

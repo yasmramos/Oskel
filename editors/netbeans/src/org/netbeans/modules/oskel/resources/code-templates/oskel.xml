@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE codetemplates PUBLIC "-//NetBeans//DTD Editor Code Templates settings 1.0//EN" "http://www.netbeans.org/dtds/EditorCodeTemplates-1_0.dtd">
+<codetemplates>
+    <codetemplate abbreviation="fn" xml:space="preserve">
+        <code>fn ${NAME default="name"}(${PARAMS}): ${TYPE default="int"} {
+    ${cursor}
+}</code>
+        <description>A named function. The return annotation is optional.</description>
+    </codetemplate>
+    <codetemplate abbreviation="fnx" xml:space="preserve">
+        <code>fn ${NAME default="name"}(${PARAMS}): ${TYPE default="int"} =&gt; ${VALUE default="0"};</code>
+        <description>A function whose body is a single expression.</description>
+    </codetemplate>
+    <codetemplate abbreviation="lambda" xml:space="preserve">
+        <code>(${X default="x"}: ${TYPE default="any"}) =&gt; ${BODY default="x"}</code>
+        <description>An arrow lambda: (x: any) =&gt; x * 2.</description>
+    </codetemplate>
+    <codetemplate abbreviation="struct" xml:space="preserve">
+        <code>struct ${NAME default="Name"} {
+    ${FIELD default="field"}: ${TYPE default="int"};
+}</code>
+        <description>A data-only struct declaration.</description>
+    </codetemplate>
+    <codetemplate abbreviation="class" xml:space="preserve">
+        <code>class ${NAME default="Name"} {
+    ${FIELD default="field"}: ${TYPE default="int"};
+
+    fn init(${FIELD default="field"}: ${TYPE default="int"}): void {
+        self.${FIELD default="field"} = ${FIELD default="field"};
+    }
+}</code>
+        <description>A class: fields plus methods, instantiated by calling the class name.</description>
+    </codetemplate>
+    <codetemplate abbreviation="method" xml:space="preserve">
+        <code>fn ${NAME default="name"}(${PARAMS}): ${TYPE default="int"} {
+    ${cursor}
+}</code>
+        <description>A method inside a class body.</description>
+    </codetemplate>
+    <codetemplate abbreviation="async" xml:space="preserve">
+        <code>async fn ${NAME default="name"}(${PARAMS}): ${TYPE default="int"} {
+    return ${VALUE default="0"};
+}</code>
+        <description>An async function. Its body may await; a call returns a Future.</description>
+    </codetemplate>
+    <codetemplate abbreviation="let" xml:space="preserve">
+        <code>let ${NAME default="name"} = ${VALUE default="0"};</code>
+        <description>An immutable binding. Use var for a mutable one and const for a compile-time constant.</description>
+    </codetemplate>
+    <codetemplate abbreviation="var" xml:space="preserve">
+        <code>var ${NAME default="name"} = ${VALUE default="0"};</code>
+        <description>A mutable binding.</description>
+    </codetemplate>
+    <codetemplate abbreviation="if" xml:space="preserve">
+        <code>if (${CONDITION default="true"}) {
+    ${cursor}
+}</code>
+        <description>An if statement.</description>
+    </codetemplate>
+    <codetemplate abbreviation="ife" xml:space="preserve">
+        <code>if (${CONDITION default="true"}) {
+    ${BODY}
+} else {
+    ${cursor}
+}</code>
+        <description>An if/else statement.</description>
+    </codetemplate>
+    <codetemplate abbreviation="while" xml:space="preserve">
+        <code>while (${CONDITION default="true"}) {
+    ${cursor}
+}</code>
+        <description>A while loop.</description>
+    </codetemplate>
+    <codetemplate abbreviation="do" xml:space="preserve">
+        <code>do {
+    ${cursor}
+} while (${CONDITION default="true"});</code>
+        <description>A do/while loop: the body runs at least once.</description>
+    </codetemplate>
+    <codetemplate abbreviation="forin" xml:space="preserve">
+        <code>for ${ITEM default="item"} in ${ITEMS default="items"} {
+    ${cursor}
+}</code>
+        <description>Iterate an array, a map, a string or a range.</description>
+    </codetemplate>
+    <codetemplate abbreviation="forinmap" xml:space="preserve">
+        <code>for ${KEY default="key"}, ${VALUE default="value"} in ${MAP default="map"} {
+    ${cursor}
+}</code>
+        <description>Iterate a map's keys and values in insertion order.</description>
+    </codetemplate>
+    <codetemplate abbreviation="for" xml:space="preserve">
+        <code>for (var ${I default="i"} = 0; ${I default="i"} &lt; ${N default="10"}; ${I default="i"} += 1) {
+    ${cursor}
+}</code>
+        <description>A C-style for loop.</description>
+    </codetemplate>
+    <codetemplate abbreviation="switch" xml:space="preserve">
+        <code>switch (${SUBJECT default="0"}) {
+    case ${LABEL default="0"}: {
+        ${cursor}
+    }
+    default: {
+    }
+}</code>
+        <description>A switch over literals and ranges. There is no fallthrough.</description>
+    </codetemplate>
+    <codetemplate abbreviation="import" xml:space="preserve">
+        <code>import ${MODULE default="std.math"};</code>
+        <description>A Java-style import. Qualified access is std.math.pow.</description>
+    </codetemplate>
+    <codetemplate abbreviation="import*" xml:space="preserve">
+        <code>import ${MODULE default="std.math"}.*;</code>
+        <description>Import every export into the current scope.</description>
+    </codetemplate>
+    <codetemplate abbreviation="importfrom" xml:space="preserve">
+        <code>import { ${NAME default="pow"} } from ${MODULE default="std.math"};</code>
+        <description>Import selected names only.</description>
+    </codetemplate>
+    <codetemplate abbreviation="extern" xml:space="preserve">
+        <code>extern "C" {
+    fn ${NAME default="name"}(${PARAMS}): ${TYPE default="int"};
+}</code>
+        <description>Declare C functions the runtime binds by name.</description>
+    </codetemplate>
+    <codetemplate abbreviation="native" xml:space="preserve">
+        <code>native fn ${NAME default="name"}(${PARAMS}): ${TYPE default="int"};</code>
+        <description>A host binding: the engine provides the implementation.</description>
+    </codetemplate>
+    <codetemplate abbreviation="mustuse" xml:space="preserve">
+        <code>@MustUse
+fn ${NAME default="name"}(${PARAMS}): ${TYPE default="int"} {
+    ${cursor}
+}</code>
+        <description>The caller must use the result; discarding it warns.</description>
+    </codetemplate>
+    <codetemplate abbreviation="test" xml:space="preserve">
+        <code>@Test
+fn ${NAME default="name"}(): void {
+    ${cursor}
+}</code>
+        <description>A test entry point for oskelp test; no parameters, no result.</description>
+    </codetemplate>
+    <codetemplate abbreviation="catch" xml:space="preserve">
+        <code>${EXPR default="0"} catch ${FALLBACK default="0"}</code>
+        <description>Local recovery: yields the fallback when the value is an error.</description>
+    </codetemplate>
+    <codetemplate abbreviation="try" xml:space="preserve">
+        <code>let ${NAME default="value"} = try ${EXPR default="0"};</code>
+        <description>Return the error from the enclosing function when the value is one.</description>
+    </codetemplate>
+    <codetemplate abbreviation="defer" xml:space="preserve">
+        <code>defer {
+    ${cursor}
+}</code>
+        <description>Run the statement when the enclosing block exits.</description>
+    </codetemplate>
+    <codetemplate abbreviation="print" xml:space="preserve">
+        <code>print("${TEXT default="text"}");</code>
+        <description>Print a line. Interpolation is written ${expr}, which a template cannot spell.</description>
+    </codetemplate>
+    <codetemplate abbreviation="assertEq" xml:space="preserve">
+        <code>assertEq(${ACTUAL default="1"}, ${EXPECTED default="1"});</code>
+        <description>Assert two values are equal.</description>
+    </codetemplate>
+</codetemplates>
