@@ -9,8 +9,10 @@ checks the edit, then shuts the server down.
 """
 
 import json
+import pathlib
 import subprocess
 import sys
+import tempfile
 
 FAILURES = []
 
@@ -74,6 +76,28 @@ class Client:
 def main():
     binary = sys.argv[1]
     uri = "file:///tmp/oskel-lsp-session/main.oskl"
+    cross_dir = tempfile.TemporaryDirectory(prefix="oskel-lsp-cross-")
+    cross_root = pathlib.Path(cross_dir.name)
+    helper_source = (
+        "fn greet(name: string): string {\n"
+        '  return "Hello, " + name;\n'
+        "}\n"
+        "\n"
+        "const answer: int = 42;\n"
+    )
+    (cross_root / "helper.oskl").write_text(helper_source, encoding="utf-8")
+    helper_uri = (cross_root / "helper.oskl").as_uri()
+    cross_source = (
+        "import helper;\n"
+        "import { answer } from helper;\n"
+        "\n"
+        "fn main(): void {\n"
+        '  print(helper.greet("world"));\n'
+        "  print(answer);\n"
+        "}\n"
+    )
+    (cross_root / "main.oskl").write_text(cross_source, encoding="utf-8")
+    cross_uri = (cross_root / "main.oskl").as_uri()
     client = Client(binary)
     try:
         client.send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"capabilities": {}}})
@@ -297,6 +321,47 @@ def main():
             return request(
                 request_id, "textDocument/signatureHelp", line, character
             ).get("result")
+
+        def request_in(request_id, method, document_uri, line, character):
+            client.send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "method": method,
+                    "params": {
+                        "textDocument": {"uri": document_uri},
+                        "position": {"line": line, "character": character},
+                    },
+                }
+            )
+            return client.wait_for(lambda m: m.get("id") == request_id, method)
+
+        def definition_at(request_id, document_uri, line, character):
+            result = request_in(
+                request_id, "textDocument/definition", document_uri, line, character
+            ).get("result")
+            if not isinstance(result, list) or not result:
+                return None
+            return result[0]
+
+        def rename_at(request_id, document_uri, line, character, new_name):
+            client.send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "method": "textDocument/rename",
+                    "params": {
+                        "textDocument": {"uri": document_uri},
+                        "position": {"line": line, "character": character},
+                        "newName": new_name,
+                    },
+                }
+            )
+            response = client.wait_for(lambda m: m.get("id") == request_id, "rename")
+            result = response.get("result")
+            if not isinstance(result, dict):
+                return response.get("error", {})
+            return result.get("changes", {})
 
         def rename_edits(request_id, line, character, new_name):
             response = request(
@@ -638,6 +703,178 @@ def main():
                 check(signatures[0]["label"] == "Counter()", "constructor label")
         check(signature_result(76, 6, 12) is None, "no signature in a method declaration")
 
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": cross_uri,
+                        "languageId": "oskel",
+                        "version": 1,
+                        "text": cross_source,
+                    }
+                },
+            }
+        )
+        client.wait_for(
+            lambda m: m.get("method") == "textDocument/publishDiagnostics"
+            and m.get("params", {}).get("uri") == cross_uri,
+            "cross-file diagnostics",
+        )
+        location = definition_at(77, cross_uri, 4, 16)
+        check(location is not None, "cross-file definition of an imported function")
+        if location is not None:
+            check(location["uri"] == helper_uri, "cross-file definition names the module file")
+            check(
+                location["range"]["start"] == {"line": 0, "character": 3},
+                "cross-file definition range",
+            )
+        location = definition_at(78, cross_uri, 5, 9)
+        check(location is not None, "cross-file definition of a selective import")
+        if location is not None:
+            check(location["uri"] == helper_uri, "selective import names the module file")
+            check(
+                location["range"]["start"] == {"line": 4, "character": 6},
+                "selective import range",
+            )
+        location = definition_at(79, cross_uri, 4, 8)
+        check(location is not None, "definition of a module name")
+        if location is not None:
+            check(location["uri"] == helper_uri, "module name names the module file")
+        hover = request_in(80, "textDocument/hover", cross_uri, 4, 16).get("result")
+        check(
+            isinstance(hover, dict)
+            and "fn greet(name: string): string" in hover.get("contents", {}).get("value", ""),
+            "cross-file hover",
+        )
+        check(
+            definition_at(81, cross_uri, 0, 10) is not None,
+            "definition of a selective import name",
+        )
+
+        prepared = request_in(84, "textDocument/prepareRename", cross_uri, 4, 16).get("result")
+        check(
+            isinstance(prepared, dict) and prepared.get("placeholder") == "greet",
+            "cross-file prepare rename",
+        )
+        changes = rename_at(85, cross_uri, 4, 16, "welcome")
+        check(set(changes.keys()) == {cross_uri, helper_uri}, "cross-file rename touches both files")
+        if isinstance(changes, dict):
+            check(
+                [edit["range"]["start"] for edit in changes.get(helper_uri, [])]
+                == [{"line": 0, "character": 3}],
+                "cross-file rename edits the declaration",
+            )
+            check(
+                [edit["range"]["start"] for edit in changes.get(cross_uri, [])]
+                == [{"line": 4, "character": 15}],
+                "cross-file rename edits the qualified use",
+            )
+        changes = rename_at(86, cross_uri, 5, 9, "solution")
+        check(set(changes.keys()) == {cross_uri, helper_uri}, "selective rename touches both files")
+        if isinstance(changes, dict):
+            check(
+                sorted(
+                    edit["range"]["start"]["line"] for edit in changes.get(cross_uri, [])
+                )
+                == [1, 5],
+                "selective rename edits the import and its uses",
+            )
+
+        alias_source = (
+            "import helper as h;\n"
+            "\n"
+            "fn main(): void {\n"
+            '  print(h.greet("alias"));\n'
+            "}\n"
+        )
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {
+                    "textDocument": {"uri": cross_uri, "version": 2},
+                    "contentChanges": [{"text": alias_source}],
+                },
+            }
+        )
+        client.wait_for(
+            lambda m: m.get("method") == "textDocument/publishDiagnostics"
+            and m.get("params", {}).get("uri") == cross_uri,
+            "alias diagnostics",
+        )
+        location = definition_at(82, cross_uri, 3, 12)
+        check(location is not None, "cross-file definition through an alias")
+        if location is not None:
+            check(location["uri"] == helper_uri, "alias names the module file")
+
+        wildcard_source = (
+            "import helper.*;\n"
+            "\n"
+            "fn main(): void {\n"
+            '  print(greet("wildcard"));\n'
+            "}\n"
+        )
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {
+                    "textDocument": {"uri": cross_uri, "version": 3},
+                    "contentChanges": [{"text": wildcard_source}],
+                },
+            }
+        )
+        client.wait_for(
+            lambda m: m.get("method") == "textDocument/publishDiagnostics"
+            and m.get("params", {}).get("uri") == cross_uri,
+            "wildcard diagnostics",
+        )
+        location = definition_at(83, cross_uri, 3, 10)
+        check(location is not None, "cross-file definition through a wildcard import")
+        if location is not None:
+            check(location["uri"] == helper_uri, "wildcard names the module file")
+
+        changes = rename_at(87, cross_uri, 3, 10, "salute")
+        check(set(changes.keys()) == {cross_uri, helper_uri}, "wildcard rename touches both files")
+        if isinstance(changes, dict):
+            check(
+                [edit["range"]["start"]["line"] for edit in changes.get(cross_uri, [])] == [3],
+                "wildcard rename edits the unqualified use",
+            )
+
+        key_source = (
+            "import helper.*;\n"
+            "\n"
+            "fn main(): void {\n"
+            "  let box = { greet: 1 };\n"
+            '  print(greet("x"));\n'
+            "  print(box.greet);\n"
+            "}\n"
+        )
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {
+                    "textDocument": {"uri": cross_uri, "version": 4},
+                    "contentChanges": [{"text": key_source}],
+                },
+            }
+        )
+        client.wait_for(
+            lambda m: m.get("method") == "textDocument/publishDiagnostics"
+            and m.get("params", {}).get("uri") == cross_uri,
+            "map key diagnostics",
+        )
+        changes = rename_at(88, cross_uri, 4, 9, "salute")
+        if isinstance(changes, dict):
+            check(
+                [edit["range"]["start"]["line"] for edit in changes.get(cross_uri, [])] == [4],
+                "rename leaves a map key and an unknown member alone",
+            )
+
         client.send({"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": None})
         response = client.wait_for(lambda m: m.get("id") == 3, "shutdown")
         check(response.get("result") is None, "shutdown result")
@@ -648,6 +885,7 @@ def main():
     finally:
         if client.process.poll() is None:
             client.process.kill()
+        cross_dir.cleanup()
 
     if FAILURES:
         for failure in FAILURES:

@@ -15,11 +15,19 @@ extern "C" {
   fn oskel_frontend_signature_help(source: cstring, name: cstring, line: int32,
   character: int32): ptr;
   fn oskel_frontend_hover(source: cstring, name: cstring, line: int32, character: int32): ptr;
+  fn oskel_frontend_hover_project(source: cstring, name: cstring, argv0: cstring, line: int32,
+  character: int32): ptr;
   fn oskel_frontend_definition(source: cstring, name: cstring, line: int32, character: int32): ptr;
+  fn oskel_frontend_definition_project(source: cstring, name: cstring, argv0: cstring,
+  line: int32, character: int32): ptr;
   fn oskel_frontend_prepare_rename(source: cstring, name: cstring, line: int32,
   character: int32): ptr;
+  fn oskel_frontend_prepare_rename_project(source: cstring, name: cstring, argv0: cstring,
+  line: int32, character: int32): ptr;
   fn oskel_frontend_rename(source: cstring, name: cstring, line: int32, character: int32,
   new_name: cstring): ptr;
+  fn oskel_frontend_rename_project(source: cstring, name: cstring, argv0: cstring, line: int32,
+  character: int32, new_name: cstring): ptr;
   fn oskel_frontend_read_stdin(length: int32): ptr;
   fn oskel_frontend_result_json(result: ptr): cstring;
   fn oskel_frontend_result_free(result: ptr): void;
@@ -133,6 +141,25 @@ fn _uriToPath(uri: string): string {
     text = text[1: len(text)];
   }
   return text;
+}
+
+fn _pathToUri(path: string): string {
+  var text = path;
+  if (platform() == "windows") {
+    var normalized = "";
+    for c in text {
+      if (c == "\\") {
+        normalized = normalized + "/";
+      } else {
+        normalized = normalized + c;
+      }
+    }
+    text = normalized;
+  }
+  if (len(text) > 0 && text[0] == "/") {
+    return "file://" + text;
+  }
+  return "file:///" + text;
 }
 
 // --- LSP positions ----------------------------------------------------------
@@ -490,9 +517,8 @@ fn _signatureHelp(id: any, document: map, position: map): void {
 
 fn _hover(id: any, document: map, position: map): void {
   let text = str(document["text"]);
-  let result = _query(oskel_frontend_hover(text, _uriToPath(str(document["uri"])),
-  int(position["line"]),
-  int(position["character"])));
+  let result = _query(oskel_frontend_hover_project(text, _uriToPath(str(document["uri"])),
+  "oskel-lsp", int(position["line"]), int(position["character"])));
   if (result == nil || result["found"] != true) {
     _sendResult(id, nil);
     return;
@@ -505,21 +531,19 @@ fn _hover(id: any, document: map, position: map): void {
 
 fn _definition(id: any, document: map, position: map): void {
   let text = str(document["text"]);
-  let result = _query(oskel_frontend_definition(text, _uriToPath(str(document["uri"])),
-  int(position["line"]),
-  int(position["character"])));
+  let result = _query(oskel_frontend_definition_project(text, _uriToPath(str(document["uri"])),
+  "oskel-lsp", int(position["line"]), int(position["character"])));
   if (result == nil || result["valid"] != true) {
     _sendResult(id, nil);
     return;
   }
-  _sendResult(id, [{uri: document["uri"], range: result["range"]}]);
+  _sendResult(id, [{uri: _pathToUri(str(result["file"])), range: result["range"]}]);
 }
 
 fn _prepareRename(id: any, document: map, position: map): void {
   let text = str(document["text"]);
-  let result = _query(oskel_frontend_prepare_rename(text, _uriToPath(str(document["uri"])),
-  int(position["line"]),
-  int(position["character"])));
+  let result = _query(oskel_frontend_prepare_rename_project(text, _uriToPath(str(document["uri"])),
+  "oskel-lsp", int(position["line"]), int(position["character"])));
   if (result == nil || result["valid"] != true) {
     _sendResult(id, nil);
     return;
@@ -535,9 +559,8 @@ fn _rename(id: any, message: map, document: map, position: map): void {
     return;
   }
   let text = str(document["text"]);
-  let result = _query(oskel_frontend_rename(text, _uriToPath(str(document["uri"])),
-  int(position["line"]), int(position["character"]),
-  str(newName)));
+  let result = _query(oskel_frontend_rename_project(text, _uriToPath(str(document["uri"])),
+  "oskel-lsp", int(position["line"]), int(position["character"]), str(newName)));
   if (result == nil || result["valid"] != true) {
     let messageText = result != nil && type(result["error"]) == "string"
     ? str(result["error"])
@@ -545,13 +568,23 @@ fn _rename(id: any, message: map, document: map, position: map): void {
     _sendError(id, -32602, messageText);
     return;
   }
-  let edits = [];
-  if (type(result["locations"]) == "array") {
-    for location in result["locations"] {
-      edits[len(edits)] = {range: location, newText: newName};
+  var changes = {};
+  if (type(result["files"]) == "array") {
+    for entry in result["files"] {
+      let uri = _pathToUri(str(entry["file"]));
+      var edits = [];
+      if (type(changes[uri]) == "array") {
+        edits = changes[uri];
+      }
+      if (type(entry["locations"]) == "array") {
+        for location in entry["locations"] {
+          edits[len(edits)] = {range: location, newText: newName};
+        }
+      }
+      changes[uri] = edits;
     }
   }
-  _sendResult(id, {changes: {[str(document["uri"])]: edits}});
+  _sendResult(id, {changes: changes});
 }
 
 // --- protocol dispatch ------------------------------------------------------
