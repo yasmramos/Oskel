@@ -638,6 +638,18 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     value is a tagged pair -- and reaching C there is a backend driven by the
     type system, not another lowering pass.
 
+    The `memory` row is the same conclusion measured on the other axis. It
+    holds 200 000 strings live, so the collector is not the lever: a streaming
+    loop that keeps nothing peaks at 8.4 MiB whether it builds 200 000 strings
+    or none, which is the process floor, and the abandoned array blocks are
+    reclaimed. What the row pays is 100 bytes per live 21-byte string against
+    C's ~45: a 16-byte tagged slot, an 8-byte block header and an 8-byte string
+    header around 21 bytes of text, plus one `str(i)` temporary per element
+    that the concatenation cannot reclaim because the result is allocated above
+    it. 19.12 MiB against C's 9.0, and 29.9 MiB on the VM. Nothing short of a
+    narrower slot and a packed string removes it; the arena and the collector
+    are already at their floor for this representation.
+
 43. **[P1] The signature rule is the default; the escape is the debt.**
     The language is heading to strong typing with `any` as the only dynamic
     type, so a signature must spell out every type. Every compile now rejects a
