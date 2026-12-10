@@ -1,0 +1,39 @@
+// A trip date range over two inline calendars.
+//
+//   oskel examples/ui/date_range_picker.oskl
+//   oskel examples/ui/date_range_picker.oskl --dump
+
+import std.datetime as dt;
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 900;
+const HEIGHT = 600;
+
+let theme = ui.darkTheme();
+let range = ui.DateRangePicker(dt.date(2026, 12, 10),
+  dt.date(2026, 12, 14), ((start: any, end: any) => nil));
+
+let root = ui.Window("Oskel date range", WIDTH, HEIGHT,
+  ui.Padding(24, ui.Column(16, [
+    ui.Text("Trip dates", theme.fontHeading),
+    ui.Text("Choose the first and last day. A start after the end moves it.",
+      theme.fontBody).withColor(theme.muted),
+    range,
+  ])));
+root.background = theme.background;
+ui.applyTheme(root, theme);
+ui.layout(root, WIDTH, HEIGHT);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  ui_window.run("Oskel date range", root, WIDTH, HEIGHT, 0);
+}
