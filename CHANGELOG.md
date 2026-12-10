@@ -11,6 +11,16 @@ may change between minor versions.
 
 ### Added
 
+- **Workspace configuration in the language server.** `oskel-lsp` reads
+  `rootUri`/`rootPath` and `initializationOptions` on `initialize`, and the same
+  shape from `workspace/didChangeConfiguration`. `moduleRoot` and `packagesDir`
+  (under an `oskel` object or at the top level) override the document directory,
+  `$OSKEL_MODULE_ROOT` and `$OSKEL_PACKAGES`; an empty value clears the
+  override. The setting is the ABI call
+  `oskel_frontend_set_project_config`, shared by the C++ server and the Oskel
+  image, and `tests/lsp_session.py` resolves an import through a configured
+  root on both.
+
 - **Incremental document sync in the language server.** `oskel-lsp` now
   advertises `textDocumentSync.change: 2` and applies every `contentChanges`
   entry, not only the last one. A range edit is converted from LSP's UTF-16

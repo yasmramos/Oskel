@@ -2918,7 +2918,11 @@ corpus are clean.
   (`change: 2`) and applies every `contentChanges` entry: a range is converted
   from UTF-16 columns to a byte/code-point offset before it is spliced, so an
   emoji before the edit does not shift it. The C++ server and the Oskel image
-  share the same session in `tests/lsp_session.py`, including that edit. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
+  share the same session in `tests/lsp_session.py`, including that edit.
+  Workspace roots come from `rootUri`/`rootPath`, `initializationOptions` and
+  `workspace/didChangeConfiguration` through
+  `oskel_frontend_set_project_config`; an empty `moduleRoot`/`packagesDir`
+  falls back to the document directory and `$OSKEL_MODULE_ROOT`/`$OSKEL_PACKAGES`. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
   `oskel.lsp_oskl` runs the same `tests/lsp_session.py` as the C++ server. On
   those platforms CMake installs the image as `oskel-lsp` beside its private
   `oskel-frontend` library; the image carries an `$ORIGIN` rpath (`@loader_path`

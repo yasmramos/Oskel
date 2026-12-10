@@ -100,7 +100,20 @@ def main():
     cross_uri = (cross_root / "main.oskl").as_uri()
     client = Client(binary)
     try:
-        client.send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"capabilities": {}}})
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "capabilities": {},
+                    "rootUri": pathlib.Path(cross_dir.name).as_uri(),
+                    "initializationOptions": {
+                        "oskel": {"packagesDir": str(pathlib.Path(cross_dir.name) / "packages")}
+                    },
+                },
+            }
+        )
         response = client.wait_for(lambda m: m.get("id") == 1, "initialize")
         capabilities = response.get("result", {}).get("capabilities", {})
         check(capabilities.get("documentFormattingProvider") is True, "formatting provider")
@@ -986,6 +999,63 @@ def main():
             check(
                 [edit["range"]["start"]["line"] for edit in changes.get(cross_uri, [])] == [4],
                 "rename leaves a map key and an unknown member alone",
+            )
+
+        config_modules = pathlib.Path(cross_dir.name) / "workspace_modules"
+        config_modules.mkdir()
+        (config_modules / "helper.oskl").write_text(
+            "fn configured(): int {\n  return 1;\n}\n", encoding="utf-8"
+        )
+        config_main = pathlib.Path(cross_dir.name) / "config_main.oskl"
+        config_source = (
+            "import helper;\n"
+            "\n"
+            "fn main(): void {\n"
+            "  print(helper.configured());\n"
+            "}\n"
+        )
+        config_main.write_text(config_source, encoding="utf-8")
+        config_uri = config_main.as_uri()
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": config_uri,
+                        "languageId": "oskel",
+                        "version": 1,
+                        "text": config_source,
+                    }
+                },
+            }
+        )
+        client.wait_for(
+            lambda m: m.get("method") == "textDocument/publishDiagnostics"
+            and m.get("params", {}).get("uri") == config_uri,
+            "workspace configuration diagnostics",
+        )
+        check(
+            definition_at(89, config_uri, 3, 16) is None,
+            "workspace module root defaults to the document directory",
+        )
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "method": "workspace/didChangeConfiguration",
+                "params": {
+                    "settings": {
+                        "oskel": {"moduleRoot": str(config_modules)}
+                    }
+                },
+            }
+        )
+        location = definition_at(90, config_uri, 3, 16)
+        check(location is not None, "configured module root resolves an import")
+        if location is not None:
+            check(
+                location["uri"] == (config_modules / "helper.oskl").as_uri(),
+                "configured module root names the module file",
             )
 
         client.send({"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": None})

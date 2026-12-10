@@ -391,6 +391,27 @@ const lsp::Json* textDocumentOf(const lsp::Json& message) {
   return document != nullptr && document->isObject() ? document : nullptr;
 }
 
+void applyProjectConfiguration(const lsp::Json* options, const std::string& fallbackRoot) {
+  const lsp::Json* settings = options;
+  if (settings != nullptr && settings->isObject()) {
+    const lsp::Json* nested = settings->find("oskel");
+    if (nested != nullptr && nested->isObject()) settings = nested;
+  }
+  std::string moduleRoot = fallbackRoot;
+  std::string packagesDir;
+  if (settings != nullptr && settings->isObject()) {
+    if (const lsp::Json* value = settings->find("moduleRoot");
+        value != nullptr && value->isString()) {
+      moduleRoot = value->string;
+    }
+    if (const lsp::Json* value = settings->find("packagesDir");
+        value != nullptr && value->isString()) {
+      packagesDir = value->string;
+    }
+  }
+  lsp_project::setProjectConfig(moduleRoot, packagesDir);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -416,6 +437,7 @@ int main(int argc, char** argv) {
 
   std::map<std::string, Document> documents;
   bool shutdownRequested = false;
+  std::string workspaceRoot;
   std::string body;
 
   while (readMessage(body)) {
@@ -443,6 +465,17 @@ int main(int argc, char** argv) {
     }
 
     if (name == "initialize") {
+      const lsp::Json* initParams = paramsOf(message);
+      const lsp::Json* rootUri = initParams != nullptr ? initParams->find("rootUri") : nullptr;
+      const lsp::Json* rootPath = initParams != nullptr ? initParams->find("rootPath") : nullptr;
+      if (rootUri != nullptr && rootUri->isString()) {
+        workspaceRoot = uriToPath(rootUri->string);
+      } else if (rootPath != nullptr && rootPath->isString()) {
+        workspaceRoot = rootPath->string;
+      }
+      applyProjectConfiguration(
+          initParams != nullptr ? initParams->find("initializationOptions") : nullptr,
+          workspaceRoot);
       lsp::Json sync = obj();
       sync.set("openClose", boolean(true));
       sync.set("change", num(2));
@@ -482,8 +515,14 @@ int main(int argc, char** argv) {
       continue;
     }
 
-    if (name == "initialized" || name == "$/cancelRequest" ||
-        name == "workspace/didChangeConfiguration") {
+    if (name == "initialized" || name == "$/cancelRequest") {
+      continue;
+    }
+
+    if (name == "workspace/didChangeConfiguration") {
+      const lsp::Json* params = paramsOf(message);
+      applyProjectConfiguration(params != nullptr ? params->find("settings") : nullptr,
+                                workspaceRoot);
       continue;
     }
 

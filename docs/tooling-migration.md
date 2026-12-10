@@ -41,6 +41,8 @@ oskel_frontend_result *oskel_frontend_rename(const char *source, const char *nam
 oskel_frontend_result *oskel_frontend_rename_project(const char *source, const char *name,
                                                      const char *argv0, int line, int character,
                                                      const char *new_name);
+void oskel_frontend_set_project_config(const char *module_root,
+                                       const char *packages_dir);
 oskel_frontend_result *oskel_frontend_read_stdin(int length);
 const char *oskel_frontend_result_json(const oskel_frontend_result *result);
 void oskel_frontend_result_free(oskel_frontend_result *result);
@@ -56,7 +58,9 @@ library) and answer with a file path: `{"valid":...,"file":...,"range":...}`
 for definition and `{"valid":...,"files":[{"file":...,"locations":[...]}]}`
 for rename. `oskel_frontend_read_stdin` is the one host primitive: it reads exactly
 `length` bytes without iostream buffering, because a JSON-RPC body is not
-newline-terminated even though its headers are.
+newline-terminated even though its headers are. `oskel_frontend_set_project_config`
+sets the workspace and package roots used by the `_project` queries; an empty
+string clears the override and falls back to `$OSKEL_MODULE_ROOT`/`$OSKEL_PACKAGES`.
 
 A result is an **opaque handle**, not a `const char *` the caller frees. That is
 deliberate: an Oskel `cstring` parameter is copied by the FFI thunk, so passing

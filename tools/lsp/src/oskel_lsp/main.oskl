@@ -28,6 +28,7 @@ extern "C" {
   new_name: cstring): ptr;
   fn oskel_frontend_rename_project(source: cstring, name: cstring, argv0: cstring, line: int32,
   character: int32, new_name: cstring): ptr;
+  fn oskel_frontend_set_project_config(module_root: cstring, packages_dir: cstring): void;
   fn oskel_frontend_read_stdin(length: int32): ptr;
   fn oskel_frontend_result_json(result: ptr): cstring;
   fn oskel_frontend_result_free(result: ptr): void;
@@ -35,6 +36,7 @@ extern "C" {
 }
 
 let documents: map = {};
+var workspaceRoot: string = "";
 
 // --- small string helpers ---------------------------------------------------
 
@@ -648,7 +650,35 @@ fn _rename(id: any, message: map, document: map, position: map): void {
 
 // --- protocol dispatch ------------------------------------------------------
 
-fn _initialize(id: any): void {
+fn _applyProjectConfiguration(options: any, fallbackRoot: string): void {
+  var moduleRoot = fallbackRoot;
+  var packagesDir = "";
+  if (type(options) == "map") {
+    var settings = options;
+    if (type(options["oskel"]) == "map") {
+      settings = options["oskel"];
+    }
+    if (type(settings["moduleRoot"]) == "string") {
+      moduleRoot = str(settings["moduleRoot"]);
+    }
+    if (type(settings["packagesDir"]) == "string") {
+      packagesDir = str(settings["packagesDir"]);
+    }
+  }
+  oskel_frontend_set_project_config(moduleRoot, packagesDir);
+}
+
+fn _initialize(id: any, message: map): void {
+  var params = message["params"];
+  if (type(params) != "map") {
+    params = {};
+  }
+  if (type(params["rootUri"]) == "string") {
+    workspaceRoot = _uriToPath(str(params["rootUri"]));
+  } else if (type(params["rootPath"]) == "string") {
+    workspaceRoot = str(params["rootPath"]);
+  }
+  _applyProjectConfiguration(params["initializationOptions"], workspaceRoot);
   let capabilities = {
     textDocumentSync: {openClose: true, change: 2},
     documentFormattingProvider: true,
@@ -729,12 +759,18 @@ fn main(): void {
     }
     if (name == "initialize") {
       if (id != nil) {
-        _initialize(id);
+        _initialize(id, message);
       }
       continue;
     }
-    if (name == "initialized" || name == "$/cancelRequest" ||
-    name == "workspace/didChangeConfiguration") {
+    if (name == "workspace/didChangeConfiguration") {
+      let params = message["params"];
+      if (type(params) == "map") {
+        _applyProjectConfiguration(params["settings"], workspaceRoot);
+      }
+      continue;
+    }
+    if (name == "initialized" || name == "$/cancelRequest") {
       continue;
     }
     if (name == "shutdown") {

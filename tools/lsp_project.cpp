@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -58,6 +59,8 @@ struct Binding {
   std::string file;
   BindingKind kind = BindingKind::Namespace;
 };
+
+ProjectConfig projectConfig;
 
 struct Project {
   std::string rootFile;
@@ -137,7 +140,20 @@ Project buildProject(const std::string& source, const std::string& name, const s
   project.rootFile = name;
   project.rootSource = source;
   project.root = parseFile(source, name);
-  project.resolver = std::make_unique<ModuleResolver>(resolverFor(name, argv0, hostPlatformName()));
+  std::string moduleRoot = projectConfig.moduleRoot;
+  if (moduleRoot.empty()) {
+    if (const char* configured = std::getenv("OSKEL_MODULE_ROOT");
+        configured != nullptr && *configured != '\0') {
+      moduleRoot = configured;
+    }
+  }
+  const bool isFile = !name.empty() && name[0] != '<';
+  const std::string projectDir =
+      !moduleRoot.empty() ? moduleRoot : (isFile ? directoryOf(name) : std::string("."));
+  const std::string packages =
+      projectConfig.packagesDir.empty() ? packagesDir() : projectConfig.packagesDir;
+  project.resolver = std::make_unique<ModuleResolver>(projectDir, standardLibraryDir(argv0),
+                                                      packages, hostPlatformName());
   if (project.root.ok) collectBindings(project);
   return project;
 }
@@ -397,6 +413,11 @@ Target resolveTarget(const Project& project, const Token& token, int index, int 
 }
 
 }  // namespace
+
+void setProjectConfig(const std::string& moduleRoot, const std::string& packagesDir) {
+  projectConfig.moduleRoot = moduleRoot;
+  projectConfig.packagesDir = packagesDir;
+}
 
 Definition definition(const std::string& source, const std::string& name, const std::string& argv0,
                       int line, int character) {
