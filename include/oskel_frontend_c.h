@@ -23,10 +23,13 @@
 extern "C" {
 #endif
 
-#define OSKEL_FRONTEND_C_ABI_VERSION 1
+#define OSKEL_FRONTEND_C_ABI_VERSION 2
 
 /* The version this library implements. */
 int oskel_frontend_abi_version(void);
+
+/* The engine version (`OSKEL_VERSION`), for `serverInfo.version`. */
+const char* oskel_frontend_version(void);
 
 /*
  * Checks `source` exactly as `oskel --check` does: lex, parse, compile the
@@ -40,6 +43,9 @@ int oskel_frontend_abi_version(void);
  * Severity 1 is an error, 2 a warning.
  */
 typedef struct oskel_frontend_result oskel_frontend_result;
+
+/* Reads exactly `length` bytes from stdin; answers {"ok":true,"text":"..."}. */
+oskel_frontend_result* oskel_frontend_read_stdin(int length);
 oskel_frontend_result* oskel_frontend_check(const char* source, const char* name,
                                             const char* argv0);
 
@@ -56,6 +62,43 @@ oskel_frontend_result* oskel_frontend_format(const char* source);
 
 /* The NUL-terminated JSON owned by `result`, or NULL for a NULL handle. */
 const char* oskel_frontend_result_json(const oskel_frontend_result* result);
+
+/*
+ * Completion candidates at a zero-based UTF-16 position:
+ *   {"items":[{"label":"...","kind":3,"detail":"..."}]}
+ */
+oskel_frontend_result* oskel_frontend_complete(const char* source, const char* name, int line,
+                                               int character);
+
+/*
+ * Hover at a zero-based UTF-16 position:
+ *   {"found":true,"contents":"...","range":{"start":...,"end":...}}
+ * or {"found":false}.
+ */
+oskel_frontend_result* oskel_frontend_hover(const char* source, const char* name, int line,
+                                            int character);
+
+/*
+ * Definition at a zero-based UTF-16 position:
+ *   {"valid":true,"range":{"start":...,"end":...}} or {"valid":false}.
+ */
+oskel_frontend_result* oskel_frontend_definition(const char* source, const char* name, int line,
+                                                 int character);
+
+/*
+ * Rename preparation:
+ *   {"valid":true,"placeholder":"...","range":...} or {"valid":false}.
+ */
+oskel_frontend_result* oskel_frontend_prepare_rename(const char* source, const char* name, int line,
+                                                     int character);
+
+/*
+ * Rename at a zero-based UTF-16 position:
+ *   {"valid":true,"locations":[{"start":...,"end":...}]}
+ * or {"valid":false,"error":"..."}.
+ */
+oskel_frontend_result* oskel_frontend_rename(const char* source, const char* name, int line,
+                                             int character, const char* new_name);
 
 /* Releases a result handle. NULL is accepted. */
 void oskel_frontend_result_free(oskel_frontend_result* result);

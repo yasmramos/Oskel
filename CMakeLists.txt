@@ -183,9 +183,11 @@ set_target_properties(oskel_frontend PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # library instead of a C++ type, so the compiler can change behind it without a
 # second parser.
 add_library(oskel_frontend_c SHARED
-  "${CMAKE_CURRENT_SOURCE_DIR}/src/frontend/frontend_c.cpp")
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/frontend/frontend_c.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp_completion.cpp")
 target_link_libraries(oskel_frontend_c PRIVATE oskel_frontend)
 target_include_directories(oskel_frontend_c PUBLIC include)
+target_include_directories(oskel_frontend_c PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tools")
 target_compile_options(oskel_frontend_c PRIVATE ${OSKEL_WARNINGS})
 set_target_properties(oskel_frontend_c PROPERTIES
   WINDOWS_EXPORT_ALL_SYMBOLS ON
@@ -739,6 +741,36 @@ target_compile_options(oskel-lsp PRIVATE ${OSKEL_WARNINGS})
 
 install(TARGETS oskel-lsp RUNTIME DESTINATION bin)
 
+# The Oskel implementation of the server. It links the C ABI shared library
+# and is built with the hosted backend; the C++ `oskel-lsp` stays installed
+# until the Oskel server has a full CI cycle behind it.
+set(OSKEL_LSP_OSKL_ENABLED FALSE)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$" AND
+   NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+  set(OSKEL_LSP_OSKL_ENABLED TRUE)
+  set(OSKEL_LSP_OSKL_BINARY
+    "${CMAKE_CURRENT_BINARY_DIR}/oskel-lsp-oskl${CMAKE_EXECUTABLE_SUFFIX}")
+  set(OSKEL_LSP_OSKL_SOURCE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp/src/oskel_lsp/main.oskl")
+  set(OSKEL_LSP_HOST_CC "${CMAKE_C_COMPILER}")
+  if(OSKEL_LSP_HOST_CC STREQUAL "")
+    set(OSKEL_LSP_HOST_CC "${CMAKE_CXX_COMPILER}")
+  endif()
+  add_custom_command(
+    OUTPUT "${OSKEL_LSP_OSKL_BINARY}"
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKELC=$<TARGET_FILE:oskelc>"
+      "-DOSKEL_SOURCE=${OSKEL_LSP_OSKL_SOURCE}"
+      "-DOSKEL_OUTPUT=${OSKEL_LSP_OSKL_BINARY}"
+      "-DOSKEL_LIB_DIR=$<TARGET_FILE_DIR:oskel_frontend_c>"
+      "-DOSKEL_CC=${OSKEL_LSP_HOST_CC}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_lsp_oskl.cmake"
+    DEPENDS oskel oskelc oskel_frontend_c "${OSKEL_LSP_OSKL_SOURCE}"
+    VERBATIM)
+  add_custom_target(oskel_lsp_oskl ALL DEPENDS "${OSKEL_LSP_OSKL_BINARY}")
+endif()
+
 # The standard library ships next to the binary: `standardLibraryDir` looks for
 # `../share/oskel/std` relative to the executable, so `import std.math` resolves
 # after `make install` and not only when running from the source tree.
@@ -854,6 +886,14 @@ if(BUILD_TESTING)
       "-DOSKEL_LSP=$<TARGET_FILE:oskel-lsp>"
       "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_lsp_case.cmake")
+  if(OSKEL_LSP_OSKL_ENABLED)
+    add_test(NAME oskel.lsp_oskl
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_LSP=${OSKEL_LSP_OSKL_BINARY}"
+        "-DOSKEL_LIB_DIR=$<TARGET_FILE_DIR:oskel_frontend_c>"
+        "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_lsp_case.cmake")
+  endif()
   oskel_add_cpp_test(module_test)
   oskel_add_cpp_test(vm_test)
   oskel_add_cpp_test(jit_test)

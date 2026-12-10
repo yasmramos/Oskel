@@ -2842,23 +2842,33 @@ corpus are clean.
 
 ## Tooling migration and the front end C ABI
 
-- `include/oskel_frontend_c.h` is ABI version 1 over the C++ front end. It
-  exposes `oskel_frontend_check` and `oskel_frontend_format` as opaque
+- `include/oskel_frontend_c.h` is ABI version 2 over the C++ front end. It
+  exposes `check`, `format`, `complete`, `hover`, `definition`,
+  `prepare_rename`, `rename`, `read_stdin` and `version` as opaque
   `oskel_frontend_result` handles whose JSON is read with
   `oskel_frontend_result_json` and released with
   `oskel_frontend_result_free`. Do not return a bare `char *` the caller frees:
   an Oskel `cstring` argument is copied by the FFI thunk, so passing a
   C-owned pointer back to `free` frees a copy. The handle keeps the allocation
-  identity in C.
+  identity in C. `read_stdin` is the one host primitive: it reads exactly the
+  requested byte count without iostream buffering, because a JSON-RPC body is
+  not newline-terminated.
 - `liboskel_frontend_c` is a **shared** library linked from the static
   `oskel_frontend`; it carries the C++ runtime, so a hosted Oskel image can link
   it with `-L <dir> --link-lib oskel_frontend_c` and stay a plain C-ABI
   consumer. `src/frontend/frontend_c.cpp` is excluded from `oskel_frontend` so
   the compiler does not carry the ABI unused.
-- `tests/frontend_c_test.cpp` pins the JSON shape and ownership; it runs on
-  every platform. `tests/run_frontend_c_spike.cmake` builds
-  `tools/lsp/spike/check.oskl` and runs it, and is registered only on x86-64
-  because the hosted image is x86-64.
+- `tests/frontend_c_test.cpp` pins the JSON shape, ownership, navigation
+  queries and version; it runs on every platform.
+  `tests/run_frontend_c_spike.cmake` builds `tools/lsp/spike/check.oskl` and
+  runs it, and is registered only on x86-64 because the hosted image is
+  x86-64. `tools/lsp/src/oskel_lsp/main.oskl` is the Oskel language server:
+  it owns JSON-RPC, the document store, capabilities, diagnostics, formatting
+  and the dispatch of completion/hover/definition/rename; the language answers
+  come from the ABI. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
+  `oskel.lsp_oskl` runs the same `tests/lsp_session.py` as the C++ server. The
+  C++ `oskel-lsp` stays installed until the packaging slice ships the Oskel
+  image with the shared ABI library; both pass the session meanwhile.
 - The roadmap, the phase boundaries and the non-goals are in
   `docs/tooling-migration.md`. The rule is one active implementation at a time,
   parity tests before deleting the C++ side, and **no second parser**: a query

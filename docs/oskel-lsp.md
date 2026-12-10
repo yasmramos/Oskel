@@ -11,6 +11,22 @@ oskel-lsp --stdio
 The server is started by the editor, not by hand. `--stdio` is the default and
 the only transport; `--version` prints the version.
 
+## Implementation
+
+The protocol layer is `tools/lsp/src/oskel_lsp/main.oskl`, written in Oskel. It
+owns JSON-RPC framing, the document store, the capabilities, diagnostics,
+formatting and the dispatch of completion/hover/definition/rename. The lexer,
+parser, checker, formatter and symbol index remain the C++ front end behind the
+versioned C ABI in `include/oskel_frontend_c.h`; a query the server needs is an
+ABI endpoint, never a second grammar. `oskel_frontend_read_stdin` reads an exact
+byte count for the body because JSON-RPC bodies are not newline-terminated.
+
+CMake builds the Oskel image as `oskel-lsp-oskl` on x86-64 and runs the same
+session against it (`oskel.lsp_oskl`). The installed `oskel-lsp` is still the
+C++ server until the shared ABI library is packaged with the Oskel image; both
+pass `tests/lsp_session.py` meanwhile. The migration plan is in
+[tooling-migration.md](tooling-migration.md).
+
 ## What it supports
 
 | Capability | Behaviour |
@@ -138,7 +154,8 @@ as the fallback when the server is not installed.
 - `tests/lsp_json_test.cpp` (CTest `lsp_json_test`) covers the JSON reader and
   writer: integers, doubles, escapes, surrogate pairs, duplicate keys and the
   rejection paths.
-- `tests/lsp_session.py` (CTest `oskel.lsp_cli`) drives the real executable:
+- `tests/lsp_session.py` (CTest `oskel.lsp_cli` and `oskel.lsp_oskl`) drives the
+  real executable:
   `initialize`, a parse error, a clean buffer, a `@MustUse` warning, a
   formatting edit, the four completion shapes (local, member, top-level,
   annotation), completion on a buffer that does not parse, hover on a function,

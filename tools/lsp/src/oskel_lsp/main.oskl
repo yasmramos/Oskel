@@ -1,0 +1,717 @@
+// `oskel-lsp` implemented in Oskel.
+//
+// The server owns the JSON-RPC framing, the document store, the capabilities,
+// diagnostics and formatting. The compiler and the symbol index stay in C++
+// behind the `oskel_frontend_c` ABI, so this file is the protocol layer that
+// can move first while the front end is replaced component by component.
+
+import std.bytes as bytes;
+import std.json as json;
+
+extern "C" {
+  fn oskel_frontend_check(source: cstring, name: cstring, argv0: cstring): ptr;
+  fn oskel_frontend_format(source: cstring): ptr;
+  fn oskel_frontend_complete(source: cstring, name: cstring, line: int32, character: int32): ptr;
+  fn oskel_frontend_hover(source: cstring, name: cstring, line: int32, character: int32): ptr;
+  fn oskel_frontend_definition(source: cstring, name: cstring, line: int32, character: int32): ptr;
+  fn oskel_frontend_prepare_rename(source: cstring, name: cstring, line: int32,
+  character: int32): ptr;
+  fn oskel_frontend_rename(source: cstring, name: cstring, line: int32, character: int32,
+  new_name: cstring): ptr;
+  fn oskel_frontend_read_stdin(length: int32): ptr;
+  fn oskel_frontend_result_json(result: ptr): cstring;
+  fn oskel_frontend_result_free(result: ptr): void;
+  fn oskel_frontend_version(): cstring;
+}
+
+let documents: map = {};
+
+// --- small string helpers ---------------------------------------------------
+
+fn _find(text: string, needle: string, start: int): int {
+  var index = start;
+  let width = len(needle);
+  while (index + width <= len(text)) {
+    if (text[index: index + width] == needle) {
+      return index;
+    }
+    index = index + 1;
+  }
+  return -1;
+}
+
+fn _trim(text: string): string {
+  var start = 0;
+  while (start < len(text)) {
+    let c = text[start];
+    if (c != " " && c != "\t" && c != "\r" && c != "\n") {
+      break;
+    }
+    start = start + 1;
+  }
+  var end = len(text);
+  while (end > start) {
+    let c = text[end - 1];
+    if (c != " " && c != "\t" && c != "\r" && c != "\n") {
+      break;
+    }
+    end = end - 1;
+  }
+  return text[start: end];
+}
+
+fn _lowerAscii(text: string): string {
+  var out = "";
+  for c in text {
+    let n = ord(c);
+    if (n >= 65 && n <= 90) {
+      out = out + chr(n + 32);
+    } else {
+      out = out + c;
+    }
+  }
+  return out;
+}
+
+fn _parseDecimal(text: string): int {
+  if (len(text) == 0) {
+    return -1;
+  }
+  var value = 0;
+  for c in text {
+    let n = ord(c);
+    if (n < 48 || n > 57) {
+      return -1;
+    }
+    value = value * 10 + (n - 48);
+  }
+  return value;
+}
+
+fn _hexValue(n: int): int {
+  if (n >= 48 && n <= 57) {
+    return n - 48;
+  }
+  if (n >= 97 && n <= 102) {
+    return n - 97 + 10;
+  }
+  if (n >= 65 && n <= 70) {
+    return n - 65 + 10;
+  }
+  return -1;
+}
+
+fn _uriToPath(uri: string): string {
+  let prefix = "file://";
+  if (len(uri) < len(prefix) || uri[0: len(prefix)] != prefix) {
+    return uri;
+  }
+  var path = uri[len(prefix): len(uri)];
+  if (len(path) >= 10 && path[0: 10] == "localhost/") {
+    path = path[9: len(path)];
+  }
+  let raw = bytes.fromString(path);
+  let decoded = [];
+  var index = 0;
+  while (index < len(raw)) {
+    if (raw[index] == 37 && index + 2 < len(raw)) {
+      let high = _hexValue(raw[index + 1]);
+      let low = _hexValue(raw[index + 2]);
+      if (high >= 0 && low >= 0) {
+        decoded[len(decoded)] = (high << 4) | low;
+        index = index + 3;
+        continue;
+      }
+    }
+    decoded[len(decoded)] = raw[index];
+    index = index + 1;
+  }
+  var text = bytes.toString(decoded);
+  if (platform() == "windows" && len(text) >= 3 && text[0] == "/" && text[2] == ":") {
+    text = text[1: len(text)];
+  }
+  return text;
+}
+
+// --- LSP positions ----------------------------------------------------------
+
+fn _lineAt(text: string, line: int): string {
+  var start = 0;
+  var current = 0;
+  while (current < line) {
+    let newline = _find(text, "\n", start);
+    if (newline < 0) {
+      return "";
+    }
+    start = newline + 1;
+    current = current + 1;
+  }
+  let end = _find(text, "\n", start);
+  if (end < 0) {
+    return text[start: len(text)];
+  }
+  return text[start: end];
+}
+
+fn _lastLineIndex(text: string): int {
+  var count = 0;
+  for c in text {
+    if (c == "\n") {
+      count = count + 1;
+    }
+  }
+  return count;
+}
+
+fn _utf16Length(line: string): int {
+  var units = 0;
+  for c in line {
+    units = units + (ord(c) >= 0x10000 ? 2 : 1);
+  }
+  return units;
+}
+
+fn _byteColumnToUtf16(line: string, byteColumn: int): int {
+  if (byteColumn <= 0) {
+    return 0;
+  }
+  var bytesSeen = 0;
+  var units = 0;
+  for c in line {
+    if (bytesSeen >= byteColumn) {
+      break;
+    }
+    let n = ord(c);
+    let width = n <= 0x7F ? 1 : n <= 0x7FF ? 2 : n <= 0xFFFF ? 3 : 4;
+    bytesSeen = bytesSeen + width;
+    units = units + (width == 4 ? 2 : 1);
+  }
+  return units;
+}
+
+fn _position(line: int, character: int): map {
+  return {line: line, character: character};
+}
+
+fn _intOr(value: any, fallback: int): int {
+  if (type(value) == "int") {
+    return int(value);
+  }
+  return fallback;
+}
+
+fn _diagnosticRange(text: string, line1: int, col1: int): map {
+  let last = _lastLineIndex(text);
+  var line = line1 > 0 ? line1 - 1 : 0;
+  if (line > last) {
+    line = last;
+  }
+  let lineText = _lineAt(text, line);
+  let byteColumn = col1 > 0 ? col1 - 1 : 0;
+  let character = _byteColumnToUtf16(lineText, byteColumn);
+  let lineLength = _utf16Length(lineText);
+  var end = character + 1;
+  if (end > lineLength) {
+    end = lineLength;
+  }
+  return {start: _position(line, character), end: _position(line, end)};
+}
+
+fn _fullRange(text: string): map {
+  let last = _lastLineIndex(text);
+  return {
+    start: _position(0, 0),
+    end: _position(last, _utf16Length(_lineAt(text, last)))
+  };
+}
+
+// --- JSON-RPC framing -------------------------------------------------------
+
+fn _readMessage(): any {
+  var length = -1;
+  while (true) {
+    let line = input();
+    if (line == nil) {
+      return nil;
+    }
+    let text = _trim(str(line));
+    if (text == "") {
+      break;
+    }
+    let colon = _find(text, ":", 0);
+    if (colon < 0) {
+      continue;
+    }
+    let name = _lowerAscii(_trim(text[0: colon]));
+    if (name == "content-length") {
+      let value = _parseDecimal(_trim(text[colon + 1: len(text)]));
+      if (value < 0) {
+        return {ok: false, message: nil, error: "invalid Content-Length"};
+      }
+      length = value;
+    }
+  }
+  if (length < 0) {
+    return {ok: false, message: nil, error: "missing Content-Length"};
+  }
+  let bodyResult = _query(oskel_frontend_read_stdin(length));
+  if (bodyResult == nil || bodyResult["ok"] != true) {
+    return {ok: false, message: nil, error: "short message body"};
+  }
+  let body = str(bodyResult["text"]);
+  let parsed = json.tryParse(body);
+  if (parsed["ok"] != true) {
+    return {ok: false, message: nil, error: str(parsed["error"])};
+  }
+  return {ok: true, message: parsed["value"], error: nil};
+}
+
+fn _send(value: any): void {
+  let body = json.stringify(value);
+  write("Content-Length: " + str(bytes.byteLength(body)) + "\r\n\r\n" + body);
+}
+
+fn _sendResult(id: any, result: any): void {
+  _send({jsonrpc: "2.0", id: id, result: result});
+}
+
+fn _sendError(id: any, code: int, message: string): void {
+  _send({jsonrpc: "2.0", id: id, error: {code: code, message: message}});
+}
+
+fn _sendNotification(method: string, params: any): void {
+  _send({jsonrpc: "2.0", method: method, params: params});
+}
+
+// --- front end ABI ----------------------------------------------------------
+
+fn _query(handle: ptr): any {
+  if (handle == nil) {
+    return nil;
+  }
+  let raw = oskel_frontend_result_json(handle);
+  var text = "";
+  if (raw != nil) {
+    text = cstr(raw);
+  }
+  oskel_frontend_result_free(handle);
+  let parsed = json.tryParse(text);
+  if (parsed["ok"] != true) {
+    return nil;
+  }
+  return parsed["value"];
+}
+
+fn _check(text: string, name: string): any {
+  return _query(oskel_frontend_check(text, name, "oskel-lsp"));
+}
+
+// --- diagnostics ------------------------------------------------------------
+
+fn _diagnostic(text: string, line: int, col: int, severity: int, message: string): map {
+  return {
+    range: _diagnosticRange(text, line, col),
+    severity: severity,
+    source: "oskel",
+    message: message
+  };
+}
+
+fn _publishDiagnostics(document: map): void {
+  let uri = str(document["uri"]);
+  let text = str(document["text"]);
+  let checked = _check(text, _uriToPath(uri));
+  let items = [];
+  if (checked != nil && type(checked["diagnostics"]) == "array") {
+    let ok = checked["ok"] == true;
+    for item in checked["diagnostics"] {
+      let severity = int(item["severity"]);
+      if (!ok && severity != 1) {
+        continue;
+      }
+      items[len(items)] = _diagnostic(text, int(item["line"]), int(item["col"]), severity,
+      str(item["message"]));
+    }
+  }
+  let params = {uri: uri};
+  let version = _intOr(document["version"], 0);
+  if (version > 0) {
+    params["version"] = version;
+  }
+  params["diagnostics"] = items;
+  _sendNotification("textDocument/publishDiagnostics", params);
+}
+
+fn _publishEmpty(uri: string): void {
+  _sendNotification("textDocument/publishDiagnostics", {uri: uri, diagnostics: []});
+}
+
+// --- document store ---------------------------------------------------------
+
+fn _document(message: map): any {
+  let params = message["params"];
+  if (type(params) != "map") {
+    return nil;
+  }
+  let document = params["textDocument"];
+  if (type(document) != "map") {
+    return nil;
+  }
+  return document;
+}
+
+fn _positionOf(message: map): map {
+  let params = message["params"];
+  if (type(params) != "map") {
+    return {line: 0, character: 0};
+  }
+  let position = params["position"];
+  if (type(position) != "map") {
+    return {line: 0, character: 0};
+  }
+  return {line: _intOr(position["line"], 0), character: _intOr(position["character"], 0)};
+}
+
+fn _openDocument(message: map): void {
+  let document = _document(message);
+  if (document == nil) {
+    return;
+  }
+  let uri = document["uri"];
+  let text = document["text"];
+  if (type(uri) != "string" || type(text) != "string") {
+    return;
+  }
+  let opened = {uri: str(uri), text: str(text), version: _intOr(document["version"], 0)};
+  documents[opened["uri"]] = opened;
+  _publishDiagnostics(opened);
+}
+
+fn _changeDocument(message: map): void {
+  let document = _document(message);
+  if (document == nil) {
+    return;
+  }
+  let uri = document["uri"];
+  if (type(uri) != "string") {
+    return;
+  }
+  let stored = documents[str(uri)];
+  if (type(stored) != "map") {
+    return;
+  }
+  let params = message["params"];
+  let changes = params["contentChanges"];
+  if (type(changes) == "array" && len(changes) > 0) {
+    let change = changes[len(changes) - 1];
+    if (type(change["text"]) == "string") {
+      stored["text"] = change["text"];
+    }
+  }
+  if (type(document["version"]) == "int") {
+    stored["version"] = document["version"];
+  }
+  _publishDiagnostics(stored);
+}
+
+fn _saveDocument(message: map): void {
+  let document = _document(message);
+  if (document == nil) {
+    return;
+  }
+  let uri = document["uri"];
+  if (type(uri) != "string") {
+    return;
+  }
+  let stored = documents[str(uri)];
+  if (type(stored) != "map") {
+    return;
+  }
+  let params = message["params"];
+  if (type(params["text"]) == "string") {
+    stored["text"] = params["text"];
+  }
+  _publishDiagnostics(stored);
+}
+
+fn _closeDocument(message: map): void {
+  let document = _document(message);
+  if (document == nil) {
+    return;
+  }
+  let uri = document["uri"];
+  if (type(uri) != "string") {
+    return;
+  }
+  documents[str(uri)] = nil;
+  _publishEmpty(str(uri));
+}
+
+// --- language features ------------------------------------------------------
+
+fn _formatting(id: any, document: map): void {
+  let text = str(document["text"]);
+  let result = _query(oskel_frontend_format(text));
+  let edits = [];
+  if (result != nil && result["ok"] == true) {
+    let formatted = str(result["text"]);
+    if (formatted != text) {
+      edits[len(edits)] = {range: _fullRange(text), newText: formatted};
+    }
+  }
+  _sendResult(id, edits);
+}
+
+fn _completion(id: any, document: map, position: map): void {
+  let text = str(document["text"]);
+  let result = _query(oskel_frontend_complete(text, _uriToPath(str(document["uri"])),
+  int(position["line"]),
+  int(position["character"])));
+  var items = [];
+  if (result != nil && type(result["items"]) == "array") {
+    items = result["items"];
+  }
+  _sendResult(id, {isIncomplete: false, items: items});
+}
+
+fn _hover(id: any, document: map, position: map): void {
+  let text = str(document["text"]);
+  let result = _query(oskel_frontend_hover(text, _uriToPath(str(document["uri"])),
+  int(position["line"]),
+  int(position["character"])));
+  if (result == nil || result["found"] != true) {
+    _sendResult(id, nil);
+    return;
+  }
+  _sendResult(id, {
+    contents: {kind: "markdown", value: result["contents"]},
+    range: result["range"]
+  });
+}
+
+fn _definition(id: any, document: map, position: map): void {
+  let text = str(document["text"]);
+  let result = _query(oskel_frontend_definition(text, _uriToPath(str(document["uri"])),
+  int(position["line"]),
+  int(position["character"])));
+  if (result == nil || result["valid"] != true) {
+    _sendResult(id, nil);
+    return;
+  }
+  _sendResult(id, [{uri: document["uri"], range: result["range"]}]);
+}
+
+fn _prepareRename(id: any, document: map, position: map): void {
+  let text = str(document["text"]);
+  let result = _query(oskel_frontend_prepare_rename(text, _uriToPath(str(document["uri"])),
+  int(position["line"]),
+  int(position["character"])));
+  if (result == nil || result["valid"] != true) {
+    _sendResult(id, nil);
+    return;
+  }
+  _sendResult(id, {range: result["range"], placeholder: result["placeholder"]});
+}
+
+fn _rename(id: any, message: map, document: map, position: map): void {
+  let params = message["params"];
+  let newName = params["newName"];
+  if (type(newName) != "string") {
+    _sendError(id, -32602, "Invalid rename parameters");
+    return;
+  }
+  let text = str(document["text"]);
+  let result = _query(oskel_frontend_rename(text, _uriToPath(str(document["uri"])),
+  int(position["line"]), int(position["character"]),
+  str(newName)));
+  if (result == nil || result["valid"] != true) {
+    let messageText = result != nil && type(result["error"]) == "string"
+    ? str(result["error"])
+    : "cannot rename this symbol";
+    _sendError(id, -32602, messageText);
+    return;
+  }
+  let edits = [];
+  if (type(result["locations"]) == "array") {
+    for location in result["locations"] {
+      edits[len(edits)] = {range: location, newText: newName};
+    }
+  }
+  _sendResult(id, {changes: {[str(document["uri"])]: edits}});
+}
+
+// --- protocol dispatch ------------------------------------------------------
+
+fn _initialize(id: any): void {
+  let capabilities = {
+    textDocumentSync: {openClose: true, change: 1},
+    documentFormattingProvider: true,
+    completionProvider: {triggerCharacters: [".", "@"], resolveProvider: false},
+    hoverProvider: true,
+    definitionProvider: true,
+    renameProvider: {prepareProvider: true}
+  };
+  let result = {
+    capabilities: capabilities,
+    serverInfo: {name: "oskel-lsp", version: cstr(oskel_frontend_version())}
+  };
+  _sendResult(id, result);
+}
+
+fn _usage(): string {
+  return "usage: oskel-lsp [--stdio]\n" +
+  "\n" +
+  "  --stdio    speak the protocol on standard input and output (default)\n" +
+  "  -h, --help print this help and stop\n" +
+  "  --version  print the version and stop\n";
+}
+
+fn main(): void {
+  let argv = args();
+  var index = 0;
+  while (index < len(argv)) {
+    let argument = str(argv[index]);
+    if (argument == "-h" || argument == "--help") {
+      print(_usage());
+      return;
+    }
+    if (argument == "--version") {
+      print("oskel-lsp " + cstr(oskel_frontend_version()));
+      return;
+    }
+    if (argument != "--stdio") {
+      eprint("oskel-lsp: unknown option '" + argument + "'");
+      eprint(_usage());
+      exit(2);
+    }
+    index = index + 1;
+  }
+
+  var shutdownRequested = false;
+  while (true) {
+    let read = _readMessage();
+    if (read == nil) {
+      break;
+    }
+    if (read["ok"] != true) {
+      _sendError(nil, -32700, "Parse error: " + str(read["error"]));
+      continue;
+    }
+    let message = read["message"];
+    if (type(message) != "map") {
+      continue;
+    }
+    let method = message["method"];
+    let id = message["id"];
+    if (type(method) != "string") {
+      if (id != nil) {
+        _sendError(id, -32600, "Invalid Request");
+      }
+      continue;
+    }
+    let name = str(method);
+
+    if (name == "exit") {
+      exit(shutdownRequested ? 0 : 1);
+    }
+    if (shutdownRequested) {
+      if (id != nil) {
+        _sendError(id, -32600, "Invalid Request");
+      }
+      continue;
+    }
+    if (name == "initialize") {
+      if (id != nil) {
+        _initialize(id);
+      }
+      continue;
+    }
+    if (name == "initialized" || name == "$/cancelRequest" ||
+    name == "workspace/didChangeConfiguration") {
+      continue;
+    }
+    if (name == "shutdown") {
+      shutdownRequested = true;
+      if (id != nil) {
+        _sendResult(id, nil);
+      }
+      continue;
+    }
+    if (name == "textDocument/didOpen") {
+      _openDocument(message);
+      continue;
+    }
+    if (name == "textDocument/didChange") {
+      _changeDocument(message);
+      continue;
+    }
+    if (name == "textDocument/didSave") {
+      _saveDocument(message);
+      continue;
+    }
+    if (name == "textDocument/didClose") {
+      _closeDocument(message);
+      continue;
+    }
+    if (name == "textDocument/formatting") {
+      if (id == nil) {
+        continue;
+      }
+      let document = _document(message);
+      if (document == nil) {
+        _sendResult(id, []);
+        continue;
+      }
+      let stored = documents[str(document["uri"])];
+      if (type(stored) == "map") {
+        _formatting(id, stored);
+      } else {
+        _sendResult(id, []);
+      }
+      continue;
+    }
+    if (name == "textDocument/completion" || name == "textDocument/hover" ||
+    name == "textDocument/definition" || name == "textDocument/prepareRename" ||
+    name == "textDocument/rename") {
+      let document = _document(message);
+      if (id == nil) {
+        continue;
+      }
+      if (document == nil) {
+        if (name == "textDocument/rename") {
+          _sendError(id, -32602, "The document is not open");
+        } else {
+          _sendResult(id, name == "textDocument/completion" ? {isIncomplete : false, items: []}: nil);
+        }
+        continue;
+      }
+      let stored = documents[str(document["uri"])];
+      if (type(stored) != "map") {
+        if (name == "textDocument/rename") {
+          _sendError(id, -32602, "The document is not open");
+        } else {
+          _sendResult(id, name == "textDocument/completion" ? {isIncomplete : false, items: []}: nil);
+        }
+        continue;
+      }
+      let position = _positionOf(message);
+      if (name == "textDocument/completion") {
+        _completion(id, stored, position);
+      } else if (name == "textDocument/hover") {
+        _hover(id, stored, position);
+      } else if (name == "textDocument/definition") {
+        _definition(id, stored, position);
+      } else if (name == "textDocument/prepareRename") {
+        _prepareRename(id, stored, position);
+      } else {
+        _rename(id, message, stored, position);
+      }
+      continue;
+    }
+    if (id != nil) {
+      _sendError(id, -32601, "Method not found: " + name);
+    }
+  }
+}
+
+main();
