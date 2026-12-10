@@ -217,6 +217,11 @@ may change between minor versions.
   `tests/native_build_sql.oskl`, `oskel.build_binary_101_std_sql` and
   `oskel.build_wasm_sql`.
 
+- **JSON Pointer in `std.json`.** `pointer(document, path)`,
+  `tryPointer(document, path)` and `hasPointer(document, path)` resolve RFC 6901
+  pointers over a parsed document, with `~0`/`~1` escaping and the array-index
+  rules; a present `null` is a value, not a missing member.
+
 - **Text, collection and byte helpers.** `std.strings` adds `stripPrefix`,
   `stripSuffix`, `capitalize`, `title`, `commonPrefix`, `commonSuffix` and the
   `trimChars`/`trimStartChars`/`trimEndChars` cutset trimmers; `std.collections`

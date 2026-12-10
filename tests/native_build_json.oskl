@@ -25,3 +25,8 @@ print(stringify({"a": [1, {"b": 2}]}, 2));
 print("valid =", isValid("{\"a\": 1}"), isValid("{bad}"));
 print("tryParse ok =", tryParse("[1, 2]").ok);
 print("tryParse bad =", tryParse("[1, 2").ok, tryParse("[1, 2").error);
+
+let pointerDoc = std.json.parse("{\"a\": {\"b\": [10, 20]}, \"x/y\": 2}");
+print("pointer =", std.json.pointer(pointerDoc, "/a/b/0"), std.json.pointer(pointerDoc, "/x~1y"));
+print("hasPointer =", std.json.hasPointer(pointerDoc, "/a/b/1"), std.json.hasPointer(pointerDoc, "/a/b/2"));
+print("tryPointer =", std.json.tryPointer(pointerDoc, "/a/b/1").value, std.json.tryPointer(pointerDoc, "/a/b/2").ok);
