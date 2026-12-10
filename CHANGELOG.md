@@ -110,6 +110,16 @@ may change between minor versions.
   `tests/native_build_sql.oskl`, `oskel.build_binary_101_std_sql` and
   `oskel.build_wasm_sql`.
 
+### Changed
+
+- **The standard library exercises `switch` and `??` where they read better.**
+  `std.http.status.statusText`, `std.log.levelOf`/`levelName` and
+  `std.terminal.code` dispatch one subject through a `switch` instead of an
+  `if`/`else if` chain, and `std.url`, `std.cli`, `std.log`, `std.semver` and
+  `std.http.Response` use `??` for a nil fallback instead of a ternary that
+  repeats its left side. Behaviour is unchanged, the modules stay on the
+  portable surface, and the VM, AOT and WebAssembly fixtures still agree.
+
 ### Fixed
 
 - **Asynchronous socket reads decode a multibyte character split across two
