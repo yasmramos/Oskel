@@ -96,6 +96,16 @@ assertEq(top.h, 50);
 assertEq(bottom.y, 50);
 assertEq(bottom.h, 150);
 
+// A zero-width child fills only the width left after its siblings.
+let fillSkeleton = ui.Skeleton(0, 10);
+let fillRow = ui.Row(10, [ui.Text("A", 14), fillSkeleton]);
+let fillRoot = ui.Window("Fill", 200, 100, ui.Padding(10, fillRow));
+ui.layout(fillRoot, 200, 100);
+assertEq(fillRow.w, 180);
+assertEq(fillSkeleton.x, 28);
+assertEq(fillSkeleton.w, 162);
+assertEq(fillSkeleton.x + fillSkeleton.w, 190);
+
 // A Chip toggles from the pointer and from the keyboard.
 var chipValue = false;
 var chipCalls = 0;

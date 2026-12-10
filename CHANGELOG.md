@@ -409,6 +409,14 @@ may change between minor versions.
   field's right border. It is now centred in the box, so the glyph sits at the
   same 12-pixel inset as the field's text. `ui_search_field` pins the position.
 
+- **A zero-width child in a `Row` fills only the remaining width.** `Row`
+  measured every child against the full row width, so a `Skeleton(0, h)` after
+  two avatars claimed the whole width and pushed the row 80 pixels past its
+  container. Each child now measures against the width left by its siblings,
+  and `place` clamps a child that no longer fits. `ui_extra` pins the fill
+  geometry and `widgets_batch1.png` shows the skeleton ending at the row's
+  right edge.
+
 - **`Dialog` places its actions at the bottom-right.** The message and button
   row shared a `Column`, so the buttons followed the message and stayed at the
   top of the card; the close glyph was also drawn against the top of its hit
