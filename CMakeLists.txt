@@ -482,6 +482,49 @@ if(OSKEL_ENABLE_SQLITE)
   endif()
 endif()
 
+# --------------------------------------------------------------------------- PostgreSQL (optional)
+# `std/database/postgres.oskl` binds libpq through
+# `std/internal/postgres_bindings.oskl`. The module is always installed; the
+# engine links libpq when CMake finds it, so the development VM can resolve the
+# `PQ*` symbols through `Platform::lookupSymbol`. A program that does not import
+# the driver never touches the library. A native binary needs
+# `oskel build --mode hosted --link-lib pq`.
+option(OSKEL_ENABLE_POSTGRES "Enable libpq for std.database.postgres" ON)
+set(OSKEL_POSTGRES_FOUND FALSE)
+if(OSKEL_ENABLE_POSTGRES)
+  find_package(PostgreSQL QUIET)
+  if(PostgreSQL_FOUND)
+    set(OSKEL_POSTGRES_FOUND TRUE)
+    if(UNIX AND NOT APPLE)
+      # Same reason as SQLite3: `dlsym(RTLD_DEFAULT)` only sees a library that
+      # is actually loaded, and `--as-needed` would drop an unreferenced one.
+      target_link_libraries(oskel PRIVATE "-Wl,--no-as-needed" PostgreSQL::PostgreSQL)
+    else()
+      target_link_libraries(oskel PRIVATE PostgreSQL::PostgreSQL)
+    endif()
+    set_target_properties(oskel PROPERTIES ENABLE_EXPORTS ON)
+    if(WIN32)
+      # The imported target names `libpq.lib`; the DLL the VM loads is beside
+      # it (or under `bin`), so copy the DLL when the install layout has one.
+      get_filename_component(_oskel_pg_root "${PostgreSQL_INCLUDE_DIR}" DIRECTORY)
+      file(GLOB _oskel_libpq_dlls
+        "${_oskel_pg_root}/bin/libpq.dll"
+        "${_oskel_pg_root}/lib/libpq.dll")
+      foreach(_dll IN LISTS _oskel_libpq_dlls)
+        add_custom_command(TARGET oskel POST_BUILD
+          COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                  "${_dll}" "$<TARGET_FILE_DIR:oskel>"
+          VERBATIM)
+      endforeach()
+    endif()
+    message(STATUS "PostgreSQL found: std.database.postgres enabled in the development engine")
+  else()
+    message(STATUS "PostgreSQL not found: std.database.postgres runtime tests skipped (set OSKEL_ENABLE_POSTGRES=OFF to silence)")
+  endif()
+endif()
+set(OSKEL_TEST_POSTGRES_URL "" CACHE STRING
+  "PostgreSQL URL for the std.database.postgres runtime tests (unset skips them)")
+
 # --------------------------------------------------------------------------- Skia (optional)
 # `std/internal/skia.oskl` is the raster backend for `std.ui`. The checked-in
 # module needs no Skia to compile; building the C++ shim needs Skia headers and
@@ -1536,6 +1579,13 @@ if(BUILD_TESTING)
       "-DMODULE=${CMAKE_CURRENT_SOURCE_DIR}/std/internal/sqlite_bindings.oskl"
       "-DWORKING_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sqlite_bindings.cmake")
+  add_test(NAME postgres.bindgen
+    COMMAND ${CMAKE_COMMAND}
+      "-DBINDGEN=$<TARGET_FILE:bindgen>"
+      "-DHEADER=bindings/postgres/libpq_subset.h"
+      "-DMODULE=${CMAKE_CURRENT_SOURCE_DIR}/std/internal/postgres_bindings.oskl"
+      "-DWORKING_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_postgres_bindings.cmake")
   if(OSKEL_SQLITE_FOUND)
     # `80_std_sqlite` is registered by the script glob below; this is the
     # hosted AOT parity run. It needs an x86-64 host and a C toolchain; the
@@ -1562,6 +1612,27 @@ if(BUILD_TESTING)
           "-DC_COMPILER=${CMAKE_C_COMPILER}"
           "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_sqlite.cmake")
+    endif()
+  endif()
+
+  # `std.database` over the PostgreSQL driver: the same VM/AOT parity. It needs
+  # libpq, an x86-64 host and a live server named by OSKEL_TEST_POSTGRES_URL;
+  # without the URL the fixture prints its skip and the test is not registered
+  # here (the VM copy stays in the glob and skips).
+  if(OSKEL_POSTGRES_FOUND AND OSKEL_TEST_POSTGRES_URL)
+    if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") AND
+       CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+      add_test(NAME oskel.build_hosted_postgres
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_hosted_postgres"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/108_std_postgres.oskl"
+          "-DC_COMPILER=${CMAKE_C_COMPILER}"
+          "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
+          "-DPostgreSQL_LIBRARY=${PostgreSQL_LIBRARY}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_postgres.cmake")
+      set_tests_properties(oskel.build_hosted_postgres PROPERTIES
+        ENVIRONMENT "OSKEL_TEST_POSTGRES_URL=${OSKEL_TEST_POSTGRES_URL}")
     endif()
   endif()
 
@@ -1601,6 +1672,27 @@ if(BUILD_TESTING)
         "-DEXPECTED_MESSAGE=memcpy|sqlite3_"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
   endif()
+
+  # libpq is a host surface too. A used `PQ*` symbol must be refused on a
+  # freestanding image and on WebAssembly, with exit 65 and the symbol named.
+  if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) AND
+     CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    add_test(NAME oskel.build_postgres_freestanding
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_postgres_freestanding"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_postgres_freestanding.oskl"
+        "-DEXPECTED_MESSAGE=PQconnectdb|PQfinish|PQstatus|PQsetClientEncoding|PQexecParams"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
+  endif()
+  add_test(NAME oskel.build_postgres_rejects_wasm
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskel.build_postgres_rejects_wasm"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_postgres_freestanding.oskl"
+      "-DOSKEL_TARGET=wasm32-freestanding-wasm"
+      "-DEXPECTED_MESSAGE=PQconnectdb|PQfinish|PQstatus|PQsetClientEncoding|PQexecParams"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
   # PHASE 10.3f: the arm64 macOS target is named but has no code emitter yet, so
   # `oskel build --target aarch64-macos-aapcs64` must fail with a dedicated
@@ -5731,9 +5823,19 @@ endif()
     if((name STREQUAL "80_std_sqlite" OR name STREQUAL "107_std_database") AND NOT OSKEL_SQLITE_FOUND)
       continue()
     endif()
+    # The PostgreSQL driver has the same shape: without libpq the VM cannot
+    # resolve the `PQ*` symbols, so the runtime fixture is skipped instead of
+    # failing at load. With libpq but no `OSKEL_TEST_POSTGRES_URL` the script
+    # prints its skip and passes.
+    if(name STREQUAL "108_std_postgres" AND NOT OSKEL_POSTGRES_FOUND)
+      continue()
+    endif()
     # `native_build_sqlite_freestanding` is a `oskel build` rejection fixture,
     # not a VM test: running it would need SQLite3 loaded.
     if(name STREQUAL "native_build_sqlite_freestanding")
+      continue()
+    endif()
+    if(name STREQUAL "native_build_postgres_freestanding")
       continue()
     endif()
     # The same for the standard database layer's hosted driver.
@@ -5940,6 +6042,13 @@ endif()
     endif()
     oskel_add_script_test("oskel.${name}" "${script}")
   endforeach()
+
+  # The PostgreSQL fixture reads its server from the environment; the URL is a
+  # configure-time input so CI and a developer select the same server.
+  if(OSKEL_POSTGRES_FOUND AND OSKEL_TEST_POSTGRES_URL)
+    set_tests_properties(oskel.108_std_postgres PROPERTIES
+      ENVIRONMENT "OSKEL_TEST_POSTGRES_URL=${OSKEL_TEST_POSTGRES_URL}")
+  endif()
 
   # A blocking loopback test must fail, not hang, when a platform refuses a
   # socket call. The hosted parity test has the same cap. Windows does not

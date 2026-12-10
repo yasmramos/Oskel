@@ -1,0 +1,19 @@
+// libpq is a host surface: the freestanding AOT image has no host, so a used
+// `PQ*` symbol must be a build error with the dedicated message and exit 65,
+// never a mis-compiled image. The import is unqualified on purpose: it leaves a
+// `GETGLOBAL` the lowerer can see, which is the shape a program using the
+// binding module directly has.
+//
+// Driven by `oskel.build_postgres_freestanding` and
+// `oskel.build_postgres_rejects_wasm` through `tests/build_error.cmake`.
+
+import std.internal.postgres_bindings.*;
+
+fn main(): void {
+  let handle = PQconnectdb("host=localhost dbname=app");
+  if (handle != nil) {
+    PQfinish(handle);
+  }
+}
+
+main();

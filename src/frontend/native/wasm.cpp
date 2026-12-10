@@ -16634,6 +16634,27 @@ void Lowering::planGlobals() {
   for (const Bytecode* proto : protos) {
     for (const AsmFunction& fn : proto->asmFns) asmNames.insert(fn.name);
   }
+  // A used `extern "C"` symbol has no host in WebAssembly. The read count is
+  // the signal when the compiler did not record a `nativeUses` entry (an
+  // unqualified call through a `.*` import): a declaration emits exactly one
+  // read of its own name, so a second read is a use. A declared-but-unused
+  // symbol stays harmless, matching the AOT rule.
+  std::unordered_map<std::string, int> externDeclarations;
+  std::unordered_map<std::string, int> externReads;
+  for (const Bytecode* proto : protos) {
+    std::unordered_set<std::string> declared;
+    for (const ExternSymbol& symbol : proto->externs) declared.insert(symbol.name);
+    for (const std::string& name : declared) externDeclarations[name]++;
+    for (const Instruction& instr : proto->code) {
+      if (instr.op == OpCode::GETGLOBAL) externReads[wasmNameOf(*proto, instr.b)]++;
+    }
+  }
+  for (const std::string& name : externNames) {
+    if (builtins.find(name) != builtins.end()) continue;
+    if (externReads[name] <= externDeclarations[name]) continue;
+    throw LoweringError("lowering: extern \"C\" symbol '" + name +
+                        "' cannot be resolved by the WebAssembly backend");
+  }
   for (const std::string& name : usedNatives) {
     if (asmNames.find(name) != asmNames.end()) {
       throw LoweringError("lowering: asm function '" + name +
