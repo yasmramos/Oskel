@@ -233,7 +233,7 @@ void testProjectNavigation() {
       oskel_frontend_rename_project(source.c_str(), name.c_str(), "oskel-lsp", 3, 16, "welcome"));
   assert(contains(rename, "\"valid\":true"));
   assert(contains(rename, helperFile));
-  assert(contains(rename, name));
+  assert(contains(rename, escapedName));
 
   const std::string outline =
       "struct Point {\n"
@@ -277,7 +277,7 @@ void testProjectConfiguration() {
       "  print(helper.configured());\n"
       "}\n";
   const std::string name = main.string();
-  const std::string helperFile = (modules / "helper.oskl").string();
+  const std::string helperFile = jsonPath((modules / "helper.oskl").string());
 
   oskel_frontend_set_project_config(nullptr, nullptr);
   const std::string before = resultText(
@@ -307,7 +307,7 @@ void testProjectConfiguration() {
       resultText(oskel_frontend_workspace_symbols(root.string().c_str(), "alphatarget"));
   assert(contains(workspace, "\"name\":\"alphaTarget\""));
   assert(contains(workspace, "\"kind\":12"));
-  assert(contains(workspace, (symbols / "alpha.oskl").string()));
+  assert(contains(workspace, jsonPath((symbols / "alpha.oskl").string())));
 
   std::filesystem::remove_all(root);
 }
