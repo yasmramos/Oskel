@@ -7,7 +7,7 @@
 
 fn isTextInput(node: any): bool {
   let kind = type(node);
-  return kind == "TextField" || kind == "Input" || kind == "NumberField" || kind == "Combobox" || kind == "CodeEditor" || kind == "CommandPalette" || kind == "TimePicker";
+  return kind == "TextField" || kind == "Input" || kind == "OtpInput" || kind == "SearchField" || kind == "PasswordField" || kind == "NumberField" || kind == "Combobox" || kind == "CodeEditor" || kind == "CommandPalette" || kind == "TimePicker";
 }
 
 fn max(a: any, b: any): any {
@@ -106,6 +106,7 @@ fn isColumnLike(kind: string): bool {
   return kind == "Column" || kind == "Row" || kind == "RadioGroup" ||
          kind == "FormField" ||
          kind == "DateRangePicker" ||
+         kind == "Carousel" ||
          kind == "TagInput" ||
          kind == "FlexLayout" ||
          kind == "GridLayout" || kind == "StackLayout" ||
@@ -274,7 +275,8 @@ fn collectFocusable(node: any, out: array): void {
     return;
   }
   if (kind == "Button" || kind == "Checkbox" || kind == "TextField" ||
-      kind == "Input" || kind == "NumberField" || kind == "TimePicker" ||
+      kind == "Input" || kind == "OtpInput" || kind == "SearchField" || kind == "PasswordField" ||
+      kind == "NumberField" || kind == "TimePicker" ||
       kind == "Slider" || kind == "DoubleSlider" ||
       kind == "List" || kind == "TreeView" || kind == "Breadcrumb" ||
       kind == "Switch" || kind == "Radio" || kind == "Tabs" ||

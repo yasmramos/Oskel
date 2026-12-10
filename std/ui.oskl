@@ -69,6 +69,9 @@ import std.ui.widgets.Breadcrumb as BreadcrumbClass;
 import std.ui.widgets.Menu as MenuClass;
 import std.ui.widgets.MenuBar as MenuBarClass;
 import std.ui.widgets.TextField as TextFieldClass;
+import std.ui.widgets.OtpInput as OtpInputClass;
+import std.ui.widgets.SearchField as SearchFieldClass;
+import std.ui.widgets.PasswordField as PasswordFieldClass;
 import std.ui.widgets.NumberField as NumberFieldClass;
 import std.ui.widgets.TagInput as TagInputClass;
 import std.ui.widgets.Input as InputClass;
@@ -82,6 +85,7 @@ import std.ui.widgets.Tabs as TabsClass;
 import std.ui.widgets.Expander as ExpanderClass;
 import std.ui.widgets.Rating as RatingClass;
 import std.ui.widgets.Card as CardClass;
+import std.ui.widgets.Carousel as CarouselClass;
 import std.ui.widgets.FormField as FormFieldClass;
 import std.ui.widgets.Chip as ChipClass;
 import std.ui.widgets.Pagination as PaginationClass;
@@ -147,6 +151,9 @@ let Breadcrumb = BreadcrumbClass;
 let Menu = MenuClass;
 let MenuBar = MenuBarClass;
 let TextField = TextFieldClass;
+let OtpInput = OtpInputClass;
+let SearchField = SearchFieldClass;
+let PasswordField = PasswordFieldClass;
 let NumberField = NumberFieldClass;
 let TagInput = TagInputClass;
 let Input = InputClass;
@@ -160,6 +167,7 @@ let Tabs = TabsClass;
 let Expander = ExpanderClass;
 let Rating = RatingClass;
 let Card = CardClass;
+let Carousel = CarouselClass;
 let FormField = FormFieldClass;
 let Chip = ChipClass;
 let Pagination = PaginationClass;
@@ -367,6 +375,20 @@ fn _themeSelect(node: any, t: any): void {
 
 fn _applyThemeNode(node: any, t: any): void {
   let kind = type(node);
+  if (kind == "OtpInput") {
+    if (node.boxBackground == 0xFFF9FAFB) {
+      node.boxBackground = t.surface;
+    }
+    if (node.boxBorder == 0xFFE5E7EB) {
+      node.boxBorder = t.border;
+    }
+    if (node.boxColor == 0xFF111827) {
+      node.boxColor = t.text;
+    }
+    if (node.boxFocusColor == 0xFF111827) {
+      node.boxFocusColor = t.accent;
+    }
+  }
   if (kind == "Window") {
     if (node.background == 0xFFFFFFFF) {
       node.background = t.surface;
@@ -541,7 +563,7 @@ fn _applyThemeNode(node: any, t: any): void {
       node.color = t.text;
     }
     _themeRadius(node, t.radiusSmall);
-  } else if (kind == "TextField" || kind == "Input" || kind == "NumberField" || kind == "TimePicker" ||
+  } else if (kind == "TextField" || kind == "Input" || kind == "OtpInput" || kind == "SearchField" || kind == "PasswordField" || kind == "NumberField" || kind == "TimePicker" ||
              kind == "Combobox" || kind == "CodeEditor") {
     if (node.background == 0xFFFFFFFF) {
       node.background = t.surface;

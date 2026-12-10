@@ -1,0 +1,67 @@
+// A search field with a clear control and a search callback.
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+var changes = 0;
+var searched = "";
+var submits = 0;
+
+fn onChange(value: string): void {
+  changes = changes + 1;
+}
+
+fn onSearch(value: string): void {
+  searched = value;
+}
+
+fn onSubmit(value: string): void {
+  submits = submits + 1;
+}
+
+fn main(): void {
+  let field = ui.SearchField("rust", "Search", onChange)
+    .withSearch(onSearch).withSubmit(onSubmit);
+  let root = ui.Window("Search", 420, 220,
+    ui.Padding(24, ui.Column(12, [
+      ui.Text("Find a package", 18),
+      field,
+    ])));
+  ui.layout(root, 420, 220);
+
+  assertEq(type(field), "SearchField");
+  assertEq(field.value, "rust");
+
+  assertEq(field.submit(), true);
+  assertEq(searched, "rust");
+  assertEq(submits, 1);
+
+  assertEq(ui.click(root, field.x + field.w - 10, field.y + 10), true);
+  assertEq(field.value, "");
+  assertEq(changes, 1);
+  assertEq(searched, "");
+
+  _ = field.insert("zig");
+  assertEq(field.value, "zig");
+  assertEq(field.submit(), true);
+  assertEq(searched, "zig");
+  assertEq(submits, 2);
+
+  field.withDisabled(true);
+  assertEq(ui.click(root, field.x + field.w - 10, field.y + 10), false);
+  assertEq(field.value, "zig");
+
+  field.withDisabled(false);
+  let theme = ui.darkTheme();
+  ui.applyTheme(root, theme);
+  assertEq(field.background, theme.surface);
+  assertEq(field.color, theme.text);
+
+  print("ui search field ok");
+}
+
+main();

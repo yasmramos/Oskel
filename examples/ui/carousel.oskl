@@ -1,0 +1,47 @@
+// A small gallery with previous/next controls.
+//
+//   oskel examples/ui/carousel.oskl
+//   oskel examples/ui/carousel.oskl --dump
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 900;
+const HEIGHT = 600;
+
+fn slide(theme: any, number: string, title: string, body: string): any {
+  return ui.Panel(theme.surfaceAlt, 20, ui.Column(12, [
+    ui.Text(number, 12).withColor(theme.muted),
+    ui.Text(title, theme.fontHeading),
+    ui.Text(body, theme.fontBody).withColor(theme.muted),
+  ])).withSize(560, 210);
+}
+
+let theme = ui.darkTheme();
+let carousel = ui.Carousel([
+  slide(theme, "01", "Portable by default", "The same tree runs on the VM, the AOT binary and WebAssembly."),
+  slide(theme, "02", "Theme aware", "Every colour comes from the theme, never from a hard-coded literal."),
+  slide(theme, "03", "Composable", "Widgets are maps and functions, so a new one is plain Oskel."),
+], ((index: int) => nil));
+
+let root = ui.Window("Oskel carousel", WIDTH, HEIGHT,
+  ui.Padding(24, ui.Column(16, [
+    ui.Text("Why Oskel UI", theme.fontHeading),
+    carousel,
+  ])));
+root.background = theme.background;
+ui.applyTheme(root, theme);
+ui.layout(root, WIDTH, HEIGHT);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  ui_window.run("Oskel carousel", root, WIDTH, HEIGHT, 0);
+}
