@@ -4,9 +4,10 @@ import std.ui.widgets.TextField as TextField;
 import std.ui.widgets.internal as internal;
 
 // A multi-line text input. It shares TextField's value, selection, clipboard
-// and IME model; newlines split the value into hard lines, the field scrolls
-// vertically and the focused line scrolls horizontally. Return inserts a
-// newline unless `withSubmit` installed an `onSubmit`, in which case it submits.
+// and IME model; newlines start rows and a long row soft-wraps at its last
+// space, or at a character boundary for one long word. The field scrolls
+// vertically to keep the caret visible. Return inserts a newline unless
+// `withSubmit` installed an `onSubmit`, in which case it submits.
 class Input extends TextField {
   rows: int = 4;
   lineHeight: int;
@@ -48,15 +49,65 @@ class Input extends TextField {
     return [width, self.rows * self.lineHeight + self.padding * 2];
   }
 
-  // Hard lines only: every explicit newline starts a new row, and a long row
-  // scrolls horizontally instead of wrapping.
+  fn _wrapWidth(): int {
+    var width = self.w - self.padding * 2;
+    if (self.w <= 0) {
+      width = self.preferredWidth - self.padding * 2;
+    }
+    if (width < 1) {
+      width = 1;
+    }
+    return width;
+  }
+
+  // Split one paragraph into rows that fit the field. A break prefers the last
+  // space on the row, so a word moves whole to the next row; a word wider than
+  // the field still breaks at a character boundary. The space stays at the end
+  // of the row it follows, which keeps every source index on one row.
+  fn _wrap(start: int, paragraph: string): array {
+    let out = [];
+    let width = self._wrapWidth();
+    if (len(paragraph) == 0) {
+      out[len(out)] = {start: start, end: start, text: ""};
+      return out;
+    }
+    var begin = 0;
+    var lastSpace = -1;
+    var i = 0;
+    while (i < len(paragraph)) {
+      let end = i + 1;
+      if (end - begin > 1 && self._measure(paragraph[begin:end]) > width) {
+        var cut = end - 1;
+        if (lastSpace > begin) {
+          cut = lastSpace + 1;
+        }
+        out[len(out)] = {start: start + begin, end: start + cut,
+                         text: paragraph[begin:cut]};
+        begin = cut;
+        lastSpace = -1;
+        i = cut;
+        continue;
+      }
+      if (paragraph[i] == " ") {
+        lastSpace = i;
+      }
+      i = i + 1;
+    }
+    out[len(out)] = {start: start + begin, end: start + len(paragraph),
+                     text: paragraph[begin:]};
+    return out;
+  }
+
+  // Every explicit newline starts a row; a row wider than the field wraps at a
+  // space or, for a single long word, at a character boundary.
   fn _lines(text: string): array {
     let out = [];
     var start = 0;
     for paragraph in text.split("\n") {
-      let end = start + len(paragraph);
-      out[len(out)] = {start: start, end: end, text: paragraph};
-      start = end + 1;
+      for line in self._wrap(start, paragraph) {
+        out[len(out)] = line;
+      }
+      start = start + len(paragraph) + 1;
     }
     if (len(out) == 0) {
       out[len(out)] = {start: 0, end: 0, text: ""};

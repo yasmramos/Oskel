@@ -9,6 +9,13 @@ may change between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- **`Input` soft-wraps.** A long multi-line row now wraps at its last space,
+  or at a character boundary for a single word wider than the field. The
+  wrapped rows keep source indices, so caret movement, selection, composition,
+  pointer hit testing and vertical scrolling follow the visual rows.
+
 ## [0.7.0] - 2026-12-09
 
 ### Fixed
