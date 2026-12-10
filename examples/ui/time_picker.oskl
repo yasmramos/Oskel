@@ -1,0 +1,47 @@
+// A time field inside a scheduling form.
+//
+//   oskel examples/ui/time_picker.oskl
+//   oskel examples/ui/time_picker.oskl --dump
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 900;
+const HEIGHT = 600;
+
+let theme = ui.darkTheme();
+let start = ui.TimePicker("09:30", (value: string) => nil).withStep(15);
+let end = ui.TimePicker("11:00", (value: string) => nil).withStep(15);
+
+let root = ui.Window("Oskel time picker", WIDTH, HEIGHT,
+  ui.Padding(24, ui.Column(16, [
+    ui.Text("Schedule a review", theme.fontHeading),
+    ui.Text("Use the arrow keys to move the selected time by 15 minutes.",
+      theme.fontBody).withColor(theme.muted),
+    ui.Panel(theme.surfaceAlt, 20, ui.Column(14, [
+      ui.Text("Starts", theme.fontBody).withColor(theme.muted),
+      start,
+      ui.Text("Ends", theme.fontBody).withColor(theme.muted),
+      end,
+    ])).withSize(320, 210),
+    ui.Row(10, [
+      ui.Button("Cancel", () => nil).withStyle(theme.surfaceAlt, theme.text),
+      ui.Button("Confirm", () => nil),
+    ]),
+  ])));
+root.background = theme.background;
+ui.applyTheme(root, theme);
+ui.layout(root, WIDTH, HEIGHT);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  ui_window.run("Oskel time picker", root, WIDTH, HEIGHT, 0);
+}

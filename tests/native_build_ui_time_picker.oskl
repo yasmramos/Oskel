@@ -1,0 +1,88 @@
+// A `HH:MM` field with arrow-key stepping and free-form typing.
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn assert(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+var changed = 0;
+var last = "";
+
+fn onChange(value: string): void {
+  changed = changed + 1;
+  last = value;
+}
+
+fn main(): void {
+  let picker = ui.TimePicker("09:30", onChange).withStep(15);
+  let root = ui.Window("Time", 420, 220,
+    ui.Padding(24, ui.Column(12, [
+      ui.Text("Meeting time", 18),
+      picker,
+    ])));
+  ui.layout(root, 420, 220);
+
+  assertEq(type(picker), "TimePicker");
+  assertEq(picker.text(), "09:30");
+  assertEq(picker.text(), "09:30");
+  assertEq(picker.hour, 9);
+  assertEq(picker.minute, 30);
+  assertEq(picker.step, 15);
+
+  assertEq(picker.stepBy(1), true);
+  assertEq(picker.text(), "09:45");
+  assertEq(changed, 1);
+  assertEq(last, "09:45");
+
+  assertEq(picker.stepBy(3), true);
+  assertEq(picker.text(), "10:30");
+
+  assertEq(picker.stepBy(-3), true);
+  assertEq(picker.text(), "09:45");
+
+  _ = ui.focusNext(root);
+  assert(picker.focus);
+  assertEq(ui.adjustFocused(root, -1), true);
+  assertEq(picker.text(), "09:30");
+
+  _ = picker.selectAll();
+  _ = picker.insert("23:59");
+  assertEq(picker.text(), "23:59");
+  assertEq(picker.hour, 23);
+  assertEq(picker.minute, 59);
+
+  _ = picker.selectAll();
+  _ = picker.insert("25:00");
+  assertEq(picker.hour, 23);
+  assertEq(picker.minute, 59);
+
+  _ = picker.submit();
+  assertEq(picker.value, "23:59");
+
+  assertEq(picker.setTime(0, 0), true);
+  assertEq(picker.text(), "00:00");
+  assertEq(picker.stepBy(-1), true);
+  assertEq(picker.text(), "23:45");
+
+  let midnight = ui.TimePicker(nil, nil);
+  assertEq(midnight.text(), "12:00");
+  assertEq(midnight.stepBy(1), true);
+  assertEq(midnight.text(), "12:05");
+
+  let theme = ui.darkTheme();
+  ui.applyTheme(root, theme);
+  assertEq(picker.background, theme.surface);
+  assertEq(picker.color, theme.text);
+
+  print("ui time picker ok");
+}
+
+main();
