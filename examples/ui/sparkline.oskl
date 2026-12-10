@@ -1,0 +1,58 @@
+// A trend dashboard: two sparklines over the same theme, one drawn as a line
+// and one as bars.
+//
+//   oskel examples/ui/sparkline.oskl
+//   oskel examples/ui/sparkline.oskl --dump
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 760;
+const HEIGHT = 420;
+
+let theme = ui.darkTheme();
+let requests = ui.Sparkline([
+  12, 18, 15, 24, 21, 30, 27, 35, 31, 42, 38, 47,
+], 320, 120).withStyle(theme.accent, theme.surfaceAlt).withRange(0.0, 50.0);
+let errors = ui.Sparkline([2, 1, 4, 2, 0, 3, 5, 2, 1, 0, 2, 1], 320, 120)
+  .withBars(true).withGap(3).withStyle(0xFFEF4444, theme.surfaceAlt);
+let latency = ui.Sparkline([28, 31, 26, 34, 30, 29, 36, 33, 31, 35, 32, 30],
+  660, 90).withStyle(theme.accent, theme.surfaceAlt).withRange(20.0, 40.0)
+  .withPadding(8);
+
+let root = ui.Window("Oskel sparklines", WIDTH, HEIGHT,
+  ui.Padding(24, ui.Column(18, [
+    ui.Text("Trends", theme.fontHeading),
+    ui.Text("A sparkline scales samples into a line or a row of bars.",
+            theme.fontBody).withColor(theme.muted),
+    ui.Row(18, [
+      ui.Panel(theme.surfaceAlt, 12, ui.Column(8, [
+        ui.Text("Requests per minute", theme.fontBody),
+        requests,
+      ])).withSize(344, 176),
+      ui.Panel(theme.surfaceAlt, 12, ui.Column(8, [
+        ui.Text("Errors per minute", theme.fontBody),
+        errors,
+      ])).withSize(344, 176),
+    ]),
+    ui.Panel(theme.surfaceAlt, 12, ui.Column(8, [
+      ui.Text("P95 latency (ms)", theme.fontBody),
+      latency,
+    ])).withSize(700, 136),
+  ])));
+root.background = theme.background;
+ui.applyTheme(root, theme);
+ui.layout(root, WIDTH, HEIGHT);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  ui_window.run("Oskel sparklines", root, WIDTH, HEIGHT, 0);
+}
