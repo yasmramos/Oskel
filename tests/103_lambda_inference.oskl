@@ -1,10 +1,10 @@
-// Untyped callback lambdas. A lambda passed directly as a call argument may
-// omit its parameter types: the callee supplies the values, so the annotation
-// is redundant. Strict mode still requires one on a named `fn`, on a lambda
-// bound to a variable, and on a lambda that is not a call argument.
+// Lambda parameter inference. A lambda takes its parameter types from context
+// -- a call argument's callback, or the annotation on the binding it is
+// assigned to -- and is dynamic when there is none, so a lambda never needs a
+// type annotation. A named `fn` still spells out every type (strict rule).
 
+// Callbacks: the callee supplies the parameters.
 let nums = [1, 2, 3, 4, 5];
-
 assertEq(nums.filter(n => n % 2 == 0), [2, 4]);
 assertEq(nums.map(n => n * n), [1, 4, 9, 16, 25]);
 assertEq(nums.find(n => n > 3), 4);
@@ -26,7 +26,16 @@ assertEq(nums.filter(n => n > 2).map(n => n * 2), [6, 8, 10]);
 fn applyTwice(f: any, v: any): any { return f(f(v)); }
 assertEq(applyTwice(x => x + 3, 1), 7);
 
-// A typed callback still compiles, and its body is checked against the type.
+// A lambda bound to a variable is dynamic: no callee supplies `n`.
+let double = n => n * 2;
+assertEq(double(3), 6);
+
+// A lambda in an array literal and an immediately-invoked lambda are dynamic.
+let ops = [n => n + 1, n => n * 2];
+assertEq(ops[1](4), 8);
+assertEq((n => n * n)(5), 25);
+
+// A typed parameter still compiles, and its body is checked against the type.
 assertEq(nums.map((n: int) => n + 1), [2, 3, 4, 5, 6]);
 
 print("ok");
