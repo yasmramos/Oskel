@@ -5223,7 +5223,7 @@ void Compiler::compileWhile(const WhileStmt& s) {
   // `while` has no scope of its own; the body's scope (pushed by
   // `compileScopedBlock`) is one deeper. A `break`/`continue` unwinds down to
   // it, so a `defer` in the body runs even when the loop is left early.
-  LoopScope loopScope(loops_, scopes_.size() + 1);
+  LoopScope loopScope(loops_, scopes_.size() + 1, s.label);
   compileScopedBlock(*s.body);
   Loop loop = loopScope.finish();
 
@@ -5247,7 +5247,7 @@ void Compiler::compileDoWhile(const DoWhileStmt& s) {
 
   // The body is a block whose scope is one deeper than the loop's; a
   // `break`/`continue` unwinds down to it so a `defer` in the body runs.
-  LoopScope loopScope(loops_, scopes_.size() + 1);
+  LoopScope loopScope(loops_, scopes_.size() + 1, s.label);
   compileScopedBlock(*s.body);
   Loop loop = loopScope.finish();
 
@@ -5288,7 +5288,7 @@ void Compiler::compileFor(const ForStmt& s) {
 
   // Unwind down to the body's scope (one deeper than the `for` scope) so a
   // `defer` in the body runs on `break`/`continue`.
-  LoopScope loopScope(loops_, scopes_.size() + 1);
+  LoopScope loopScope(loops_, scopes_.size() + 1, s.label);
   compileScopedBlock(*s.body);
   Loop loop = loopScope.finish();
 
@@ -5368,7 +5368,7 @@ void Compiler::compileForIn(const ForInStmt& s) {
 
   // `for-in` compiles the body inline in the loop-variable scope, so that
   // scope (the current one) is the depth `break`/`continue` unwind to.
-  LoopScope loopScope(loops_, scopes_.size());
+  LoopScope loopScope(loops_, scopes_.size(), s.label);
   if (const auto* block = std::get_if<BlockStmt>(&s.body->node)) {
     compileBlockBody(*block);
   } else {
@@ -5593,29 +5593,47 @@ void Compiler::compileSwitch(const SwitchStmt& s) {
   freeReg();  // release the subject register
 }
 
+size_t Compiler::loopTarget(const std::string& label) const {
+  if (label.empty()) return loops_.empty() ? 0 : loops_.size() - 1;
+  for (size_t i = loops_.size(); i-- > 0;) {
+    if (loops_[i].label == label) return i;
+  }
+  return loops_.size();
+}
+
 void Compiler::compileBreak(const Stmt& stmt) {
   if (loops_.empty()) fail("'break' outside of a loop", stmt.line, stmt.col);
+  const std::string& label = std::get<BreakStmt>(stmt.node).label;
+  size_t target = loopTarget(label);
+  if (target >= loops_.size()) {
+    fail("unknown loop label '" + label + "'", stmt.line, stmt.col);
+  }
   // A `break` that would leave a `defer` body is rejected: the deferred block
   // is inlined at the scope exit, so jumping out of it mid-teardown would make
   // the order in which deferred blocks run ambiguous (and could re-enter the
   // same block while it is being emitted). A loop declared inside the deferred
-  // body raises `loops_.size()` past the recorded depth and is still allowed.
-  if (!deferStack_.empty() && deferStack_.back().loopDepth >= loops_.size()) {
+  // body sits above `loopDepth` and is still allowed.
+  if (!deferStack_.empty() && deferStack_.back().loopDepth > target) {
     fail("'break' is not allowed inside a 'defer' block", stmt.line, stmt.col);
   }
-  emitDeferredBlocks(loops_.back().deferMinDepth);
+  emitDeferredBlocks(loops_[target].deferMinDepth);
   int jump = emitJump(OpCode::JMP);
-  loops_.back().breaks.push_back(jump);
+  loops_[target].breaks.push_back(jump);
 }
 
 void Compiler::compileContinue(const Stmt& stmt) {
   if (loops_.empty()) fail("'continue' outside of a loop", stmt.line, stmt.col);
-  if (!deferStack_.empty() && deferStack_.back().loopDepth >= loops_.size()) {
+  const std::string& label = std::get<ContinueStmt>(stmt.node).label;
+  size_t target = loopTarget(label);
+  if (target >= loops_.size()) {
+    fail("unknown loop label '" + label + "'", stmt.line, stmt.col);
+  }
+  if (!deferStack_.empty() && deferStack_.back().loopDepth > target) {
     fail("'continue' is not allowed inside a 'defer' block", stmt.line, stmt.col);
   }
-  emitDeferredBlocks(loops_.back().deferMinDepth);
+  emitDeferredBlocks(loops_[target].deferMinDepth);
   int jump = emitJump(OpCode::JMP);
-  loops_.back().continues.push_back(jump);
+  loops_[target].continues.push_back(jump);
 }
 
 void Compiler::compileDefer(const DeferStmt& stmt) {

@@ -22,6 +22,7 @@ const char* kUsage =
     "  oskelc -c <file.oskl> [-o <out>]  compile to a portable .oskc image\n"
     "  oskelc --list-tests <file.oskl> [-o <out>]  list top-level @Test names\n"
     "  oskelc --dump-liveness <file.oskl> [-o <out>]  registers live at each instruction\n"
+    "  oskelc --dump-register-plan <file.oskl> [-o <out>]  the allocation those live sets give\n"
     "  oskelc <file.oskc> [-o <out>]   build a native binary from a .oskc image\n"
     "\n"
     "options:\n"
@@ -78,6 +79,16 @@ int main(int argc, char **argv) {
           std::vector<std::string>(arguments.begin() + static_cast<std::ptrdiff_t>(i + 1),
                                    arguments.end()),
           argv[0], "oskelc", kUsage);
+    }
+  }
+
+  // `--dump-register-plan` is the same dump with the allocation appended.
+  for (size_t i = 0; i < arguments.size(); ++i) {
+    if (arguments[i] == "--dump-register-plan") {
+      return runDumpLivenessCommand(
+          std::vector<std::string>(arguments.begin() + static_cast<std::ptrdiff_t>(i + 1),
+                                   arguments.end()),
+          argv[0], "oskelc", kUsage, true);
     }
   }
 

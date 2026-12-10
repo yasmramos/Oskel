@@ -1,0 +1,3 @@
+// expect-exit: 65
+// Only a loop may carry a label: `x:` before a `let` has no jump target.
+x: let y = 1;
