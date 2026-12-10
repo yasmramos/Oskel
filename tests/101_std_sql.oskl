@@ -690,7 +690,82 @@ assertEq(select({table: "t", where: {op: "and", parts: [
   {op: "exists", query: {sql: "SELECT 'ñ' WHERE ?1", params: [1]}}]}}).sql,
   "SELECT * FROM \"t\" WHERE (\"s\" = ?1 AND EXISTS (SELECT 'ñ' WHERE ?2))");
 
+// --- compound statements, CASE and write limits -----------------------------
+
+let a = select({table: "t", columns: ["id"], where: {op: "eq", column: "x", value: 1}});
+let b = select({table: "u", columns: ["id"], where: {op: "eq", column: "y", value: 2}});
+
+let u = union({queries: [a, b]});
+assertEq(u.sql, "SELECT \"id\" FROM \"t\" WHERE \"x\" = ?1 UNION " +
+  "SELECT \"id\" FROM \"u\" WHERE \"y\" = ?2");
+assertEq(u.params, [1, 2]);
+
+let ua = union({queries: [a, b], all: true, orderBy: [{column: "id", desc: true}],
+  limit: 5, offset: 2});
+assertEq(ua.sql, "SELECT \"id\" FROM \"t\" WHERE \"x\" = ?1 UNION ALL " +
+  "SELECT \"id\" FROM \"u\" WHERE \"y\" = ?2 ORDER BY \"id\" DESC LIMIT 5 OFFSET 2");
+
+let ucte = union({with: [{name: "x", query: a}], queries: [b, b]});
+assertEq(ucte.sql, "WITH \"x\" AS (SELECT \"id\" FROM \"t\" WHERE \"x\" = ?1) " +
+  "SELECT \"id\" FROM \"u\" WHERE \"y\" = ?2 UNION " +
+  "SELECT \"id\" FROM \"u\" WHERE \"y\" = ?3");
+assertEq(ucte.params, [1, 2, 2]);
+
+assertEq(format("select id from t union all select id from u"),
+  "select id\nfrom t\nunion all\nselect id\nfrom u");
+
+let oneQuery = pcall(() => union({queries: [a]}));
+assertEq(str(oneQuery.error), "std.sql.union: 'queries' needs at least two statements");
+let badEntry = pcall(() => union({queries: [a, 1]}));
+assertEq(str(badEntry.error),
+  "std.sql.union: a 'queries' entry must be a {sql, params} map");
+let badAll = pcall(() => union({queries: [a, b], all: "yes"}));
+assertEq(str(badAll.error), "std.sql.union: 'all' must be a boolean");
+let badUnionCount = pcall(() => union({queries: [a, {sql: "SELECT ?1", params: []}]}));
+assertEq(str(badUnionCount.error),
+  "std.sql.union: the query has 1 parameter(s) but 'params' holds 0");
+
+let c = select({table: "people", columns: [
+  {cases: [
+    {when: {op: "lt", column: "age", value: 18}, then: "minor"},
+    {when: {op: "ge", column: "age", value: 65}, then: "senior"}],
+   otherwise: "adult", as: "group"}]});
+assertEq(c.sql, "SELECT CASE WHEN \"age\" < ?1 THEN ?2 WHEN \"age\" >= ?3 " +
+  "THEN ?4 ELSE ?5 END AS \"group\" FROM \"people\"");
+assertEq(c.params, [18, "minor", 65, "senior", "adult"]);
+
+let csub = select({table: "people", columns: [{cases: [
+  {when: {op: "exists", query: select({table: "orders", columns: [{sql: "1"}],
+    where: {op: "column", left: "orders.person_id", operator: "=",
+      right: "people.id"}})}, then: true}], otherwise: false, as: "has"}]});
+assertEq(csub.sql, "SELECT CASE WHEN EXISTS (SELECT 1 FROM \"orders\" WHERE " +
+  "\"orders\".\"person_id\" = \"people\".\"id\") THEN ?1 ELSE ?2 END AS \"has\" " +
+  "FROM \"people\"");
+assertEq(csub.params, [true, false]);
+
+let noCases = pcall(() => select({table: "t", columns: [{cases: []}]}));
+assertEq(str(noCases.error), "std.sql.select: 'cases' needs at least one branch");
+let noWhen = pcall(() => select({table: "t", columns: [{cases: [{then: 1}]}]}));
+assertEq(str(noWhen.error),
+  "std.sql.select: a 'cases' entry needs a 'when' condition");
+let noThen = pcall(() => select({table: "t", columns: [
+  {cases: [{when: {op: "eq", column: "a", value: 1}}]}]}));
+assertEq(str(noThen.error), "std.sql.select: a 'cases' entry needs a 'then' value");
+
+assertEq(update({table: "t", set: {a: 1}, orderBy: [{column: "id"}], limit: 2}).sql,
+  "UPDATE \"t\" SET \"a\" = ?1 ORDER BY \"id\" LIMIT 2");
+assertEq(deleteFrom({table: "t", where: {op: "eq", column: "a", value: 1},
+  orderBy: [{column: "id"}], limit: 1}).sql,
+  "DELETE FROM \"t\" WHERE \"a\" = ?1 ORDER BY \"id\" LIMIT 1");
+let returningLimit = pcall(() => update({table: "t", set: {a: 1}, limit: 1,
+  returning: ["id"]}));
+assertEq(str(returningLimit.error),
+  "std.sql.update: 'returning' cannot be combined with 'orderBy', 'limit' or 'offset'");
+let offsetOnly = pcall(() => deleteFrom({table: "t", offset: 1}));
+assertEq(str(offsetOnly.error), "std.sql.deleteFrom: an 'offset' needs a 'limit'");
+
 print("std.sql ok");
+
 
 
 
