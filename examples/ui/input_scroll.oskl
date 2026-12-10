@@ -1,0 +1,50 @@
+// A multi-line `Input` scrolls with the wheel without moving its caret. This
+// example shows the same text at the top and scrolled down; run it with
+// `--dump` to regenerate its screenshot through the headless renderer.
+//
+//   oskel examples/ui/input_scroll.oskl
+//   oskel examples/ui/input_scroll.oskl --dump
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 520;
+const HEIGHT = 260;
+const TEXT = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve";
+
+fn field(value: string): any {
+  return ui.Input(value, "Type here", (text: string) => nil)
+    .withRows(5)
+    .withPreferredWidth(220);
+}
+
+let top = field(TEXT);
+let scrolled = field(TEXT);
+_ = top.caretTo(0);
+_ = scrolled.caretTo(0);
+
+let root = ui.Window("Oskel Input scroll", WIDTH, HEIGHT,
+  ui.Padding(24, ui.Column(12, [
+    ui.Text("Wheel over the field scrolls the viewport, not the caret.", 14),
+    ui.Row(24, [
+      ui.Column(8, [ui.Text("top", 12), top]),
+      ui.Column(8, [ui.Text("scrolled", 12), scrolled]),
+    ]),
+  ])));
+
+ui.layout(root, WIDTH, HEIGHT);
+_ = scrolled.scrollBy(76);
+ui.layout(root, WIDTH, HEIGHT);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  ui_window.run("Oskel Input scroll", root, WIDTH, HEIGHT, 0);
+}

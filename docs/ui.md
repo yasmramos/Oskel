@@ -19,6 +19,11 @@ The public UI examples render as:
 | --- | --- | --- |
 | ![Oskel UI window](../examples/ui/screenshots/window.png) | ![Oskel Todo](../examples/ui/screenshots/todo.png) | ![Oskel Gallery](../examples/ui/screenshots/gallery.png) |
 
+`examples/ui/input_scroll.oskl` shows the same multi-line `Input` at the top
+and after a wheel scroll, without moving its caret:
+
+![Oskel Input scroll](../examples/ui/screenshots/input_scroll.png)
+
 The gallery uses the dark palette and shows the application widgets together:
 `Select`, `Spinner`, `Badge`, `TabView`, `Breadcrumb` and a resizable `Table`
 in a rounded panel, with a progress bar, switch and checkbox footer and a
@@ -26,6 +31,13 @@ in a rounded panel, with a progress bar, switch and checkbox footer and a
 `Modal`, which the screenshot leaves closed so the page stays readable.
 
 ## Screenshots
+
+A pull request that changes what a widget draws, how it lays out, or how it
+responds must include at least one screenshot of the new state in its body; an
+interaction-only change includes two frames or a short capture. Generate the
+image from a real example with `tools/capture_ui_screenshots.py --only <name>`
+and commit it beside the example, so the PR shows the UI and the image stays
+reproducible.
 
 `tools/capture_ui_screenshots.py` regenerates the images above. The
 default `display-list` renderer runs the example with `--dump`, which prints
@@ -41,7 +53,7 @@ python3 tools/capture_ui_screenshots.py --only gallery
 python3 tools/capture_ui_screenshots.py --renderer native --only todo
 ```
 
-All three examples keep the headless `--dump` mode the fast renderer consumes,
+All examples keep the headless `--dump` mode the fast renderer consumes,
 so a display list can be reviewed without a graphics stack. The display-list
 renderer runs on Linux and macOS; the native capture is Linux/X11 only.
 
@@ -218,9 +230,10 @@ on the same widget runs a button's
 `onClick` or toggles a checkbox's `checked` and runs its `onChange`. Releasing
 outside the widget cancels the click, except that a text-field drag keeps
 extending the selection after the pointer leaves the field. A press on a
-`TextField` places its caret. The mouse wheel scrolls the deepest `Scroll`
-under the pointer by whole `step`s; a horizontal wheel delta moves it sideways
-when the Scroll has `withHorizontal(true)`. Tab moves focus, Left/Right
+`TextField` places its caret. The mouse wheel scrolls the deepest overflowing
+`Input` under the pointer without moving its caret; otherwise it scrolls the
+deepest `Scroll` by whole `step`s. A horizontal wheel delta moves a `Scroll`
+sideways when it has `withHorizontal(true)`. Tab moves focus, Left/Right
 expand or collapse a focused menu's submenu, and Escape closes an open popup
 before it closes the window.
 
@@ -280,7 +293,7 @@ a headless test can drive the same state:
 | `dismissPopups(root)` | close every open popup submenu, every expanded `Select` and every visible dismissible `Modal` in the tree; Escape and a click outside the popup call it. A visible non-dismissible modal consumes Escape without closing |
 | `tickAnimations(root)` | advance every `Spinner` in the tree by one frame and expire every timed `Toast`/`Tooltip`; the window loop calls it once per frame |
 | `scrollAt(root, x, y)` | the deepest `Scroll` under `(x, y)`, or nil |
-| `wheel(root, x, y, delta)` | scroll the `Scroll` under `(x, y)` by `delta` pixels |
+| `wheel(root, x, y, delta)` | scroll the overflowing `Input` under `(x, y)` without moving its caret, or the `Scroll` under it, by `delta` pixels |
 | `wheelX(root, x, y, delta)` | scroll the `Scroll` under `(x, y)` horizontally by `delta` pixels |
 
 ## Browser (WebAssembly)
@@ -434,7 +447,7 @@ they are not part of the public API and are not documented for users.
 | `Breadcrumb(labels, selected, onSelect)` | horizontal navigation trail. A label click selects it and calls `onSelect(index)`, Left/Right move the selection while focused, Home/End jump to the first or last item, and disabled items are skipped. `withSize(paddingX, paddingY, size)`, `withGap(px)`, `withSeparator(text)`, `withSeparatorColor(color)`, `withStyle(background, hoverBackground, selectedBackground, color, selectedColor)`, `withOverflow(maxItems)`, `withDisabledItem(index, disabled)`, `withDisabledItems(indexes)` and `withDisabled(true)` adjust it; `select(index)`, `selectFirst()`, `selectLast()`, `isItemDisabled(index)` and `closeOverflow()` are the programmatic surface |
 | `Menu(items, onSelect)` | vertical action menu; hovering or moving with the arrow keys highlights a row, Home/End/PageUp/PageDown jump or page the highlight, and a click, Return or Space runs `onSelect(index)`. Unlike `List`, the highlight is not a persistent selection. `withRowHeight(px)`, `withSize(px)` and `withMenuStyle(background, activeBackground, color, activeColor)` adjust it; `withDisabledItem(index, disabled)` and `withDisabledItems(indexes)` disable individual rows; `withSeparator(index, true)` and `withSeparators(indexes)` draw dividers; `withCheckedItem(index, checked)` and `withCheckedItems(indexes)` make rows checkable; `withSubmenu(index, child)` attaches a child menu, `withSubmenuExpanded(index, expanded)`/`withSubmenuCollapsed(index)` set its inline state, `isSubmenuExpanded(index)` reports it and `toggleSubmenu(index)` flips it; `withPopup(true)` switches submenus to floating panels opened by `openSubmenu(index)` and closed by `closePopup()`; put it inside a `Scroll` when the rows overflow |
 | `TextField(value, placeholder, onChange)` | single-line input; a click places the caret and a drag selects, Home/End move the caret to either end, Shift+arrows/Home/End select, Ctrl+A/C/X/V select all and copy/cut/paste, IME composition is shown inline and committed by text input, `withSubmit(callback)` runs on Return and `withStyle(background, focusBackground, color, placeholderColor)` sets its colours |
-| `Input(value, placeholder, onChange)` | multi-line input; explicit newlines start rows and a long row soft-wraps at its last space or, for one long word, at a character boundary. `withRows(n)` sets the visible height and the field scrolls vertically to keep the caret visible. A click places the caret, a drag selects across rows, Home/End move to the visual row's ends, Up/Down move by visual row, PageUp/PageDown move by one viewport, and the editing, clipboard and IME surface is the same as `TextField`. Return inserts a newline unless `withSubmit(callback)` installed `onSubmit`. `withPreferredWidth(px)` sets the width used when the parent leaves it unbounded |
+| `Input(value, placeholder, onChange)` | multi-line input; explicit newlines start rows and a long row soft-wraps at its last space or, for one long word, at a character boundary. `withRows(n)` sets the visible height and the field scrolls vertically to keep the caret visible. A click places the caret, a drag selects across rows, Home/End move to the visual row's ends, Up/Down move by visual row, PageUp/PageDown move by one viewport, and the editing, clipboard and IME surface is the same as `TextField`. The wheel scrolls an overflowing field without moving the caret; `scrollBy(delta)` is the programmatic form, and the next edit or caret move brings the caret back into view. Return inserts a newline unless `withSubmit(callback)` installed `onSubmit`. `withPreferredWidth(px)` sets the width used when the parent leaves it unbounded |
 | `Tabs(labels, selected, onChange)` | horizontal tab strip; a click, Left/Right while focused or `select(index)` changes the active tab and calls `onChange(index)`, and Home/End jump to the ends. `withStyle(background, activeBackground, hoverBackground, color, activeColor)`, `withUnderline(color, height)`, `withSize(paddingX, paddingY, size)`, `withPadding(x)`, `withGap(px)`, `withDisabledItem(index, disabled)`, `withDisabledItems(indexes)` and `withDisabled(true)` adjust it |
 | `FormField(label, child)` | vertical label above one child, the usual wrapper for an `Input` or `TextField`; `withGap(px)`, `withLabelSize(px)` and `withLabelColor(color)` adjust it. It lays out and focus-walks like a column |
 | `Scroll(viewport, child)` | fixed-height viewport over one child; `offset` and `scrollBy(delta)` move the content vertically, `page(delta)` moves it by one viewport, and drawing is clipped to the viewport. `withStep(step)` sets the wheel step (40 px by default). `withAutoViewport()` takes the height the parent assigns instead of `viewport`, which lets a `FlexLayout` column resize the visible area; give it `withFlex(1, 1, 0)`. When the content overflows, a scrollbar is drawn at the right edge; its thumb can be dragged, and a track click pages towards the pointer. `withScrollbar(false)` hides both bars. `withHorizontal(true)` keeps the child's measured width and adds `offsetX`, `scrollByX(delta)`, `scrollToX(value)`, `maxOffsetX()` and a bottom scrollbar, so a row can be wider than its viewport; give it a fixed width (a `Window`, or a `Panel.withSize`) so the overflow is real. Both axes can overflow at once. |
@@ -984,6 +997,7 @@ build.
 | `sdl.bindings` / `oskel.build_hosted_sdl` | The SDL3 bindings, including the clipboard round-trip, run headless in the VM and in the hosted AOT image. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
 | `native_build_ui_input_wrap` / `oskel.build_binary_ui_input_wrap` / `oskel.build_wasm_ui_input_wrap` | `Input` soft-wraps a long row at its last space or at a character boundary for one long word; `lineTexts` keeps every source index, Home/End and Up/Down follow the visual rows, and a selection crossing a wrap boundary paints one rectangle per row. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
+| `native_build_ui_input_wheel` / `oskel.build_binary_ui_input_wheel` / `oskel.build_wasm_ui_input_wheel` | A wheel over an overflowing `Input` moves its viewport without moving the caret, clamps at both ends, survives a relayout, and lets the next edit bring the caret back; a field with no overflow passes the wheel to its enclosing `Scroll`. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_layout` / `oskel.build_binary_ui_layout` / `oskel.build_wasm_ui_layout` | `FlexLayout`, `GridLayout` and `StackLayout` measure and place rows, columns, grids, overlays, grow, shrink, basis, every `justify`, `align` and `alignContent` mode, wrapping, padding, disabled propagation, focus, hit testing, stack hit order and scrolling on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_controls` / `oskel.build_binary_ui_controls` / `oskel.build_wasm_ui_controls` | `DoubleSlider` maps the pointer, drag and arrow keys to a snapped `double`, including vertical mode, ticks, styling and disabled state; a `Table` sorts on a header click, flips direction, reports `onSort`, resets selection, handles short rows, weighted columns, right/center alignment, a custom header style, a blank right-aligned cell, drags a header divider to resize a column and keeps the width across a relayout, edits a selected cell from the keyboard and the pointer, commits through `onEdit`, cancels a draft, and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_tree` / `oskel.build_binary_ui_tree` / `oskel.build_wasm_ui_tree` | `TreeView` flattens nested nodes, expands and collapses branches from the arrow and the keyboard, selects labels and reports `onSelect`, resets the selection on a toggle, pages the visible rows, starts from an `expanded` node, stays inert when disabled, and paints hover, selected and disabled colours, loads a lazy branch once on expansion, drags a node after a leaf and onto a branch, and renames a label through the inline editor. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |

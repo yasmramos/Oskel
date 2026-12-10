@@ -26,6 +26,14 @@ not in `docs/BACKLOG.md` resolves in `docs/BACKLOG_CLOSED.md`.
   of any kind (see Commit authorship below): no `Generated with ...`, no
   `Co-Authored-By:` bot trailers.
 - One logical change per commit.
+- **A pull request that changes the rendered UI must include screenshots.**
+  Attach at least one image of the new state to the PR body, or two frames
+  (before/after) when the change is interaction-only. Generate it from a real
+  example with `python3 tools/capture_ui_screenshots.py --only <name>` or the
+  headless `--dump` renderer, and commit the image beside the example. A
+  text-only description is not enough for a widget, layout, theme or window
+  change; a backend-only change that leaves the display list identical may
+  cite the existing screenshot instead.
 - **A defect you find is yours to fix.** When a run, a review or a failing job
   turns up a bug outside the task you were given -- a red test on another
   platform, a fixture that only passes on a fresh tree, a doc that drifted --

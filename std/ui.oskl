@@ -1296,6 +1296,12 @@ fn scrollAt(root: any, x: int, y: int): any {
 // lay the tree out again.
 @MustUse
 fn wheel(root: any, x: int, y: int, delta: int): bool {
+  let target = root.hitTest(x, y);
+  if (target != nil && type(target) == "Input") {
+    if (target.scrollBy(delta)) {
+      return true;
+    }
+  }
   let scroll = internal.scrollHit(root, x, y);
   if (scroll == nil) {
     return false;
