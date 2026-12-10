@@ -774,7 +774,15 @@ what is not true rather than reporting it as a caveat:
   builtin (`emitArenaRewindBody`). The analysis reads the *type* of a local
   (`arenaShapeOf`), so a `var` whose initializer is a scalar is scalar; an
   unannotated parameter, a member read, a ternary of two unknowns and every
-  string are not. `tests/native_build_arena_loop_scope.oskl` is the fixture.
+  string are not. An **assignment** answers the shape of the value it stores
+  (`s = s + i * 2` is scalar), and that case is what keeps a loop like `arith`'s
+  free of the pair: without it every loop that assigned anything looked like it
+  allocated, and the `oskel_arena_rewind` call at the back edge cost 175 ms
+  against 12 ms for the same 20 000 000-iteration loop. A compound operator
+  combines both sides (`s += 1` on a string stays unknown) and `++`/`--` answer
+  the target. `tests/native_build_arena_loop_scope.oskl` is the fixture and
+  `compiler_test`'s `testScalarAssignmentLoopHasNoArenaScope` pins the absence
+  of the opcodes.
 - A frame that outgrows its chunk must not rewind to a mark the end register no
   longer describes: the cursor would be paired with a foreign chunk's end, and
   the next allocation would hand out memory past that mapping. The epilogue

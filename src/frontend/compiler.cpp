@@ -4990,6 +4990,20 @@ Compiler::ArenaShape Compiler::arenaShapeOf(const Expr& expr) const {
                ? ArenaShape::Scalar
                : ArenaShape::Unknown;
   }
+  if (const auto* assign = std::get_if<AssignExpr>(&expr.node)) {
+    // An assignment answers the value it stored, so `s = s + i * 2` is scalar
+    // when both sides are. Without this case the shape was unknown, which set
+    // `arenaAllocates_` and gave every loop with a plain assignment an arena
+    // pair -- `arith` paid a rewind call per iteration for garbage that did
+    // not exist. A compound operator combines the target and the value, so a
+    // `s += 1` on a string stays unknown; `++`/`--` answer the target.
+    if (assign->value == nullptr) return arenaShapeOf(*assign->target);
+    if (assign->op == Tok::Eq) return arenaShapeOf(*assign->value);
+    return arenaShapeOf(*assign->target) == ArenaShape::Scalar &&
+                   arenaShapeOf(*assign->value) == ArenaShape::Scalar
+               ? ArenaShape::Scalar
+               : ArenaShape::Unknown;
+  }
   if (const auto* assertion = std::get_if<NonNullExpr>(&expr.node)) {
     return arenaShapeOf(*assertion->operand);
   }
