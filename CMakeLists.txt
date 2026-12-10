@@ -949,6 +949,7 @@ if(BUILD_TESTING)
   oskel_add_cpp_test(value_test)
   oskel_add_cpp_test(repl_test)
   oskel_add_cpp_test(gc_test)
+  oskel_add_cpp_test(liveness_test)
   oskel_add_cpp_test(codegen_test)
   oskel_add_cpp_test(dtoa_test)
   oskel_add_cpp_test(parse_float_test)
@@ -1373,6 +1374,13 @@ if(BUILD_TESTING)
     COMMAND ${CMAKE_COMMAND}
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_builtin_parity.cmake")
+
+  # --- `oskelc --dump-liveness` is a front-end-only query ---
+  add_test(NAME dump_liveness
+    COMMAND ${CMAKE_COMMAND}
+      -DOSKELC=$<TARGET_FILE:oskelc>
+      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/dump_liveness.cmake")
 
   # --- Version consistency: `oskel --version` matches the declared version ---
   add_test(NAME version_consistency
