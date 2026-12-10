@@ -57,6 +57,7 @@ import std.ui.widgets.Scroll as ScrollClass;
 import std.ui.widgets.Image as ImageClass;
 import std.ui.widgets.Text as TextClass;
 import std.ui.widgets.Button as ButtonClass;
+import std.ui.widgets.SplitButton as SplitButtonClass;
 import std.ui.widgets.Checkbox as CheckboxClass;
 import std.ui.widgets.Slider as SliderClass;
 import std.ui.widgets.DoubleSlider as DoubleSliderClass;
@@ -132,6 +133,7 @@ let Scroll = ScrollClass;
 let Image = ImageClass;
 let Text = TextClass;
 let Button = ButtonClass;
+let SplitButton = SplitButtonClass;
 let Checkbox = CheckboxClass;
 let Slider = SliderClass;
 let DoubleSlider = DoubleSliderClass;
@@ -373,7 +375,7 @@ fn _applyThemeNode(node: any, t: any): void {
       node.color = t.muted;
     }
   } else if (kind == "Button" || kind == "IconButton" ||
-             kind == "ToggleButton") {
+             kind == "ToggleButton" || kind == "SplitButton") {
     if (node.background == 0xFF2563EB) {
       node.background = t.accent;
     }
@@ -394,6 +396,14 @@ fn _applyThemeNode(node: any, t: any): void {
     }
     if (node.focusColor == 0xFF111827) {
       node.focusColor = t.accent;
+    }
+    if (kind == "SplitButton") {
+      if (node.arrowBackground == 0xFF1D4ED8) {
+        node.arrowBackground = t.accentHover;
+      }
+      if (node.arrowHoverBackground == 0xFF1E40AF) {
+        node.arrowHoverBackground = t.accentPressed;
+      }
     }
     if (kind == "ToggleButton") {
       if (node.checkedBackground == 0xFFDBEAFE) {
