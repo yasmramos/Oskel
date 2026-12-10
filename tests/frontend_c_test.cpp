@@ -233,7 +233,39 @@ void testProjectNavigation() {
       oskel_frontend_rename_project(source.c_str(), name.c_str(), "oskel-lsp", 3, 16, "welcome"));
   assert(contains(rename, "\"valid\":true"));
   assert(contains(rename, helperFile));
-  assert(contains(rename, name));
+  assert(contains(rename, escapedName));
+
+  const std::string outline =
+      "struct Point {\n"
+      "  x: int;\n"
+      "  y: int;\n"
+      "}\n"
+      "\n"
+      "fn helper(value: int): int {\n"
+      "  return value;\n"
+      "}\n"
+      "fn _hidden(): void {}\n";
+  const std::string symbols =
+      resultText(oskel_frontend_document_symbols(outline.c_str(), name.c_str()));
+  assert(contains(symbols, "\"name\":\"Point\""));
+  assert(contains(symbols, "\"kind\":23"));
+  assert(contains(symbols, "\"name\":\"x\""));
+  assert(contains(symbols, "\"name\":\"helper\""));
+  assert(contains(symbols, "\"name\":\"_hidden\""));
+  assert(contains(symbols, "\"selectionRange\":"));
+
+  const std::string foldable =
+      "import std.math;\n"
+      "import std.io;\n"
+      "\n"
+      "struct Point {\n"
+      "  x: int;\n"
+      "  y: int;\n"
+      "}\n";
+  const std::string folding =
+      resultText(oskel_frontend_folding_ranges(foldable.c_str(), name.c_str()));
+  assert(contains(folding, "\"startLine\":0,\"endLine\":1,\"kind\":\"imports\""));
+  assert(contains(folding, "\"startLine\":3,\"endLine\":5,\"kind\":\"region\""));
 
   std::filesystem::remove_all(root);
 }
@@ -258,7 +290,7 @@ void testProjectConfiguration() {
       "  print(helper.configured());\n"
       "}\n";
   const std::string name = main.string();
-  const std::string helperFile = (modules / "helper.oskl").string();
+  const std::string helperFile = jsonPath((modules / "helper.oskl").string());
 
   oskel_frontend_set_project_config(nullptr, nullptr);
   const std::string before = resultText(
@@ -288,7 +320,7 @@ void testProjectConfiguration() {
       resultText(oskel_frontend_workspace_symbols(root.string().c_str(), "alphatarget"));
   assert(contains(workspace, "\"name\":\"alphaTarget\""));
   assert(contains(workspace, "\"kind\":12"));
-  assert(contains(workspace, (symbols / "alpha.oskl").string()));
+  assert(contains(workspace, jsonPath((symbols / "alpha.oskl").string())));
 
   std::filesystem::remove_all(root);
 }

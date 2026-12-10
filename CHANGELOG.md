@@ -74,6 +74,20 @@ may change between minor versions.
   Oskel over the portable surface, so the VM, `oskel build` and WebAssembly
   agree on layout, display list, focus and interaction.
   `examples/ui/widgets_batch3.oskl` and its screenshot show the batch.
+- **Folding ranges in the language server.** `textDocument/foldingRange`
+  folds every multi-line brace block and each run of consecutive imports, with
+  the closing brace left visible. It uses the lexer rather than the parser, so
+  a document with a syntax error still folds. The ABI endpoint is
+  `oskel_frontend_folding_ranges`, shared by the C++ server and the Oskel image.
+
+- **Document symbols in the language server.** `textDocument/documentSymbol`
+  returns the file outline: every top-level declaration, private names
+  included, with class, struct and enum members as children. Each node carries
+  the LSP `SymbolKind`, the declaration `range` and the name `selectionRange`,
+  so "go to symbol in file" lands on the name. The ABI endpoint is
+  `oskel_frontend_document_symbols`, shared by the C++ server and the Oskel
+  image.
+
 - **References in the language server.** `textDocument/references` finds every
   reference to a function, type, local, parameter, field, method or enum member
   in the open document and, for an imported export, in its defining module.
@@ -199,7 +213,10 @@ may change between minor versions.
   complete too: `insertFrom(query)` writes `INSERT INTO t SELECT ...` and
   `doNothing()` writes `ON CONFLICT DO NOTHING` on an insert, an insertMany or
   an upsert (the map layer's `insertSelect` and `nothing: true`), and
-  `groupBy` takes the same expressions as `orderBy`. The options-map functions stay public as the low-level
+  `groupBy` takes the same expressions as `orderBy`. Every argument that holds
+  a statement -- `with`, `inQuery`/`notInQuery`, `whereExists`/`whereNotExists`,
+  `whenExists`/`whenNotExists`, `union`/`unionAll`, `insertFrom` -- takes a
+  builder or a built map, so an inner statement never needs `build()`. The options-map functions stay public as the low-level
   layer the builder produces, so an existing program is unchanged.
   `tests/104_std_sql_builder.oskl` and `oskel.build_binary_104_std_sql_builder`
   pin it on the VM and in a compiled binary.
@@ -216,6 +233,20 @@ may change between minor versions.
   SQL the engine refuses. Covered by `tests/101_std_sql.oskl`,
   `tests/native_build_sql.oskl`, `oskel.build_binary_101_std_sql` and
   `oskel.build_wasm_sql`.
+
+- **`JsonReader` in `std.json`.** A forward-only reader over a string of JSON
+  values (JSON Lines or whitespace-separated): `next()`, `eof()` and
+  `position()`, so a stream is parsed one value at a time without an
+  intermediate array.
+
+- **JSON Patch in `std.json`.** `setPointer`, `addPointer`, `removePointer` and
+  `applyPatch`/`tryApplyPatch` (RFC 6902: `add`, `remove`, `replace`, `test`,
+  `copy`, `move`) work on a deep copy, so the input is never mutated and a
+  failed patch leaves it untouched.
+
+- **OS separators in `std.os`.** `pathSeparator()`, `lineSeparator()` and
+  `envSeparator()` answer the platform's separators from `platform()`, so they
+  are identical on the VM and in a binary and need no host.
 
 - **JSON Pointer in `std.json`.** `pointer(document, path)`,
   `tryPointer(document, path)` and `hasPointer(document, path)` resolve RFC 6901
@@ -277,6 +308,16 @@ may change between minor versions.
   `OskelOptionsPanelController` fills it, and `netbeans_module` now compares the
   container's id with the controller's location. Found in a real IDE: the
   headless checks compile the annotations but cannot see an empty panel.
+
+- **The grammar's type-annotation rule is a regex Oniguruma can compile.**
+  `editors/vscode/syntaxes/oskel.tmLanguage.json` matched a capitalised user
+  type after a colon with `(?<=:\s*)[A-Z][A-Za-z0-9_]*\b`, a look-behind that
+  can match more than one length; Oniguruma — the tokenizer of both VS Code and
+  NetBeans — rejects it. VS Code dropped the rule silently, so the annotation
+  was never highlighted, and the NetBeans module threw while it rebuilt the
+  token hierarchy, which left an `.oskl` file impossible to type into. The colon
+  is now part of the match and only the identifier is captured, and
+  `check_vscode_grammar.cmake` fails on any variable-length look-behind.
 
 - **Asynchronous socket reads decode a multibyte character split across two
   reads.** `std.internal.net_async.recvExact` decoded each `recvSome` result on

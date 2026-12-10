@@ -275,9 +275,12 @@
           "match": "\\b(?:bool|int|float|double|string|error|array|map|function|range|void|any|Future|ptr|cstring|int8|int16|int32|int64|uint8|uint16|uint32|uint64|uint|size_t)\\b"
         },
         {
-          "comment": "A user type used as an annotation: `let p: Point = ...`.",
-          "name": "entity.name.type.oskl",
-          "match": "(?<=:\\s*)[A-Z][A-Za-z0-9_]*\\b"
+          "comment": "A user type used as an annotation: `let p: Point = ...`. Oniguruma, the tokenizer of both VS Code and NetBeans, has no variable-length look-behind, so the colon is matched and only the identifier is captured.",
+          "match": "(:\\s*)([A-Z][A-Za-z0-9_]*)\\b",
+          "captures": {
+            "1": { "name": "punctuation.separator.annotation.oskl" },
+            "2": { "name": "entity.name.type.oskl" }
+          }
         },
         {
           "comment": "A struct literal (`Point { x: 1 }`) or a class construction (`Point(3, 4)`): both name a type, and both are capitalised by convention.",
