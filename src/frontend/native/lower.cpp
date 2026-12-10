@@ -3290,27 +3290,16 @@ ProtoSlots buildProtoSlots(const Bytecode& proto, const oskel::native::RegisterP
     if (materializedIn(value)) cleared[vi] = 1;
   }
 
-  // A child function that does not already save rbx/r12 pays two pushes and two
-  // pops for the pair; the root chunk owns them and pays nothing. A value only
-  // pays for itself when the loads it saves outweigh that fixed cost, so a
-  // function that would save fewer keeps its slots and its frame.
+  // A body takes an assignment only when it already saves rbx/r12: the root
+  // chunk pushes the pair at the process boundary, and a function that promotes
+  // a loop spends it on the loop cursor. Saving them for a single value is a
+  // loss -- the function pays two pushes, two pops and two frame slots, and a
+  // frame that crosses a displacement boundary turns every [rbp-N] into a
+  // disp32. Measured over the 144 AOT fixtures, the per-value break-even gate
+  // this replaces (`uses + 1 > 4`) cost 20 KB of code on one UI image alone.
   if (!savesRegsAlready) {
-    std::vector<int> valueReads;
-    std::vector<int> valueWrites;
-    int saved = 0;
     for (std::size_t vi = 0; vi < plan.values.size(); ++vi) {
-      const oskel::native::ValueInterval& value = plan.values[vi];
-      if (cleared[vi] != 0 || value.calleeSaved < 0) continue;
-      ++saved;  // the definition's payload store
-      for (std::size_t j = value.def + 1; j <= value.last && j < count; ++j) {
-        oskel::native::instrUsesWrites(proto.code[j], valueReads, valueWrites);
-        if (std::find(valueReads.begin(), valueReads.end(), value.reg) != valueReads.end()) ++saved;
-      }
-    }
-    if (saved <= 4) {
-      for (std::size_t vi = 0; vi < plan.values.size(); ++vi) {
-        if (plan.values[vi].calleeSaved >= 0) cleared[vi] = 1;
-      }
+      if (plan.values[vi].calleeSaved >= 0) cleared[vi] = 1;
     }
   }
 

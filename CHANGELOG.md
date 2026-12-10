@@ -15,10 +15,30 @@ may change between minor versions.
   number, `adjust(delta)` applies the step, and `setNumber(n)` clamps to the
   range. It is plain Oskel over the portable surface;
   `examples/ui/number_field.oskl` and its screenshot show a ticket form.
+- **Tag input.** `std.ui.TagInput` shows removable `Chip`s over a
+  `TextField`. A comma or Return commits the current word, a chip click removes
+  it, and blanks and duplicates are ignored. `addTag`, `removeTag`, `setTags`,
+  `values()` and `text()` edit or read the list, and `onTags(tags)` receives a
+  copy after every change. It is plain Oskel over the portable surface;
+  `examples/ui/tag_input.oskl` and its screenshot show a language filter.
 
 - **Home, temporary directory and user in `std.os.process`.** `homeDir()`,
   `tmpDir()` and `userName()` wrap `getenv` with the POSIX and Windows variable
   names, and `tmpDir()` falls back to `/tmp` or `.`.
+
+- **The standard database API (`std.database`).** A JDBC-style, driver-based
+  layer: `Driver`/`Connection`/`Statement`/`ResultSet`, a URL scheme registry,
+  prepared statements with positional parameters, a forward-only cursor,
+  `try*` forms and `DbError` with a driver code and SQLSTATE, transactions,
+  savepoints, autocommit, batching, generated keys and column metadata. The
+  module is pure Oskel and runs on the VM, `oskel build` and WebAssembly.
+  `import std.database.sqlite;` is the first driver: `connect("sqlite:...")`,
+  extended result codes mapped onto SQLSTATE (`23505` for a UNIQUE violation,
+  `40001` for BUSY/LOCKED), and the same API for a future engine. The driver
+  is hosted-only; a freestanding or WebAssembly build refuses it with exit 65.
+  `std.sqlite` gains `Statement.set` and `Statement.declType`, and
+  `bindings/sqlite/sqlite3_subset.h` gains `sqlite3_column_decltype` and the
+  extended constraint codes. See [Database](docs/database.md).
 
 - **Time picker.** `std.ui.TimePicker` is a `TextField` for `HH:MM`:
   `hour`/`minute`, `setTime`, `withStep` and Up/Down stepping that wraps at
@@ -27,6 +47,13 @@ may change between minor versions.
   portable surface; `examples/ui/time_picker.oskl` and its screenshot show a
   scheduling form.
 
+- **Sparklines.** `std.ui.Sparkline` scales a series into a small chart and
+  draws a continuous line or a row of bars. `withRange` pins the vertical
+  scale, `withStyle` sets the line and background, and `withGap`, `withPadding`,
+  `withLineWidth` and `withLastPoint` tune the plot. It is plain Oskel over the
+  portable display list, so the VM, `oskel build` and WebAssembly agree on
+  every rect. `examples/ui/sparkline.oskl` and its screenshot show a trend
+  dashboard.
 - **Dialogs.** `std.ui.Dialog` wraps `Modal` with a wrapped message and a
   caller-supplied button row, and `std.ui.ConfirmDialog` is the Cancel/confirm
   helper over it. Both stay on the portable Oskel surface, so the VM,
@@ -314,6 +341,15 @@ may change between minor versions.
   portable surface, and the VM, AOT and WebAssembly fixtures still agree.
 
 ### Fixed
+
+- **The NetBeans options panel is reachable.** The module declared the "Oskel"
+  category in the Options dialog with `@ContainerRegistration` and never
+  registered the panel inside it, so the category opened on an empty page and
+  the compiler path and the two check switches could not be set. A
+  `@OptionsPanelController.SubRegistration(location = "Oskel")` on
+  `OskelOptionsPanelController` fills it, and `netbeans_module` now compares the
+  container's id with the controller's location. Found in a real IDE: the
+  headless checks compile the annotations but cannot see an empty panel.
 
 - **The grammar's type-annotation rule is a regex Oniguruma can compile.**
   `editors/vscode/syntaxes/oskel.tmLanguage.json` matched a capitalised user

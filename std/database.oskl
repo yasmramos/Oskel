@@ -1,0 +1,1513 @@
+// Standard library: the database API (JDBC-style).
+//
+// Imported as `import std.database;` (qualified: `database.connect`),
+// `import std.database.*;` (unqualified: `connect`), `import std.database as
+// db;` or `import { connect, DbError } from std.database;`.
+//
+// The module is the *contract* between a program and a database driver, not a
+// driver itself: `Driver`, `Connection`, `Statement` and `ResultSet` are
+// abstract classes, and a driver module extends the first three. `std.database`
+// owns the whole public surface -- URLs, the driver registry, transactions,
+// batching, errors, `ResultSet` -- so a driver implements only a small set of
+// primitives:
+//
+//   Connection: _prepare, _begin, _commit, _rollback, _close, _meta
+//   Statement:  _bindOne, _clearBindings, _parameterCount, _columns, _meta,
+//               _step, _row, _reset, _finalize, _changes, _lastInsertId
+//   Driver:     name, version, schemes, open
+//
+// A primitive is **total**: it never raises, it returns `{ok, value, error}`.
+// That is what lets the base classes offer both forms of every operation -- the
+// raising one (`query`, `run`, `prepare`) and the structured one (`tryQuery`,
+// `tryRun`, `tryPrepare`). The raising form panics with the message; the code,
+// the SQLSTATE and the driver are available through `lastError()` and through
+// the `try*` result.
+//
+//   import std.database;
+//   import std.database.sqlite;      // registers the driver at import
+//
+//   fn main(): void {
+//     let conn = database.connect("sqlite::memory:");
+//     defer { conn.close(); }
+//
+//     conn.exec("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL)");
+//     conn.run("INSERT INTO people (name) VALUES (?)", "Ada");
+//
+//     for row in conn.all("SELECT id, name FROM people") {
+//       print(row.id, row.name);
+//     }
+//
+//     let rs = conn.query("SELECT id, name FROM people WHERE id > ?", 0);
+//     defer { rs.close(); }
+//     while (rs.next()) {
+//       print(rs.get("id"), rs.get(0), rs.row());
+//     }
+//
+//     let outcome = conn.tryRun("INSERT INTO people (name) VALUES (?)", nil);
+//     if (!outcome.ok && outcome.error.isUniqueViolation()) {
+//       print(outcome.error.sqlState);   // "23505"
+//     }
+//   }
+//
+// A statement is positional: `?` (or `?1`, `?2`) for SQLite, translated to
+// `$1`, `$2` by a driver whose engine uses that spelling. `bind(array)` fills
+// every parameter in order and `set(index, value)` changes one; the index is
+// **0-based**, like every other Oskel index. `std.sql.bindNamed` turns named
+// parameters into positional ones, and its `{sql, params}` result can be passed
+// straight to `query`/`run`/`exec`:
+//
+//   let q = sql.bindNamed("SELECT * FROM people WHERE id = :id", {":id": 1});
+//   let rows = conn.all(q);
+//
+// The types a driver binds are the portable ones: `nil` is NULL, `bool` a
+// boolean, `int` an integer, `float`/`double` a real, `string` text and an
+// array of bytes (`0..255`) a blob. A column comes back as one of those; a
+// driver may return a string for a date, a decimal or a UUID and document it.
+//
+// The module is pure Oskel over the portable primitive surface (classes,
+// maps, arrays, closures, `pcall`, `panic`, `error` and `std.url`), so it runs
+// identically on the development VM, under `oskel build` and on WebAssembly.
+// Only a driver is hosted: `std.database.sqlite` needs SQLite3 and fails with
+// exit 65 on a freestanding or WebAssembly target.
+//
+// A `Connection` is not thread-safe, like a JDBC connection. Use one per
+// worker and synchronise the registry (`register` is meant for module load,
+// not for concurrent calls).
+
+import std.url as _url;
+
+// --- SQLSTATE --------------------------------------------------------------
+//
+// The ANSI/PostgreSQL spellings. A driver without native SQLSTATE maps its own
+// codes onto them; SQLite does it in `std.database.sqlite`.
+
+let SQLSTATE_GENERAL = "HY000";
+let SQLSTATE_CONNECTION = "08000";
+let SQLSTATE_CONNECTION_FAILED = "08001";
+let SQLSTATE_CONNECTION_CLOSED = "08003";
+let SQLSTATE_FEATURE_NOT_SUPPORTED = "0A000";
+let SQLSTATE_INTEGRITY_CONSTRAINT = "23000";
+let SQLSTATE_UNIQUE_VIOLATION = "23505";
+let SQLSTATE_FOREIGN_KEY_VIOLATION = "23503";
+let SQLSTATE_NOT_NULL_VIOLATION = "23502";
+let SQLSTATE_CHECK_VIOLATION = "23514";
+let SQLSTATE_INVALID_CURSOR = "24000";
+let SQLSTATE_INVALID_TRANSACTION = "25000";
+let SQLSTATE_ACTIVE_TRANSACTION = "25001";
+let SQLSTATE_READ_ONLY = "25006";
+let SQLSTATE_INSUFFICIENT_PRIVILEGE = "42501";
+let SQLSTATE_SYNTAX = "42601";
+let SQLSTATE_UNDEFINED_TABLE = "42P01";
+let SQLSTATE_UNDEFINED_COLUMN = "42703";
+let SQLSTATE_DATATYPE_MISMATCH = "42804";
+let SQLSTATE_INVALID_PARAMETER = "22023";
+let SQLSTATE_SERIALIZATION_FAILURE = "40001";
+let SQLSTATE_DEADLOCK = "40P01";
+let SQLSTATE_DISK_FULL = "53100";
+let SQLSTATE_PROGRAM_LIMIT = "54000";
+let SQLSTATE_IO_ERROR = "58030";
+let SQLSTATE_CORRUPT = "XX001";
+
+// --- column types ----------------------------------------------------------
+//
+// The vocabulary `Statement.meta()` and `ResultSet.meta()` report. It is a
+// hint for a UI or a mapping layer; a value still comes back as its Oskel
+// type.
+
+let TYPE_UNKNOWN = "unknown";
+let TYPE_NULL = "null";
+let TYPE_BOOLEAN = "boolean";
+let TYPE_INTEGER = "integer";
+let TYPE_REAL = "real";
+let TYPE_TEXT = "text";
+let TYPE_BLOB = "blob";
+let TYPE_TIMESTAMP = "timestamp";
+let TYPE_NUMERIC = "numeric";
+let TYPE_JSON = "json";
+let TYPE_UUID = "uuid";
+
+// --- transaction isolation -------------------------------------------------
+
+let ISOLATION_NONE = "NONE";
+let READ_UNCOMMITTED = "READ UNCOMMITTED";
+let READ_COMMITTED = "READ COMMITTED";
+let REPEATABLE_READ = "REPEATABLE READ";
+let SERIALIZABLE = "SERIALIZABLE";
+
+// --- helpers ---------------------------------------------------------------
+
+fn _result(value: any): map {
+  return {ok: true, value: value, error: nil};
+}
+
+fn _failure(err: any): map {
+  return {ok: false, value: nil, error: err};
+}
+
+fn _caught(value: any): string {
+  if (value == nil) {
+    return "unknown error";
+  }
+  let kind = type(value);
+  if (kind == "error") {
+    return str(value);
+  }
+  if (kind == "DbError") {
+    return value.message;
+  }
+  return str(value);
+}
+
+fn _startsWith(text: string, prefix: string): bool {
+  return len(text) >= len(prefix) && text[0:len(prefix)] == prefix;
+}
+
+fn _replaceAll(text: string, needle: string, replacement: string): string {
+  var out = "";
+  var i = 0;
+  while (i < len(text)) {
+    if (i + len(needle) <= len(text) && text[i:i + len(needle)] == needle) {
+      out = out + replacement;
+      i = i + len(needle);
+    } else {
+      out = out + text[i];
+      i = i + 1;
+    }
+  }
+  return out;
+}
+
+fn _join(values: array, separator: string): string {
+  var out = "";
+  var i = 0;
+  while (i < len(values)) {
+    if (i > 0) {
+      out = out + separator;
+    }
+    out = out + str(values[i]);
+    i = i + 1;
+  }
+  return out;
+}
+
+fn _quoteIdent(name: string): string {
+  if (name == "") {
+    panic("std.database: an identifier cannot be empty");
+  }
+  return "\"" + _replaceAll(name, "\"", "\"\"") + "\"";
+}
+
+fn _hasKey(value: map, key: string): bool {
+  for candidate in value {
+    if (candidate == key) {
+      return true;
+    }
+  }
+  return false;
+}
+
+fn _isIsolation(level: string): bool {
+  return level == ISOLATION_NONE || level == READ_UNCOMMITTED
+    || level == READ_COMMITTED || level == REPEATABLE_READ
+    || level == SERIALIZABLE;
+}
+
+fn _sqlText(sql: any): string {
+  if (type(sql) == "map") {
+    if (sql.sql == nil) {
+      panic("std.database: a query map needs a 'sql' field");
+    }
+    return str(sql.sql);
+  }
+  if (type(sql) != "string") {
+    panic("std.database: SQL must be a string or a {sql, params} map");
+  }
+  return sql;
+}
+
+fn _sqlValues(sql: any, params: array): array {
+  if (type(sql) == "map") {
+    if (len(params) > 0) {
+      panic("std.database: pass parameters in the map or after the SQL, not both");
+    }
+    if (sql.params == nil) {
+      return [];
+    }
+    if (type(sql.params) != "array") {
+      panic("std.database: the query map's 'params' must be an array");
+    }
+    return sql.params;
+  }
+  return params;
+}
+
+// --- errors ----------------------------------------------------------------
+
+class DbError {
+  message: string;
+  code: int;
+  sqlState: string;
+  driver: string;
+  operation: string;
+  retryable: bool;
+  cause: any;
+
+  // `DbError("text")` or `DbError({message, code, sqlState, driver,
+  // operation, retryable, cause})`.
+  fn init(options: any) {
+    var source = options;
+    if (type(options) == "string") {
+      source = {message: options};
+    }
+    if (type(source) != "map") {
+      panic("std.database: DbError() expects a message or an options map");
+    }
+    self.message = source.message == nil ? "database error" : str(source.message);
+    if (type(source.code) == "int") {
+      self.code = source.code;
+    } else {
+      self.code = 0;
+    }
+    self.sqlState = source.sqlState == nil ? SQLSTATE_GENERAL : str(source.sqlState);
+    self.driver = source.driver == nil ? "" : str(source.driver);
+    self.operation = source.operation == nil ? "" : str(source.operation);
+    self.retryable = source.retryable == true;
+    self.cause = source.cause;
+  }
+
+  fn isConstraint(): bool {
+    return _startsWith(self.sqlState, "23");
+  }
+
+  fn isUniqueViolation(): bool {
+    return self.sqlState == SQLSTATE_UNIQUE_VIOLATION;
+  }
+
+  fn isConnectionError(): bool {
+    return _startsWith(self.sqlState, "08");
+  }
+
+  fn isRetryable(): bool {
+    return self.retryable || self.sqlState == SQLSTATE_SERIALIZATION_FAILURE
+      || self.sqlState == SQLSTATE_DEADLOCK;
+  }
+
+  fn isUnsupported(): bool {
+    return self.sqlState == SQLSTATE_FEATURE_NOT_SUPPORTED;
+  }
+
+  fn toString(): string {
+    var out = self.message;
+    if (self.driver != "") {
+      out = self.driver + ": " + out;
+    }
+    if (self.operation != "") {
+      out = out + " (" + self.operation + ")";
+    }
+    if (self.sqlState != "" && self.sqlState != SQLSTATE_GENERAL) {
+      out = out + " [" + self.sqlState + "]";
+    }
+    if (self.cause != nil) {
+      out = out + " (cause: " + _caught(self.cause) + ")";
+    }
+    return out;
+  }
+}
+
+// --- result set ------------------------------------------------------------
+//
+// A forward-only, read-only cursor over a `Statement`, like JDBC's default
+// `ResultSet`. `rows()` materialises the rest when random access is needed.
+
+class ResultSet {
+  _stmt: any;
+  _owns: bool;
+  _row: any;
+  _pending: bool;
+  _done: bool;
+  _columns: array;
+  _closed: bool;
+
+  fn init(stmt: any, owns: bool, prefetched: any) {
+    self._stmt = stmt;
+    self._owns = owns;
+    self._row = prefetched;
+    self._pending = prefetched != nil;
+    self._done = false;
+    self._columns = stmt.columns();
+    self._closed = false;
+  }
+
+  fn next(): bool {
+    if (self._closed) {
+      panic(error("std.database: the result set is closed", 0));
+    }
+    if (self._pending) {
+      self._pending = false;
+      return true;
+    }
+    if (self._done) {
+      return false;
+    }
+    let stepped = self._stmt.tryStep();
+    if (!stepped.ok) {
+      self._done = true;
+      panic(error(stepped.error.message, stepped.error.code));
+    }
+    if (!stepped.value) {
+      self._done = true;
+      self._row = nil;
+      return false;
+    }
+    let current = self._stmt.tryRow();
+    if (!current.ok) {
+      self._done = true;
+      panic(error(current.error.message, current.error.code));
+    }
+    self._row = current.value;
+    return true;
+  }
+
+  fn row(): map {
+    if (self._closed) {
+      panic(error("std.database: the result set is closed", 0));
+    }
+    if (self._row == nil) {
+      panic(error("std.database: no current row; call next() first", 0));
+    }
+    return self._row;
+  }
+
+  fn get(key: any): any {
+    if (self._closed) {
+      panic(error("std.database: the result set is closed", 0));
+    }
+    if (self._row == nil) {
+      panic(error("std.database: no current row; call next() first", 0));
+    }
+    if (type(key) == "int") {
+      if (key < 0 || key >= len(self._columns)) {
+        panic(error("std.database: column index out of range: " + str(key), 0));
+      }
+      return self._stmt._value(key);
+    }
+    let current = self._row;
+    if (type(key) != "string") {
+      panic(error("std.database: a column key must be a name or an index", 0));
+    }
+    if (!_hasKey(current, key)) {
+      panic(error("std.database: no column '" + key + "'", 0));
+    }
+    return current[key];
+  }
+
+  fn rows(): array {
+    let out = [];
+    while (self.next()) {
+      out.push(self.row());
+    }
+    return out;
+  }
+
+  fn columns(): array {
+    return self._columns[0:len(self._columns)];
+  }
+
+  fn meta(): array {
+    return self._stmt.meta();
+  }
+
+  fn each(body: function): void {
+    while (self.next()) {
+      body(self.row());
+    }
+  }
+
+  fn lastError(): any {
+    return self._stmt.lastError();
+  }
+
+  fn isClosed(): bool {
+    return self._closed;
+  }
+
+  fn close(): void {
+    if (self._closed) {
+      return;
+    }
+    self._closed = true;
+    self._row = nil;
+    if (self._owns) {
+      let stmt = self._stmt;
+      self._stmt = nil;
+      stmt._resultSet = nil;
+      stmt.close();
+    }
+  }
+
+  fn _markClosed(): void {
+    self._closed = true;
+    self._row = nil;
+  }
+}
+
+// --- statement -------------------------------------------------------------
+
+class Statement {
+  _conn: any;
+  _sql: string;
+  _closed: bool;
+  _lastError: any;
+  _batch: array;
+  _resultSet: any;
+  _updateCount: int;
+
+  fn init(conn: any, sql: string) {
+    self._conn = conn;
+    self._sql = sql;
+    self._closed = false;
+    self._lastError = nil;
+    self._batch = [];
+    self._resultSet = nil;
+    self._updateCount = -1;
+  }
+
+  fn sql(): string {
+    return self._sql;
+  }
+
+  fn isClosed(): bool {
+    return self._closed;
+  }
+
+  fn lastError(): any {
+    return self._lastError;
+  }
+
+  fn _closedFailure(op: string): map {
+    let err = DbError({
+      message: "the statement is closed",
+      driver: self._conn.driver,
+      operation: op,
+      sqlState: SQLSTATE_INVALID_CURSOR,
+    });
+    self._lastError = err;
+    self._conn._lastError = err;
+    return _failure(err);
+  }
+
+  fn _record(err: any): void {
+    self._lastError = err;
+    self._conn._lastError = err;
+  }
+
+  fn _raise(err: DbError): void {
+    self._record(err);
+    panic(error(err.message));
+  }
+
+  fn parameterCount(): int {
+    if (self._closed) {
+      self._raise(self._closedFailure("parameterCount").error);
+    }
+    return self._parameterCount();
+  }
+
+  fn columnCount(): int {
+    if (self._closed) {
+      self._raise(self._closedFailure("columnCount").error);
+    }
+    return len(self._columns());
+  }
+
+  fn columns(): array {
+    if (self._closed) {
+      self._raise(self._closedFailure("columns").error);
+    }
+    return self._columns();
+  }
+
+  fn meta(): array {
+    if (self._closed) {
+      self._raise(self._closedFailure("meta").error);
+    }
+    return self._meta();
+  }
+
+  fn bind(values: array): void {
+    let r = self.tryBind(values);
+    if (!r.ok) {
+      self._raise(r.error);
+    }
+  }
+
+  fn tryBind(values: array): map {
+    if (self._closed) {
+      return self._closedFailure("bind");
+    }
+    if (type(values) != "array") {
+      return _failure(DbError({
+        message: "bind() expects an array of values",
+        driver: self._conn.driver,
+        operation: "bind",
+        sqlState: SQLSTATE_INVALID_PARAMETER,
+      }));
+    }
+    let cleared = self._clearBindings();
+    if (!cleared.ok) {
+      self._record(cleared.error);
+      return cleared;
+    }
+    var i = 0;
+    while (i < len(values)) {
+      let bound = self._bindOne(i, values[i]);
+      if (!bound.ok) {
+        self._record(bound.error);
+        return bound;
+      }
+      i = i + 1;
+    }
+    return _result(nil);
+  }
+
+  fn set(index: int, value: any): void {
+    let r = self.trySet(index, value);
+    if (!r.ok) {
+      self._raise(r.error);
+    }
+  }
+
+  fn trySet(index: int, value: any): map {
+    if (self._closed) {
+      return self._closedFailure("set");
+    }
+    if (index < 0 || index >= self._parameterCount()) {
+      return _failure(DbError({
+        message: "parameter index out of range: " + str(index),
+        driver: self._conn.driver,
+        operation: "set",
+        sqlState: SQLSTATE_INVALID_PARAMETER,
+      }));
+    }
+    let bound = self._bindOne(index, value);
+    if (!bound.ok) {
+      self._record(bound.error);
+    }
+    return bound;
+  }
+
+  fn clearBindings(): void {
+    let r = self.tryClearBindings();
+    if (!r.ok) {
+      self._raise(r.error);
+    }
+  }
+
+  fn tryClearBindings(): map {
+    if (self._closed) {
+      return self._closedFailure("clearBindings");
+    }
+    let r = self._clearBindings();
+    if (!r.ok) {
+      self._record(r.error);
+    }
+    return r;
+  }
+
+  fn reset(): void {
+    let r = self.tryReset();
+    if (!r.ok) {
+      self._raise(r.error);
+    }
+  }
+
+  fn tryReset(): map {
+    if (self._closed) {
+      return self._closedFailure("reset");
+    }
+    let r = self._reset();
+    if (!r.ok) {
+      self._record(r.error);
+    }
+    return r;
+  }
+
+  fn step(): bool {
+    let r = self.tryStep();
+    if (!r.ok) {
+      self._raise(r.error);
+    }
+    return r.value;
+  }
+
+  fn tryStep(): map {
+    if (self._closed) {
+      return self._closedFailure("step");
+    }
+    let r = self._step();
+    if (!r.ok) {
+      self._record(r.error);
+    }
+    return r;
+  }
+
+  fn row(): map {
+    let r = self.tryRow();
+    if (!r.ok) {
+      self._raise(r.error);
+    }
+    return r.value;
+  }
+
+  fn tryRow(): map {
+    if (self._closed) {
+      return self._closedFailure("row");
+    }
+    let r = self._row();
+    if (!r.ok) {
+      self._record(r.error);
+    }
+    return r;
+  }
+
+  fn query(): ResultSet {
+    if (self._closed) {
+      self._raise(self._closedFailure("query").error);
+    }
+    if (self._resultSet != nil) {
+      self._resultSet._markClosed();
+    }
+    let result = ResultSet(self, false, nil);
+    self._resultSet = result;
+    return result;
+  }
+
+  // Runs the statement and says whether it produced a result set. When it did,
+  // `getResultSet()` returns a cursor whose first `next()` yields the first
+  // row; otherwise `getUpdateCount()` is the number of changed rows.
+  fn execute(): bool {
+    let stepped = self.tryStep();
+    if (!stepped.ok) {
+      self._raise(stepped.error);
+    }
+    if (stepped.value) {
+      let first = self.row();
+      if (self._resultSet != nil) {
+        self._resultSet._markClosed();
+      }
+      let result = ResultSet(self, false, first);
+      self._resultSet = result;
+      self._updateCount = -1;
+      return true;
+    }
+    if (self._resultSet != nil) {
+      self._resultSet._markClosed();
+    }
+    self._resultSet = nil;
+    self._updateCount = self._changes();
+    return false;
+  }
+
+  fn getResultSet(): any {
+    return self._resultSet;
+  }
+
+  fn getUpdateCount(): int {
+    return self._updateCount;
+  }
+
+  fn update(): map {
+    let r = self.tryUpdate();
+    if (!r.ok) {
+      self._raise(r.error);
+    }
+    return r.value;
+  }
+
+  fn tryUpdate(): map {
+    if (self._closed) {
+      return self._closedFailure("update");
+    }
+    let stepped = self._step();
+    if (!stepped.ok) {
+      self._record(stepped.error);
+      return stepped;
+    }
+    if (stepped.value) {
+      let err = DbError({
+        message: "the statement returned rows; use query()",
+        driver: self._conn.driver,
+        operation: "update",
+        sqlState: SQLSTATE_FEATURE_NOT_SUPPORTED,
+      });
+      self._record(err);
+      return _failure(err);
+    }
+    return _result({changes: self._changes(), lastInsertId: self._lastInsertId()});
+  }
+
+  fn generatedKeys(): array {
+    if (self._closed) {
+      return [];
+    }
+    let id = self._lastInsertId();
+    if (id == nil || id == 0) {
+      return [];
+    }
+    return [id];
+  }
+
+  fn addBatch(values: array): void {
+    if (type(values) != "array") {
+      self._raise(DbError({
+        message: "addBatch() expects an array of values",
+        driver: self._conn.driver,
+        operation: "addBatch",
+        sqlState: SQLSTATE_INVALID_PARAMETER,
+      }));
+    }
+    self._batch.push(values[0:len(values)]);
+  }
+
+  fn clearBatch(): void {
+    self._batch = [];
+  }
+
+  fn executeBatch(): array {
+    let out = [];
+    var i = 0;
+    while (i < len(self._batch)) {
+      self.reset();
+      self.bind(self._batch[i]);
+      out.push(self.update());
+      i = i + 1;
+    }
+    return out;
+  }
+
+  fn close(): void {
+    if (self._closed) {
+      return;
+    }
+    self._closed = true;
+    if (self._resultSet != nil) {
+      self._resultSet._markClosed();
+      self._resultSet = nil;
+    }
+    let r = self._finalize();
+    if (!r.ok) {
+      self._record(r.error);
+    }
+  }
+
+  // --- primitives a driver implements --------------------------------------
+
+  fn _bindOne(index: int, value: any): map {
+    panic("std.database: the driver does not implement Statement._bindOne");
+  }
+
+  fn _clearBindings(): map {
+    panic("std.database: the driver does not implement Statement._clearBindings");
+  }
+
+  fn _parameterCount(): int {
+    panic("std.database: the driver does not implement Statement._parameterCount");
+  }
+
+  fn _columns(): array {
+    panic("std.database: the driver does not implement Statement._columns");
+  }
+
+  fn _meta(): array {
+    panic("std.database: the driver does not implement Statement._meta");
+  }
+
+  fn _step(): map {
+    panic("std.database: the driver does not implement Statement._step");
+  }
+
+  fn _row(): map {
+    panic("std.database: the driver does not implement Statement._row");
+  }
+
+  // A column value by position. The default reads the current row map, which
+  // keeps the last value of a duplicate name; a driver that can address the
+  // column exactly (SQLite can) overrides it.
+  fn _value(index: int): any {
+    let current = self._row();
+    if (!current.ok) {
+      panic(error(current.error.message, current.error.code));
+    }
+    return current.value[self._columns()[index]];
+  }
+
+  fn _reset(): map {
+    panic("std.database: the driver does not implement Statement._reset");
+  }
+
+  fn _finalize(): map {
+    panic("std.database: the driver does not implement Statement._finalize");
+  }
+
+  fn _changes(): int {
+    panic("std.database: the driver does not implement Statement._changes");
+  }
+
+  fn _lastInsertId(): any {
+    panic("std.database: the driver does not implement Statement._lastInsertId");
+  }
+}
+
+// --- connection ------------------------------------------------------------
+
+class Connection {
+  driver: string;
+  _url: map;
+  _options: map;
+  _closed: bool;
+  _inTransaction: bool;
+  _isolation: string;
+  _lastError: any;
+
+  fn init(driver: string, url: map, options: map) {
+    self.driver = driver;
+    self._url = url;
+    self._options = options;
+    self._closed = false;
+    self._inTransaction = false;
+    self._isolation = SERIALIZABLE;
+    self._lastError = nil;
+  }
+
+  fn url(): string {
+    return redact(self._url.raw);
+  }
+
+  fn isClosed(): bool {
+    return self._closed;
+  }
+
+  fn lastError(): any {
+    return self._lastError;
+  }
+
+  fn inTransaction(): bool {
+    return self._inTransaction;
+  }
+
+  fn _closedFailure(op: string): map {
+    let err = DbError({
+      message: "the connection is closed",
+      driver: self.driver,
+      operation: op,
+      sqlState: SQLSTATE_CONNECTION_CLOSED,
+    });
+    self._lastError = err;
+    return _failure(err);
+  }
+
+  fn _raise(err: DbError): void {
+    self._lastError = err;
+    panic(error(err.message));
+  }
+
+  fn _ensureOpen(op: string): void {
+    if (self._closed) {
+      self._raise(self._closedFailure(op).error);
+    }
+  }
+
+  fn prepare(sql: string): Statement {
+    let r = self.tryPrepare(sql);
+    if (!r.ok) {
+      self._raise(r.error);
+    }
+    return r.value;
+  }
+
+  fn tryPrepare(sql: string): map {
+    if (self._closed) {
+      return self._closedFailure("prepare");
+    }
+    if (type(sql) != "string") {
+      return _failure(DbError({
+        message: "SQL must be a string",
+        driver: self.driver,
+        operation: "prepare",
+        sqlState: SQLSTATE_INVALID_PARAMETER,
+      }));
+    }
+    let caught = pcall(() => self._prepare(sql));
+    if (!caught.ok) {
+      return _failure(DbError({
+        message: _caught(caught.error),
+        driver: self.driver,
+        operation: "prepare",
+        sqlState: SQLSTATE_GENERAL,
+        cause: caught.error,
+      }));
+    }
+    let r = caught.value;
+    if (!r.ok) {
+      self._lastError = r.error;
+    }
+    return r;
+  }
+
+  fn query(sql: any, params: any...): ResultSet {
+    let r = self._tryQuery(sql, params);
+    if (!r.ok) {
+      self._raise(r.error);
+    }
+    return r.value;
+  }
+
+  fn tryQuery(sql: any, params: any...): map {
+    return self._tryQuery(sql, params);
+  }
+
+  fn _tryQuery(sql: any, values: array): map {
+    if (self._closed) {
+      return self._closedFailure("query");
+    }
+    let prepared = self.tryPrepare(_sqlText(sql));
+    if (!prepared.ok) {
+      return prepared;
+    }
+    let stmt = prepared.value;
+    let bound = stmt.tryBind(_sqlValues(sql, values));
+    if (!bound.ok) {
+      stmt.close();
+      return bound;
+    }
+    let result = ResultSet(stmt, true, nil);
+    stmt._resultSet = result;
+    return _result(result);
+  }
+
+  fn all(sql: any, params: any...): array {
+    let r = self._tryQuery(sql, params);
+    if (!r.ok) {
+      self._raise(r.error);
+    }
+    let result = r.value;
+    defer { result.close(); }
+    return result.rows();
+  }
+
+  fn run(sql: any, params: any...): map {
+    let r = self._tryRun(sql, params);
+    if (!r.ok) {
+      self._raise(r.error);
+    }
+    return r.value;
+  }
+
+  fn tryRun(sql: any, params: any...): map {
+    return self._tryRun(sql, params);
+  }
+
+  fn _tryRun(sql: any, values: array): map {
+    if (self._closed) {
+      return self._closedFailure("run");
+    }
+    let prepared = self.tryPrepare(_sqlText(sql));
+    if (!prepared.ok) {
+      return prepared;
+    }
+    let stmt = prepared.value;
+    defer { stmt.close(); }
+    let bound = stmt.tryBind(_sqlValues(sql, values));
+    if (!bound.ok) {
+      return bound;
+    }
+    let stepped = stmt.tryStep();
+    if (!stepped.ok) {
+      return stepped;
+    }
+    if (stepped.value) {
+      return _failure(DbError({
+        message: "the statement returned rows; use query()",
+        driver: self.driver,
+        operation: "run",
+        sqlState: SQLSTATE_FEATURE_NOT_SUPPORTED,
+      }));
+    }
+    return _result({changes: stmt._changes(), lastInsertId: stmt._lastInsertId()});
+  }
+
+  fn exec(sql: any, params: any...): int {
+    let r = self._tryRun(sql, params);
+    if (!r.ok) {
+      self._raise(r.error);
+    }
+    return r.value.changes;
+  }
+
+  fn begin(): void {
+    self._ensureOpen("begin");
+    if (self._inTransaction) {
+      self._raise(DbError({
+        message: "a transaction is already active; use a savepoint to nest",
+        driver: self.driver,
+        operation: "begin",
+        sqlState: SQLSTATE_ACTIVE_TRANSACTION,
+      }));
+    }
+    let r = self._begin(self._isolation);
+    if (!r.ok) {
+      self._raise(r.error);
+    }
+    self._inTransaction = true;
+  }
+
+  fn commit(): void {
+    self._ensureOpen("commit");
+    if (!self._inTransaction) {
+      self._raise(DbError({
+        message: "no transaction is active",
+        driver: self.driver,
+        operation: "commit",
+        sqlState: SQLSTATE_INVALID_TRANSACTION,
+      }));
+    }
+    let r = self._commit();
+    if (!r.ok) {
+      self._raise(r.error);
+    }
+    self._inTransaction = false;
+  }
+
+  fn rollback(): void {
+    self._ensureOpen("rollback");
+    if (!self._inTransaction) {
+      self._raise(DbError({
+        message: "no transaction is active",
+        driver: self.driver,
+        operation: "rollback",
+        sqlState: SQLSTATE_INVALID_TRANSACTION,
+      }));
+    }
+    let r = self._rollback();
+    if (!r.ok) {
+      self._raise(r.error);
+    }
+    self._inTransaction = false;
+  }
+
+  fn transaction(body: function): any {
+    self.begin();
+    let outcome = pcall(body);
+    if (outcome.ok) {
+      self.commit();
+      return outcome.value;
+    }
+    pcall(() => self.rollback());
+    panic(outcome.error);
+  }
+
+  fn autocommit(): bool {
+    return !self._inTransaction;
+  }
+
+  fn setAutocommit(on: bool): void {
+    self._ensureOpen("setAutocommit");
+    if (on) {
+      if (self._inTransaction) {
+        self.commit();
+      }
+    } else {
+      if (!self._inTransaction) {
+        self.begin();
+      }
+    }
+  }
+
+  fn isolation(): string {
+    return self._isolation;
+  }
+
+  fn setIsolation(level: string): void {
+    self._ensureOpen("setIsolation");
+    if (!_isIsolation(level)) {
+      self._raise(DbError({
+        message: "unknown isolation level '" + level + "'",
+        driver: self.driver,
+        operation: "isolation",
+        sqlState: SQLSTATE_INVALID_PARAMETER,
+      }));
+    }
+    if (self._inTransaction) {
+      self._raise(DbError({
+        message: "cannot change the isolation level during a transaction",
+        driver: self.driver,
+        operation: "isolation",
+        sqlState: SQLSTATE_ACTIVE_TRANSACTION,
+      }));
+    }
+    self._isolation = level;
+  }
+
+  fn savepoint(name: string): void {
+    self._ensureOpen("savepoint");
+    if (!self._inTransaction) {
+      self._raise(DbError({
+        message: "savepoint() requires an active transaction",
+        driver: self.driver,
+        operation: "savepoint",
+        sqlState: SQLSTATE_INVALID_TRANSACTION,
+      }));
+    }
+    self.exec("SAVEPOINT " + _quoteIdent(name));
+  }
+
+  fn rollbackTo(name: string): void {
+    self._ensureOpen("rollbackTo");
+    if (!self._inTransaction) {
+      self._raise(DbError({
+        message: "rollbackTo() requires an active transaction",
+        driver: self.driver,
+        operation: "rollbackTo",
+        sqlState: SQLSTATE_INVALID_TRANSACTION,
+      }));
+    }
+    self.exec("ROLLBACK TO SAVEPOINT " + _quoteIdent(name));
+  }
+
+  fn releaseSavepoint(name: string): void {
+    self._ensureOpen("releaseSavepoint");
+    if (!self._inTransaction) {
+      self._raise(DbError({
+        message: "releaseSavepoint() requires an active transaction",
+        driver: self.driver,
+        operation: "releaseSavepoint",
+        sqlState: SQLSTATE_INVALID_TRANSACTION,
+      }));
+    }
+    self.exec("RELEASE SAVEPOINT " + _quoteIdent(name));
+  }
+
+  fn meta(): map {
+    let out = {
+      driver: self.driver,
+      url: redact(self._url.raw),
+      autocommit: !self._inTransaction,
+      isolation: self._isolation,
+      inTransaction: self._inTransaction,
+      closed: self._closed,
+    };
+    if (!self._closed) {
+      let extra = self._meta();
+      for key in extra {
+        out[key] = extra[key];
+      }
+    }
+    return out;
+  }
+
+  fn close(): void {
+    if (self._closed) {
+      return;
+    }
+    if (self._inTransaction) {
+      pcall(() => self.rollback());
+    }
+    let r = self._close();
+    self._closed = true;
+    if (!r.ok) {
+      self._lastError = r.error;
+    }
+  }
+
+  // --- primitives a driver implements --------------------------------------
+
+  fn _prepare(sql: string): map {
+    panic("std.database: the driver does not implement Connection._prepare");
+  }
+
+  fn _begin(isolation: string): map {
+    panic("std.database: the driver does not implement Connection._begin");
+  }
+
+  fn _commit(): map {
+    panic("std.database: the driver does not implement Connection._commit");
+  }
+
+  fn _rollback(): map {
+    panic("std.database: the driver does not implement Connection._rollback");
+  }
+
+  fn _close(): map {
+    panic("std.database: the driver does not implement Connection._close");
+  }
+
+  fn _meta(): map {
+    return {};
+  }
+}
+
+// --- driver ----------------------------------------------------------------
+
+class Driver {
+  fn name(): string {
+    panic("std.database: the driver does not implement Driver.name");
+  }
+
+  fn version(): string {
+    return "1.0";
+  }
+
+  fn schemes(): array {
+    return [];
+  }
+
+  fn accepts(url: map): bool {
+    let scheme = url.scheme;
+    for candidate in self.schemes() {
+      if (candidate == scheme) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  fn open(url: map, options: map): map {
+    panic("std.database: the driver does not implement Driver.open");
+  }
+}
+
+// --- registry --------------------------------------------------------------
+//
+// Oskel has no reflection, so importing a driver module is the discovery step:
+// its module body registers the driver. `register` is public for a driver that
+// lives in the program and for tests.
+
+var _drivers = [];
+
+fn register(driver: Driver): void {
+  let name = driver.name();
+  if (name == "") {
+    panic("std.database: a driver needs a name");
+  }
+  let schemes = driver.schemes();
+  if (type(schemes) != "array" || len(schemes) == 0) {
+    panic("std.database: driver '" + name + "' declares no schemes");
+  }
+  var i = 0;
+  while (i < len(_drivers)) {
+    if (_drivers[i].name() == name) {
+      _drivers[i] = driver;
+      return;
+    }
+    i = i + 1;
+  }
+  _drivers.push(driver);
+}
+
+fn unregister(name: string): void {
+  let kept = [];
+  var i = 0;
+  while (i < len(_drivers)) {
+    if (_drivers[i].name() != name) {
+      kept.push(_drivers[i]);
+    }
+    i = i + 1;
+  }
+  _drivers = kept;
+}
+
+fn drivers(): array {
+  return _drivers[0:len(_drivers)];
+}
+
+fn find(url: map): any {
+  var i = 0;
+  while (i < len(_drivers)) {
+    if (_drivers[i].accepts(url)) {
+      return _drivers[i];
+    }
+    i = i + 1;
+  }
+  return nil;
+}
+
+fn _driverNames(): string {
+  let names = [];
+  var i = 0;
+  while (i < len(_drivers)) {
+    names.push(_drivers[i].name());
+    i = i + 1;
+  }
+  if (len(names) == 0) {
+    return "none";
+  }
+  return _join(names, ", ");
+}
+
+// --- URLs ------------------------------------------------------------------
+
+fn tryParseUrl(text: string): map {
+  if (type(text) != "string") {
+    return _failure(DbError({
+      message: "a database URL must be a string",
+      operation: "connect",
+      sqlState: SQLSTATE_CONNECTION_FAILED,
+    }));
+  }
+  let parsed = _url.tryParse(text);
+  if (!parsed.ok) {
+    return _failure(DbError({
+      message: "invalid database URL: " + str(parsed.error),
+      operation: "connect",
+      sqlState: SQLSTATE_CONNECTION_FAILED,
+      cause: parsed.error,
+    }));
+  }
+  let value = parsed.value;
+  if (value.scheme == nil || value.scheme == "") {
+    return _failure(DbError({
+      message: "the database URL has no scheme (expected e.g. sqlite::memory:)",
+      operation: "connect",
+      sqlState: SQLSTATE_CONNECTION_FAILED,
+    }));
+  }
+  var params = {};
+  if (value.query != nil && value.query != "") {
+    params = _url.parseQueryMap(value.query);
+  }
+  return _result({
+    raw: text,
+    scheme: value.scheme,
+    user: value.user,
+    password: value.password,
+    host: value.host,
+    port: value.port,
+    path: value.path,
+    query: value.query,
+    fragment: value.fragment,
+    params: params,
+  });
+}
+
+fn parseUrl(text: string): map {
+  let r = tryParseUrl(text);
+  if (!r.ok) {
+    panic(error(r.error.message, r.error.code));
+  }
+  return r.value;
+}
+
+// A URL with the password replaced, for `meta()` and logs. An invalid URL
+// becomes `<invalid url>` so a malformed credential is never echoed.
+fn redact(text: string): string {
+  let parsed = _url.tryParse(text);
+  if (!parsed.ok) {
+    return "<invalid url>";
+  }
+  let value = parsed.value;
+  if (value.password == nil) {
+    return text;
+  }
+  value.password = "***";
+  return _url.format(value);
+}
+
+// --- connect ---------------------------------------------------------------
+
+fn _mergeOptions(params: map, options: array): map {
+  if (len(options) > 1) {
+    panic("std.database: connect() accepts at most one options map");
+  }
+  let merged = {};
+  for key in params {
+    merged[key] = params[key];
+  }
+  if (len(options) == 1) {
+    if (type(options[0]) != "map") {
+      panic("std.database: connect() options must be a map");
+    }
+    for key in options[0] {
+      merged[key] = options[0][key];
+    }
+  }
+  return merged;
+}
+
+fn _tryConnect(text: string, options: array): map {
+  let parsed = tryParseUrl(text);
+  if (!parsed.ok) {
+    return _failure(DbError({
+      message: "invalid database URL: " + _caught(parsed.error),
+      operation: "connect",
+      sqlState: SQLSTATE_CONNECTION_FAILED,
+      cause: parsed.error,
+    }));
+  }
+  let url = parsed.value;
+  let driver = find(url);
+  if (driver == nil) {
+    return _failure(DbError({
+      message: "no driver for scheme '" + str(url.scheme) + "' (registered: "
+        + _driverNames() + ")",
+      operation: "connect",
+      sqlState: SQLSTATE_CONNECTION_FAILED,
+    }));
+  }
+  let merged = _mergeOptions(url.params, options);
+  let caught = pcall(() => driver.open(url, merged));
+  if (!caught.ok) {
+    return _failure(DbError({
+      message: _caught(caught.error),
+      driver: driver.name(),
+      operation: "connect",
+      sqlState: SQLSTATE_CONNECTION_FAILED,
+      cause: caught.error,
+    }));
+  }
+  let opened = caught.value;
+  if (!opened.ok) {
+    let err = opened.error;
+    if (type(err) == "DbError") {
+      if (err.driver == "") {
+        err.driver = driver.name();
+      }
+      if (err.operation == "") {
+        err.operation = "connect";
+      }
+      return opened;
+    }
+    return _failure(DbError({
+      message: _caught(err),
+      driver: driver.name(),
+      operation: "connect",
+      sqlState: SQLSTATE_CONNECTION_FAILED,
+      cause: err,
+    }));
+  }
+  return opened;
+}
+
+fn connect(text: string, options: any...): Connection {
+  let r = _tryConnect(text, options);
+  if (!r.ok) {
+    panic(error(r.error.message, r.error.code));
+  }
+  return r.value;
+}
+
+fn tryConnect(text: string, options: any...): map {
+  return _tryConnect(text, options);
+}
+
+// Opens a connection, runs `body(conn)` and closes the connection on the way
+// out, including when the body raises.
+fn withConnection(text: string, body: function): any {
+  let conn = connect(text);
+  defer { conn.close(); }
+  return body(conn);
+}
+
+// The version of this API surface, not of a driver or a server.
+fn version(): string {
+  return "1.0";
+}
