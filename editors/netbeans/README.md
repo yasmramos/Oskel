@@ -24,6 +24,18 @@ ever runs is `oskel` itself, and only for diagnostics.
 - **Code templates** for the constructs the language has: type the abbreviation
   (`fn`, `class`, `switch`, `forin`, `defer`, ...) and press Tab. The set
   mirrors the VS Code snippets one for one.
+- **Toggle comment** with `Ctrl-/`, on the caret's line or on a selection.
+  The prefix goes after the line's indentation, a selection that is already
+  commented is uncommented as a whole, blank lines are left alone, and one
+  keypress is one undoable edit. The action replaces the platform's
+  `toggle-comment`, which stays disabled for a kit that declares no comment
+  syntax.
+- **Folding** for `{ … }` blocks whose braces are on different lines, for block
+  comments that span lines, and for the `// region` … `// endregion` markers the
+  VS Code extension's `folding` entry declares (`// #region` works too). The
+  gutter shows the markers; `Ctrl--` collapses the fold at the caret and
+  `Ctrl-Shift--` collapses them all. Braces inside a string or a comment open
+  nothing.
 - **Diagnostics on save**: saving runs `oskel -c <file>` and shows what the
   compiler reports as annotations on the offending line, with the compiler's own
   message in the tooltip and in the Notifications/Problems area. Warnings are
@@ -37,6 +49,12 @@ There is no language server, and deliberately so: the compiler already prints
 `file:line:col: severity: message` and exits 65, which is everything a
 diagnostic needs. Completion, hover and go-to-definition are not provided (the
 same scope decision the VS Code extension took).
+
+![Ctrl-/ on a selection: every line gets the prefix after its indentation and
+the block that is not selected keeps its code](docs/toggle-comment.png)
+
+![Folding: the block markers in the left margin, and a function body collapsed
+to its {block} placeholder](docs/folding.png)
 
 ![The editor after a save: the type error is underlined, marked in the left
 margin and listed in the annotation bar](docs/diagnostics-on-save.png)

@@ -2608,10 +2608,11 @@ corpus are clean.
 
 - `editors/netbeans` is a NetBeans module (`org.netbeans.modules.oskel`) that
   gives the IDE the same language support the VS Code extension has: the
-  TextMate grammar, auto-closing pairs, Enter indentation, code templates and
-  `oskel -c` diagnostics. It is built with the NetBeans harness
-  (`ant netbeans`, `ant nbm`), not by CMake, and it has no third-party
-  dependency: the only program it runs is the engine, and only for diagnostics.
+  TextMate grammar, auto-closing pairs, Enter indentation, code templates,
+  toggle comment, folding and `oskel -c` diagnostics. It is built with the
+  NetBeans harness (`ant netbeans`, `ant nbm`), not by CMake, and it has no
+  third-party dependency: the only program it runs is the engine, and only for
+  diagnostics.
 - **There is one grammar, not two.** `src/org/netbeans/modules/oskel/oskel.tmLanguage.json`
   is a byte-for-byte copy of `editors/vscode/syntaxes/oskel.tmLanguage.json`;
   `tests/check_netbeans_module.cmake` (CTest `netbeans_module`) fails when they
@@ -2638,8 +2639,9 @@ corpus are clean.
   session found it. `check_netbeans_module.cmake` now compares the container's
   `id` with the controller's `location`, so the pair cannot drift apart again.
 - The classes that import nothing from NetBeans (`OskelCompiler`,
-  `OskelDiagnostics`, `OskelPairing`, `OskelIndentation`) carry the logic, so
-  they can be compiled and driven without an IDE. The NetBeans harness cannot
+  `OskelDiagnostics`, `OskelPairing`, `OskelIndentation`, `OskelComments`,
+  `OskelFolding`) carry the logic, so they can be compiled and driven without an
+  IDE. The NetBeans harness cannot
   run a unit test here — a binary distribution does not ship `nbjunit` — so
   `editors/netbeans/test/OskelSelfTest.java` is plain Java with a `main`, and
   the CTest step compiles it with `javac` and runs it against the real engine.
@@ -2665,6 +2667,30 @@ corpus are clean.
   `ant`/a JDK — the step reports the skip and the static checks still run. The
   module build is where the NetBeans-facing classes (data object, kit, hooks,
   actions, options panel) are compiled at all.
+- **`toggle-comment` is the kit's own action, not the platform's.** The base
+  kit builds its action around a line-comment prefix that a kit without a syntax
+  support never has, so the Source menu showed "Toggle Comment" greyed out and
+  `Ctrl-/` did nothing. `OskelEditorKit.getCustomActions()` answers
+  `OskelToggleCommentAction` under the name `ExtKit.toggleCommentAction`; the
+  actions a kit answers from `getCustomActions` are merged **last**, so one that
+  carries a platform action's name replaces it for this MIME type only, and the
+  key binding and the menu item find it unchanged. The action edits through
+  `AbstractDocument`, not `BaseDocument`: one `replace` is already an atomic,
+  undoable edit, and the plain Swing type keeps the module from depending on the
+  editor's document implementation (using `BaseDocument` here needs
+  `LineDocument` and `CustomUndoDocument` on the compile classpath).
+- **Folding is a `FoldManager` behind a MIME-registered factory**
+  (`@MimeRegistration(service = FoldManagerFactory.class)`), and it *diffs*
+  instead of rebuilding: a range that is still one of the ranges
+  `OskelFolding.regions` finds is left alone, so an expanded block stays
+  expanded while the text around it is edited. Braces inside a string or a
+  comment must not open a block — that is why the scan is a state machine and
+  why the fixture pins `var s = "{"` — and a marker pair that starts inside a
+  block and ends outside it is dropped rather than added, because the fold
+  hierarchy cannot hold ranges that cross. The module declares
+  `org.netbeans.modules.editor.fold` in `nbproject/project.xml`; the dependency
+  travels in the jar manifest (`OpenIDE-Module-Module-Dependencies`), which is
+  what the running IDE reads.
 - Headless smoke test, no display needed: build the cluster
   (`ant netbeans`), copy `build/cluster` into an extra cluster and start
   `netbeans --userdir ... --cachedir ... --nogui` with

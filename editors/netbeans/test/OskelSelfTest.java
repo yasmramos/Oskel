@@ -10,9 +10,10 @@ import java.util.List;
  * Checks the parts of the module that do not need a running IDE.
  *
  * <p>The NetBeans harness cannot run a unit test here: it needs the
- * {@code nbjunit} module, which a binary distribution does not ship. The three
- * classes this drives ({@code OskelCompiler}, {@code OskelDiagnostics},
- * {@code OskelPairing}) import nothing from NetBeans on purpose, so plain
+ * {@code nbjunit} module, which a binary distribution does not ship. The classes
+ * this drives ({@code OskelCompiler}, {@code OskelDiagnostics},
+ * {@code OskelPairing}, {@code OskelIndentation}, {@code OskelComments} and
+ * {@code OskelFolding}) import nothing from NetBeans on purpose, so plain
  * {@code javac} and {@code java} exercise them; {@code tests/check_netbeans_module.cmake}
  * compiles this file against the real compiler and runs it.
  *
@@ -42,6 +43,8 @@ public final class OskelSelfTest {
         columns();
         clampPositions();
         indentation();
+        comments();
+        folding();
         diagnosticsOf(compiler, "plain",
                 "fn main(): void {\n  let x: int = 1;\n  x = \"no\";\n}\n");
         diagnosticsOf(compiler, "multibyte",
@@ -105,6 +108,88 @@ public final class OskelSelfTest {
         check(OskelIndentation.unitFor("    x") == "    ", "the unit follows a space-indented line");
         OskelIndentation.Indent split = OskelIndentation.onEnter("    foo() {", "}", unit);
         check(split.getCaretOffset() == 9, "the caret lands on the indented middle line");
+    }
+
+    private static void comments() {
+        checkToggle("var x = 1;\n", 0, 0, "// var x = 1;\n", "a line is commented");
+        checkToggle("// var x = 1;\n", 0, 0, "var x = 1;\n", "a commented line is uncommented");
+        checkToggle("    var x = 1;\n", 2, 2, "    // var x = 1;\n", "the prefix goes after the indentation");
+        checkToggle("    // var x = 1;\n", 0, 0, "    var x = 1;\n", "the indentation survives uncommenting");
+        checkToggle("//x\n", 0, 0, "x\n", "a prefix without a space is removed");
+        checkToggle("//\n", 0, 0, "\n", "an empty comment becomes an empty line");
+        checkToggle("a\nb\n", 0, 4, "// a\n// b\n", "a mixed selection is commented as a whole");
+        checkToggle("// a\n// b\n", 0, 8, "a\nb\n", "an all-commented selection is uncommented");
+        checkToggle("a\n\nb\n", 0, 6, "// a\n\n// b\n", "a blank line inside the selection is left alone");
+        checkToggle("a\r\nb\r\n", 0, 6, "// a\r\n// b\r\n", "CRLF line endings survive");
+        checkToggle("// a\r\n", 0, 0, "a\r\n", "uncommenting a CRLF line keeps its carriage return");
+        checkToggle("a\nb\n", 0, 2, "// a\nb\n", "a selection ending at a line start stops before that line");
+        checkToggle("var s = \"// x\";\n", 0, 0, "// var s = \"// x\";\n",
+                "a comment inside a string does not count as one");
+        checkToggle("\tx();\n", 0, 0, "\t// x();\n", "a tab-indented line keeps its tab");
+        check(OskelComments.toggle("\n", 0, 0) == null, "a blank line has nothing to toggle");
+        check(OskelComments.toggle("   \n", 0, 3) == null, "a whitespace-only selection has nothing to toggle");
+
+        String once = apply("    let x = 1;\n", OskelComments.toggle("    let x = 1;\n", 0, 0));
+        check("    let x = 1;\n".equals(apply(once, OskelComments.toggle(once, 0, 0))),
+                "toggling twice restores the original text");
+    }
+
+    private static void checkToggle(String text, int selStart, int selEnd, String expected, String what) {
+        OskelComments.Edit edit = OskelComments.toggle(text, selStart, selEnd);
+        if (edit == null) {
+            check(false, what + ": no edit");
+            return;
+        }
+        check(expected.equals(apply(text, edit)), what + ": got [" + apply(text, edit) + "]");
+    }
+
+    private static String apply(String text, OskelComments.Edit edit) {
+        return text.substring(0, edit.getStart()) + edit.getText() + text.substring(edit.getEnd());
+    }
+
+    private static void folding() {
+        checkRegions("fn f(): void {\n    x();\n}\n", "block[    x();\\n]", "a block hides its body lines");
+        checkRegions("var m = { a: 1 };\n", "", "braces on one line do not fold");
+        checkRegions("fn f(): void {\n", "", "an unclosed block does not fold");
+        checkRegions("// region helpers\nfn a(): void {}\n// endregion\n",
+                "region[fn a(): void {}\\n]", "a region marker pair folds its body");
+        checkRegions("// #region x\ny\n// #endregion\n", "region[y\\n]", "the # spelling of the markers folds too");
+        checkRegions("// region x\ny\n", "", "a region without its end marker does not fold");
+        checkRegions("/*\n * hi\n */\n", "comment[ * hi\\n]", "a block comment spanning lines folds");
+        checkRegions("/* one line */\n", "", "a block comment on one line does not fold");
+        checkRegions("var s = \"{\";\n\n}\n", "", "a brace inside a string opens nothing");
+        checkRegions("// {\n}\n", "", "a brace inside a comment opens nothing");
+
+        List<OskelFolding.Region> nested = OskelFolding.regions(
+                "fn f(): void {\n    if x {\n        y();\n    }\n}\n");
+        check(nested.size() == 2, "a nested block folds twice, got " + nested);
+        if (nested.size() == 2) {
+            check(nested.get(0).getKind() == OskelFolding.Kind.BLOCK, "the outer region is a block");
+            check(hidden("fn f(): void {\n    if x {\n        y();\n    }\n}\n", nested.get(0))
+                            .contains("if x {"),
+                    "the outer fold holds the inner block");
+            check(hidden("fn f(): void {\n    if x {\n        y();\n    }\n}\n", nested.get(1))
+                            .trim().equals("y();"),
+                    "the inner fold holds the call");
+        }
+        check(!OskelFolding.regions("fn f(): void {\n    x();\n}\n").get(0).getDescription().isEmpty(),
+                "a region carries a description");
+    }
+
+    private static void checkRegions(CharSequence text, String expected, String what) {
+        StringBuilder actual = new StringBuilder();
+        for (OskelFolding.Region region : OskelFolding.regions(text)) {
+            if (actual.length() > 0) {
+                actual.append(' ');
+            }
+            actual.append(region.getDescription()).append('[')
+                    .append(hidden(text, region).replace("\n", "\\n")).append(']');
+        }
+        check(expected.equals(actual.toString()), what + ": got [" + actual + "]");
+    }
+
+    private static String hidden(CharSequence text, OskelFolding.Region region) {
+        return text.subSequence(region.getStart(), region.getEnd()).toString();
     }
 
     private static void checkIndent(OskelIndentation.Indent indent, String expected, String what) {

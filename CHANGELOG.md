@@ -132,6 +132,14 @@ may change between minor versions.
   every template compiled by the real compiler, and the module's NetBeans-free
   classes run against it (the diagnostic position is compared with the caret the
   compiler prints).
+- **NetBeans: toggle comment and folding.** `Ctrl-/` comments the caret's line
+  or the selection, after the indentation, and uncomments a selection that is
+  already commented; it replaces the platform action, which stays disabled for
+  a kit that declares no comment syntax. `{ … }` blocks, multi-line block
+  comments and the `// region` … `// endregion` markers fold from the gutter,
+  and the fold pass is a diff, so an expanded block stays expanded while the
+  text around it is edited. The grammar copy is untouched: the markers are the
+  ones the VS Code extension's `folding` entry already declares.
 
 - **Labeled loops.** `label: for`/`while`/`do` names a loop, and
   `break label;`/`continue label;` leave or re-test that loop instead of the
