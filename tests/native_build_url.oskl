@@ -53,4 +53,7 @@ print("hostPort3 =", hostPort("mailto:a@b"), hostPort("/rel"), hostPort("http://
 print("hostPort4 =", hostPort(parse("https://ada@example.com/a")));
 print("defaultPort =", defaultPort("https://example.com/a"), defaultPort("http://example.com:8080/a"), defaultPort("FTP://x/"));
 print("defaultPort2 =", defaultPort("/rel"), defaultPort("nope://x/"), defaultPort(parse("https://example.com")));
+// An empty port is valid RFC 3986 and must survive a `format` round trip.
+print("emptyPort =", format(parse("http://x:/")), format(parse("http://[::1]:/")));
+print("emptyPort2 =", defaultPort("http://x:/"), hostPort("http://x:/"), origin("http://x:/"));
 print("url ok");
