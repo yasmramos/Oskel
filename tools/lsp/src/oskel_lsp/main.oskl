@@ -28,6 +28,8 @@ extern "C" {
   new_name: cstring): ptr;
   fn oskel_frontend_rename_project(source: cstring, name: cstring, argv0: cstring, line: int32,
   character: int32, new_name: cstring): ptr;
+  fn oskel_frontend_references_project(source: cstring, name: cstring, argv0: cstring, line: int32,
+  character: int32, include_declaration: int32): ptr;
   fn oskel_frontend_set_project_config(module_root: cstring, packages_dir: cstring): void;
   fn oskel_frontend_workspace_symbols(root: cstring, query: cstring): ptr;
   fn oskel_frontend_read_stdin(length: int32): ptr;
@@ -644,6 +646,34 @@ fn _workspaceSymbols(id: any, message: map): void {
   _sendResult(id, symbols);
 }
 
+fn _references(id: any, message: map, document: map, position: map): void {
+  var includeDeclaration = true;
+  let params = message["params"];
+  if (type(params) == "map" && type(params["context"]) == "map" &&
+  type(params["context"]["includeDeclaration"]) == "bool") {
+    includeDeclaration = params["context"]["includeDeclaration"];
+  }
+  let result = _query(oskel_frontend_references_project(str(document["text"]),
+  _uriToPath(str(document["uri"])), "oskel-lsp", int(position["line"]),
+  int(position["character"]), includeDeclaration ? 1 : 0));
+  if (result == nil || result["valid"] != true) {
+    _sendResult(id, nil);
+    return;
+  }
+  var locations = [];
+  if (type(result["files"]) == "array") {
+    for entry in result["files"] {
+      if (type(entry["locations"]) != "array") {
+        continue;
+      }
+      for location in entry["locations"] {
+        locations[len(locations)] = {uri: _pathToUri(str(entry["file"])), range: location};
+      }
+    }
+  }
+  _sendResult(id, locations);
+}
+
 fn _prepareRename(id: any, document: map, position: map): void {
   let text = str(document["text"]);
   let result = _query(oskel_frontend_prepare_rename_project(text, _uriToPath(str(document["uri"])),
@@ -729,6 +759,7 @@ fn _initialize(id: any, message: map): void {
     signatureHelpProvider: {triggerCharacters: ["(", ","], retriggerCharacters: [","]},
     hoverProvider: true,
     definitionProvider: true,
+    referencesProvider: true,
     workspaceSymbolProvider: true,
     renameProvider: {prepareProvider: true}
   };
@@ -865,7 +896,8 @@ fn main(): void {
     }
     if (name == "textDocument/completion" || name == "textDocument/signatureHelp" ||
     name == "textDocument/hover" || name == "textDocument/definition" ||
-    name == "textDocument/prepareRename" || name == "textDocument/rename") {
+    name == "textDocument/references" || name == "textDocument/prepareRename" ||
+    name == "textDocument/rename") {
       let document = _document(message);
       if (id == nil) {
         continue;
@@ -896,6 +928,8 @@ fn main(): void {
         _hover(id, stored, position);
       } else if (name == "textDocument/definition") {
         _definition(id, stored, position);
+      } else if (name == "textDocument/references") {
+        _references(id, message, stored, position);
       } else if (name == "textDocument/prepareRename") {
         _prepareRename(id, stored, position);
       } else {

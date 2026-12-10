@@ -41,6 +41,10 @@ oskel_frontend_result *oskel_frontend_rename(const char *source, const char *nam
 oskel_frontend_result *oskel_frontend_rename_project(const char *source, const char *name,
                                                      const char *argv0, int line, int character,
                                                      const char *new_name);
+oskel_frontend_result *oskel_frontend_references_project(const char *source, const char *name,
+                                                         const char *argv0, int line,
+                                                         int character,
+                                                         int include_declaration);
 void oskel_frontend_set_project_config(const char *module_root,
                                        const char *packages_dir);
 oskel_frontend_result *oskel_frontend_workspace_symbols(const char *root, const char *query);
@@ -57,7 +61,9 @@ definition and prepare-rename, and
 rename. The `_project` variants take `argv0` (for the shipped standard
 library) and answer with a file path: `{"valid":...,"file":...,"range":...}`
 for definition and `{"valid":...,"files":[{"file":...,"locations":[...]}]}`
-for rename. `oskel_frontend_workspace_symbols` scans a workspace root and
+for rename. `oskel_frontend_references_project` answers the same `files`
+shape for every reference, and `include_declaration` controls whether the
+declaration itself is listed. `oskel_frontend_workspace_symbols` scans a workspace root and
 answers `{"symbols":[{"name":...,"kind":...,"file":...,"range":...}]}`.
 `oskel_frontend_read_stdin` is the one host primitive: it reads exactly
 `length` bytes without iostream buffering, because a JSON-RPC body is not

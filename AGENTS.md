@@ -2925,7 +2925,11 @@ corpus are clean.
   falls back to the document directory and `$OSKEL_MODULE_ROOT`/`$OSKEL_PACKAGES`.
   `workspace/symbol` scans the same root through
   `oskel_frontend_workspace_symbols`; it parses every `.oskl` file, skips VCS,
-  build and dependency directories and caps the answer at 200. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
+  build and dependency directories and caps the answer at 200.
+  `textDocument/references` shares the rename resolver through
+  `oskel_frontend_references_project`; `includeDeclaration` removes the
+  declaration from the answer, and an imported export is searched in its
+  defining module as well as the open document. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
   `oskel.lsp_oskl` runs the same `tests/lsp_session.py` as the C++ server. On
   those platforms CMake installs the image as `oskel-lsp` beside its private
   `oskel-frontend` library; the image carries an `$ORIGIN` rpath (`@loader_path`

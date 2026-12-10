@@ -195,6 +195,18 @@ void testProjectNavigation() {
   assert(contains(definition, helperFile));
   assert(contains(definition, "\"line\":0"));
 
+  const std::string references = resultText(
+      oskel_frontend_references_project(source.c_str(), name.c_str(), "oskel-lsp", 3, 16, 1));
+  assert(contains(references, "\"valid\":true"));
+  assert(contains(references, helperFile));
+  assert(contains(references, name));
+  assert(contains(references, "\"locations\":"));
+
+  const std::string withoutDeclaration = resultText(
+      oskel_frontend_references_project(source.c_str(), name.c_str(), "oskel-lsp", 3, 16, 0));
+  assert(contains(withoutDeclaration, "\"valid\":true"));
+  assert(contains(withoutDeclaration, name));
+
   const std::string hover =
       resultText(oskel_frontend_hover_project(source.c_str(), name.c_str(), "oskel-lsp", 3, 16));
   assert(contains(hover, "\"found\":true"));
