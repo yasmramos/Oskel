@@ -543,6 +543,54 @@ void testForBackpatch() {
   assert(bc.numRegisters == 2);
 }
 
+void testScalarAssignmentLoopHasNoArenaScope() {
+  // `arith`'s shape: both locals are int, so every expression in the body is
+  // scalar and the loop allocates nothing. It must not pay for the implicit
+  // arena pair -- one `oskel_arena_rewind` call per turn cost 14x on the
+  // `arith` benchmark (175 ms against 12 ms for the same program). The pair
+  // exists for garbage, and this loop makes none.
+  Bytecode bc = compileSource(
+      "fn arith(): int {\n"
+      "  var s = 0;\n"
+      "  var i = 0;\n"
+      "  while (i < 20000000) {\n"
+      "    s = s + i * 2;\n"
+      "    i = i + 1;\n"
+      "  }\n"
+      "  return s;\n"
+      "}\n"
+      "print(arith());\n");
+  const Bytecode* arith = findProto(bc, "arith");
+  assert(arith != nullptr);
+  for (const Instruction& in : arith->code) {
+    assert(in.op != OpCode::ARENA_MARK);
+    assert(in.op != OpCode::ARENA_RELEASE);
+  }
+
+  // A loop that builds a string still allocates, so the pair stays: the fix
+  // must not turn the scope off for the loops it exists for. `str(i)` is a
+  // builtin that keeps nothing, so the body is eligible, and its result is
+  // not scalar, so the iteration has garbage to hand back.
+  Bytecode str = compileSource(
+      "fn width(n: int): int {\n"
+      "  var total = 0;\n"
+      "  var i = 0;\n"
+      "  while (i < n) {\n"
+      "    total = total + len(str(i));\n"
+      "    i = i + 1;\n"
+      "  }\n"
+      "  return total;\n"
+      "}\n"
+      "print(width(3));\n");
+  const Bytecode* width = findProto(str, "width");
+  assert(width != nullptr);
+  bool sawMark = false;
+  for (const Instruction& in : width->code) {
+    if (in.op == OpCode::ARENA_MARK) sawMark = true;
+  }
+  assert(sawMark);
+}
+
 void testBreakAndContinueBackpatch() {
   // None of these bodies can allocate, so the implicit arena scope (PHASE 14.1)
   // is not emitted and the shape is the pre-14.1 one: the pair only pays for
@@ -2274,6 +2322,7 @@ int main() {
   testIfWithoutElse();
   testWhileBackpatch();
   testForBackpatch();
+  testScalarAssignmentLoopHasNoArenaScope();
   testBreakAndContinueBackpatch();
   testDoWhileBackpatch();
 
