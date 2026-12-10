@@ -3567,7 +3567,10 @@ three lowerings.
   every part into one allocation. The chain stays unfused unless the run is
   straight line, the previous result is the *left* operand of the next `ADD`,
   nothing between the `ADD`s reads or writes the accumulator, and every
-  instruction in between is a `LOADK`, `MOVE` or `GETGLOBAL`. Those last two
+  instruction in between is a `LOADK`, `MOVE`, `GETGLOBAL` or a call to a
+  builtin with no observable effect (`str`, `len`, `ord`, `chr`, `repr`,
+  `bool`, `type`, none of them reassigned in the proto), which is what the
+  fallback may replay. Those last two
   rules are what keep the fallback exact: a part that is not a string jumps to
   a replay of the whole range, which is sound because the fused path never
   writes the accumulator until the very end and the instructions it skipped are

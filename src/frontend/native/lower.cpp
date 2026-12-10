@@ -19,7 +19,6 @@
 #include <unordered_set>
 #include <vector>
 
-
 // Whether `ins` overwrites R[reg]. A conservative answer only costs a fusion, so
 // an opcode that reads `a` without storing it is still reported as a write.
 
@@ -150,7 +149,6 @@ std::vector<const Bytecode*> directCalls(
   }
   return direct;
 }
-
 
 namespace {
 
@@ -3224,6 +3222,32 @@ std::unordered_map<std::size_t, ConcatStep> concatChains(
       cur = next;
     }
     if (adds.size() < 2) continue;
+    // A `CALL` inside the range is replayed by the fallback, so it has to be a
+    // call to a builtin with no observable effect: `str`/`len` recompute the
+    // same value and allocate at most one more temporary. A user function, a
+    // bound method or `print` would run its side effect twice.
+    auto pureCall = [&](std::size_t at) {
+      static const std::unordered_set<std::string> kPure = {"str",  "len",  "ord", "chr",
+                                                            "repr", "bool", "type"};
+      const Instruction& call = code[at];
+      for (std::size_t j = at; j-- > 0;) {
+        if (jumpTargets.count(j) != 0) return false;
+        if (!instrWritesReg(code[j], call.a)) continue;
+        if (code[j].op != OpCode::GETGLOBAL) return false;
+        const std::string& name = proto.constants.at(static_cast<std::size_t>(code[j].b)).asStr();
+        if (kPure.count(name) == 0) return false;
+        // A program that assigns the name shadows the builtin, so the callee is
+        // then unknown code and its body must not run twice.
+        for (const Instruction& in : code) {
+          if (in.op == OpCode::SETGLOBAL &&
+              proto.constants.at(static_cast<std::size_t>(in.b)).asStr() == name) {
+            return false;
+          }
+        }
+        return true;
+      }
+      return false;
+    };
     // Nothing between the chain's own `ADD`s may touch the accumulator: the
     // fused path does not compute the intermediate values, so an instruction
     // that reads one (a `SETGLOBAL` of the partial result) or writes one (a
@@ -3235,9 +3259,9 @@ std::unordered_map<std::size_t, ConcatStep> concatChains(
       // The fallback re-runs this range, so an instruction in it has to be
       // free of side effects and cheap to repeat: a constant, a move or a
       // global read. Anything else keeps the chain unfused.
-      if (mid.op != OpCode::LOADK && mid.op != OpCode::MOVE && mid.op != OpCode::GETGLOBAL) {
-        isolated = false;
-      }
+      const bool pure = mid.op == OpCode::LOADK || mid.op == OpCode::MOVE ||
+                        mid.op == OpCode::GETGLOBAL || (mid.op == OpCode::CALL && pureCall(k));
+      if (!pure) isolated = false;
       if (instrReadsReg(mid, code[adds.front()].a) || instrWritesReg(mid, code[adds.front()].a)) {
         isolated = false;
       }
