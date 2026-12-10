@@ -173,6 +173,30 @@ fn compareValues(left: any, right: any): int {
     }
     return left == nil ? -1 : 1;
   }
+  let leftKind = type(left);
+  let rightKind = type(right);
+  let leftNumeric = leftKind == "int" || leftKind == "double" || leftKind == "float";
+  let rightNumeric = rightKind == "int" || rightKind == "double" || rightKind == "float";
+  if (leftNumeric && rightNumeric) {
+    if (leftKind == "int" && rightKind == "int") {
+      if (left < right) {
+        return -1;
+      }
+      if (left > right) {
+        return 1;
+      }
+      return 0;
+    }
+    let x = double(left);
+    let y = double(right);
+    if (x < y) {
+      return -1;
+    }
+    if (x > y) {
+      return 1;
+    }
+    return 0;
+  }
   let leftNumber = asNumber(left);
   let rightNumber = asNumber(right);
   if (leftNumber != nil && rightNumber != nil) {
@@ -214,7 +238,11 @@ fn rowField(row: map, path: string): any {
 fn rowFieldQuoted(row: map, path: string, quoted: string): any {
   if (row.json == true && path.indexOf(".") < 0) {
     let text = str(row.raw);
-    return rawToValue(topLevelRawQuoted(text, quoted, text.byteLength));
+    let value = topLevelRawQuoted(text, quoted, text.byteLength, true);
+    if (isNumber(value)) {
+      return value;
+    }
+    return rawToValue(value);
   }
   return rowField(row, path);
 }

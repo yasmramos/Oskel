@@ -825,6 +825,70 @@ bool bindString(Runtime& in, StringPtr receiver, const std::string& name, Value&
     });
     return true;
   }
+  if (name == "parseIntAt") {
+    out = makeNative("string.parseIntAt", [receiver](Runtime& in, Args args) -> Value {
+      need(in, "parseIntAt", args, 1);
+      int64_t offset = wantInt(in, "parseIntAt", args[0], "offset");
+      const std::string& text = receiver->value;
+      const int64_t len = static_cast<int64_t>(text.size());
+      if (offset < 0 || offset >= len) in.fail("parseIntAt() offset out of range");
+      std::size_t end = static_cast<std::size_t>(offset);
+      if (end < text.size() && (text[end] == '+' || text[end] == '-')) ++end;
+      const std::size_t digits = end;
+      while (end < text.size() && text[end] >= '0' && text[end] <= '9') ++end;
+      if (end == digits) in.fail("parseIntAt() no digits at offset");
+      const std::string number = text.substr(static_cast<std::size_t>(offset), end - offset);
+      errno = 0;
+      char* parsedEnd = nullptr;
+      long long result = std::strtoll(number.c_str(), &parsedEnd, 10);
+      if (errno == ERANGE) in.fail("cannot convert this string to int");
+      if (parsedEnd != number.c_str() + number.size()) in.fail("parseIntAt() no digits at offset");
+      return Value(static_cast<int64_t>(result));
+    });
+    return true;
+  }
+  if (name == "parseDoubleAt") {
+    out = makeNative("string.parseDoubleAt", [receiver](Runtime& in, Args args) -> Value {
+      need(in, "parseDoubleAt", args, 1);
+      int64_t offset = wantInt(in, "parseDoubleAt", args[0], "offset");
+      const std::string& text = receiver->value;
+      const int64_t len = static_cast<int64_t>(text.size());
+      if (offset < 0 || offset >= len) in.fail("parseDoubleAt() offset out of range");
+      std::size_t end = static_cast<std::size_t>(offset);
+      if (end < text.size() && (text[end] == '+' || text[end] == '-')) ++end;
+      const std::size_t digits = end;
+      while (end < text.size() && text[end] >= '0' && text[end] <= '9') ++end;
+      if (end == digits) in.fail("parseDoubleAt() no number at offset");
+      if (end + 1 < text.size() && text[end] == '.' && text[end + 1] >= '0' &&
+          text[end + 1] <= '9') {
+        end += 2;
+        while (end < text.size() && text[end] >= '0' && text[end] <= '9') ++end;
+      }
+      if (end < text.size() && (text[end] == 'e' || text[end] == 'E')) {
+        std::size_t exponent = end + 1;
+        if (exponent < text.size() && (text[exponent] == '+' || text[exponent] == '-')) {
+          ++exponent;
+        }
+        const std::size_t exponentDigits = exponent;
+        while (exponent < text.size() && text[exponent] >= '0' && text[exponent] <= '9') {
+          ++exponent;
+        }
+        if (exponent != exponentDigits) end = exponent;
+      }
+      const std::string number = text.substr(static_cast<std::size_t>(offset), end - offset);
+      errno = 0;
+      char* parsedEnd = nullptr;
+      double result = std::strtod(number.c_str(), &parsedEnd);
+      if (errno == ERANGE || !std::isfinite(result)) {
+        in.fail("cannot convert this string to double");
+      }
+      if (parsedEnd != number.c_str() + number.size()) {
+        in.fail("parseDoubleAt() no number at offset");
+      }
+      return Value(result);
+    });
+    return true;
+  }
   if (name == "contains") {
     out = makeNative("string.contains", [text](Runtime& in, Args args) -> Value {
       need(in, "contains", args, 1);

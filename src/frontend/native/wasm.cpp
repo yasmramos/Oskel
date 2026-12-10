@@ -168,8 +168,10 @@ constexpr std::uint64_t kMethodRangeContains = 54;
 constexpr std::uint64_t kMethodStrByteAt = 55;
 constexpr std::uint64_t kMethodStrByteIndexOf = 56;
 constexpr std::uint64_t kMethodStrByteSlice = 57;
-constexpr std::size_t kMethodCount = 58;
-static_assert(kMethodStrByteSlice + 1 == kMethodCount,
+constexpr std::uint64_t kMethodStrParseIntAt = 58;
+constexpr std::uint64_t kMethodStrParseDoubleAt = 59;
+constexpr std::size_t kMethodCount = 60;
+static_assert(kMethodStrParseDoubleAt + 1 == kMethodCount,
               "the last method selector must match the helper count");
 
 // The method names a static member read can reach. The same name may belong to
@@ -240,6 +242,8 @@ constexpr MethodNameEntry kMethodEntries[] = {
     {"byteAt", kMethodStrByteAt},
     {"byteIndexOf", kMethodStrByteIndexOf},
     {"byteSlice", kMethodStrByteSlice},
+    {"parseIntAt", kMethodStrParseIntAt},
+    {"parseDoubleAt", kMethodStrParseDoubleAt},
 };
 static_assert(std::size(kMethodEntries) == kMethodCount, "every method helper needs a name entry");
 
@@ -935,6 +939,9 @@ struct Runtime {
   std::uint32_t sByteIndexOf = 0, sByteIndexOfType = 0, sByteIndexOfRange = 0;
   std::uint32_t sByteIndexOfStartType = 0;
   std::uint32_t sByteSlice = 0, sByteSliceStartType = 0, sByteSliceEndType = 0;
+  std::uint32_t sParseIntAt = 0, sParseIntAtType = 0, sParseIntAtRange = 0, sParseIntAtNoDigits = 0;
+  std::uint32_t sParseDoubleAt = 0, sParseDoubleAtType = 0, sParseDoubleAtRange = 0,
+                sParseDoubleAtNoNumber = 0;
   std::uint32_t upperTable = 0, lowerTable = 0;
   std::uint32_t upperCount = 0, lowerCount = 0;
   // PHASE 9.4: only the bound methods the program can reach keep a body, and
@@ -1290,6 +1297,14 @@ struct Runtime {
     sByteSlice = pool.addString("byteSlice");
     sByteSliceStartType = pool.addString("byteSlice() expects an integer start");
     sByteSliceEndType = pool.addString("byteSlice() expects an integer end");
+    sParseIntAt = pool.addString("parseIntAt");
+    sParseIntAtType = pool.addString("parseIntAt() expects an integer offset");
+    sParseIntAtRange = pool.addString("parseIntAt() offset out of range");
+    sParseIntAtNoDigits = pool.addString("parseIntAt() no digits at offset");
+    sParseDoubleAt = pool.addString("parseDoubleAt");
+    sParseDoubleAtType = pool.addString("parseDoubleAt() expects an integer offset");
+    sParseDoubleAtRange = pool.addString("parseDoubleAt() offset out of range");
+    sParseDoubleAtNoNumber = pool.addString("parseDoubleAt() no number at offset");
     sStrArg = pool.addString("expects a string argument");
     sIntArg = pool.addString("expects an integer argument");
     sRepeatNegative = pool.addString("repeat() count cannot be negative");
@@ -6151,6 +6166,20 @@ std::uint32_t Runtime::emitMemberGet() {
   f.if_();
   methodTail("string", "byteSlice", kMethodStrByteSlice);
   f.end();
+  f.lget(addr);
+  f.i32c(static_cast<std::int32_t>(sParseIntAt));
+  f.call(strCmp);
+  f.i32Eqz();
+  f.if_();
+  methodTail("string", "parseIntAt", kMethodStrParseIntAt);
+  f.end();
+  f.lget(addr);
+  f.i32c(static_cast<std::int32_t>(sParseDoubleAt));
+  f.call(strCmp);
+  f.i32Eqz();
+  f.if_();
+  methodTail("string", "parseDoubleAt", kMethodStrParseDoubleAt);
+  f.end();
   emitFailStatic(f, sNoMember);
   f.end();
 
@@ -6574,6 +6603,8 @@ void Runtime::reserveArrayMethods() {
   methodHelpers.push_back(m.reserveFunction(tMethod));  // string.byteAt
   methodHelpers.push_back(m.reserveFunction(tMethod));  // string.byteIndexOf
   methodHelpers.push_back(m.reserveFunction(tMethod));  // string.byteSlice
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.parseIntAt
+  methodHelpers.push_back(m.reserveFunction(tMethod));  // string.parseDoubleAt
 }
 
 void Runtime::emitArrayMethods() {
@@ -9750,6 +9781,351 @@ void Runtime::emitStringMethods() {
     retStr(f, result);
   }
   {
+    Func f(m, methodHelpers[kMethodStrParseIntAt], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), offset = f.addLocal(kI32), len = f.addLocal(kI32),
+                  p = f.addLocal(kI32), end = f.addLocal(kI32), scan = f.addLocal(kI32),
+                  digits = f.addLocal(kI32), b = f.addLocal(kI32);
+    arity1(f, kMethodStrParseIntAt);
+    emitReadReceiver(f, header, recvTag, recvPayload);
+    argAt(f, 0);
+    f.i64Load(0);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.i64Ne();
+    f.if_();
+    emitFailArgTyped(f, sParseIntAtType, 0);
+    f.end();
+    argAt(f, 0);
+    f.i64Load(8);
+    f.i32WrapI64();
+    f.lset(offset);
+    f.lget(header);
+    f.i32Load(0);
+    f.lset(len);
+    f.lget(offset);
+    f.i32c(0);
+    f.i32LtS();
+    f.lget(offset);
+    f.lget(len);
+    f.i32GeS();
+    f.i32Or();
+    f.if_();
+    emitFailStatic(f, sParseIntAtRange);
+    f.end();
+    f.lget(header);
+    f.i32c(8);
+    f.i32Add();
+    f.lget(offset);
+    f.i32Add();
+    f.lset(p);
+    f.lget(p);
+    f.lget(len);
+    f.i32Add();
+    f.lget(offset);
+    f.i32Sub();
+    f.lset(end);
+    f.lget(p);
+    f.lset(scan);
+    f.lget(scan);
+    f.lget(end);
+    f.i32LtS();
+    f.if_();
+    f.lget(scan);
+    f.i32Load8u(0);
+    f.lset(b);
+    f.lget(b);
+    f.i32c(43);
+    f.i32Eq();
+    f.lget(b);
+    f.i32c(45);
+    f.i32Eq();
+    f.i32Or();
+    f.if_();
+    f.lget(scan);
+    f.i32c(1);
+    f.i32Add();
+    f.lset(scan);
+    f.end();
+    f.end();
+    f.lget(scan);
+    f.lset(digits);
+    f.block();
+    f.loop();
+    f.lget(scan);
+    f.lget(end);
+    f.i32GeS();
+    f.brIf(1);
+    f.lget(scan);
+    f.i32Load8u(0);
+    f.lset(b);
+    f.lget(b);
+    f.i32c(48);
+    f.i32LtS();
+    f.lget(b);
+    f.i32c(57);
+    f.i32GtS();
+    f.i32Or();
+    f.brIf(1);
+    f.lget(scan);
+    f.i32c(1);
+    f.i32Add();
+    f.lset(scan);
+    f.br(0);
+    f.end();
+    f.end();
+    f.lget(scan);
+    f.lget(digits);
+    f.i32Eq();
+    f.if_();
+    emitFailStatic(f, sParseIntAtNoDigits);
+    f.end();
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.lget(p);
+    f.lget(scan);
+    f.lget(p);
+    f.i32Sub();
+    f.call(parseIntStr);
+    f.ret();
+  }
+  {
+    Func f(m, methodHelpers[kMethodStrParseDoubleAt], {kI32, kI32, kI64, kI64});
+    std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
+                  recvPayload = f.addLocal(kI64), offset = f.addLocal(kI32), len = f.addLocal(kI32),
+                  p = f.addLocal(kI32), end = f.addLocal(kI32), scan = f.addLocal(kI32),
+                  digits = f.addLocal(kI32), b = f.addLocal(kI32), exp = f.addLocal(kI32),
+                  expDigits = f.addLocal(kI32);
+    arity1(f, kMethodStrParseDoubleAt);
+    emitReadReceiver(f, header, recvTag, recvPayload);
+    argAt(f, 0);
+    f.i64Load(0);
+    f.i64c(static_cast<std::int64_t>(kInt));
+    f.i64Ne();
+    f.if_();
+    emitFailArgTyped(f, sParseDoubleAtType, 0);
+    f.end();
+    argAt(f, 0);
+    f.i64Load(8);
+    f.i32WrapI64();
+    f.lset(offset);
+    f.lget(header);
+    f.i32Load(0);
+    f.lset(len);
+    f.lget(offset);
+    f.i32c(0);
+    f.i32LtS();
+    f.lget(offset);
+    f.lget(len);
+    f.i32GeS();
+    f.i32Or();
+    f.if_();
+    emitFailStatic(f, sParseDoubleAtRange);
+    f.end();
+    f.lget(header);
+    f.i32c(8);
+    f.i32Add();
+    f.lget(offset);
+    f.i32Add();
+    f.lset(p);
+    f.lget(p);
+    f.lget(len);
+    f.i32Add();
+    f.lget(offset);
+    f.i32Sub();
+    f.lset(end);
+    f.lget(p);
+    f.lset(scan);
+    f.lget(scan);
+    f.lget(end);
+    f.i32LtS();
+    f.if_();
+    f.lget(scan);
+    f.i32Load8u(0);
+    f.lset(b);
+    f.lget(b);
+    f.i32c(43);
+    f.i32Eq();
+    f.lget(b);
+    f.i32c(45);
+    f.i32Eq();
+    f.i32Or();
+    f.if_();
+    f.lget(scan);
+    f.i32c(1);
+    f.i32Add();
+    f.lset(scan);
+    f.end();
+    f.end();
+    f.lget(scan);
+    f.lset(digits);
+    f.block();
+    f.loop();
+    f.lget(scan);
+    f.lget(end);
+    f.i32GeS();
+    f.brIf(1);
+    f.lget(scan);
+    f.i32Load8u(0);
+    f.lset(b);
+    f.lget(b);
+    f.i32c(48);
+    f.i32LtS();
+    f.lget(b);
+    f.i32c(57);
+    f.i32GtS();
+    f.i32Or();
+    f.brIf(1);
+    f.lget(scan);
+    f.i32c(1);
+    f.i32Add();
+    f.lset(scan);
+    f.br(0);
+    f.end();
+    f.end();
+    f.lget(scan);
+    f.lget(digits);
+    f.i32Eq();
+    f.if_();
+    emitFailStatic(f, sParseDoubleAtNoNumber);
+    f.end();
+    f.lget(scan);
+    f.i32c(1);
+    f.i32Add();
+    f.lget(end);
+    f.i32LtS();
+    f.if_();
+    f.lget(scan);
+    f.i32Load8u(0);
+    f.i32c(46);
+    f.i32Eq();
+    f.lget(scan);
+    f.i32c(1);
+    f.i32Add();
+    f.i32Load8u(0);
+    f.lset(b);
+    f.lget(b);
+    f.i32c(48);
+    f.i32GeS();
+    f.lget(b);
+    f.i32c(57);
+    f.i32LeS();
+    f.i32And();
+    f.i32And();
+    f.if_();
+    f.lget(scan);
+    f.i32c(2);
+    f.i32Add();
+    f.lset(scan);
+    f.block();
+    f.loop();
+    f.lget(scan);
+    f.lget(end);
+    f.i32GeS();
+    f.brIf(1);
+    f.lget(scan);
+    f.i32Load8u(0);
+    f.lset(b);
+    f.lget(b);
+    f.i32c(48);
+    f.i32LtS();
+    f.lget(b);
+    f.i32c(57);
+    f.i32GtS();
+    f.i32Or();
+    f.brIf(1);
+    f.lget(scan);
+    f.i32c(1);
+    f.i32Add();
+    f.lset(scan);
+    f.br(0);
+    f.end();
+    f.end();
+    f.end();
+    f.end();
+    f.lget(scan);
+    f.lget(end);
+    f.i32LtS();
+    f.if_();
+    f.lget(scan);
+    f.i32Load8u(0);
+    f.lset(b);
+    f.lget(b);
+    f.i32c(101);
+    f.i32Eq();
+    f.lget(b);
+    f.i32c(69);
+    f.i32Eq();
+    f.i32Or();
+    f.if_();
+    f.lget(scan);
+    f.i32c(1);
+    f.i32Add();
+    f.lset(exp);
+    f.lget(exp);
+    f.lget(end);
+    f.i32LtS();
+    f.if_();
+    f.lget(exp);
+    f.i32Load8u(0);
+    f.lset(b);
+    f.lget(b);
+    f.i32c(43);
+    f.i32Eq();
+    f.lget(b);
+    f.i32c(45);
+    f.i32Eq();
+    f.i32Or();
+    f.if_();
+    f.lget(exp);
+    f.i32c(1);
+    f.i32Add();
+    f.lset(exp);
+    f.end();
+    f.end();
+    f.lget(exp);
+    f.lset(expDigits);
+    f.block();
+    f.loop();
+    f.lget(exp);
+    f.lget(end);
+    f.i32GeS();
+    f.brIf(1);
+    f.lget(exp);
+    f.i32Load8u(0);
+    f.lset(b);
+    f.lget(b);
+    f.i32c(48);
+    f.i32LtS();
+    f.lget(b);
+    f.i32c(57);
+    f.i32GtS();
+    f.i32Or();
+    f.brIf(1);
+    f.lget(exp);
+    f.i32c(1);
+    f.i32Add();
+    f.lset(exp);
+    f.br(0);
+    f.end();
+    f.end();
+    f.lget(exp);
+    f.lget(expDigits);
+    f.i32Ne();
+    f.if_();
+    f.lget(exp);
+    f.lset(scan);
+    f.end();
+    f.end();
+    f.end();
+    f.i64c(static_cast<std::int64_t>(kDouble));
+    f.lget(p);
+    f.lget(scan);
+    f.lget(p);
+    f.i32Sub();
+    f.call(parseDoubleStr);
+    f.i64ReinterpretF64();
+    f.ret();
+  }
+  {
     Func f(m, methodHelpers[kMethodStrRepeat], {kI32, kI32, kI64, kI64});
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
                   recvPayload = f.addLocal(kI64), n = f.addLocal(kI32), slen = f.addLocal(kI32),
@@ -12533,8 +12909,8 @@ std::uint32_t Runtime::emitSlice() {
 // String-to-number parsing for `int()`, `float()` and `double()`. The VM
 // trims ASCII whitespace and rejects trailing junk, so these do the same.
 std::uint32_t Runtime::emitParseIntStr() {
-  std::uint32_t index = m.reserveFunction(m.typeFor({kI32}, {kI64}));
-  Func f(m, index, {kI32});
+  std::uint32_t index = m.reserveFunction(m.typeFor({kI32, kI32}, {kI64}));
+  Func f(m, index, {kI32, kI32});
   std::uint32_t p = f.addLocal(kI32), end = f.addLocal(kI32),
                 b = f.addLocal(kI32), digits = f.addLocal(kI32),
                 base = f.addLocal(kI32), sign = f.addLocal(kI64),
@@ -12542,13 +12918,9 @@ std::uint32_t Runtime::emitParseIntStr() {
                 limit = f.addLocal(kI64);
 
   f.lget(0);
-  f.i32c(8);
-  f.i32Add();
   f.lset(p);
-  f.lget(p);
   f.lget(0);
-  f.i64Load(0);
-  f.i32WrapI64();
+  f.lget(1);
   f.i32Add();
   f.lset(end);
 
@@ -12927,8 +13299,8 @@ std::uint32_t Runtime::emitWordMatch() {
 }
 
 std::uint32_t Runtime::emitParseDoubleStr() {
-  std::uint32_t index = m.reserveFunction(m.typeFor({kI32}, {kF64}));
-  Func f(m, index, {kI32});
+  std::uint32_t index = m.reserveFunction(m.typeFor({kI32, kI32}, {kF64}));
+  Func f(m, index, {kI32, kI32});
   std::uint32_t p = f.addLocal(kI32), end = f.addLocal(kI32),
                 b = f.addLocal(kI32), digits = f.addLocal(kI32),
                 expDigits = f.addLocal(kI32), exp = f.addLocal(kI64),
@@ -12938,13 +13310,9 @@ std::uint32_t Runtime::emitParseDoubleStr() {
                 extra = f.addLocal(kI64);
 
   f.lget(0);
-  f.i32c(8);
-  f.i32Add();
   f.lset(p);
-  f.lget(p);
   f.lget(0);
-  f.i64Load(0);
-  f.i32WrapI64();
+  f.lget(1);
   f.i32Add();
   f.lset(end);
   auto isSpace = [&]() {
@@ -14109,6 +14477,12 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.i64c(static_cast<std::int64_t>(kInt));
     argPayload(0);
     f.i32WrapI64();
+    f.i32c(8);
+    f.i32Add();
+    argPayload(0);
+    f.i32WrapI64();
+    f.i64Load(0);
+    f.i32WrapI64();
     f.call(parseIntStr);
     f.ret();
     f.end();
@@ -14132,6 +14506,12 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.if_();
     f.i64c(static_cast<std::int64_t>(kFloat));
     argPayload(0);
+    f.i32WrapI64();
+    f.i32c(8);
+    f.i32Add();
+    argPayload(0);
+    f.i32WrapI64();
+    f.i64Load(0);
     f.i32WrapI64();
     f.call(parseDoubleStr);
     f.f32DemoteF64();
@@ -14186,6 +14566,12 @@ std::uint32_t Runtime::emitBuiltin(const std::string& name) {
     f.if_();
     f.i64c(static_cast<std::int64_t>(kDouble));
     argPayload(0);
+    f.i32WrapI64();
+    f.i32c(8);
+    f.i32Add();
+    argPayload(0);
+    f.i32WrapI64();
+    f.i64Load(0);
     f.i32WrapI64();
     f.call(parseDoubleStr);
     f.i64ReinterpretF64();

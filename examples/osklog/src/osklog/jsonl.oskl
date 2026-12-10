@@ -162,14 +162,49 @@ fn _decodeKey(raw: string): string {
   return raw;
 }
 
+// The numeric fast path: scans a JSON number in place and answers its `int`
+// or `double`, or `nil` when the value is not a number.
+@MustUse
+fn _rawNumberAt(text: string, start: int, n: int): any {
+  let first = text.byteAt(start);
+  if (first != 45 && (first < 48 || first > 57)) {
+    return nil;
+  }
+  var i = start;
+  if (first == 45) {
+    i = i + 1;
+  }
+  let digits = i;
+  while (i < n && text.byteAt(i) >= 48 && text.byteAt(i) <= 57) {
+    i = i + 1;
+  }
+  if (i == digits) {
+    return nil;
+  }
+  if (i - start > 18) {
+    return text.parseDoubleAt(start);
+  }
+  if (i < n) {
+    let next = text.byteAt(i);
+    if (next == 46 || next == 101 || next == 69) {
+      return text.parseDoubleAt(start);
+    }
+    if (_scanValueBytes(text, i, n) != i) {
+      return nil;
+    }
+  }
+  return text.parseIntAt(start);
+}
+
 // The `indexOf` fast path for an ASCII line. `indexOf` is a byte search in
 // the runtime, and on ASCII its answer is also the byte offset, so it skips
 // the fields before the requested key without walking them one byte at a
 // time. `quoted` is the key with its two quotes, precomputed by the condition
 // parser. A candidate that is not followed by a top-level `:` falls back to
-// the structural walk.
+// the structural walk. With `parseNumbers`, a numeric value is answered as a
+// number instead of a substring, so the hot path allocates nothing.
 @MustUse
-fn topLevelRawQuoted(text: string, quoted: string, n: int): any {
+fn topLevelRawQuoted(text: string, quoted: string, n: int, parseNumbers: bool): any {
   let at = text.indexOf(quoted);
   if (at < 0 || (at > 0 && text.byteAt(at - 1) == 92)) {
     return nil;
@@ -194,6 +229,12 @@ fn topLevelRawQuoted(text: string, quoted: string, n: int): any {
     return nil;
   }
   let start = _skipSpaceBytes(text, colon + 1, n);
+  if (parseNumbers) {
+    let number = _rawNumberAt(text, start, n);
+    if (number != nil) {
+      return number;
+    }
+  }
   let end = _scanValueBytes(text, start, n);
   if (end <= start) {
     return nil;
@@ -202,7 +243,7 @@ fn topLevelRawQuoted(text: string, quoted: string, n: int): any {
 }
 
 fn _topLevelRawFast(text: string, key: string, n: int): any {
-  return topLevelRawQuoted(text, "\"" + key + "\"", n);
+  return topLevelRawQuoted(text, "\"" + key + "\"", n, false);
 }
 
 // The raw value of the first top-level `key` in the object `text`, or `nil`.

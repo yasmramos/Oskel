@@ -156,6 +156,19 @@ run_native(--no-color -c -w status>=500 samples/last.jsonl)
 require_success("native last-line count")
 require_contains("native last-line count" "${run_out}" "2")
 
+# A long JSONL stream keeps the arena under GC pressure: the fast numeric
+# path returns an int without a slice, and the collector used to follow a
+# pointer into a free block and read a free-list link as a block size.
+string(REPEAT "{\"time\":\"2026-12-08T10:00:02Z\",\"level\":\"debug\",\"status\":500,\"latency_ms\":238.8,\"method\":\"PUT\",\"path\":\"/api/users\",\"msg\":\"unavailable\"}\n" 4000 stress_lines)
+file(WRITE "${project}/samples/stress.jsonl" "${stress_lines}")
+run_native(--no-color -c -w status>=500 samples/stress.jsonl)
+require_success("native stress count")
+require_contains("native stress count" "${run_out}" "4000")
+set(native_stress "${run_out}")
+run_oskelp(run -- --no-color -c -w status>=500 samples/stress.jsonl)
+require_success("VM stress count")
+require_same("VM and native stress count" "${run_out}" "${native_stress}")
+
 run_native(--no-color -c --stats latency_ms samples/access.log)
 require_success("native count with stats")
 require_contains("native count with stats" "${run_out}" "10")
