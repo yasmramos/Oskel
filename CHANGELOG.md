@@ -10,6 +10,7 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+
 - **Time picker.** `std.ui.TimePicker` is a `TextField` for `HH:MM`:
   `hour`/`minute`, `setTime`, `withStep` and Up/Down stepping that wraps at
   midnight. A partial edit stays in the field without raising, and
@@ -23,6 +24,18 @@ may change between minor versions.
   keyboard navigation. It is plain Oskel over the portable surface.
   `examples/ui/context_menu.oskl` and its screenshot show the project-row
   actions.
+
+- **A NetBeans module.** `editors/netbeans` adds Oskel support to Apache
+  NetBeans: the TextMate grammar the VS Code extension ships (byte for byte, so
+  both editors highlight the same words), auto-closing pairs, Enter that indents
+  after an unclosed bracket and splits a pair onto three lines, code templates
+  mirroring the VS Code snippets, and `oskel -c` on save with the compiler's
+  errors and warnings as editor annotations. CTest `netbeans_module` keeps it in
+  step: the grammar copy, the MIME type across the annotations and the layer,
+  every template compiled by the real compiler, and the module's NetBeans-free
+  classes run against it (the diagnostic position is compared with the caret the
+  compiler prints).
+
 - **Labeled loops.** `label: for`/`while`/`do` names a loop, and
   `break label;`/`continue label;` leave or re-test that loop instead of the
   innermost one. A label may precede only a loop, is visible only inside its
