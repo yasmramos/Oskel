@@ -4789,27 +4789,35 @@ db.error("failed", {code: 500});
 
 The levels are `trace` (10), `debug` (20), `info` (30), `warn` (40), `error`
 (50) and `off` (100). A record below the level is dropped before the message
-producer runs, the clock is read or the sink is called. `create` accepts
+producer runs, the clock is read or an appender is called. `create` accepts
 `level`, `name` (`"root"` by default), `thread` (`"main"` by default), `clock`
-(a `() -> int` returning epoch seconds, `time` by default) and `sink` (a
-`(record) -> nil`; the module default, `print(format(record))`, when omitted).
-`setDefaultSink(sink)` replaces that default for every logger without an
-explicit `sink`, including one created before the call, because the default is
-resolved when a record is emitted; `defaultSink()` reads it. A record is
-`{level, levelValue, name, thread, message, time, fields}`; `format` renders
+(a `() -> int` returning epoch seconds, `time` by default), `sink` (one
+appender) or `appenders` (an array of them). An appender is a
+`(record) -> nil` function or a `{name, level, append, close}` map; a record
+is handed to every appender whose own `level` accepts it, and `addAppender`
+and `close` manage the list. `consoleAppender({target, level, encoder})`
+writes to `"stdout"` (the default) or `"stderr"`; `std.log.file` adds
+`fileAppender(path, {append, level, encoder})` and
+`rollingFileAppender(path, {maxBytes, maxFiles, level, encoder})`, which
+rotates the file into `path.1`, `path.2`, ... (the file appenders need a target
+with a file system). `setDefaultSink(sink)` and `setDefaultAppenders(list)`
+replace the module default for every logger without explicit appenders,
+including one created before the call, because the default is resolved when a
+record is emitted; `defaultSink()` and `defaultAppenders()` read it. A record
+is `{level, levelValue, name, thread, message, time, fields}`; `format` renders
 Logback's default pattern,
 `22:13:20.000 [main] INFO  app - started ms=120 path=/a`: UTC time with second
 resolution, the level padded to five characters, the logger name abbreviated
 to 36 characters and the fields appended as `key=value`. A message may be a
 `() -> string` producer, so `logger.info(() => "slow " + str(ms))` builds no
-text when `info` is off. `child(name)` keeps the level, thread, clock and sink
-and prefixes the name; `enabled(level)` tests a level without building a
-record; `setLevel` changes it.
+text when `info` is off. `child(name)` keeps the level, thread, clock and
+appenders and prefixes the name; `enabled(level)` tests a level without
+building a record; `setLevel` changes it.
 
 A test passes `clock: () => 1700000000` and a sink that writes to a
-`std.io.StringWriter`, so the output is deterministic. The default sink prints
-to standard output. The module is plain Oskel over maps, closures, `time` and
-`std.datetime`.
+`std.io.StringWriter`, so the output is deterministic. The default appender
+prints to standard output. The module is plain Oskel over maps, closures,
+`time` and `std.datetime`.
 
 ### 12.25 Semantic versions
 

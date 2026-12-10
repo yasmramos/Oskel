@@ -101,4 +101,36 @@ assertEq(captured[3].name, "before.db");
 setDefaultSink(previousDefault);
 print("default sink =", type(defaultSink()));
 
+// Appenders: fan-out, per-appender level, addAppender and close.
+let fanA = [];
+let fanB = [];
+let fan = create({name: "fan", level: "debug", clock: () => 0, appenders: [
+  {name: "a", level: "info", append: (rec: any) => { fanA[len(fanA)] = rec; }, close: () => { fanA[len(fanA)] = "closed"; }},
+  (rec: any) => { fanB[len(fanB)] = rec; },
+]});
+fan.debug("hidden for a");
+fan.info("both");
+assertEq(len(fanA), 1);
+assertEq(len(fanB), 2);
+fan.addAppender((rec: any) => { fanB[len(fanB)] = rec; });
+fan.error("three");
+assertEq(len(fanB), 4);
+fan.close();
+assertEq(fanA[len(fanA) - 1], "closed");
+
+// The console appender honours its own level.
+let console = create({name: "con", level: "debug", clock: () => 0, appenders: [consoleAppender({level: "warn"})]});
+console.info("hidden by the appender level");
+console.warn("shown by the appender level");
+
+// The module default can be a list of appenders.
+let defaulted = [];
+let previousAppenders = defaultAppenders();
+setDefaultAppenders([(rec: any) => { defaulted[len(defaulted)] = rec; }]);
+let late = create({name: "late", level: "info", clock: () => 0});
+late.info("late default appenders");
+assertEq(len(defaulted), 1);
+assertEq(format(defaulted[0]), "00:00:00.000 [main] INFO  late - late default appenders");
+setDefaultAppenders(previousAppenders);
+
 print("log ok");

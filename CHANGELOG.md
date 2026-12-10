@@ -21,6 +21,13 @@ may change between minor versions.
   a record is emitted, so a logger created before the call follows it.
   `defaultSink()` reads it.
 
+- **Appenders in `std.log`.** A logger takes an `appenders` array of sinks or
+  `{name, level, append, close}` maps, fans a record out to every one above its
+  level, and exposes `addAppender` and `close`. `consoleAppender` writes to
+  stdout or stderr, and `std.log.file` adds `fileAppender` and
+  `rollingFileAppender` (size-based rotation with `maxBytes`/`maxFiles`).
+  `setDefaultAppenders`/`defaultAppenders` configure the module default.
+
 - **Labeled loops.** `label: for`/`while`/`do` names a loop, and
   `break label;`/`continue label;` leave or re-test that loop instead of the
   innermost one. A label may precede only a loop, is visible only inside its
