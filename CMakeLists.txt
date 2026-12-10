@@ -190,8 +190,14 @@ target_include_directories(oskel_frontend_c PUBLIC include)
 target_include_directories(oskel_frontend_c PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tools")
 target_compile_options(oskel_frontend_c PRIVATE ${OSKEL_WARNINGS})
 set_target_properties(oskel_frontend_c PROPERTIES
+  OUTPUT_NAME "oskel-frontend"
   WINDOWS_EXPORT_ALL_SYMBOLS ON
   POSITION_INDEPENDENT_CODE ON)
+if(WIN32)
+  # Windows has no `lib` prefix; keep the DLL name identical under MSVC and
+  # MinGW so the installer and the hosted link agree.
+  set_target_properties(oskel_frontend_c PROPERTIES PREFIX "")
+endif()
 if(APPLE)
   # The image carries `@loader_path`; an absolute install name would ignore it
   # and point back at the build tree after packaging.
@@ -893,7 +899,7 @@ if(BUILD_TESTING)
         "-DOSKELC=$<TARGET_FILE:oskelc>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tools/lsp/spike/check.oskl"
         "-DOSKEL_LIB_DIR=$<TARGET_FILE_DIR:oskel_frontend_c>"
-        "-DOSKEL_LIB_NAME=oskel_frontend_c"
+        "-DOSKEL_LIB_NAME=oskel-frontend"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_frontend_c_spike.cmake")
   endif()
   add_executable(lsp_json_test

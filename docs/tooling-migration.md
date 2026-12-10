@@ -62,9 +62,10 @@ Severity 1 is an error, 2 a warning. `check` runs the same `checkProgram` as
 `oskel --check`; `format` runs the same `formatSource` as `oskel-fmt` and
 `oskel fmt`. No diagnostic or formatting rule is reimplemented in Oskel.
 
-The library is built as `liboskel_frontend_c` (a DLL on Windows) and links the
+The library is built as `oskel-frontend` (`liboskel-frontend.so`,
+`liboskel-frontend.dylib`, `oskel-frontend.dll` on Windows) and links the
 static `oskel_frontend`. A hosted Oskel image links it with
-`-L <dir> --link-lib oskel_frontend_c`; the shared library carries the C++
+`-L <dir> --link-lib oskel-frontend`; the shared library carries the C++
 runtime, so the image itself stays a plain C-ABI consumer.
 
 ## Roadmap
@@ -88,7 +89,7 @@ the dispatch of completion/hover/definition/rename; the language answers come
 from the ABI. CMake builds it as `oskel-lsp-oskl` on x86-64 and registers
 `oskel.lsp_oskl` against the same `tests/lsp_session.py`. On those platforms
 the image is installed as `oskel-lsp` beside its private
-`liboskel_frontend_c`; `oskel.lsp_install` runs the session from a staged
+`oskel-frontend`; `oskel.lsp_install` runs the session from a staged
 install with no library path, and the Linux, Windows and macOS packages ship
 the pair. The C++ server remains the fallback on arm64, where the hosted image
 cannot execute.
@@ -120,9 +121,9 @@ for now.
 
 ## Build
 
-CMake builds `oskel_frontend_c` beside `oskel_frontend`. The Oskel spike is
-built by a test with `oskel build --mode hosted -L <dir> --link-lib
-oskel_frontend_c`; `tools/build_lsp_oskl.cmake` does the same for
+CMake builds the `oskel-frontend` library beside `oskel_frontend`. The Oskel
+spike is built by a test with `oskel build --mode hosted -L <dir> --link-lib
+oskel-frontend`; `tools/build_lsp_oskl.cmake` does the same for
 `oskel-lsp-oskl`, through the hosted compiler wrapper on Windows. The image is
 x86-64 only, so the target is registered only where the hosted backend can run
 it; an arm64 host keeps the C++ server. The image is linked with an `$ORIGIN`

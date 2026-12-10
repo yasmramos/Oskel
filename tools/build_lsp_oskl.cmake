@@ -1,6 +1,6 @@
 # Builds the Oskel implementation of `oskel-lsp` as a hosted image.
 #
-# The server needs the `oskel_frontend_c` shared library and a C compiler for
+# The server needs the `oskel-frontend` shared library and a C compiler for
 # the hosted link, exactly like the C ABI spike. The compiler path and the
 # library directory are passed by CMake so this script does not guess them.
 
@@ -33,7 +33,7 @@ execute_process(
   COMMAND "${OSKEL_EXE}" build "${OSKEL_SOURCE}"
           --mode hosted
           -L "${OSKEL_LIB_DIR}"
-          --link-lib oskel_frontend_c
+          --link-lib oskel-frontend
           -o "${OSKEL_OUTPUT}"
   RESULT_VARIABLE result
   OUTPUT_VARIABLE output

@@ -2883,9 +2883,10 @@ corpus are clean.
   identity in C. `read_stdin` is the one host primitive: it reads exactly the
   requested byte count without iostream buffering, because a JSON-RPC body is
   not newline-terminated.
-- `liboskel_frontend_c` is a **shared** library linked from the static
+- `oskel-frontend` (`liboskel-frontend.so`/`.dylib`,
+  `oskel-frontend.dll`) is a **shared** library linked from the static
   `oskel_frontend`; it carries the C++ runtime, so a hosted Oskel image can link
-  it with `-L <dir> --link-lib oskel_frontend_c` and stay a plain C-ABI
+  it with `-L <dir> --link-lib oskel-frontend` and stay a plain C-ABI
   consumer. `src/frontend/frontend_c.cpp` is excluded from `oskel_frontend` so
   the compiler does not carry the ABI unused.
 - `tests/frontend_c_test.cpp` pins the JSON shape, ownership, navigation
@@ -2898,7 +2899,7 @@ corpus are clean.
   come from the ABI. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
   `oskel.lsp_oskl` runs the same `tests/lsp_session.py` as the C++ server. On
   those platforms CMake installs the image as `oskel-lsp` beside its private
-  `liboskel_frontend_c`; the image carries an `$ORIGIN` rpath (`@loader_path`
+  `oskel-frontend` library; the image carries an `$ORIGIN` rpath (`@loader_path`
   on macOS), and Windows keeps the DLL in the same `bin`. `oskel.lsp_install`
   runs the session from `cmake --install` output with the library path
   variables unset, so a missing rpath or an unshipped library fails. The Linux,

@@ -1,6 +1,6 @@
 # Installs the tree and drives the installed Oskel language server.
 #
-# This is the packaging gate: the image must find `liboskel_frontend_c` through
+# This is the packaging gate: the image must find `oskel-frontend` through
 # its own rpath (or beside itself on Windows), without `LD_LIBRARY_PATH` or
 # `DYLD_LIBRARY_PATH`. It also proves that `oskel-lsp` is the Oskel image on
 # the platforms where the hosted backend can run it.
@@ -39,6 +39,17 @@ endif()
 set(lsp "${OSKEL_INSTALL_DIR}/bin/oskel-lsp${OSKEL_EXE_SUFFIX}")
 if(NOT EXISTS "${lsp}")
   message(FATAL_ERROR "oskel.lsp_install: ${lsp} was not installed")
+endif()
+
+if(WIN32)
+  set(abi_library "oskel-frontend.dll")
+elseif(APPLE)
+  set(abi_library "liboskel-frontend.dylib")
+else()
+  set(abi_library "liboskel-frontend.so")
+endif()
+if(NOT EXISTS "${OSKEL_INSTALL_DIR}/bin/${abi_library}")
+  message(FATAL_ERROR "oskel.lsp_install: ${abi_library} was not installed beside the server")
 endif()
 
 execute_process(
