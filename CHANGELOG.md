@@ -15,6 +15,10 @@ may change between minor versions.
   in both directions, `current()`, `count()` and `index` read it, and
   `onChange(index)` runs after every move. It is plain Oskel over the portable
   surface; `examples/ui/carousel.oskl` and its screenshot show a small gallery.
+- **Search field.** `std.ui.SearchField` extends `TextField` with an `x`
+  clear control and a `withSearch(onSearch)` callback that runs on Return and
+  on clear. It is plain Oskel over the portable surface;
+  `examples/ui/search_field.oskl` and its screenshot show a package search.
 - **Password field.** `std.ui.PasswordField` is a `TextField` that masks one
   character per input and offers a `show`/`hide` control at its right edge.
   `reveal`/`withReveal(true)` toggle it, while `text()` keeps returning the
@@ -143,6 +147,12 @@ may change between minor versions.
   Oskel over the portable surface, so the VM, `oskel build` and WebAssembly
   agree on layout, display list, focus and interaction.
   `examples/ui/widgets_batch3.oskl` and its screenshot show the batch.
+- **Document highlights in the language server.** `textDocument/documentHighlight`
+  returns every occurrence of the symbol under the cursor in the open document.
+  It reuses the references resolver and marks the declaration and assignments
+  as writes, other uses as reads. The ABI endpoint is
+  `oskel_frontend_document_highlights`, shared by the C++ server and the Oskel
+  image.
 - **Folding ranges in the language server.** `textDocument/foldingRange`
   folds every multi-line brace block and each run of consecutive imports, with
   the closing brace left visible. It uses the lexer rather than the parser, so

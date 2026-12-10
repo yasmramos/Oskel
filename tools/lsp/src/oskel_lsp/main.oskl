@@ -31,6 +31,8 @@ extern "C" {
   fn oskel_frontend_references_project(source: cstring, name: cstring, argv0: cstring, line: int32,
   character: int32, include_declaration: int32): ptr;
   fn oskel_frontend_document_symbols(source: cstring, name: cstring): ptr;
+  fn oskel_frontend_document_highlights(source: cstring, name: cstring, line: int32,
+  character: int32): ptr;
   fn oskel_frontend_folding_ranges(source: cstring, name: cstring): ptr;
   fn oskel_frontend_set_project_config(module_root: cstring, packages_dir: cstring): void;
   fn oskel_frontend_workspace_symbols(root: cstring, query: cstring): ptr;
@@ -716,6 +718,16 @@ fn _references(id: any, message: map, document: map, position: map): void {
   _sendResult(id, locations);
 }
 
+fn _documentHighlights(id: any, document: map, position: map): void {
+  let result = _query(oskel_frontend_document_highlights(str(document["text"]),
+  _uriToPath(str(document["uri"])), int(position["line"]), int(position["character"])));
+  if (result == nil || type(result["highlights"]) != "array") {
+    _sendResult(id, []);
+    return;
+  }
+  _sendResult(id, result["highlights"]);
+}
+
 fn _prepareRename(id: any, document: map, position: map): void {
   let text = str(document["text"]);
   let result = _query(oskel_frontend_prepare_rename_project(text, _uriToPath(str(document["uri"])),
@@ -802,6 +814,7 @@ fn _initialize(id: any, message: map): void {
     hoverProvider: true,
     definitionProvider: true,
     referencesProvider: true,
+    documentHighlightProvider: true,
     documentSymbolProvider: true,
     foldingRangeProvider: true,
     workspaceSymbolProvider: true,
@@ -952,7 +965,8 @@ fn main(): void {
     }
     if (name == "textDocument/completion" || name == "textDocument/signatureHelp" ||
     name == "textDocument/hover" || name == "textDocument/definition" ||
-    name == "textDocument/references" || name == "textDocument/prepareRename" ||
+    name == "textDocument/references" || name == "textDocument/documentHighlight" ||
+    name == "textDocument/prepareRename" ||
     name == "textDocument/rename") {
       let document = _document(message);
       if (id == nil) {
@@ -986,6 +1000,8 @@ fn main(): void {
         _definition(id, stored, position);
       } else if (name == "textDocument/references") {
         _references(id, message, stored, position);
+      } else if (name == "textDocument/documentHighlight") {
+        _documentHighlights(id, stored, position);
       } else if (name == "textDocument/prepareRename") {
         _prepareRename(id, stored, position);
       } else {
