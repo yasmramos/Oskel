@@ -5856,10 +5856,12 @@ identically on the VM, under `oskel build` and on WebAssembly. See
 
 `import std.database;` is the JDBC-style standard layer: a program talks to
 `Connection`, `Statement` and `ResultSet`, and a separate **driver** module
-registers itself for a URL scheme. `std.database.sqlite` (§12.27) is the first
-driver; the core module is pure Oskel over maps, arrays, closures, `pcall`,
-`error` and `std.url`, so it runs on the VM, under `oskel build` and on
-WebAssembly. Only the driver may need a host.
+registers itself for a URL scheme. `std.database.sqlite` (§12.27) and
+`std.database.postgres` are the drivers; the core module is pure Oskel over
+maps, arrays, closures, `pcall`, `error` and `std.url`, so it runs on the VM,
+under `oskel build` and on WebAssembly. Only a driver may need a host: SQLite
+links `sqlite3`, PostgreSQL links `libpq`, and a freestanding or WebAssembly
+destination refuses a used driver symbol with exit 65.
 
 ```oskl
 import std.database;
@@ -5875,6 +5877,10 @@ fn main(): void {
   }
 }
 ```
+
+The PostgreSQL driver uses the same API: `import std.database.postgres;` and
+`database.connect("postgres://user:password@host/database")`. Its parameters
+are `?` or `$1`, and its `DbError.sqlState` is the server's SQLSTATE.
 
 | Name | Description |
 | --- | --- |

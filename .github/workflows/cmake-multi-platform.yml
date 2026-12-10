@@ -83,6 +83,57 @@ jobs:
       run: |
         echo "build-output-dir=${{ github.workspace }}/build" >> "$GITHUB_OUTPUT"
 
+    - name: Install PostgreSQL for std.database.postgres
+      # `std.database.postgres` binds libpq and its runtime fixture needs a live
+      # server. Install both on every runner, start the cluster and export the
+      # URL, so the test runs instead of skipping. The ASan/UBSan and GC stress
+      # jobs do not take this step: without libpq the fixture is not registered.
+      shell: bash
+      run: |
+        set -e
+        if [ "$RUNNER_OS" = "Linux" ]; then
+          sudo apt-get update
+          sudo apt-get install -y postgresql libpq-dev
+          sudo service postgresql start
+          for _ in $(seq 1 30); do
+            if sudo -u postgres pg_isready -q; then
+              break
+            fi
+            sleep 2
+          done
+          sudo -u postgres psql -v ON_ERROR_STOP=1 \
+            -c "CREATE USER oskel WITH PASSWORD 'oskel' CREATEDB;" \
+            -c "CREATE DATABASE oskel OWNER oskel;"
+          echo "OSKEL_TEST_POSTGRES_URL=postgres://oskel:oskel@127.0.0.1:5432/oskel" >> "$GITHUB_ENV"
+        elif [ "$RUNNER_OS" = "macOS" ]; then
+          brew install postgresql@17
+          brew services start postgresql@17
+          PG_BIN="$(brew --prefix postgresql@17)/bin"
+          for _ in $(seq 1 30); do
+            if "$PG_BIN/pg_isready" -h 127.0.0.1 -p 5432 >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          "$PG_BIN/createdb" -h 127.0.0.1 oskel || true
+          echo "OSKEL_TEST_POSTGRES_URL=postgres://$(whoami)@127.0.0.1:5432/oskel" >> "$GITHUB_ENV"
+          echo "PostgreSQL_ROOT=$(brew --prefix postgresql@17)" >> "$GITHUB_ENV"
+          echo "DYLD_LIBRARY_PATH=$(brew --prefix postgresql@17)/lib" >> "$GITHUB_ENV"
+        else
+          choco install postgresql --params '/Password:oskel' -y --no-progress
+          PG_ROOT="$(ls -d '/c/Program Files/PostgreSQL/'* | tail -1)"
+          PG_BIN="$PG_ROOT/bin"
+          for _ in $(seq 1 60); do
+            if "$PG_BIN/pg_isready" -h 127.0.0.1 -p 5432 >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          PGPASSWORD=oskel "$PG_BIN/createdb" -h 127.0.0.1 -U postgres oskel || true
+          echo "OSKEL_TEST_POSTGRES_URL=postgres://postgres:oskel@127.0.0.1:5432/oskel" >> "$GITHUB_ENV"
+          echo "PostgreSQL_ROOT=$(cygpath -w "$PG_ROOT")" >> "$GITHUB_ENV"
+        fi
+
     - name: Configure CMake
       # Ninja is used on Unix. Windows keeps the Visual Studio generator so CMake
       # finds the MSVC toolchain without a developer prompt.
@@ -98,6 +149,12 @@ jobs:
           -DOSKEL_WERROR=ON
           -S "${{ github.workspace }}"
         )
+        if [ -n "$OSKEL_TEST_POSTGRES_URL" ]; then
+          args+=(-DOSKEL_TEST_POSTGRES_URL="$OSKEL_TEST_POSTGRES_URL")
+        fi
+        if [ -n "$PostgreSQL_ROOT" ]; then
+          args+=(-DPostgreSQL_ROOT="$PostgreSQL_ROOT")
+        fi
         if [ "$RUNNER_OS" != "Windows" ]; then
           args+=(-G Ninja)
         fi

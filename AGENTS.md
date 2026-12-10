@@ -2139,10 +2139,41 @@ corpus are clean.
   (exit 65, `memcpy|sqlite3_`). `107_std_database` is skipped when
   `OSKEL_SQLITE_FOUND` is false and `native_build_database_freestanding` is
   skipped by the VM glob, like the SQLite fixtures.
-- A PostgreSQL driver is **not** in the tree. It is a new module (libpq
-  bindings from `bindgen`, hosted `--link-lib pq`, a CI service), not a change
-  to the core: the SQLSTATE vocabulary is already PostgreSQL's. The backlog
-  entry names what unblocks it.
+- `std.database.postgres` is the second driver, a new module rather than a
+  change to the core: the SQLSTATE vocabulary was already PostgreSQL's. It
+  registers the `postgres`/`postgresql` schemes, turns the URL into a libpq
+  conninfo string, passes parameters as **unknown** types (a cast is needed
+  where the server cannot infer), and maps `bytea` to an array of bytes,
+  `boolean`/integer/float to their Oskel types and every other type to text.
+  `lastInsertId` is `nil` and `generatedKeys()` is `[]`; a generated key is
+  read with `RETURNING` and `query()`.
+- The binding module is `std/internal/postgres_bindings.oskl`, generated from
+  `bindings/postgres/libpq_subset.h` by `bindgen`; `postgres.bindgen` compares
+  the whole file. The driver imports it with `.*` and calls `PQ*` unqualified:
+  that leaves a `GETGLOBAL` the lowerer counts, which is what makes a used
+  symbol a clean exit-65 refusal on freestanding and WebAssembly. A qualified
+  `pg.PQconnectdb` goes through `GETTABLE` and is invisible to that count, so
+  do not "tidy" the import back to `as pg`.
+- `?`/`?n` placeholders are rewritten to `$n` only when the statement has no
+  `$n` already, so the JSONB `?` operator survives a statement written with
+  `$1`. The scanner skips string literals, quoted identifiers and comments.
+- `_updateCount` is the PostgreSQL `PQcmdTuples` value; the name cannot be
+  `_changes`, which the base `Statement` already declares as a field.
+- Tests: `tests/108_std_postgres.oskl` (VM; skipped unless
+  `OSKEL_TEST_POSTGRES_URL` is set), `oskel.build_hosted_postgres` (the same
+  file through `oskel build --mode hosted --link-lib pq`, output identical to
+  the VM), `oskel.build_postgres_freestanding` and
+  `oskel.build_postgres_rejects_wasm` (exit 65, a `PQ*` name). The VM fixture
+  is registered by the glob only when `OSKEL_POSTGRES_FOUND`; the hosted test
+  also requires `OSKEL_TEST_POSTGRES_URL`. CI installs PostgreSQL on every
+  matrix runner (Linux `postgresql`+`libpq-dev`, macOS `postgresql@17`+`libpq`,
+  Windows Chocolatey `postgresql`), starts it and exports the URL, so the test
+  runs instead of skipping. The ASan/UBSan and GC-stress jobs do not install
+  libpq and therefore skip the runtime fixture.
+- The WebAssembly backend rejects a used `extern "C"` symbol by the same read
+  count the AOT backend uses (a declaration is one read, a call is a second),
+  because an unqualified call through a `.*` import has no `nativeUses` entry.
+  Without it `PQconnectdb` bound `nil` and the module built.
 
 ## SQLite3 (`std/sqlite.oskl`)
 

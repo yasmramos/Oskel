@@ -25,6 +25,16 @@ may change between minor versions.
   `bindings/sqlite/sqlite3_subset.h` gains `sqlite3_column_decltype` and the
   extended constraint codes. See [Database](docs/database.md).
 
+- **The PostgreSQL driver (`std.database.postgres`).** The same JDBC-style API
+  over `libpq`: `connect("postgres://user:password@host/database")`, `?` or
+  `$1` parameters (a `?` outside a literal is rewritten to `$n`), the server's
+  SQLSTATE on `DbError`, `bytea` as an array of bytes and `numeric`/date/UUID/
+  JSON as text. It is hosted-only, like the SQLite driver; the declarations
+  come from `bindings/postgres/libpq_subset.h` through `bindgen`, and a native
+  binary links with `--link-lib pq`. A freestanding or WebAssembly build
+  refuses a used `PQ*` symbol with exit 65. CI installs PostgreSQL on every
+  matrix runner so `tests/108_std_postgres.oskl` runs instead of skipping.
+
 - **Time picker.** `std.ui.TimePicker` is a `TextField` for `HH:MM`:
   `hour`/`minute`, `setTime`, `withStep` and Up/Down stepping that wraps at
   midnight. A partial edit stays in the field without raising, and

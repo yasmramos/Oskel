@@ -1,0 +1,196 @@
+// `std.database` over the PostgreSQL driver.
+//
+// The test needs a live server: it reads `OSKEL_TEST_POSTGRES_URL` and skips
+// when the variable is unset, so a developer without PostgreSQL can still run
+// the rest of the suite. CI sets it, and the hosted half
+// (`tests/build_hosted_postgres.cmake`) runs the same file through
+// `oskel build --mode hosted --link-lib pq`, comparing its output with the VM.
+//
+// The table name is unique per process, so the VM and the hosted image can run
+// concurrently without colliding, and the table is dropped at the end.
+
+import std.database as db;
+import std.database.postgres;
+import std.os.process as process;
+
+fn main(): void {
+  if (!process.hasEnv("OSKEL_TEST_POSTGRES_URL")) {
+    print("std.postgres skipped: OSKEL_TEST_POSTGRES_URL is not set");
+    return;
+  }
+  let url = process.env("OSKEL_TEST_POSTGRES_URL");
+  let table = "oskel_test_" + str(time()) + "_" + str(random(0, 1000000));
+
+  let conn = db.connect(url);
+  defer { conn.close(); }
+  assertEq(conn.driver, "postgres");
+  assertEq(conn.isClosed(), false);
+
+  let meta = conn.meta();
+  assertEq(meta.driver, "postgres");
+  assertEq(meta.closed, false);
+  assertEq(meta.serverVersionNumber > 0, true);
+  assertEq(meta.database != nil, true);
+  assertEq(meta.user != nil, true);
+
+  // A URL query parameter reaches libpq as a conninfo keyword.
+  let sep = url.indexOf("?") < 0 ? "?" : "&";
+  let qconn = db.connect(url + sep + "application_name=oskel_driver_test");
+  let app = qconn.all("SHOW application_name");
+  assertEq(app[0].application_name, "oskel_driver_test");
+  qconn.close();
+
+  // --- DDL and parameters --------------------------------------------------
+
+  conn.exec("CREATE TABLE " + table + " (id SERIAL PRIMARY KEY, "
+    + "name TEXT NOT NULL UNIQUE, age INT, active BOOLEAN, "
+    + "score DOUBLE PRECISION, data BYTEA, note TEXT)");
+  let insert = conn.run("INSERT INTO " + table
+    + " (name, age, active, score, data, note) VALUES (?, ?, ?, ?, ?, ?)",
+    "Ada", 36, true, 1.5, [1, 2, 255], nil);
+  assertEq(insert.changes, 1);
+  assertEq(insert.lastInsertId, nil);
+
+  // --- reading and metadata ------------------------------------------------
+
+  let rows = conn.all("SELECT id, name, age, active, score, data, note FROM "
+    + table);
+  assertEq(len(rows), 1);
+  assertEq(rows[0].name, "Ada");
+  assertEq(rows[0].age, 36);
+  assertEq(rows[0].active, true);
+  assertEq(rows[0].score, 1.5);
+  assertEq(rows[0].data, [1, 2, 255]);
+  assertEq(rows[0].note, nil);
+
+  let rs = conn.query("SELECT name, age FROM " + table + " WHERE age > ?", 30);
+  assertEq(rs.next(), true);
+  assertEq(rs.get("name"), "Ada");
+  assertEq(rs.get(1), 36);
+  assertEq(rs.columns(), ["name", "age"]);
+  let columns = rs.meta();
+  assertEq(columns[0].type, db.TYPE_TEXT);
+  assertEq(columns[1].type, db.TYPE_INTEGER);
+  assertEq(rs.next(), false);
+  rs.close();
+
+  // --- prepared statement lifecycle ---------------------------------------
+
+  let statement = conn.prepare("INSERT INTO " + table + " (name) VALUES (?)");
+  statement.bind(["Grace"]);
+  assertEq(statement.execute(), false);
+  assertEq(statement.getUpdateCount(), 1);
+  statement.reset();
+  statement.set(0, "Hopper");
+  assertEq(statement.update().changes, 1);
+  assertEq(statement.generatedKeys(), []);
+  statement.close();
+
+  let batch = conn.prepare("INSERT INTO " + table + " (name) VALUES (?)");
+  batch.addBatch(["B1"]);
+  batch.addBatch(["B2"]);
+  let batched = batch.executeBatch();
+  assertEq(len(batched), 2);
+  assertEq(batched[0].changes, 1);
+  assertEq(batched[1].changes, 1);
+  batch.close();
+
+  // --- placeholder styles --------------------------------------------------
+
+  let dollar = conn.all("SELECT $1::int AS n", 7);
+  assertEq(dollar[0].n, 7);
+  let numbered = conn.all("SELECT ?1::text AS t", "x");
+  assertEq(numbered[0].t, "x");
+  let literal = conn.all("SELECT '?' AS q");
+  assertEq(literal[0].q, "?");
+  let json = conn.all("SELECT $1::jsonb ? 'a' AS has", "{\"a\": 1}");
+  assertEq(json[0].has, true);
+
+  // --- errors and SQLSTATE -------------------------------------------------
+
+  let duplicate = conn.tryRun("INSERT INTO " + table + " (name) VALUES (?)",
+    "Ada");
+  assertEq(duplicate.ok, false);
+  assertEq(duplicate.error.sqlState, db.SQLSTATE_UNIQUE_VIOLATION);
+  assertEq(duplicate.error.isUniqueViolation(), true);
+  assertEq(duplicate.error.driver, "postgres");
+  assertEq(duplicate.error.operation, "step");
+
+  let missing = conn.tryRun("INSERT INTO " + table + " (name) VALUES (?)", nil);
+  assertEq(missing.ok, false);
+  assertEq(missing.error.sqlState, db.SQLSTATE_NOT_NULL_VIOLATION);
+
+  let noTable = conn.tryRun("SELECT * FROM " + table + "_missing");
+  assertEq(noTable.ok, false);
+  assertEq(noTable.error.sqlState, db.SQLSTATE_UNDEFINED_TABLE);
+
+  let noColumn = conn.tryRun("SELECT nope FROM " + table);
+  assertEq(noColumn.ok, false);
+  assertEq(noColumn.error.sqlState, db.SQLSTATE_UNDEFINED_COLUMN);
+
+  let syntax = conn.tryRun("SELEC 1");
+  assertEq(syntax.ok, false);
+  assertEq(syntax.error.sqlState, db.SQLSTATE_SYNTAX);
+
+  let failed = conn.prepare("SELECT * FROM " + table + "_missing");
+  let stepped = failed.tryStep();
+  assertEq(stepped.ok, false);
+  assertEq(failed.lastError().sqlState, db.SQLSTATE_UNDEFINED_TABLE);
+  failed.close();
+
+  // --- transactions and savepoints -----------------------------------------
+
+  let before = conn.all("SELECT count(*) AS n FROM " + table)[0].n;
+  conn.begin();
+  conn.run("INSERT INTO " + table + " (name) VALUES (?)", "Temporary");
+  conn.rollback();
+  assertEq(conn.all("SELECT count(*) AS n FROM " + table)[0].n, before);
+
+  let value = conn.transaction(() => {
+    conn.run("INSERT INTO " + table + " (name) VALUES (?)", "Turing");
+    return 42;
+  });
+  assertEq(value, 42);
+  assertEq(conn.all("SELECT count(*) AS n FROM " + table)[0].n, before + 1);
+
+  conn.begin();
+  conn.savepoint("sp1");
+  conn.run("INSERT INTO " + table + " (name) VALUES (?)", "Savepoint");
+  conn.rollbackTo("sp1");
+  conn.releaseSavepoint("sp1");
+  conn.commit();
+  assertEq(conn.all("SELECT count(*) AS n FROM " + table)[0].n, before + 1);
+
+  conn.setAutocommit(false);
+  conn.run("INSERT INTO " + table + " (name) VALUES (?)", "Autocommit");
+  conn.commit();
+  conn.setAutocommit(true);
+  assertEq(conn.all("SELECT count(*) AS n FROM " + table)[0].n, before + 2);
+
+  // --- iteration and helpers ----------------------------------------------
+
+  var seen = 0;
+  conn.query("SELECT name FROM " + table).each((row) => {
+    seen = seen + 1;
+  });
+  assertEq(seen, before + 2);
+
+  let count = db.withConnection(url, (c) => {
+    return c.all("SELECT count(*) AS n FROM " + table)[0].n;
+  });
+  assertEq(count, before + 2);
+
+  // --- close ---------------------------------------------------------------
+
+  let extra = db.connect(url);
+  assertEq(extra.isClosed(), false);
+  extra.close();
+  assertEq(extra.isClosed(), true);
+  extra.close();
+  assertEq(extra.isClosed(), true);
+
+  conn.exec("DROP TABLE " + table);
+  print("std.postgres ok");
+}
+
+main();

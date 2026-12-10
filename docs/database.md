@@ -409,6 +409,89 @@ uses: `Statement.set(index, value)` (bind one position) and
 expression). The lower-level `std.sqlite.Statement.set` is **1-based**
 (SQLite's convention); the standard `std.database.Statement.set` is **0-based**.
 
+## The PostgreSQL driver (`std.database.postgres`)
+
+```oskl
+import std.database;
+import std.database.postgres;
+
+let conn = database.connect("postgres://ada:secret@localhost/app");
+```
+
+Importing the module registers the driver under both `postgres` and
+`postgresql`. The URL components become a libpq conninfo string:
+
+| URL | libpq |
+|-----|-------|
+| `postgres://user:password@host:port/database` | `user`, `password`, `host`, `port`, `dbname` |
+| `postgresql:///database` | `dbname` only (local socket, OS user) |
+| `?sslmode=require&application_name=app` | the same keyword on the conninfo string |
+
+Every query parameter and every key of the options map is passed through as a
+libpq keyword, except `mode`, which is ignored so a URL shared with the SQLite
+driver still parses. The options map wins over the URL, and `database` is
+accepted as an alias of `dbname`. An invalid keyword is rejected before the
+connection is opened. Credentials are percent-decoded, and `meta().url` is
+redacted like every other driver's.
+
+Statements accept `$1`, `$2` placeholders. A `?` or `?n` outside a string
+literal or a comment is rewritten to `$n`, so the same SQL text works on
+SQLite and PostgreSQL:
+
+```oskl
+conn.run("INSERT INTO people (name, age) VALUES (?, ?)", "Ada", 36);
+conn.all("SELECT * FROM people WHERE id = $1", 7);
+```
+
+A statement that already contains a `$n` placeholder keeps its `?` characters
+untouched, which is what lets the PostgreSQL JSONB `?` operator through:
+
+```oskl
+conn.all("SELECT $1::jsonb ? 'name' AS has", "{\"name\": \"Ada\"}");
+```
+
+Use one style per statement; a JSONB `?` in a statement with no `$n` is
+indistinguishable from a parameter, so spell that statement with `$n` (or use
+`jsonb_exists`).
+
+The driver passes parameters as **unknown** types and lets the server infer
+them from context. A parameter whose type the server cannot infer needs a cast:
+`SELECT $1::int AS n`. This is what makes `WHERE date_col = $1` work with a
+string argument.
+
+Values map as follows:
+
+| SQL type | Oskel value |
+|----------|-------------|
+| `boolean` | `bool` |
+| `smallint`, `integer`, `bigint` | `int` |
+| `real`, `double precision` | `double` |
+| `bytea` | an array of bytes (0..255) |
+| `numeric`, `date`, `time`, `timestamp`, `timestamptz`, `uuid`, `json`, `jsonb`, `text`, `varchar`, `char` | `string` |
+| `NULL` | `nil` |
+
+`numeric` stays a string so its precision is not lost; a date and a timestamp
+stay the ISO text the server sent. `bytea` round-trips as an array of bytes,
+including through a `?` parameter.
+
+The server's SQLSTATE is the driver's `DbError.sqlState`; `DbError.code` is 0
+because PostgreSQL has no numeric code. The detail, hint, constraint, schema,
+table and column fields travel in `DbError.cause`, and `retryable` is true for
+`40001`, `40P01`, `55P03`, `53300` and the `08` connection class. A duplicate
+key is `23505`, so `isUniqueViolation()` works unchanged.
+
+PostgreSQL has no last-insert id: `lastInsertId` is `nil` and `generatedKeys()`
+is `[]`. Use `RETURNING` with `query()` to read a generated key. `COPY` is not
+supported and is reported as a feature-not-supported error.
+
+The driver is **hosted**: `std.internal.postgres_bindings` declares the `PQ*`
+symbols, so a freestanding image or a WebAssembly module fails with exit 65 and
+a message naming the symbol, never a mis-compiled image. The engine links libpq
+when CMake finds it; a native binary needs
+`oskel build --mode hosted --link-lib pq`. The binding module is generated from
+`bindings/postgres/libpq_subset.h` with `bindgen`; regenerate it after editing
+the header (`tests/postgres.bindgen` compares the two).
+
 ## Writing a driver
 
 A driver is a module that:
@@ -491,6 +574,15 @@ driver written in the test. The SQLite driver has its own gates:
 | `oskel.build_database_freestanding` | exit 65 and a symbol-naming message on a freestanding target |
 | `oskel.build_database_rejects_wasm` | the same refusal on WebAssembly |
 | `tests/native_build_database.oskl` | the API over a fake driver on the VM, native and WASM |
+| `tests/108_std_postgres.oskl` | the PostgreSQL driver on the VM, when `OSKEL_TEST_POSTGRES_URL` is set |
+| `oskel.build_hosted_postgres` | the same file through `oskel build --mode hosted --link-lib pq`, output identical to the VM |
+| `oskel.build_postgres_freestanding` | exit 65 and a symbol-naming message on a freestanding target |
+| `oskel.build_postgres_rejects_wasm` | the same refusal on WebAssembly |
+| `postgres.bindgen` | the checked-in binding module matches `bindings/postgres/libpq_subset.h` |
+
+The PostgreSQL fixture is skipped when `OSKEL_TEST_POSTGRES_URL` is unset; CI
+installs PostgreSQL on every matrix runner and sets the URL, so the test runs
+there instead of skipping.
 
 ## Threading
 
@@ -501,11 +593,6 @@ unregister concurrently with a `connect`.
 
 ## Limitations
 
-- **No PostgreSQL driver yet.** The layer is ready for one: the driver contract
-  is engine-neutral and the SQLSTATE constants are PostgreSQL's. A PostgreSQL
-  driver needs `libpq` declarations generated by `bindgen`, a hosted build with
-  `--link-lib pq`, and a CI service to test against; that is tracked in
-  `docs/BACKLOG.md`.
 - No connection pool, no asynchronous queries, no scrollable or updatable
   result sets, no `CallableStatement`, no `DataSource`.
 - No type inference beyond the declared column type; a date is text unless a

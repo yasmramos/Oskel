@@ -141,10 +141,12 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
   `Statement` (always prepared) and a forward-only `ResultSet`, with
   `try*` forms, `DbError` (driver code + SQLSTATE), transactions,
   savepoints, autocommit, batching, generated keys and column metadata.
-  `import std.database.sqlite;` is the first driver: `connect("sqlite:...")`
-  with `?` parameters, a full SQLite-to-SQLSTATE error map and no change to
-  the rest of the API. `std.database` itself is portable (VM, `oskel build`
-  and WebAssembly); only the SQLite driver is hosted. See
+  Two drivers ship: `import std.database.sqlite;` for
+  `connect("sqlite:...")` with `?` parameters and a full SQLite-to-SQLSTATE
+  error map, and `import std.database.postgres;` for
+  `connect("postgres://...")` with `?` or `$1` parameters and the server's
+  SQLSTATE. `std.database` itself is portable (VM, `oskel build` and
+  WebAssembly); only a driver is hosted (SQLite3 or libpq). See
   [Database](docs/database.md).
 - **SQLite3 (`std.sqlite`)**: a `Database`/`Statement` wrapper over
   `bindgen`-generated C declarations, with positional parameters,
@@ -670,11 +672,12 @@ needs the bundled SDL3 and Skia libraries.
   image has no command line. `memSize()` is bare-metal only.
 - `std.ui` is pure Oskel and portable. `std.ui.window` needs the bundled SDL3
   and Skia bridge and therefore a hosted build.
-- `std.database` is pure Oskel and portable; its SQLite driver
-  (`std.database.sqlite`) is a host binding over SQLite3: the VM links the
-  library when CMake finds it, a native binary needs `--mode hosted
-  --link-lib sqlite3`, and a freestanding image rejects the used symbols with
-  exit 65. WASM has no binding for the driver, but the core module runs there.
+- `std.database` is pure Oskel and portable; its drivers are host bindings.
+  `std.database.sqlite` uses SQLite3 and `std.database.postgres` uses libpq:
+  the VM links each library when CMake finds it, a native binary needs
+  `--mode hosted --link-lib sqlite3` (or `pq`), and a freestanding image
+  rejects the used symbols with exit 65. WASM has no binding for either
+  driver, but the core module runs there.
 - `std.sqlite` is a host binding over SQLite3: the VM links the library when
   CMake finds it, a native binary needs `--mode hosted --link-lib sqlite3`, and
   a freestanding image rejects the used symbols with exit 65. WASM has no

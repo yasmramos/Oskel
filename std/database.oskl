@@ -334,8 +334,24 @@ class ResultSet {
     self._row = prefetched;
     self._pending = prefetched != nil;
     self._done = false;
-    self._columns = stmt.columns();
+    // A driver that only learns its columns when the statement executes
+    // (PostgreSQL) fills this on the first `columns()` after `next()`.
+    self._columns = [];
     self._closed = false;
+  }
+
+  // The column names, refreshed from the statement. A cursor created before
+  // the first `next()` has no columns yet on a driver that describes the
+  // result only after executing it.
+  fn _refreshColumns(): array {
+    if (self._closed) {
+      return self._columns;
+    }
+    let columns = self._stmt.columns();
+    if (len(columns) > 0) {
+      self._columns = columns;
+    }
+    return self._columns;
   }
 
   fn next(): bool {
@@ -386,7 +402,7 @@ class ResultSet {
       panic(error("std.database: no current row; call next() first", 0));
     }
     if (type(key) == "int") {
-      if (key < 0 || key >= len(self._columns)) {
+      if (key < 0 || key >= len(self._refreshColumns())) {
         panic(error("std.database: column index out of range: " + str(key), 0));
       }
       return self._stmt._value(key);
@@ -410,7 +426,8 @@ class ResultSet {
   }
 
   fn columns(): array {
-    return self._columns[0:len(self._columns)];
+    let columns = self._refreshColumns();
+    return columns[0:len(columns)];
   }
 
   fn meta(): array {
