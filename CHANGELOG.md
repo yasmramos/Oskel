@@ -16,6 +16,11 @@ may change between minor versions.
   level is enabled. A plain string keeps working, and the fields map is
   unchanged.
 
+- **A module default sink in `std.log`.** `setDefaultSink(sink)` replaces the
+  sink a logger without an explicit `sink` calls; the default is resolved when
+  a record is emitted, so a logger created before the call follows it.
+  `defaultSink()` reads it.
+
 - **Labeled loops.** `label: for`/`while`/`do` names a loop, and
   `break label;`/`continue label;` leave or re-test that loop instead of the
   innermost one. A label may precede only a loop, is visible only inside its

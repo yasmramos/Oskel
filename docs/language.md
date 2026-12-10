@@ -4792,7 +4792,10 @@ The levels are `trace` (10), `debug` (20), `info` (30), `warn` (40), `error`
 producer runs, the clock is read or the sink is called. `create` accepts
 `level`, `name` (`"root"` by default), `thread` (`"main"` by default), `clock`
 (a `() -> int` returning epoch seconds, `time` by default) and `sink` (a
-`(record) -> nil`, `print(format(record))` by default). A record is
+`(record) -> nil`; the module default, `print(format(record))`, when omitted).
+`setDefaultSink(sink)` replaces that default for every logger without an
+explicit `sink`, including one created before the call, because the default is
+resolved when a record is emitted; `defaultSink()` reads it. A record is
 `{level, levelValue, name, thread, message, time, fields}`; `format` renders
 Logback's default pattern,
 `22:13:20.000 [main] INFO  app - started ms=120 path=/a`: UTC time with second

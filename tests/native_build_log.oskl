@@ -76,4 +76,29 @@ let root = create({clock: () => 0, sink: (rec: any) => { seen[len(seen)] = rec; 
 assertEq(root.name(), "root");
 assertEq(root.child("db").name(), "root.db");
 
+// The module default sink is resolved when a record is emitted, so a logger
+// created before `setDefaultSink` follows it; an explicit sink wins.
+let captured = [];
+let beforeDefault = create({name: "before", level: "info", clock: () => 0});
+let previousDefault = defaultSink();
+setDefaultSink((rec: any) => { captured[len(captured)] = rec; });
+beforeDefault.info("late binding");
+assertEq(len(captured), 1);
+assertEq(format(captured[0]), "00:00:00.000 [main] INFO  before - late binding");
+let afterDefault = create({name: "after", level: "info", clock: () => 0});
+afterDefault.info("also default");
+assertEq(len(captured), 2);
+let explicitDefault = create({name: "explicit", level: "info", clock: () => 0, sink: (rec: any) => { captured[len(captured)] = rec; }});
+setDefaultSink((rec: any) => { panic("the explicit sink must win"); });
+explicitDefault.info("explicit");
+assertEq(len(captured), 3);
+assertEq(captured[2].name, "explicit");
+let childDefault = beforeDefault.child("db");
+setDefaultSink((rec: any) => { captured[len(captured)] = rec; });
+childDefault.info("child default");
+assertEq(len(captured), 4);
+assertEq(captured[3].name, "before.db");
+setDefaultSink(previousDefault);
+print("default sink =", type(defaultSink()));
+
 print("log ok");

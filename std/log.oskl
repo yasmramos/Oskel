@@ -25,7 +25,8 @@
 //   - `thread`: the label in brackets, `"main"` by default;
 //   - `clock`: a `() -> int` function returning epoch seconds, `time` by
 //     default (pass a fixed value in a test);
-//   - `sink`: a `(record) -> nil` function, `print(format(record))` by default.
+//   - `sink`: a `(record) -> nil` function; when omitted the module default
+//     (`print(format(record))`, replaceable with `setDefaultSink`) is used.
 //
 // A record is `{level, levelValue, name, thread, message, time, fields}` and
 // `format` renders it with Logback's default pattern:
@@ -34,9 +35,17 @@
 //
 // The timestamp is UTC with second resolution, the level is padded to five
 // characters and the logger name is abbreviated to 36 characters the way
-// Logback's `%logger{36}` does. `child(name)` returns a logger with the same
-// level, thread, clock and sink and a dotted name (`app.db`), and
-// `enabled(level)` tests a level without building a record.
+// Logback's `%logger{36}` does.
+//
+// `setDefaultSink(sink)` replaces the module default for every logger created
+// without an explicit `sink`, including one created before the call: the
+// default is resolved when a record is emitted, not when the logger is built.
+// `defaultSink()` reads it. Configure it once at startup; changing it while a
+// worker logs is a data race.
+//
+// `child(name)` returns a logger with the same level, thread, clock and sink
+// and a dotted name (`app.db`), and `enabled(level)` tests a level without
+// building a record.
 //
 // The module is plain Oskel over maps, closures, `time` and `std.datetime`,
 // so it behaves identically on the development VM, under `oskel build` and on
@@ -174,6 +183,25 @@ fn format(record: any): string {
   return line;
 }
 
+// The sink a logger uses when its options carry none. It is module state, so
+// an application installs one backend once and every library logger follows.
+var _defaultSink = (record: any) => print(format(record));
+
+// Replaces the module default sink. A logger created without `sink` calls it
+// when a record is emitted, including a logger created before this call.
+fn setDefaultSink(sink: any): void {
+  if (type(sink) != "function") {
+    panic("std.log.setDefaultSink: sink must be a function taking a record");
+  }
+  _defaultSink = sink;
+}
+
+// The current module default sink.
+@MustUse
+fn defaultSink(): any {
+  return _defaultSink;
+}
+
 // Builds a record and hands it to the sink, unless the level is below the
 // logger's threshold. The optional third argument is a map of fields. A
 // function message is a producer that runs only when the level is enabled, so
@@ -202,7 +230,11 @@ fn _emit(state: map, level: int, message: any, rest: array): any {
     time: state.clock(),
     fields: fields,
   };
-  state.sink(record);
+  if (state.sink != nil) {
+    state.sink(record);
+  } else {
+    _defaultSink(record);
+  }
   return nil;
 }
 
@@ -233,14 +265,11 @@ fn create(options: any): map {
   if (clock == nil) {
     clock = () => time();
   }
-  var sink = config.sink;
-  if (sink == nil) {
-    sink = (record: map) => print(format(record));
-  }
+  let sink = config.sink;
   if (type(clock) != "function") {
     panic("std.log.create: clock must be a function returning epoch seconds");
   }
-  if (type(sink) != "function") {
+  if (sink != nil && type(sink) != "function") {
     panic("std.log.create: sink must be a function taking a record");
   }
   let state = {level: level, name: name, thread: thread, clock: clock, sink: sink};
