@@ -10,6 +10,12 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Time picker.** `std.ui.TimePicker` is a `TextField` for `HH:MM`:
+  `hour`/`minute`, `setTime`, `withStep` and Up/Down stepping that wraps at
+  midnight. A partial edit stays in the field without raising, and
+  `onChange(value)` runs only for a valid time. It is plain Oskel over the
+  portable surface; `examples/ui/time_picker.oskl` and its screenshot show a
+  scheduling form.
 
 - **Dialogs.** `std.ui.Dialog` wraps `Modal` with a wrapped message and a
   caller-supplied button row, and `std.ui.ConfirmDialog` is the Cancel/confirm
