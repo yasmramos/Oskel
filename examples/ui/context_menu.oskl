@@ -1,0 +1,53 @@
+// A context menu opened over a project row.
+//
+//   oskel examples/ui/context_menu.oskl
+//   oskel examples/ui/context_menu.oskl --dump
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 900;
+const HEIGHT = 600;
+
+let theme = ui.darkTheme();
+let menu = ui.ContextMenu([
+  "Open project",
+  "Rename",
+  "Duplicate",
+  "",
+  "Delete",
+], (index: int) => nil).withWidth(210).withPanelStyle(theme.surface,
+                                                        theme.border,
+                                                        0x66000000);
+_ = menu.withSeparator(3, true);
+_ = menu.openAt(430, 250);
+
+let root = ui.Window("Oskel context menu", WIDTH, HEIGHT,
+  ui.Padding(24, ui.Column(14, [
+    ui.Text("Projects", theme.fontHeading),
+    ui.Text("Right click a row to open its actions.", theme.fontBody)
+      .withColor(theme.muted),
+    ui.Panel(theme.surfaceAlt, 16, ui.Column(10, [
+      ui.Text("acme-dashboard", theme.fontBody),
+      ui.Text("design-system", theme.fontBody),
+      ui.Text("docs-site", theme.fontBody),
+      ui.Text("internal-tools", theme.fontBody),
+    ])).withSize(520, 220),
+  ])));
+_ = root.withOverlay(menu, 0, 0);
+root.background = theme.background;
+ui.applyTheme(root, theme);
+ui.layout(root, WIDTH, HEIGHT);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  ui_window.run("Oskel context menu", root, WIDTH, HEIGHT, 0);
+}
