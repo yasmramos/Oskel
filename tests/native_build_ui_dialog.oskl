@@ -87,6 +87,12 @@ fn main(): void {
   assertEq(type(confirm), "Dialog");
   assertEq(confirm.actionRow.children[0].label, "Cancel");
   assertEq(confirm.actionRow.children[1].label, "Save");
+  let confirmCancel = confirm.actionRow.children[0];
+  let confirmSave = confirm.actionRow.children[1];
+  assertEq(confirmSave.x + confirmSave.w,
+           confirm.cardX + confirm.cardW - confirm.padding);
+  assertEq(confirmCancel.y + confirmCancel.h,
+           confirm.cardY + confirm.cardH - confirm.padding);
   _ = ui.focusNext(confirmRoot);
   assert(confirm.actionRow.children[0].focus);
   assertEq(ui.click(confirmRoot, confirm.actionRow.children[1].x + 5,
