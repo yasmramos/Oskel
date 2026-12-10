@@ -3678,7 +3678,7 @@ if(BUILD_TESTING)
       81_incdec 82_deep_recursion 83_annotations 84_class_inheritance 84_class_inheritance_modules 84_std_net
       85_std_http 85_std_mem 92_generics 93_std_regex 99_bound_method_cache 100_map_index_threshold 101_std_sql 104_std_sql_builder 102_shared_method_table native_build_cli native_build_hash native_build_http native_build_log
       native_build_net native_build_regex native_build_semver native_build_shared_methods native_build_string_iteration native_build_terminal native_build_url native_build_uuid
-      103_lambda_inference native_build_concat_chain
+      103_lambda_inference native_build_concat_chain 105_language_features
     )
     foreach(oskel_parity_fixture IN LISTS oskel_aot_parity_fixtures)
       add_test(NAME oskel.build_binary_${oskel_parity_fixture}
@@ -4613,6 +4613,19 @@ endif()
         "-DOSKEL_TEST_NAME=oskel.build_wasm_async_top_level"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_async_top_level.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    # One program that exercises every feature `std` does not use:
+    # `@interface`, generics, `do`/`while`, `spawn`/`await`, `?.` and `!!`.
+    # The module must agree with the VM.
+    add_test(NAME oskel.build_wasm_language_features
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_language_features"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/105_language_features.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"

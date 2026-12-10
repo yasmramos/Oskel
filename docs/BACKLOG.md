@@ -1176,9 +1176,10 @@ closed item and a `§N #M` reference that is not in this file resolves there.
    text input, inline IME composition
    (with selection, commit, cancel, candidate-window placement, SDL composition
    reset and focus-loss handling), Home/End caret movement, Shift selection,
-   mouse click/drag selection, double-click word and triple-click line
-   selection, Ctrl+Home/End document navigation, Shift+Up/Down and
-   Shift+PageUp/PageDown selection, Ctrl+A/C/X/V clipboard editing, text-field
+   mouse click/drag selection, Shift+click extension, double-click word and
+   triple-click line selection, Ctrl+Home/End document navigation,
+   Shift+Up/Down and Shift+PageUp/PageDown selection, Ctrl+A/C/X/V clipboard
+   editing, text-field
    undo/redo, word-wise caret movement and deletion, window-resize handling, a
    clipped `Scroll` with vertical and opt-in horizontal scrolling and
    draggable scrollbars, an `Image`
@@ -1266,8 +1267,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `oskel-frontend` and `oskel.lsp_install` drives the staged binary
     without a library path. The C++ server remains the arm64 fallback.
     Cross-file definition, hover and rename are implemented over the import
-    graph (the open document and its resolved modules); a workspace-wide index
-    for files outside that graph remains. Incremental sync (`change: 2`) is
-    implemented, including UTF-16 range application, and `initializationOptions`/
-    `workspace/didChangeConfiguration` set the `OSKEL_MODULE_ROOT` and
-    `OSKEL_PACKAGES` roots through the ABI.
+    graph (the open document and its resolved modules), and `workspace/symbol`
+    scans the workspace root for declarations outside that graph. Incremental
+    sync (`change: 2`) is implemented, including UTF-16 range application, and
+    `initializationOptions`/`workspace/didChangeConfiguration` set the
+    `OSKEL_MODULE_ROOT` and `OSKEL_PACKAGES` roots through the ABI.

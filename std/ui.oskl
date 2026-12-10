@@ -1808,8 +1808,25 @@ fn pointerDrag(root: any, x: int, y: int): bool {
 // other one.
 @MustUse
 fn pointerDown(root: any, x: int, y: int): bool {
+  return pointerDownWithShift(root, x, y, false);
+}
+
+// A Shift+click keeps the anchor and moves the caret, so the selection spans
+// from the previous caret to the clicked position. Other widgets ignore it.
+@MustUse
+fn pointerDownWithShift(root: any, x: int, y: int, shift: bool): bool {
   let hovered = root.setHover(x, y);
+  var target = nil;
+  if (shift) {
+    target = root.hitTest(x, y);
+    if (target != nil && internal.isTextInput(target)) {
+      target.shiftSelect = true;
+    }
+  }
   let pressed = root.setPressed(x, y);
+  if (target != nil && internal.isTextInput(target)) {
+    target.shiftSelect = false;
+  }
   let focused = internal.focusHit(root, x, y);
   return hovered || pressed || focused;
 }

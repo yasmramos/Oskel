@@ -419,6 +419,111 @@ void setProjectConfig(const std::string& moduleRoot, const std::string& packages
   projectConfig.packagesDir = packagesDir;
 }
 
+namespace {
+
+std::string lowerAscii(std::string text) {
+  for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return text;
+}
+
+int workspaceSymbolKind(int completionKind) {
+  switch (completionKind) {
+    case lsp_completion::Method:
+      return 6;
+    case lsp_completion::Function:
+      return 12;
+    case lsp_completion::Constructor:
+      return 9;
+    case lsp_completion::Field:
+      return 8;
+    case lsp_completion::Variable:
+      return 13;
+    case lsp_completion::Class:
+      return 5;
+    case lsp_completion::Interface:
+      return 11;
+    case lsp_completion::Module:
+      return 2;
+    case lsp_completion::Enum:
+      return 10;
+    case lsp_completion::EnumMember:
+      return 22;
+    case lsp_completion::Constant:
+      return 14;
+    case lsp_completion::Struct:
+      return 23;
+    default:
+      return 13;
+  }
+}
+
+bool skipWorkspaceDirectory(const std::string& name) {
+  return name == ".git" || name == ".oskel" || name == ".openhands" || name == "node_modules" ||
+         name == "target" || name == "build" || name == "out" || name == "dist";
+}
+
+}  // namespace
+
+std::vector<WorkspaceSymbol> workspaceSymbols(const std::string& root, const std::string& query) {
+  std::vector<WorkspaceSymbol> result;
+  if (root.empty()) return result;
+  std::error_code error;
+  const std::filesystem::path base(root);
+  if (!std::filesystem::is_directory(base, error)) return result;
+  const std::string needle = lowerAscii(query);
+  int files = 0;
+  bool full = false;
+  for (std::filesystem::recursive_directory_iterator
+           it(base, std::filesystem::directory_options::skip_permission_denied, error),
+       end;
+       it != end && !full; it.increment(error)) {
+    if (error) {
+      error.clear();
+      continue;
+    }
+    const std::filesystem::directory_entry& entry = *it;
+    if (entry.is_directory(error)) {
+      if (skipWorkspaceDirectory(entry.path().filename().string())) it.disable_recursion_pending();
+      continue;
+    }
+    if (!entry.is_regular_file(error) || entry.path().extension() != ".oskl") continue;
+    if (++files > 5000) break;
+    std::string source;
+    if (!readSourceFile(entry.path().string(), source)) continue;
+    const std::string file =
+        std::filesystem::absolute(entry.path(), error).lexically_normal().string();
+    if (error) {
+      error.clear();
+      continue;
+    }
+    for (const lsp_completion::Export& exported : lsp_completion::exports(source, file)) {
+      if (!needle.empty() && lowerAscii(exported.name).find(needle) == std::string::npos) continue;
+      if (exported.line <= 0 || exported.col <= 0) continue;
+      WorkspaceSymbol symbol;
+      symbol.name = exported.name;
+      symbol.kind = workspaceSymbolKind(exported.kind);
+      symbol.file = file;
+      symbol.range.line = exported.line - 1;
+      symbol.range.col = exported.col - 1;
+      symbol.range.endLine = symbol.range.line;
+      symbol.range.endCol = symbol.range.col + static_cast<int>(exported.name.size());
+      symbol.range.valid = true;
+      result.push_back(std::move(symbol));
+      if (result.size() >= 200) {
+        full = true;
+        break;
+      }
+    }
+  }
+  std::sort(result.begin(), result.end(),
+            [](const WorkspaceSymbol& left, const WorkspaceSymbol& right) {
+              if (left.file != right.file) return left.file < right.file;
+              if (left.range.line != right.range.line) return left.range.line < right.range.line;
+              return left.name < right.name;
+            });
+  return result;
+}
+
 Definition definition(const std::string& source, const std::string& name, const std::string& argv0,
                       int line, int character) {
   Definition result;

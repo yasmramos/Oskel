@@ -439,7 +439,8 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
       }
       if (kind == sdl.SDL_EVENT_MOUSE_BUTTON_DOWN &&
           sdl.mouseButton(event) == sdl.SDL_BUTTON_LEFT) {
-        if (ui.pointerDown(root, int(sdl.mouseX(event)), int(sdl.mouseY(event)))) {
+        if (ui.pointerDownWithShift(root, int(sdl.mouseX(event)),
+                                    int(sdl.mouseY(event)), sdl.shiftDown())) {
           ui.layoutWith(root, viewWidth, viewHeight, measure);
         }
       }

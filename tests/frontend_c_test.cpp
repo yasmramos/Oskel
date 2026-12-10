@@ -251,6 +251,20 @@ void testProjectConfiguration() {
       oskel_frontend_definition_project(source.c_str(), name.c_str(), "oskel-lsp", 3, 16));
   assert(contains(cleared, "\"valid\":false"));
 
+  const std::filesystem::path symbols = root / "symbols";
+  std::filesystem::create_directories(symbols);
+  {
+    std::ofstream alpha(symbols / "alpha.oskl", std::ios::binary);
+    alpha << "fn alphaTarget(): int {\n"
+             "  return 1;\n"
+             "}\n";
+  }
+  const std::string workspace =
+      resultText(oskel_frontend_workspace_symbols(root.string().c_str(), "alphatarget"));
+  assert(contains(workspace, "\"name\":\"alphaTarget\""));
+  assert(contains(workspace, "\"kind\":12"));
+  assert(contains(workspace, (symbols / "alpha.oskl").string()));
+
   std::filesystem::remove_all(root);
 }
 

@@ -224,7 +224,7 @@ export class OskelUiHost {
       this.canvas.setPointerCapture?.(event.pointerId);
       this.pointerDown = true;
       const [x, y] = point(event);
-      this.sendEvent(EVENT.POINTER_DOWN, x, y);
+      this.sendEvent(EVENT.POINTER_DOWN, x, y, event.shiftKey ? MOD.SHIFT : 0);
     });
     listen(this.canvas, 'pointermove', (event) => {
       const [x, y] = point(event);

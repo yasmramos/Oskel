@@ -190,6 +190,69 @@ want("caseRaw", table("t").select([
   case_("x").whenRaw("a > b").then(1).build()]).build(),
   "SELECT CASE WHEN a > b THEN ?1 END AS \"x\" FROM \"t\"", [1]);
 
+// An order entry may be an expression or a CASE, and its parameters bind
+// after the ones the WHERE already used.
+want("orderCase", table("t").select(["id"]).where("x").eq(9)
+  .orderDesc(case_("").when("a").eq(1).then(0).otherwise(1).build()).build(),
+  "SELECT \"id\" FROM \"t\" WHERE \"x\" = ?1 ORDER BY CASE WHEN \"a\" = ?2 " +
+  "THEN ?3 ELSE ?4 END DESC", [9, 1, 0, 1]);
+want("orderSql", table("t").select(["id"])
+  .orderBy({sql: "length(name)"}, "desc").build(),
+  "SELECT \"id\" FROM \"t\" ORDER BY length(name) DESC", []);
+want("havingRaw", table("t").select(["a"]).groupBy(["a"])
+  .havingRaw("COUNT(*) > 1").build(),
+  "SELECT \"a\" FROM \"t\" GROUP BY \"a\" HAVING COUNT(*) > 1", []);
+
+// A statement composes with another, and the compound takes the ordering and
+// the limit.
+want("union", table("a").select(["id"]).union(table("b").select(["id"])).build(),
+  "SELECT \"id\" FROM \"a\" UNION SELECT \"id\" FROM \"b\"", []);
+want("unionAll", table("a").select(["id"]).where("x").eq(1)
+  .unionAll(table("b").select(["id"]).where("x").eq(2))
+  .orderDesc("id").limit(5).build(),
+  "SELECT \"id\" FROM \"a\" WHERE \"x\" = ?1 UNION ALL SELECT \"id\" FROM " +
+  "\"b\" WHERE \"x\" = ?2 ORDER BY \"id\" DESC LIMIT 5", [1, 2]);
+want("unionChain", table("a").select(["id"]).union(table("b").select(["id"]))
+  .union(table("c").select(["id"])).build(),
+  "SELECT \"id\" FROM \"a\" UNION SELECT \"id\" FROM \"b\" UNION SELECT " +
+  "\"id\" FROM \"c\"", []);
+want("unionWith", table("a").select(["id"]).union(table("b").select(["id"]))
+  .with("r", table("u").select(["id"]).where("x").gt(1).build(), []).build(),
+  "WITH \"r\" AS (SELECT \"id\" FROM \"u\" WHERE \"x\" > ?1) SELECT \"id\" " +
+  "FROM \"a\" UNION SELECT \"id\" FROM \"b\"", [1]);
+same("unionEquivalence",
+  table("a").select(["id"]).union(table("b").select(["id"])).build(),
+  union({queries: [select({table: "a", columns: ["id"]}),
+    select({table: "b", columns: ["id"]})]}));
+
+// The insert side: a copy from a query, and the clause that keeps a row.
+let copied = table("archive").insertFrom(table("t").select(["id", "at"])
+  .where("at").lt(100)).build();
+want("insertFrom", copied,
+  "INSERT INTO \"archive\" SELECT \"id\", \"at\" FROM \"t\" WHERE \"at\" < ?1",
+  [100]);
+same("insertFromEquivalence", copied, insertSelect({table: "archive",
+  query: table("t").select(["id", "at"]).where("at").lt(100).build()}));
+want("insertFromColumns", insertSelect({table: "archive",
+  columns: ["id", "at"],
+  query: table("t").select(["id", "at"]).build()}),
+  "INSERT INTO \"archive\" (\"id\", \"at\") SELECT \"id\", \"at\" FROM \"t\"",
+  []);
+want("doNothingInsert", table("t").insert({a: 1}).doNothing().build(),
+  "INSERT INTO \"t\" (\"a\") VALUES (?1) ON CONFLICT DO NOTHING", [1]);
+want("doNothingMany", table("t").insertMany(["a"], [[1]]).doNothing().build(),
+  "INSERT INTO \"t\" (\"a\") VALUES (?1) ON CONFLICT DO NOTHING", [1]);
+want("doNothingUpsert", table("t").upsert({id: 1}, ["id"]).doNothing().build(),
+  "INSERT INTO \"t\" (\"id\") VALUES (?1) ON CONFLICT (\"id\") DO NOTHING", [1]);
+want("groupSql", table("t").select(["a"])
+  .groupBy([{sql: "strftime('%Y', at)"}]).build(),
+  "SELECT \"a\" FROM \"t\" GROUP BY strftime('%Y', at)", []);
+want("groupCase", table("t").select(["a"]).where("x").eq(1)
+  .groupBy([case_("").when("a").eq(2).then("two").otherwise("other").build()])
+  .build(),
+  "SELECT \"a\" FROM \"t\" WHERE \"x\" = ?1 GROUP BY CASE WHEN \"a\" = ?2 " +
+  "THEN ?3 ELSE ?4 END", [1, 2, "two", "other"]);
+
 // `table()` is a prototype: a verb copies it, so two statements do not share
 // conditions, and `build()` never changes what the caller named.
 let base = table("people");
@@ -215,8 +278,8 @@ failed("badDirection",
 failed("emptyTable", pcall(() => table("")),
   "std.sql.table: the table name is empty");
 failed("noVerb", pcall(() => table("t").build()),
-  "std.sql.table: no statement was started (call select, insert, insertMany, " +
-  "upsert, update or delete)");
+  "std.sql.table: no statement was started (call select, insert, insertFrom, " +
+  "insertMany, upsert, update or delete)");
 failed("offsetNeedsLimit",
   pcall(() => table("t").select(["id"]).offset(1).build()),
   "std.sql.select: an 'offset' needs a 'limit'");
@@ -235,5 +298,23 @@ failed("caseUnfinished", pcall(() => case_("x").when("a").lt(1).build()),
   "std.sql.case: the previous 'when' needs a 'then' value");
 failed("caseDoubleWhen", pcall(() => case_("x").when("a").lt(1).when("b")),
   "std.sql.case: the previous 'when' needs a 'then' value");
+
+failed("unionNoStatement",
+  pcall(() => table("t").union(table("u").select(["id"]))),
+  "std.sql.table: no statement was started (call select, insert, insertFrom, " +
+  "insertMany, upsert, update or delete)");
+failed("unionBadMember", pcall(() => table("a").select(["id"]).union(1)),
+  "std.sql.union: a member must be a statement or a builder");
+failed("unionDirection", pcall(() => table("a").select(["id"])
+  .union(table("b").select(["id"])).orderBy("x", "sideways")),
+  "std.sql.union: an order direction must be 'asc' or 'desc'");
+
+failed("doNothingSelect", pcall(() => table("t").select(["id"]).doNothing()),
+  "std.sql.table: 'doNothing' needs an insert, insertMany or upsert");
+failed("nothingWithUpdate", pcall(() => upsert({table: "t", row: {id: 1},
+  conflict: ["id"], nothing: true, update: ["id"]})),
+  "std.sql.upsert: 'nothing' and 'update' are mutually exclusive");
+failed("insertSelectNoQuery", pcall(() => insertSelect({table: "t"})),
+  "std.sql.insertSelect: 'query' is required");
 
 print("std.sql builder ok");

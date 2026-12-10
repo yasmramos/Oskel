@@ -92,6 +92,45 @@ assertEq(input.caretTo(0), true);
 assertEq(ui.selectPageFocused(inputRoot, 1), true);
 assertEq(input.caret, 8);
 
+// Shift+click keeps the anchor and moves the caret, and a drag after it keeps
+// extending from the same anchor.
+let mouseText = "hello world";
+let mouseField = ui.TextField(mouseText, "", onChange);
+let mouseRoot = ui.Window("NavigationMouse", 320, 120,
+                          ui.Padding(12, mouseField));
+ui.layout(mouseRoot, 320, 120);
+focusAt(mouseRoot, mouseField);
+let mouseY = mouseField.y + int(mouseField.h / 2);
+assertEq(mouseField.caretTo(5), true);
+assertEq(browser.dispatch(mouseRoot, browser.EVENT_POINTER_DOWN,
+                          mouseField.charX[8], mouseY, browser.MOD_SHIFT), true);
+assertEq(mouseField.selectedText(), " wo");
+_ = browser.dispatch(mouseRoot, browser.EVENT_POINTER_UP,
+                     mouseField.charX[8], mouseY, 0);
+assertEq(mouseField.caretTo(5), true);
+assertEq(browser.dispatch(mouseRoot, browser.EVENT_POINTER_DOWN,
+                          mouseField.charX[2], mouseY, browser.MOD_SHIFT), true);
+assertEq(mouseField.selectedText(), "llo");
+_ = browser.dispatch(mouseRoot, browser.EVENT_POINTER_UP,
+                     mouseField.charX[2], mouseY, 0);
+assertEq(mouseField.caretTo(5), true);
+assertEq(browser.dispatch(mouseRoot, browser.EVENT_POINTER_DOWN,
+                          mouseField.charX[8], mouseY, browser.MOD_SHIFT), true);
+assertEq(ui.pointerDrag(mouseRoot, mouseField.charX[10], mouseY), true);
+assertEq(mouseField.selectedText(), " worl");
+_ = browser.dispatch(mouseRoot, browser.EVENT_POINTER_UP,
+                     mouseField.charX[10], mouseY, 0);
+
+assertEq(input.caretTo(0), true);
+assertEq(browser.dispatch(inputRoot, browser.EVENT_POINTER_DOWN,
+                          input.x + input.padding,
+                          input.y + input.padding + int(input.lineHeight) + 1,
+                          browser.MOD_SHIFT), true);
+assertEq(input.selectedText(), "one\n");
+_ = browser.dispatch(inputRoot, browser.EVENT_POINTER_UP,
+                     input.x + input.padding,
+                     input.y + input.padding + int(input.lineHeight) + 1, 0);
+
 // Shift on a list keeps its old row and page movement; only a text field
 // interprets it as selection extension.
 let list = ui.List(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"], 0,

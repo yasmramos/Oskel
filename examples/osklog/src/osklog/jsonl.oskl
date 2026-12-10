@@ -196,6 +196,80 @@ fn _rawNumberAt(text: string, start: int, n: int): any {
   return text.parseIntAt(start);
 }
 
+// The byte offset where the value of the first top-level `quoted` key starts,
+// or -1. `quoted` already carries the two quotes, so the search and the
+// surrounding checks stay allocation-free.
+@MustUse
+fn _topLevelValueStart(text: string, quoted: string, n: int): int {
+  let at = text.indexOf(quoted);
+  if (at < 0 || (at > 0 && text.byteAt(at - 1) == 92)) {
+    return -1;
+  }
+  var before = at - 1;
+  while (before >= 0 && _isSpaceByte(text.byteAt(before))) {
+    before = before - 1;
+  }
+  if (before < 0 || (text.byteAt(before) != 123 && text.byteAt(before) != 44)) {
+    return -1;
+  }
+  let close = text.byteIndexOf(125, 0);
+  var last = n - 1;
+  while (last >= 0 && _isSpaceByte(text.byteAt(last))) {
+    last = last - 1;
+  }
+  if (close < 0 || close != last) {
+    return -1;
+  }
+  let colon = _skipSpaceBytes(text, at + quoted.byteLength, n);
+  if (colon >= n || text.byteAt(colon) != 58) {
+    return -1;
+  }
+  return _skipSpaceBytes(text, colon + 1, n);
+}
+
+// True when `text[start:end]` is the unescaped JSON string `expected`.
+// `nil` means the range has an escape or is not a simple string, so the caller
+// must fall back to the decoding path.
+@MustUse
+fn _stringRangeEquals(text: string, start: int, end: int, expected: string): any {
+  var i = start + 1;
+  while (i < end - 1) {
+    if (text.byteAt(i) == 92) {
+      return nil;
+    }
+    i = i + 1;
+  }
+  if (end - start - 2 != expected.byteLength) {
+    return false;
+  }
+  i = start + 1;
+  var k = 0;
+  while (i < end - 1) {
+    if (text.byteAt(i) != expected.byteAt(k)) {
+      return false;
+    }
+    i = i + 1;
+    k = k + 1;
+  }
+  return true;
+}
+
+// Equality against a string field without materialising the value. Answers
+// `nil` when the value is not a simple string, so the caller can fall back to
+// the general path that decodes escapes and reports the real type.
+@MustUse
+fn topLevelRawStringEquals(text: string, quoted: string, n: int, expected: string): any {
+  let start = _topLevelValueStart(text, quoted, n);
+  if (start < 0 || start >= n || text.byteAt(start) != 34) {
+    return nil;
+  }
+  let end = _scanStringBytes(text, start, n);
+  if (end < 0) {
+    return nil;
+  }
+  return _stringRangeEquals(text, start, end, expected);
+}
+
 // The `indexOf` fast path for an ASCII line. `indexOf` is a byte search in
 // the runtime, and on ASCII its answer is also the byte offset, so it skips
 // the fields before the requested key without walking them one byte at a
@@ -205,30 +279,10 @@ fn _rawNumberAt(text: string, start: int, n: int): any {
 // number instead of a substring, so the hot path allocates nothing.
 @MustUse
 fn topLevelRawQuoted(text: string, quoted: string, n: int, parseNumbers: bool): any {
-  let at = text.indexOf(quoted);
-  if (at < 0 || (at > 0 && text.byteAt(at - 1) == 92)) {
+  let start = _topLevelValueStart(text, quoted, n);
+  if (start < 0) {
     return nil;
   }
-  var before = at - 1;
-  while (before >= 0 && _isSpaceByte(text.byteAt(before))) {
-    before = before - 1;
-  }
-  if (before < 0 || (text.byteAt(before) != 123 && text.byteAt(before) != 44)) {
-    return nil;
-  }
-  let close = text.indexOf("}");
-  var last = n - 1;
-  while (last >= 0 && _isSpaceByte(text.byteAt(last))) {
-    last = last - 1;
-  }
-  if (close < 0 || close != last) {
-    return nil;
-  }
-  let colon = _skipSpaceBytes(text, at + quoted.byteLength, n);
-  if (colon >= n || text.byteAt(colon) != 58) {
-    return nil;
-  }
-  let start = _skipSpaceBytes(text, colon + 1, n);
   if (parseNumbers) {
     let number = _rawNumberAt(text, start, n);
     if (number != nil) {
