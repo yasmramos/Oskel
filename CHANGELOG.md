@@ -11,6 +11,13 @@ may change between minor versions.
 
 ### Added
 
+- **Sparklines.** `std.ui.Sparkline` scales a series into a small chart and
+  draws a continuous line or a row of bars. `withRange` pins the vertical
+  scale, `withStyle` sets the line and background, and `withGap`, `withPadding`,
+  `withLineWidth` and `withLastPoint` tune the plot. It is plain Oskel over the
+  portable display list, so the VM, `oskel build` and WebAssembly agree on
+  every rect. `examples/ui/sparkline.oskl` and its screenshot show a trend
+  dashboard.
 - **Labeled loops.** `label: for`/`while`/`do` names a loop, and
   `break label;`/`continue label;` leave or re-test that loop instead of the
   innermost one. A label may precede only a loop, is visible only inside its
