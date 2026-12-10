@@ -1304,6 +1304,23 @@ if(BUILD_TESTING)
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_vscode_diagnostics.cmake")
 
+  # --- The NetBeans module matches the language and the VS Code extension ---
+  # `editors/netbeans` is a second editor for the same grammar. Building it needs
+  # the NetBeans harness, so it is not part of this suite; what is checked here
+  # is everything that drifts silently: the grammar copy is byte for byte the VS
+  # Code one, the MIME type agrees across the Java sources, the resolver and the
+  # layer, every code template expands to code the compiler accepts, the template
+  # set covers every VS Code snippet, and the module's NetBeans-free classes are
+  # compiled and run against the real compiler (the diagnostics parser is fed the
+  # compiler's own caret, which pins the UTF-8 column to the character column).
+  # The last step needs a JDK; without one the check reports the skip and the
+  # remaining assertions still run.
+  add_test(NAME netbeans_module
+    COMMAND ${CMAKE_COMMAND}
+      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -DOSKEL=$<TARGET_FILE:oskel>
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_netbeans_module.cmake")
+
   # --- The language reference's sections agree with themselves ---
   # `docs/language.md` numbers every section and nothing else reads those
   # numbers, so a duplicate, a section left under the wrong chapter, a `§N.M`
@@ -3745,7 +3762,7 @@ if(BUILD_TESTING)
       73_async_event_loop 73_std_hash
       74_std_uuid 75_std_url 76_std_cli 77_std_log 78_std_semver 79_std_terminal
       81_incdec 82_deep_recursion 83_annotations 84_class_inheritance 84_class_inheritance_modules 84_std_net
-      85_std_http 85_std_mem 92_generics 93_std_regex 99_bound_method_cache 100_map_index_threshold 101_std_sql 104_std_sql_builder 102_shared_method_table native_build_cli native_build_hash native_build_http native_build_log
+      85_std_http 85_std_mem 92_generics 93_std_regex 99_bound_method_cache 100_map_index_threshold 101_std_sql 104_std_sql_builder 102_shared_method_table native_build_cli native_build_hash native_build_http native_build_log native_build_log_file
       native_build_net native_build_regex native_build_semver native_build_shared_methods native_build_string_iteration native_build_terminal native_build_url native_build_uuid
       103_lambda_inference native_build_concat_chain 105_language_features 106_labeled_loops
     )

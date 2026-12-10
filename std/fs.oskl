@@ -16,6 +16,7 @@
 // function here. Paths are UTF-8 and a NUL byte is rejected at the primitive.
 
 import std.fs.File as FileClass;
+import std.io as _io;
 
 // The streaming file class, re-exported so `import std.fs.*` exposes it.
 let File = FileClass;
@@ -46,6 +47,32 @@ fn appendText(path: string, text: string): void {
   let file = File(path, "a");
   defer { file.close(); }
   file.write(text);
+}
+
+// Every line of `path`, without the newline (a trailing `\r` is dropped). A
+// file ending with a newline does not gain an empty last line, so `writeLines`
+// and `readLines` round-trip an array.
+@MustUse
+fn readLines(path: string): array {
+  return _io.splitLines(readText(path));
+}
+
+// Creates or truncates `path` and writes one line per element. A line that
+// contains a newline is rejected: the file would not read back as the array.
+fn writeLines(path: string, lines: array): void {
+  for line in lines {
+    if (type(line) != "string") {
+      panic("writeLines: expected a string, got '" + type(line) + "'");
+    }
+    if (line.contains("\n") || line.contains("\r")) {
+      panic("writeLines: a line must not contain a newline");
+    }
+  }
+  let file = File(path, "w");
+  defer { file.close(); }
+  for line in lines {
+    file.writeln(line);
+  }
 }
 
 // Copies `from` to `to` in 64 KiB chunks. `to` is created or truncated. A

@@ -79,6 +79,25 @@ struct Location {
   bool valid = false;
 };
 
+// One node of the `textDocument/documentSymbol` outline. `kind` is the LSP
+// `SymbolKind`, not a `CompletionItemKind`.
+struct DocumentSymbol {
+  std::string name;
+  std::string detail;
+  int kind = 0;
+  Location range;
+  Location selectionRange;
+  std::vector<DocumentSymbol> children;
+};
+
+// Maps a `CompletionItemKind` to the LSP `SymbolKind` used by workspace and
+// document symbols.
+int symbolKind(int completionKind);
+
+// The full outline of a document: every top-level declaration, private names
+// included, with class/struct/enum members as children.
+std::vector<DocumentSymbol> documentSymbols(const std::string& source, const std::string& name);
+
 struct Hover {
   bool found = false;
   std::string contents;

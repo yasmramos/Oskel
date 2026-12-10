@@ -21,6 +21,11 @@ struct ValueInterval {
   std::size_t def = 0;   // the instruction that writes it
   std::size_t last = 0;  // the last instruction at which it is still live
   bool crossesCall = false;
+  // The range `[def, last]` is straight line: no branch inside it and no jump
+  // target entered from outside. Only then does one register hold this value
+  // at every point of the range; a range that spans a join may hold a different
+  // value on the other path, so it keeps its slot.
+  bool straightLine = false;
   // Index into the callee-saved pair (0 is `rbx`, 1 is `r12`), or -1 when the
   // value keeps its slot. Only a value that crosses a call competes for one:
   // the emitters already hold everything else in a scratch register between

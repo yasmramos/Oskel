@@ -3434,7 +3434,12 @@ void emitConcatParts(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabe
   cg.movToMem(R11, 0, R10);  // the combined length
   cg.movReg(Rdx, R11);
   cg.movImm(Rax, kTagStr);
+  // rbx/r12 hold the parts window and the count, which the caller may keep a
+  // value in: restore the two saves before resetting rsp to rbp.
   cg.movReg(Rsp, Rbp);
+  cg.subRegImm32(Rsp, 16);
+  cg.pop(R12);
+  cg.pop(Rbx);
   cg.pop(Rbp);
   cg.retInsn();
 
@@ -10551,7 +10556,7 @@ void emitTableGet(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env) {
   cg.jmp(done);
 
   cg.bind(done);
-  cg.addImm32(Rsp, 32);
+  cg.addImm32(Rsp, 48);
   cg.pop(R12);
   cg.pop(Rbx);
   epilogue(cg);
@@ -17944,12 +17949,12 @@ void emitExternThunk(CodeGen& cg, const AotExternThunk& thunk, CodeGen::Label fa
 
   // Undoes the frame and returns. A variadic thunk also reserved a
   // run-time-sized outgoing area below the frame, so it restores `rsp` from
-  // `rbp` (a multiple of 16 in every term keeps the call aligned) instead of
-  // adding a constant.
+  // `rbp` instead of adding a constant; `rbp - 16` is the slot pair the
+  // prologue pushed, not the frame bottom.
   auto restoreFrame = [&]() {
     if (thunk.variadic) {
       cg.movReg(Rsp, Rbp);
-      cg.subRegImm32(Rsp, static_cast<std::int32_t>(16 + frameBytes));
+      cg.subRegImm32(Rsp, 16);
     } else {
       cg.addImm32(Rsp, static_cast<std::int32_t>(frameBytes));
     }
@@ -22505,6 +22510,7 @@ void emitChannelBuiltins(CodeGen& cg, const AotRuntimeHandles& handles, const Ru
   };
 
   auto emitChannelReturn = [&]() {
+    cg.addImm32(Rsp, 64);
     cg.pop(R12);
     cg.pop(Rbx);
     epilogue(cg);
