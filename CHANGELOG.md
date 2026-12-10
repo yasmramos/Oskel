@@ -10,6 +10,12 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Split button.** `std.ui.SplitButton` pairs a primary action with a
+  chevron that opens a `Menu` of related actions. The menu flips and clamps
+  to the viewport, closes on selection or an outside click, and keeps the
+  menu's separators, checks, submenus and keyboard navigation. It is plain
+  Oskel over the portable surface; `examples/ui/split_button.oskl` and its
+  screenshot show a deployment menu.
 
 - **The third application-widget batch.** `std.ui` now exports `Accordion`,
   `Timeline`, `Drawer` and `CommandPalette`. `Accordion` reports its open
