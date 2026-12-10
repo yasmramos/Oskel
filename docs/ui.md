@@ -26,6 +26,13 @@ view: the right field moves while the left one stays at the top.
 <img src="../examples/ui/screenshots/input_scroll.gif" width="520"
      alt="Oskel Input scroll">
 
+`examples/ui/widgets_batch1.oskl` shows the first widget batch on the dark
+theme: a `Toolbar` with an `Icon`, an `IconButton`, a `Link`, a
+`ToggleButton` and a `SegmentedControl`, then `Avatar`, `Skeleton`,
+`EmptyState` and `StatusBar`.
+
+![Oskel widget batch 1](../examples/ui/screenshots/widgets_batch1.png)
+
 The gallery uses the dark palette and shows the application widgets together:
 `Select`, `Spinner`, `Badge`, `TabView`, `Breadcrumb` and a resizable `Table`
 in a rounded panel, with a progress bar, switch and checkbox footer and a
@@ -293,9 +300,9 @@ a headless test can drive the same state:
 | `pasteFocused(root, text)` | replace the focused field's selection with `text` |
 | `composing(root)` | whether the focused field is showing an IME composition |
 | `textInputArea(root)` | `[x, y, w, h, caret]` for the focused field, table cell or tree label in window coordinates, or an empty array when no field has focus; the window loop passes it to `SDL_SetTextInputArea` so the IME places its candidate window beside the caret |
-| `homeFocused(root)` / `endFocused(root)` | move a focused field's caret, or a focused list/table/tree/breadcrumb/menu/tabs/rating/pagination/stepper/select selection, to the first or last position |
+| `homeFocused(root)` / `endFocused(root)` | move a focused field's caret, or a focused list/table/tree/breadcrumb/menu/tabs/segmented-control/rating/pagination/stepper/select selection, to the first or last position |
 | `pageFocused(root, delta)` | move the focused list/table/tree/menu by one viewport of rows (`-1` up, `1` down), move an `Input` caret by one viewport, or page the nearest enclosing `Scroll` when the focused widget has no page action left |
-| `adjustFocused(root, delta)` | move the focused slider by `delta` steps, the focused list/table/tree/breadcrumb/menu by `delta` items, the focused `MenuBar` by `delta` headers, set the focused switch off/on with a negative/positive delta, move the focused radio selection (skipping disabled items), change the active tab, change the focused rating, move a `Pagination` by one page, adjust a `Stepper` by one step or change a `Select` |
+| `adjustFocused(root, delta)` | move the focused slider by `delta` steps, the focused list/table/tree/breadcrumb/menu by `delta` items, the focused `MenuBar` by `delta` headers, set the focused switch off/on with a negative/positive delta, move the focused radio selection (skipping disabled items), change the active tab or segment, change the focused rating, move a `Pagination` by one page, adjust a `Stepper` by one step or change a `Select` |
 | `expandFocused(root)` / `collapseFocused(root)` | open or close the focused `Expander`, open or close the selected `TreeView` branch, open or close the focused menu's submenu, or switch the focused `MenuBar`'s open menu; Left/Right call them before falling back to list adjustment |
 | `dismissPopups(root)` | close every open popup submenu, every expanded `Select` and every visible dismissible `Modal` in the tree; Escape and a click outside the popup call it. A visible non-dismissible modal consumes Escape without closing |
 | `tickAnimations(root)` | advance every `Spinner` in the tree by one frame and expire every timed `Toast`/`Tooltip`; the window loop calls it once per frame |
@@ -425,6 +432,16 @@ they are not part of the public API and are not documented for users.
 | `Card(title, child)` | bordered surface with a title strip above one child; `withPadding(px)`, `withSize(width, height)` and `withStyle(background, borderColor, titleColor, titleBackground)` adjust it. The title strip is 28 px, the heading is inset by `titleInset` (12 px) and the child fills the rest below it, so `withPadding(0)` keeps the heading off the border |
 | `Spacer(height)` | empty vertical space |
 | `Divider()` | one-pixel rule; `withVertical(true)`, `withThickness(px)` and `withColor(color)` adjust it. Display-only, never hit |
+| `Icon(glyph)` | one glyph rendered as text; `withSize(px)` and `withColor(color)` adjust it. Display-only |
+| `IconButton(glyph, onClick)` | square glyph button with the `Button` colours, disabled state and focus ring; a click, Space or Return runs `onClick`. `withSize(px)` sets the glyph size and `withPadding(px)` the square inset |
+| `Link(label, onClick)` | focusable text link with an underline; a click, Space or Return runs `onClick`. `withStyle(color, hoverColor)`, `withSize(px)` and `withUnderline(bool)` adjust it |
+| `Avatar(label)` | circular identity chip with a short label such as initials; `withSource(path)` draws a bitmap instead. `withSize(px)` and `withStyle(background, color)` adjust it. Display-only |
+| `Skeleton(width, height)` | loading placeholder block; a zero width fills the parent's width. `withSize(width, height)`, `withColor(color)` and `withRadius(px)` adjust it. Display-only |
+| `EmptyState(title, message, action)` | titled empty-state block with a heading, a muted explanation and an optional action widget (`nil` for none); `withGap(px)`, `withTitleColor(color)` and `withMessageColor(color)` adjust it. It lays out and focus-walks like a column |
+| `Toolbar(children)` | horizontal control strip with padding, a background and a bottom rule; `withPadding(px)`, `withHeight(px)`, `withGap(px)` and `withStyle(background, borderColor)` adjust it. It lays out and focus-walks like a row |
+| `StatusBar(children)` | compact horizontal status strip with padding, a background and a top rule; `withPadding(px)`, `withHeight(px)`, `withGap(px)` and `withStyle(background, borderColor)` adjust it. It lays out and focus-walks like a row |
+| `SegmentedControl(labels, selected, onChange)` | compact rounded selector; a click, Left/Right while focused or `select(index)` changes the active segment and calls `onChange(index)`. It inherits the `Tabs` style, disabled-item and Home/End methods, without the underline |
+| `ToggleButton(label, checked, onChange)` | `Button` that keeps a checked state; a click, Space or Return flips it and calls `onChange(checked)`. `withCheckedStyle(background, hoverBackground, pressedBackground, color)` sets the selected colours; the unchecked ones come from `Button` |
 | `Text(content, size)` | black text; `Text(...).withColor(color)` sets an ARGB colour and `Text(...).withWrap()` breaks long lines at the available width |
 | `Badge(label)` | small coloured label; `withStyle(background, color)`, `withSize(px)` and `withPadding(x, y)` adjust it. Display-only |
 | `Chip(label, selected, onChange)` | compact toggle label for filters and tags; a click or Space flips `selected` and calls `onChange(selected)`. `withStyle(background, selectedBackground, hoverBackground, color, selectedColor)` and `withSize(paddingX, paddingY, size)` adjust it. Focusable and disabled-aware |
@@ -479,7 +496,8 @@ method table, so the VM and `oskel build` run the same code.
 `withDisabled(true)` is meaningful on the interactive widgets (`Button`,
 `Checkbox`, `Switch`, `Radio`, `RadioGroup`, `TextField`, `Input`, `Slider`,
 `DoubleSlider`, `List`, `Table`, `TreeView`, `Breadcrumb`, `Menu`, `MenuBar`,
-`Tabs`, `Expander`, `Rating`, `Chip`, `Pagination`, `Stepper` and `Select`). It clears
+`Tabs`, `SegmentedControl`, `Expander`, `Rating`, `Chip`, `Pagination`,
+`Stepper`, `Select`, `IconButton`, `ToggleButton` and `Link`). It clears
 hover, pressed and focus, makes `hitTest` return `nil`, removes the widget from
 focus traversal, and turns every pointer, keyboard, drag and IME handler into a
 no-op. Disabling an `Expander` disables its child too, so the whole section is

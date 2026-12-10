@@ -1,0 +1,23 @@
+// `std.ui.widgets.SegmentedControl` is a class module: one file, one public
+// class.
+
+import std.ui.widgets.Tabs as Tabs;
+
+// A compact, rounded alternative to Tabs: the same labels, selection,
+// keyboard handling and `onChange(index)`, but no underline and a pill-like
+// gap. It inherits the Tabs style and disabled-item methods.
+class SegmentedControl extends Tabs {
+  fn init(labels: array, selected: int, onChange: function) {
+    super(labels, selected, onChange);
+    self.gap = 2;
+    self.paddingX = 12;
+    self.paddingY = 6;
+    self.background = 0xFFF3F4F6;
+    self.activeBackground = 0xFFFFFFFF;
+    self.hoverBackground = 0xFFE5E7EB;
+    self.color = 0xFF6B7280;
+    self.activeColor = 0xFF111827;
+    self.underlineHeight = 0;
+    self.radius = 6;
+  }
+}

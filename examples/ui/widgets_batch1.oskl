@@ -1,0 +1,63 @@
+// The first application-widget batch on one themed surface: `Toolbar`,
+// `Icon`, `IconButton`, `Link`, `ToggleButton`, `SegmentedControl`, `Avatar`,
+// `Skeleton`, `EmptyState` and `StatusBar`.
+//
+//   oskel examples/ui/widgets_batch1.oskl
+//   oskel examples/ui/widgets_batch1.oskl --dump
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 640;
+const HEIGHT = 420;
+
+let theme = ui.darkTheme();
+let toggle = ui.ToggleButton("Bold", true, (checked: bool) => nil);
+let segmented = ui.SegmentedControl(["Day", "Week", "Month"], 1,
+                                    (index: int) => nil);
+let create = ui.Button("Create project", () => nil);
+let content = ui.Column(16, [
+  ui.Text("New widgets", theme.fontHeading),
+  ui.Text("Toolbar, icons, links, toggles and empty states.", theme.fontBody)
+    .withColor(theme.muted),
+  ui.Toolbar([
+    ui.Icon("M").withSize(20).withColor(theme.accent),
+    ui.IconButton("+", () => nil).withSize(18),
+    ui.Link("Documentation", () => nil),
+    toggle,
+    segmented,
+  ]).withHeight(48).withPadding(10),
+  ui.Row(12, [
+    ui.Avatar("AL").withSize(40),
+    ui.Avatar("MK").withSize(40),
+    ui.Column(8, [
+      ui.Skeleton(0, 12),
+      ui.Skeleton(220, 12),
+    ]),
+  ]),
+  ui.EmptyState("No projects yet", "Create a project to get started.",
+                ui.Row(0, [create])),
+  ui.StatusBar([
+    ui.Text("Ready", 12).withColor(theme.muted),
+    ui.Icon("*").withSize(10).withColor(theme.success),
+    ui.Text("3 items", 12).withColor(theme.muted),
+  ]).withHeight(28),
+]);
+let root = ui.Window("Oskel widget batch 1", WIDTH, HEIGHT,
+  ui.Padding(24, content));
+root.background = theme.background;
+ui.applyTheme(root, theme);
+ui.layout(root, WIDTH, HEIGHT);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  ui_window.run("Oskel widget batch 1", root, WIDTH, HEIGHT, 0);
+}

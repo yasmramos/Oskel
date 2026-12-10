@@ -1,0 +1,139 @@
+// The first batch of application widgets is plain Oskel over the portable
+// surface, so the VM, `oskel build` and WebAssembly must agree on layout,
+// commands, focus and interaction.
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn countKind(commands: array, kind: string): int {
+  var count = 0;
+  for cmd in commands {
+    if (cmd.kind == kind) {
+      count = count + 1;
+    }
+  }
+  return count;
+}
+
+var iconClicks = 0;
+var linkClicks = 0;
+var createClicks = 0;
+var toggleValue = false;
+var segmentValue = -1;
+
+fn bumpIcon(): void {
+  iconClicks = iconClicks + 1;
+}
+
+fn bumpLink(): void {
+  linkClicks = linkClicks + 1;
+}
+
+fn bumpCreate(): void {
+  createClicks = createClicks + 1;
+}
+
+fn onToggle(checked: bool): void {
+  toggleValue = checked;
+}
+
+fn onSegment(index: int): void {
+  segmentValue = index;
+}
+
+let icon = ui.Icon("M").withSize(18);
+let iconButton = ui.IconButton("+", () => bumpIcon()).withSize(18);
+let link = ui.Link("Documentation", () => bumpLink());
+let toggle = ui.ToggleButton("Bold", false, (checked: bool) => onToggle(checked));
+let segmented = ui.SegmentedControl(["Day", "Week", "Month"], 0,
+                                   (index: int) => onSegment(index));
+let toolbar = ui.Toolbar([icon, iconButton, link, toggle, segmented])
+  .withHeight(44).withPadding(8);
+let avatar = ui.Avatar("AL").withSize(36);
+let avatarImage = ui.Avatar("").withSource("missing.png").withSize(24);
+let skeleton = ui.Skeleton(80, 10);
+let create = ui.Button("Create", () => bumpCreate());
+let empty = ui.EmptyState("Nothing here", "Create the first item.", create);
+let status = ui.StatusBar([ui.Text("Ready", 12), ui.Icon("*").withSize(10)])
+  .withHeight(26);
+let root = ui.Window("Widget batch 1", 640, 420,
+  ui.Column(12, [toolbar, ui.Row(12, [avatar, avatarImage, skeleton]),
+                 empty, status]));
+
+ui.layout(root, 640, 420);
+
+assertEq(type(icon), "Icon");
+assertEq(type(iconButton), "IconButton");
+assertEq(type(link), "Link");
+assertEq(type(avatar), "Avatar");
+assertEq(type(skeleton), "Skeleton");
+assertEq(type(empty), "EmptyState");
+assertEq(type(toolbar), "Toolbar");
+assertEq(type(status), "StatusBar");
+assertEq(type(segmented), "SegmentedControl");
+assertEq(type(toggle), "ToggleButton");
+
+assertEq(icon.w > 0, true);
+assertEq(iconButton.w, iconButton.h);
+assertEq(link.w > 0, true);
+assertEq(avatar.w, 36);
+assertEq(avatar.h, 36);
+assertEq(skeleton.w, 80);
+assertEq(skeleton.h, 10);
+assertEq(toolbar.h, 44);
+assertEq(status.h, 26);
+assertEq(iconButton.x > toolbar.x, true);
+assertEq(link.x > iconButton.x + iconButton.w, true);
+assertEq(segmented.x > toggle.x, true);
+
+let commands = ui.commands(root);
+assertEq(countKind(commands, "text") > 0, true);
+assertEq(countKind(commands, "rect") > 0, true);
+assertEq(countKind(commands, "image"), 1);
+
+_ = ui.clearFocus(root);
+assertEq(type(ui.focusNext(root)), "IconButton");
+assertEq(type(ui.focusNext(root)), "Link");
+assertEq(type(ui.focusNext(root)), "ToggleButton");
+assertEq(toggle.checked, false);
+assertEq(ui.activateFocused(root), true);
+assertEq(toggle.checked, true);
+assertEq(toggleValue, true);
+assertEq(type(ui.focusNext(root)), "SegmentedControl");
+assertEq(ui.adjustFocused(root, 1), true);
+assertEq(segmented.selected, 1);
+assertEq(segmentValue, 1);
+
+assertEq(ui.click(root, iconButton.x + int(iconButton.w / 2),
+                  iconButton.y + int(iconButton.h / 2)), true);
+assertEq(iconClicks, 1);
+assertEq(ui.click(root, link.x + 2, link.y + 2), true);
+assertEq(linkClicks, 1);
+assertEq(ui.click(root, toggle.x + 2, toggle.y + 2), true);
+assertEq(toggle.checked, false);
+assertEq(toggleValue, false);
+let segmentX = segmented.x + segmented.widths[0] + segmented.gap +
+               segmented.widths[1] + segmented.gap + 2;
+assertEq(ui.click(root, segmentX, segmented.y + 2), true);
+assertEq(segmented.selected, 2);
+assertEq(segmentValue, 2);
+assertEq(ui.click(root, create.x + 2, create.y + 2), true);
+assertEq(createClicks, 1);
+
+let theme = ui.darkTheme();
+ui.applyTheme(root, theme);
+assertEq(icon.color, theme.text);
+assertEq(link.color, theme.accent);
+assertEq(avatar.background, theme.surfaceAlt);
+assertEq(skeleton.color, theme.border);
+assertEq(toolbar.background, theme.surfaceAlt);
+assertEq(status.background, theme.surfaceAlt);
+assertEq(toggle.checkedColor, theme.accent);
+assertEq(segmented.background, theme.surfaceAlt);
+assertEq(empty.children[1].color, theme.muted);
+
+print("ui widget batch 1 ok");

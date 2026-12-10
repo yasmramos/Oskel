@@ -1,0 +1,67 @@
+// `std.ui.widgets.Avatar` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+// A circular identity chip. Without a source it centers a short label such as
+// initials; `withSource` draws a bitmap instead. It is display-only, so a
+// caller that needs a clickable avatar wraps it in a Button or Link.
+class Avatar extends Component {
+  label: string;
+  source: string = "";
+  size: int = 32;
+  background: int = 0xFFE5E7EB;
+  color: int = 0xFF111827;
+  labelWidth: int = 0;
+
+  fn init(label: string) {
+    self.label = label;
+  }
+
+  fn withSize(size: int) {
+    self.size = size > 0 ? size : 32;
+    return self;
+  }
+
+  fn withStyle(background: int, color: int) {
+    self.background = background;
+    self.color = color;
+    return self;
+  }
+
+  fn withSource(source: string) {
+    self.source = source;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let labelSize = int(self.size * 0.4);
+    self.labelWidth = measure(self.label, labelSize);
+    return [self.size, self.size];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, self.size, self.size, measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    let radius = int(self.size / 2);
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
+          self.background, "", 0, radius);
+    if (self.source != "") {
+      internal.push(out, "image", self.x, self.y, self.w, self.h, 0,
+            self.source, 2);
+    } else {
+      let labelSize = int(self.size * 0.4);
+      let textX = self.x + int((self.w - self.labelWidth) / 2);
+      internal.push(out, "text", textX,
+            self.y + int((self.h + labelSize) / 2), self.w, labelSize,
+            self.color, self.label, labelSize);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    return nil;
+  }
+}
