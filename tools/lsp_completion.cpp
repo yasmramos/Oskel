@@ -1205,7 +1205,8 @@ DocumentSymbol outlineOf(const std::string& source, const Symbol& symbol) {
   out.detail = symbol.detail;
   out.kind = symbolKind(symbol.kind);
   out.range = outlineRange(source, symbol.line, symbol.col, symbol.endLine);
-  out.selectionRange = locationOf(symbol.nameLine, symbol.nameCol, symbol.label.size());
+  out.selectionRange =
+      locationOf(symbol.nameLine, symbol.nameCol, static_cast<int>(symbol.label.size()));
   for (const Item& member : symbol.members) {
     if (member.line <= 0) continue;
     DocumentSymbol child;
@@ -1213,7 +1214,8 @@ DocumentSymbol outlineOf(const std::string& source, const Symbol& symbol) {
     child.detail = member.detail;
     child.kind = symbolKind(member.kind);
     child.range = outlineRange(source, member.line, member.col, member.line);
-    child.selectionRange = locationOf(member.line, member.col, member.label.size());
+    child.selectionRange =
+        locationOf(member.line, member.col, static_cast<int>(member.label.size()));
     out.children.push_back(std::move(child));
   }
   return out;
