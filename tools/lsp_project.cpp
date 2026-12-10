@@ -426,36 +426,7 @@ std::string lowerAscii(std::string text) {
   return text;
 }
 
-int workspaceSymbolKind(int completionKind) {
-  switch (completionKind) {
-    case lsp_completion::Method:
-      return 6;
-    case lsp_completion::Function:
-      return 12;
-    case lsp_completion::Constructor:
-      return 9;
-    case lsp_completion::Field:
-      return 8;
-    case lsp_completion::Variable:
-      return 13;
-    case lsp_completion::Class:
-      return 5;
-    case lsp_completion::Interface:
-      return 11;
-    case lsp_completion::Module:
-      return 2;
-    case lsp_completion::Enum:
-      return 10;
-    case lsp_completion::EnumMember:
-      return 22;
-    case lsp_completion::Constant:
-      return 14;
-    case lsp_completion::Struct:
-      return 23;
-    default:
-      return 13;
-  }
-}
+int workspaceSymbolKind(int completionKind) { return lsp_completion::symbolKind(completionKind); }
 
 bool skipWorkspaceDirectory(const std::string& name) {
   return name == ".git" || name == ".oskel" || name == ".openhands" || name == "node_modules" ||
