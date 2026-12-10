@@ -17,7 +17,7 @@ namespace oskel::native {
 // allocation keyed by register therefore describes nothing; it is keyed by the
 // definition that produced the value.
 struct ValueInterval {
-  int reg = -1;       // the virtual register that carries it
+  int reg = -1;          // the virtual register that carries it
   std::size_t def = 0;   // the instruction that writes it
   std::size_t last = 0;  // the last instruction at which it is still live
   bool crossesCall = false;
