@@ -10,6 +10,12 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Tag input.** `std.ui.TagInput` shows removable `Chip`s over a
+  `TextField`. A comma or Return commits the current word, a chip click removes
+  it, and blanks and duplicates are ignored. `addTag`, `removeTag`, `setTags`,
+  `values()` and `text()` edit or read the list, and `onTags(tags)` receives a
+  copy after every change. It is plain Oskel over the portable surface;
+  `examples/ui/tag_input.oskl` and its screenshot show a language filter.
 
 - **Home, temporary directory and user in `std.os.process`.** `homeDir()`,
   `tmpDir()` and `userName()` wrap `getenv` with the POSIX and Windows variable

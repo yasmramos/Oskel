@@ -1,0 +1,171 @@
+// `std.ui.widgets.TagInput` is a class module: one file, one public class.
+
+import std.ui.widgets.Chip as Chip;
+import std.ui.widgets.Column as Column;
+import std.ui.widgets.Row as Row;
+import std.ui.widgets.TextField as TextField;
+
+// A row of removable tag chips over a text entry. Typing a comma or pressing
+// Return commits the current word; a chip click removes it. `onTags(tags)`
+// sees a copy of the list after every change.
+class TagInput extends Column {
+  tags: array = [];
+  entry: any;
+  chipsRow: any;
+  onTags: function;
+
+  fn init(tags: array, placeholder: string, onTags: function) {
+    super(8, []);
+    self.tags = [];
+    var i = 0;
+    while (i < len(tags)) {
+      let tag = str(tags[i]).trim();
+      if (tag != "" && !self.tags.contains(tag)) {
+        self.tags[len(self.tags)] = tag;
+      }
+      i = i + 1;
+    }
+    self.onTags = onTags;
+    self.chipsRow = Row(6, []);
+    self.entry = TextField("", placeholder, (text: string) => {
+      _ = self._edited(text);
+    }).withSubmit(((text: string) => {
+      _ = self.commit();
+    }));
+    self.children = [self.chipsRow, self.entry];
+    self._rebuild();
+  }
+
+  fn _notify() {
+    if (self.onTags != nil) {
+      let copy = [];
+      var i = 0;
+      while (i < len(self.tags)) {
+        copy[i] = self.tags[i];
+        i = i + 1;
+      }
+      self.onTags(copy);
+    }
+  }
+
+  fn _rebuild() {
+    let chips = [];
+    var i = 0;
+    while (i < len(self.tags)) {
+      chips[i] = self._chip(self.tags[i]);
+      i = i + 1;
+    }
+    self.chipsRow.children = chips;
+  }
+
+  fn _chip(tag: string): any {
+    return Chip(tag + "  x", true, ((selected: bool) => {
+      if (!selected) {
+        _ = self.removeTag(tag);
+      }
+    }));
+  }
+
+  fn _edited(text: string): bool {
+    if (text.contains(",")) {
+      let parts = text.split(",");
+      var i = 0;
+      while (i < len(parts) - 1) {
+        _ = self.addTag(parts[i]);
+        i = i + 1;
+      }
+      self.entry.value = parts[len(parts) - 1].trimStart();
+      self.entry.caret = len(self.entry.value);
+      self.entry.anchor = self.entry.caret;
+    }
+    return true;
+  }
+
+  fn addTag(tag: string): bool {
+    let trimmed = tag.trim();
+    if (trimmed == "" || self.tags.contains(trimmed)) {
+      return false;
+    }
+    self.tags[len(self.tags)] = trimmed;
+    self._rebuild();
+    self._notify();
+    return true;
+  }
+
+  fn removeTag(tag: string): bool {
+    var i = 0;
+    while (i < len(self.tags)) {
+      if (self.tags[i] == tag) {
+        let next = [];
+        var j = 0;
+        while (j < len(self.tags)) {
+          if (j != i) {
+            next[len(next)] = self.tags[j];
+          }
+          j = j + 1;
+        }
+        self.tags = next;
+        self._rebuild();
+        self._notify();
+        return true;
+      }
+      i = i + 1;
+    }
+    return false;
+  }
+
+  fn commit(): bool {
+    let added = self.addTag(self.entry.value);
+    self.entry.value = "";
+    self.entry.caret = 0;
+    self.entry.anchor = 0;
+    return added;
+  }
+
+  fn setTags(tags: array): bool {
+    let before = self.tags;
+    self.tags = [];
+    var i = 0;
+    while (i < len(tags)) {
+      let tag = str(tags[i]).trim();
+      if (tag != "" && !self.tags.contains(tag)) {
+        self.tags[len(self.tags)] = tag;
+      }
+      i = i + 1;
+    }
+    let changed = !_sameTags(before, self.tags);
+    self._rebuild();
+    if (changed) {
+      self._notify();
+    }
+    return changed;
+  }
+
+  fn values(): array {
+    let copy = [];
+    var i = 0;
+    while (i < len(self.tags)) {
+      copy[i] = self.tags[i];
+      i = i + 1;
+    }
+    return copy;
+  }
+
+  fn text(): string {
+    return self.tags.join(", ");
+  }
+}
+
+fn _sameTags(left: array, right: array): bool {
+  if (len(left) != len(right)) {
+    return false;
+  }
+  var i = 0;
+  while (i < len(left)) {
+    if (left[i] != right[i]) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
