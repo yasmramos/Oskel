@@ -1,0 +1,251 @@
+// `std.ui.widgets.FilePicker` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+// A file/folder browser over an array the caller supplies. Each entry is a map
+// with a `name` string and a `dir` flag; an optional `size` string is shown on
+// the right. A click selects a row and calls `onSelect(index)`, then
+// `onOpen(index)` if it is not nil; the arrow keys move the selection and
+// Home/End jump to the ends. The widget never touches the file system, so it
+// stays portable and the caller can feed it from `std.fs.dir`.
+class FilePicker extends Component implements contracts.Interactive {
+  entries: array;
+  selected: int;
+  onSelect: function;
+  onOpen: function;
+  path: string = "";
+  rowHeight: int = 28;
+  padding: int = 8;
+  headerHeight: int = 32;
+  size: int = 13;
+  background: int = 0xFFFFFFFF;
+  headerBackground: int = 0xFFF9FAFB;
+  borderColor: int = 0xFFE5E7EB;
+  color: int = 0xFF111827;
+  mutedColor: int = 0xFF6B7280;
+  hoverBackground: int = 0xFFF3F4F6;
+  selectedBackground: int = 0xFFDBEAFE;
+  selectedColor: int = 0xFF1D4ED8;
+  disabledBackground: int = 0xFFF9FAFB;
+  disabledColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  hoverIndex: int = -1;
+  pressedIndex: int = -1;
+
+  fn init(entries: array, selected: int, onSelect: function, onOpen: function) {
+    self.entries = entries;
+    self.selected = selected;
+    self.onSelect = onSelect;
+    self.onOpen = onOpen;
+    self._clamp();
+  }
+
+  fn _clamp() {
+    if (len(self.entries) == 0) {
+      self.selected = -1;
+      return;
+    }
+    if (self.selected < 0) {
+      self.selected = 0;
+    }
+    if (self.selected >= len(self.entries)) {
+      self.selected = len(self.entries) - 1;
+    }
+  }
+
+  fn withPath(path: string) {
+    self.path = path;
+    return self;
+  }
+
+  fn withRowHeight(rowHeight: int) {
+    self.rowHeight = rowHeight > 0 ? rowHeight : 28;
+    return self;
+  }
+
+  fn withSize(size: int) {
+    self.size = size > 0 ? size : 13;
+    return self;
+  }
+
+  fn withStyle(background: int, borderColor: int, color: int,
+               selectedBackground: int, selectedColor: int) {
+    self.background = background;
+    self.borderColor = borderColor;
+    self.color = color;
+    self.selectedBackground = selectedBackground;
+    self.selectedColor = selectedColor;
+    return self;
+  }
+
+  fn _name(index: int): string {
+    if (index < 0 || index >= len(self.entries)) {
+      return "";
+    }
+    let entry = self.entries[index];
+    if (entry.dir == true) {
+      return entry.name + "/";
+    }
+    return entry.name;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var width = 240;
+    for entry in self.entries {
+      var text = entry.name;
+      if (entry.dir == true) {
+        text = text + "/";
+      }
+      let rowWidth = measure(text, self.size) + 56;
+      if (rowWidth > width) {
+        width = rowWidth;
+      }
+    }
+    let height = self.headerHeight + len(self.entries) * self.rowHeight +
+                 self.padding * 2;
+    return [width, height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    return self;
+  }
+
+  fn _indexAt(x: int, y: int): int {
+    if (x < self.x || x > self.x + self.w) {
+      return -1;
+    }
+    let top = self.y + self.padding + self.headerHeight;
+    if (y < top) {
+      return -1;
+    }
+    let index = int((y - top) / self.rowHeight);
+    if (index < 0 || index >= len(self.entries)) {
+      return -1;
+    }
+    return index;
+  }
+
+  fn collect(out: array) {
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
+          self.background, "", 0, self.radius);
+    internal.push(out, "rect", self.x, self.y + self.padding, self.w,
+          self.headerHeight, self.headerBackground, "", 0);
+    internal.push(out, "text", self.x + self.padding,
+          self.y + self.padding + int((self.headerHeight + self.size) / 2),
+          self.w - self.padding * 2, self.size, self.mutedColor, self.path,
+          self.size);
+    internal.push(out, "rect", self.x, self.y + self.padding + self.headerHeight,
+          self.w, 1, self.borderColor, "", 0);
+    var i = 0;
+    while (i < len(self.entries)) {
+      let top = self.y + self.padding + self.headerHeight + i * self.rowHeight;
+      var fill = 0;
+      if (!self.disabled && i == self.selected) {
+        fill = self.selectedBackground;
+      } else if (!self.disabled && i == self.hoverIndex) {
+        fill = self.hoverBackground;
+      }
+      if (fill != 0) {
+        internal.pushRound(out, "rect", self.x + 4, top + 1, self.w - 8,
+              self.rowHeight - 2, fill, "", 0, 4);
+      }
+      var textColor = i == self.selected ? self.selectedColor : self.color;
+      if (self.disabled) {
+        textColor = self.disabledColor;
+      }
+      let entry = self.entries[i];
+      let marker = entry.dir == true ? ">" : "-";
+      internal.push(out, "text", self.x + self.padding,
+            top + int((self.rowHeight + self.size) / 2), 18, self.size,
+            self.mutedColor, marker, self.size);
+      internal.push(out, "text", self.x + self.padding + 18,
+            top + int((self.rowHeight + self.size) / 2),
+            self.w - self.padding * 2 - 18, self.size, textColor,
+            self._name(i), self.size);
+      i = i + 1;
+    }
+    if (self.focus && !self.disabled && self.selected >= 0) {
+      let top = self.y + self.padding + self.headerHeight +
+                self.selected * self.rowHeight;
+      internal.push(out, "focus", self.x + 4, top + 1, self.w - 8,
+            self.rowHeight - 2, self.focusColor, "", self.focusWidth);
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (self.disabled || !internal.contains(self, x, y)) {
+      return nil;
+    }
+    return self;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = super.setHover(x, y);
+    let next = self.disabled ? -1 : self._indexAt(x, y);
+    if (self.hoverIndex != next) {
+      self.hoverIndex = next;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    var changed = super.setPressed(x, y);
+    let next = self.disabled ? -1 : self._indexAt(x, y);
+    if (self.pressedIndex != next) {
+      self.pressedIndex = next;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn activate(): bool {
+    var index = self.pressedIndex;
+    self.pressedIndex = -1;
+    if (index < 0) {
+      index = self.selected;
+    }
+    if (self.disabled || index < 0 || index >= len(self.entries)) {
+      return false;
+    }
+    self.selected = index;
+    self.onSelect(index);
+    if (self.onOpen != nil) {
+      self.onOpen(index);
+    }
+    return true;
+  }
+
+  fn select(index: int): bool {
+    if (self.disabled || index < 0 || index >= len(self.entries) ||
+        index == self.selected) {
+      return false;
+    }
+    self.selected = index;
+    self.onSelect(index);
+    return true;
+  }
+
+  fn selectedName(): string {
+    return self._name(self.selected);
+  }
+
+  fn adjust(delta: int): bool {
+    if (self.disabled || delta == 0) {
+      return false;
+    }
+    return self.select(self.selected + delta);
+  }
+
+  fn selectFirst(): bool {
+    return self.select(0);
+  }
+
+  fn selectLast(): bool {
+    return self.select(len(self.entries) - 1);
+  }
+}

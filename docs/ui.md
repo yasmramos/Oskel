@@ -33,6 +33,12 @@ theme: a `Toolbar` with an `Icon`, an `IconButton`, a `Link`, a
 
 ![Oskel widget batch 1](../examples/ui/screenshots/widgets_batch1.png)
 
+`examples/ui/widgets_batch2.oskl` shows the second batch on the same theme: a
+`Calendar` and a `DatePicker`, a `ColorPicker`, a `FilePicker` with folders and
+files, a line-numbered `CodeEditor` and an open `Combobox`.
+
+![Oskel widget batch 2](../examples/ui/screenshots/widgets_batch2.png)
+
 The gallery uses the dark palette and shows the application widgets together:
 `Select`, `Spinner`, `Badge`, `TabView`, `Breadcrumb` and a resizable `Table`
 in a rounded panel, with a progress bar, switch and checkbox footer and a
@@ -442,6 +448,12 @@ they are not part of the public API and are not documented for users.
 | `StatusBar(children)` | compact horizontal status strip with padding, a background and a top rule; `withPadding(px)`, `withHeight(px)`, `withGap(px)` and `withStyle(background, borderColor)` adjust it. It lays out and focus-walks like a row |
 | `SegmentedControl(labels, selected, onChange)` | compact rounded selector; a click, Left/Right while focused or `select(index)` changes the active segment and calls `onChange(index)`. It inherits the `Tabs` style, disabled-item and Home/End methods, without the underline |
 | `ToggleButton(label, checked, onChange)` | `Button` that keeps a checked state; a click, Space or Return flips it and calls `onChange(checked)`. `withCheckedStyle(background, hoverBackground, pressedBackground, color)` sets the selected colours; the unchecked ones come from `Button` |
+| `Combobox(value, options, placeholder, onChange)` | editable text field with a filtered suggestion list; typing filters the options, a row click or Return commits it and calls `onChange(value)`, and a header click opens or closes the list. `withOptions`, `withRows` and `withListStyle` adjust it |
+| `Calendar(year, month, selected, onChange)` | month grid; a day click selects it, the header arrows change the month, the arrow keys move the selection and Home/End jump to the first or last day; `onChange(date)` receives the new `Date`. `withSize` and `withStyle` adjust it |
+| `DatePicker(value, onChange)` | inline date picker: a `Calendar` with an ISO caption, a nil value meaning today, and `text()`, `value()` and `selectToday()` helpers |
+| `ColorPicker(selected, onChange)` | grid of colour swatches; a click, the arrow keys, Home/End or `select(index)` changes the selection and calls `onChange(color)`. `withPalette`, `withColumns`, `withSize` and `withStyle` adjust it |
+| `FilePicker(entries, selected, onSelect, onOpen)` | file/folder browser over a caller-supplied array of `{name, dir, size?}` maps; a click selects and opens a row, the arrow keys move the selection and Home/End jump to the ends. `withPath`, `withRowHeight`, `withSize` and `withStyle` adjust it; it never touches the file system |
+| `CodeEditor(value, placeholder, onChange)` | `Input` with a line-number gutter; it keeps every multi-line editing path and adds `insertTab()`, `lineCount()`, `withGutter`, `withTabSize` and `withLanguage`. Syntax highlighting is left to the renderer |
 | `Text(content, size)` | black text; `Text(...).withColor(color)` sets an ARGB colour and `Text(...).withWrap()` breaks long lines at the available width |
 | `Badge(label)` | small coloured label; `withStyle(background, color)`, `withSize(px)` and `withPadding(x, y)` adjust it. Display-only |
 | `Chip(label, selected, onChange)` | compact toggle label for filters and tags; a click or Space flips `selected` and calls `onChange(selected)`. `withStyle(background, selectedBackground, hoverBackground, color, selectedColor)` and `withSize(paddingX, paddingY, size)` adjust it. Focusable and disabled-aware |
@@ -811,6 +823,15 @@ filter row: the window loop sends text input and Backspace to the focused
 list into checkboxes; row clicks toggle without closing it, and
 `onSelectionChange(indexes)` receives the selected indexes.
 
+`Combobox` is the editable form of that idea: the header is a real `TextField`,
+so every text, selection, clipboard and IME path works, and the filtered list
+grows below it in place. `Calendar` and `DatePicker` use `std.datetime` for the
+Gregorian arithmetic and report a `Date` map; `DatePicker` is the inline
+calendar form with the ISO value in a caption. `ColorPicker` and `FilePicker`
+are grids over caller data, so they stay portable: a file listing comes from
+`std.fs.dir` only when the application chooses to read one. `CodeEditor` adds a
+line-number gutter to `Input`; it deliberately does not parse a language.
+
 ## Display list
 
 `commands(root)` returns an array in paint order:
@@ -1034,5 +1055,6 @@ build.
 | `oskel.build_wasm_ui_host` | The JavaScript Canvas host draws the display list, computes and clips a damage rectangle, runs the pointer path, copies and pastes through a fake clipboard, previews and commits IME text, and leaves an unchanged frame unpainted. |
 | `oskel.build_wasm_ui_gallery_host` | The browser gallery's display list reaches the fake Canvas 2D host, and clicking `Open dialog` opens the themed `Modal` through `oskelEvent`. |
 | `native_build_ui_extra` / `oskel.build_binary_ui_extra` / `oskel.build_wasm_ui_extra` | `CenterLayout` centers and aligns one child; `SplitLayout` divides a row or column by ratio, gap and divider; `Chip` toggles from the pointer and keyboard; `Pagination` selects, pages and clamps; `Stepper` adjusts, clamps and reports; `Alert` paints its title, message and close box and stays inert without a callback or when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
+| `native_build_ui_batch2` / `oskel.build_binary_ui_batch2` / `oskel.build_wasm_ui_batch2` | `Calendar` selects days, pages months and reports `Date` values from the pointer, the arrows and Home/End; `DatePicker` renders its ISO caption and value; `ColorPicker` selects and adjusts swatches; `FilePicker` selects and opens entries and renders folders; `CodeEditor` keeps its gutter and inserts a tab; `Combobox` filters, highlights and commits an option. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `install_stdlib` | The installed tree contains `lib/oskel/ui`, and the installed engine runs `skia_ui_test.oskl` with no `OSKEL_UI_LIBDIR`. |
 | `cxxbind.skia` | Real-Skia test: the bundled bridge renders the display list to a raster surface, checks button, checkbox, slider, list, table and table-selection pixels in the VM and the hosted AOT binary, runs `skia_ui_test.oskl`, and drives `skia_window_test.oskl` through the SDL dummy driver. Registered when CMake finds Skia (the bundled target or `OSKEL_SKIA_DIR`) on Linux, Windows and macOS; the AOT half runs on x86-64 hosts, while macOS arm64 runs the VM half only. The window half also needs SDL3. |

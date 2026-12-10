@@ -1,0 +1,59 @@
+// The second application-widget batch: calendar and date picker, colour
+// swatches, a file browser, a line-numbered editor and a filtered combobox.
+//
+//   oskel examples/ui/widgets_batch2.oskl
+//   oskel examples/ui/widgets_batch2.oskl --dump
+
+import std.datetime as dt;
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 900;
+const HEIGHT = 760;
+
+let theme = ui.darkTheme();
+let calendar = ui.Calendar(2026, 12, 7, (date: any) => nil).withSize(34);
+let picker = ui.DatePicker(dt.date(2026, 12, 24), (date: any) => nil)
+  .withSize(34);
+let colors = ui.ColorPicker(2, (color: int) => nil).withColumns(6);
+let files = ui.FilePicker([
+  {name: "src", dir: true},
+  {name: "README.md", dir: false, size: "1.2 KB"},
+  {name: "main.oskl", dir: false, size: "3.4 KB"},
+  {name: "oskel.toml", dir: false, size: "312 B"},
+], 1, (index: int) => nil, (index: int) => nil).withPath("project/");
+let editor = ui.CodeEditor(
+  "import std.ui as ui;\n\nfn main() {\n  let root = ui.Window(\"Demo\", 320, 200,\n    ui.Text(\"Hello\", 18));\n  ui.layout(root, 320, 200);\n}",
+  "Write code", (text: string) => nil)
+  .withRows(7)
+  .withPreferredWidth(440)
+  .withLanguage("oskel");
+let combo = ui.Combobox("Ap", ["Apple", "Apricot", "Banana"], "Search fruit",
+                        (value: string) => nil);
+_ = combo.activate();
+
+let root = ui.Window("Oskel widget batch 2", WIDTH, HEIGHT,
+  ui.Padding(24, ui.Column(16, [
+    ui.Text("Dates, colours and files", theme.fontHeading),
+    ui.Text("Calendar, date picker, palette, browser, editor and combobox.",
+            theme.fontBody).withColor(theme.muted),
+    ui.Row(20, [calendar, picker]),
+    ui.Row(20, [colors, files]),
+    ui.Row(20, [editor, combo]),
+  ])));
+root.background = theme.background;
+ui.applyTheme(root, theme);
+ui.layout(root, WIDTH, HEIGHT);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  ui_window.run("Oskel widget batch 2", root, WIDTH, HEIGHT, 0);
+}

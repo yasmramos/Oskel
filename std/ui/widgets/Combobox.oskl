@@ -1,0 +1,305 @@
+// `std.ui.widgets.Combobox` is a class module: one file, one public class.
+
+import std.ui.widgets.TextField as TextField;
+import std.ui.widgets.internal as internal;
+
+// An editable text field with a filtered suggestion list. Typing filters the
+// options; a click on a row, Return on the highlighted row or `selectOption`
+// commits it and calls `onChange(value)`. A click on the header or `activate`
+// opens and closes the list. It inherits the whole `TextField` editing,
+// selection, clipboard and IME surface.
+class Combobox extends TextField {
+  options: array;
+  filtered: array = [];
+  expanded: bool = false;
+  highlight: int = -1;
+  scrollRow: int = 0;
+  hoverRow: int = -1;
+  pressedRow: int = -1;
+  rowHeight: int = 28;
+  maxRows: int = 6;
+  listPadding: int = 4;
+  headerHeight: int = 0;
+  listBackground: int = 0xFFFFFFFF;
+  listBorderColor: int = 0xFFD1D5DB;
+  rowHover: int = 0xFFF3F4F6;
+  rowActive: int = 0xFFEFF6FF;
+  rowColor: int = 0xFF111827;
+  rowActiveColor: int = 0xFF1D4ED8;
+  mutedColor: int = 0xFF6B7280;
+
+  fn init(value: string, options: array, placeholder: string,
+          onChange: function) {
+    self.options = options;
+    super(value, placeholder, onChange);
+    self._filter();
+  }
+
+  fn withOptions(options: array) {
+    self.options = options;
+    self._filter();
+    return self;
+  }
+
+  fn withRows(rows: int) {
+    self.maxRows = rows > 0 ? rows : 1;
+    return self;
+  }
+
+  fn withListStyle(background: int, borderColor: int, rowColor: int,
+                   activeColor: int) {
+    self.listBackground = background;
+    self.listBorderColor = borderColor;
+    self.rowColor = rowColor;
+    self.rowActiveColor = activeColor;
+    return self;
+  }
+
+  fn _filter() {
+    self.filtered = [];
+    self.scrollRow = 0;
+    let needle = self.value.lower();
+    var i = 0;
+    while (i < len(self.options)) {
+      if (needle == "" || self.options[i].lower().contains(needle)) {
+        self.filtered[len(self.filtered)] = i;
+      }
+      i = i + 1;
+    }
+    if (len(self.filtered) == 0) {
+      self.highlight = -1;
+      self.scrollRow = 0;
+    } else if (self.highlight < 0 || self.highlight >= len(self.filtered)) {
+      self.highlight = 0;
+      self.scrollRow = 0;
+    }
+  }
+
+  fn _rowCount(): int {
+    return len(self.filtered);
+  }
+
+  fn _listHeight(): int {
+    var rows = self._rowCount();
+    if (rows > self.maxRows) {
+      rows = self.maxRows;
+    }
+    if (rows == 0) {
+      return 0;
+    }
+    return rows * self.rowHeight + self.listPadding * 2;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    let header = super.measure(maxWidth, measure);
+    var width = header[0];
+    for option in self.options {
+      let optionWidth = measure(option, self.size) + self.padding * 2;
+      if (optionWidth > width) {
+        width = optionWidth;
+      }
+    }
+    var height = header[1];
+    if (self.expanded) {
+      height = height + self._listHeight();
+    }
+    return [width, height];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    let header = super.measure(w, measure);
+    self.headerHeight = header[1];
+    super.place(x, y, w, self.headerHeight, measure);
+    self.h = self.headerHeight;
+    if (self.expanded) {
+      self.h = self.headerHeight + self._listHeight();
+    }
+    return self;
+  }
+
+  fn _rowAt(y: int): int {
+    if (!self.expanded || y < self.y + self.headerHeight) {
+      return -1;
+    }
+    let row = int((y - self.y - self.headerHeight - self.listPadding) /
+                  self.rowHeight);
+    if (row < 0 || row >= self._rowCount() || row >= self.maxRows) {
+      return -1;
+    }
+    return self.scrollRow + row;
+  }
+
+  fn collect(out: array) {
+    let fullHeight = self.h;
+    self.h = self.headerHeight;
+    super.collect(out);
+    self.h = fullHeight;
+    if (!self.expanded || self._listHeight() == 0) {
+      return;
+    }
+    let top = self.y + self.headerHeight;
+    internal.pushRound(out, "rect", self.x, top, self.w, self._listHeight(),
+          self.listBackground, "", 0, 4);
+    internal.push(out, "rect", self.x, top, self.w, 1, self.listBorderColor, "",
+          0);
+    var rows = self._rowCount();
+    if (rows > self.maxRows) {
+      rows = self.maxRows;
+    }
+    var row = 0;
+    while (row < rows) {
+      let y = top + self.listPadding + row * self.rowHeight;
+      var fill = 0;
+      if (row == self.highlight) {
+        fill = self.rowActive;
+      } else if (row == self.hoverRow) {
+        fill = self.rowHover;
+      }
+      if (fill != 0) {
+        internal.pushRound(out, "rect", self.x + 4, y, self.w - 8,
+              self.rowHeight, fill, "", 0, 4);
+      }
+      let option = self.options[self.filtered[row]];
+      let textColor = row == self.highlight ? self.rowActiveColor : self.rowColor;
+      internal.push(out, "text", self.x + self.padding, y + int(
+            (self.rowHeight + self.size) / 2), self.w - self.padding * 2,
+            self.size, textColor, option, self.size);
+      row = row + 1;
+    }
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = super.setHover(x, y);
+    let next = self.disabled ? -1 : self._rowAt(y);
+    if (self.hoverRow != next) {
+      self.hoverRow = next;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    var changed = super.setPressed(x, y);
+    let next = self.disabled ? -1 : self._rowAt(y);
+    if (self.pressedRow != next) {
+      self.pressedRow = next;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn clearPressed(): bool {
+    var changed = super.clearPressed();
+    if (self.pressedRow != -1) {
+      self.pressedRow = -1;
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn _chooseRow(row: int): bool {
+    if (row < 0 || row >= self._rowCount()) {
+      return false;
+    }
+    let index = self.filtered[row];
+    self.value = self.options[index];
+    self.caret = len(self.value);
+    self.anchor = self.caret;
+    self.expanded = false;
+    self.scrollRow = 0;
+    self.onChange(self.value);
+    return true;
+  }
+
+  fn selectOption(row: int): bool {
+    if (self.disabled) {
+      return false;
+    }
+    return self._chooseRow(row);
+  }
+
+  fn activate(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    let row = self.pressedRow;
+    self.pressedRow = -1;
+    if (row >= 0) {
+      return self._chooseRow(row);
+    }
+    self.expanded = !self.expanded;
+    if (self.expanded) {
+      self.highlight = 0;
+      self.scrollRow = 0;
+      self._filter();
+    }
+    return true;
+  }
+
+  fn submit(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    if (self.expanded) {
+      if (self.highlight >= 0) {
+        return self._chooseRow(self.highlight);
+      }
+      self.expanded = false;
+      self.onChange(self.value);
+      return true;
+    }
+    return super.submit();
+  }
+
+  fn insert(text: string): bool {
+    let changed = super.insert(text);
+    if (changed) {
+      self._filter();
+      self.expanded = len(self.filtered) > 0;
+    }
+    return changed;
+  }
+
+  fn backspace(): bool {
+    let changed = super.backspace();
+    if (changed) {
+      self._filter();
+      self.expanded = len(self.filtered) > 0;
+    }
+    return changed;
+  }
+
+  fn deleteForward(): bool {
+    let changed = super.deleteForward();
+    if (changed) {
+      self._filter();
+      self.expanded = len(self.filtered) > 0;
+    }
+    return changed;
+  }
+
+  fn adjust(delta: int): bool {
+    if (self.disabled || !self.expanded || delta == 0 ||
+        self._rowCount() == 0) {
+      return false;
+    }
+    var next = self.highlight + delta;
+    if (next < 0) {
+      next = 0;
+    }
+    if (next >= self._rowCount()) {
+      next = self._rowCount() - 1;
+    }
+    if (next == self.highlight) {
+      return false;
+    }
+    self.highlight = next;
+    if (self.highlight < self.scrollRow) {
+      self.scrollRow = self.highlight;
+    }
+    if (self.highlight >= self.scrollRow + self.maxRows) {
+      self.scrollRow = self.highlight - self.maxRows + 1;
+    }
+    return true;
+  }
+}

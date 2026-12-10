@@ -11,6 +11,16 @@ may change between minor versions.
 
 ### Added
 
+- **The second application-widget batch.** `std.ui` now exports `Combobox`,
+  `Calendar`, `DatePicker`, `ColorPicker`, `FilePicker` and `CodeEditor`.
+  `Combobox` is an editable `TextField` with a filtered in-place suggestion
+  list; `Calendar`/`DatePicker` use `std.datetime` and report `Date` maps;
+  `ColorPicker` and `FilePicker` are grids over caller data; `CodeEditor` adds
+  a line-number gutter and tab insertion to `Input`. They are plain Oskel over
+  the portable surface, so the VM, `oskel build` and WebAssembly agree on
+  layout, display list, focus and interaction. `examples/ui/widgets_batch2.oskl`
+  and its screenshot show the batch on the dark theme.
+
 - **The first application-widget batch.** `std.ui` now exports `Icon`,
   `IconButton`, `Link`, `Avatar`, `Skeleton`, `EmptyState`, `Toolbar`,
   `StatusBar`, `SegmentedControl` and `ToggleButton`. They are plain Oskel over
