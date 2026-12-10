@@ -190,6 +190,41 @@ want("caseRaw", table("t").select([
   case_("x").whenRaw("a > b").then(1).build()]).build(),
   "SELECT CASE WHEN a > b THEN ?1 END AS \"x\" FROM \"t\"", [1]);
 
+// An order entry may be an expression or a CASE, and its parameters bind
+// after the ones the WHERE already used.
+want("orderCase", table("t").select(["id"]).where("x").eq(9)
+  .orderDesc(case_("").when("a").eq(1).then(0).otherwise(1).build()).build(),
+  "SELECT \"id\" FROM \"t\" WHERE \"x\" = ?1 ORDER BY CASE WHEN \"a\" = ?2 " +
+  "THEN ?3 ELSE ?4 END DESC", [9, 1, 0, 1]);
+want("orderSql", table("t").select(["id"])
+  .orderBy({sql: "length(name)"}, "desc").build(),
+  "SELECT \"id\" FROM \"t\" ORDER BY length(name) DESC", []);
+want("havingRaw", table("t").select(["a"]).groupBy(["a"])
+  .havingRaw("COUNT(*) > 1").build(),
+  "SELECT \"a\" FROM \"t\" GROUP BY \"a\" HAVING COUNT(*) > 1", []);
+
+// A statement composes with another, and the compound takes the ordering and
+// the limit.
+want("union", table("a").select(["id"]).union(table("b").select(["id"])).build(),
+  "SELECT \"id\" FROM \"a\" UNION SELECT \"id\" FROM \"b\"", []);
+want("unionAll", table("a").select(["id"]).where("x").eq(1)
+  .unionAll(table("b").select(["id"]).where("x").eq(2))
+  .orderDesc("id").limit(5).build(),
+  "SELECT \"id\" FROM \"a\" WHERE \"x\" = ?1 UNION ALL SELECT \"id\" FROM " +
+  "\"b\" WHERE \"x\" = ?2 ORDER BY \"id\" DESC LIMIT 5", [1, 2]);
+want("unionChain", table("a").select(["id"]).union(table("b").select(["id"]))
+  .union(table("c").select(["id"])).build(),
+  "SELECT \"id\" FROM \"a\" UNION SELECT \"id\" FROM \"b\" UNION SELECT " +
+  "\"id\" FROM \"c\"", []);
+want("unionWith", table("a").select(["id"]).union(table("b").select(["id"]))
+  .with("r", table("u").select(["id"]).where("x").gt(1).build(), []).build(),
+  "WITH \"r\" AS (SELECT \"id\" FROM \"u\" WHERE \"x\" > ?1) SELECT \"id\" " +
+  "FROM \"a\" UNION SELECT \"id\" FROM \"b\"", [1]);
+same("unionEquivalence",
+  table("a").select(["id"]).union(table("b").select(["id"])).build(),
+  union({queries: [select({table: "a", columns: ["id"]}),
+    select({table: "b", columns: ["id"]})]}));
+
 // `table()` is a prototype: a verb copies it, so two statements do not share
 // conditions, and `build()` never changes what the caller named.
 let base = table("people");
@@ -235,5 +270,15 @@ failed("caseUnfinished", pcall(() => case_("x").when("a").lt(1).build()),
   "std.sql.case: the previous 'when' needs a 'then' value");
 failed("caseDoubleWhen", pcall(() => case_("x").when("a").lt(1).when("b")),
   "std.sql.case: the previous 'when' needs a 'then' value");
+
+failed("unionNoStatement",
+  pcall(() => table("t").union(table("u").select(["id"]))),
+  "std.sql.table: no statement was started (call select, insert, insertMany, " +
+  "upsert, update or delete)");
+failed("unionBadMember", pcall(() => table("a").select(["id"]).union(1)),
+  "std.sql.union: a member must be a statement or a builder");
+failed("unionDirection", pcall(() => table("a").select(["id"])
+  .union(table("b").select(["id"])).orderBy("x", "sideways")),
+  "std.sql.union: an order direction must be 'asc' or 'desc'");
 
 print("std.sql builder ok");

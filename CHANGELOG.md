@@ -92,7 +92,12 @@ may change between minor versions.
   `case_(alias).when(column).lt(18).then("minor").otherwise("adult")`, with
   `whenRaw`/`whenExists`/`whenNotExists` for a branch without a column. An `or`
   groups with the condition before it, so the precedence is explicit in the
-  SQL, and a condition or a `CASE` branch left half written is a clear error. The options-map functions stay public as the low-level
+  SQL, and a condition or a `CASE` branch left half written is a clear error.
+  An order entry is a column name, a `{sql}` expression or a `case_()` column,
+  and its parameters bind after the ones the `WHERE` used; `havingRaw(sql)`
+  covers an aggregate no column names; and `union(query)`/`unionAll(query)`
+  append a member and answer a compound with `with`/`orderBy`/`limit`/`offset`,
+  so every statement the module builds has a fluent form. The options-map functions stay public as the low-level
   layer the builder produces, so an existing program is unchanged.
   `tests/104_std_sql_builder.oskl` and `oskel.build_binary_104_std_sql_builder`
   pin it on the VM and in a compiled binary.

@@ -5707,8 +5707,10 @@ let q = table("people").select(["id", "name"])
 `notLike`, `inList`, `notInList`, `inQuery`, `notInQuery`, `between`,
 `isNull`, `notNull`, `eqColumn`, `neColumn`), `innerJoin`/`leftJoin`/
 `rightJoin`/`fullJoin`/`crossJoin` with `on`, `alias`, `distinct`, `groupBy`,
-`having`/`havingOr`, `orderBy`/`orderAsc`/`orderDesc`, `limit`, `offset`,
-`with`, `returning` and `updateColumns`. A select column may be a searched
+`having`/`havingOr`/`havingRaw`, `orderBy`/`orderAsc`/`orderDesc` (a column
+name, a `{sql}` expression or a `case_()` column), `limit`, `offset`, `with`,
+`returning` and `updateColumns`; `union`/`unionAll` compose a statement with
+another and answer a compound with `with`/`orderBy`/`limit`/`offset`. A select column may be a searched
 `CASE` built by `case_(alias).when(column).lt(18).then(value).otherwise(other)`
 (`whenRaw`/`whenExists`/`whenNotExists` for a branch without a column).
 `build()` answers `{sql, params}`; a table is a prototype, so one `table()`

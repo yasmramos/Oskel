@@ -289,11 +289,22 @@ table("people").alias("p").select(["p.id", "o.total"])
 | `.distinct()` | `SELECT DISTINCT`. |
 | `.groupBy([...])` | `GROUP BY ...` |
 | `.having(column)` / `.havingOr(column)` | A condition on the grouped rows. |
-| `.orderBy(column, "asc" or "desc")`, `.orderAsc(column)`, `.orderDesc(column)` | `ORDER BY ...` |
+| `.havingRaw(sql)` | `HAVING <sql>`, for an aggregate no column names. |
+| `.orderBy(entry, "asc" or "desc")`, `.orderAsc(entry)`, `.orderDesc(entry)` | `ORDER BY ...`; an entry is a column name, a `{sql}` expression or a `case_()` column. |
 | `.limit(n)`, `.offset(n)` | `LIMIT n`, `OFFSET n` |
 | `.with(name, query, columns)` | A CTE; `query` is another statement's `{sql, params}`. |
 | `.returning(names)` | `RETURNING ...`; a name or an array of names. |
 | `.build()` | `{sql, params}`. |
+
+An order entry carries its own parameters, so a `CASE` there binds after the
+ones the `WHERE` already used:
+
+```oskl
+table("t").select(["id"]).where("x").eq(9)
+  .orderDesc(case_("").when("a").eq(1).then(0).otherwise(1).build());
+// SELECT "id" FROM "t" WHERE "x" = ?1
+//   ORDER BY CASE WHEN "a" = ?2 THEN ?3 ELSE ?4 END DESC   → [9, 1, 0, 1]
+```
 
 A CTE is another statement's result, and its parameters are renumbered to
 follow the ones already bound:
@@ -307,6 +318,25 @@ table("orders").select(["id"]).with("recent", recent, []).where("total").gt(5);
 
 `update` and `delete` take `.orderBy()` and `.limit()` as well; SQLite's grammar
 rejects `RETURNING` on that form, so the pair is reported instead of emitted.
+
+### Compounding statements
+
+`union(query)` and `unionAll(query)` append a member and answer a compound
+builder, with `union`/`unionAll`/`all`, `with`, `orderBy`/`orderAsc`/
+`orderDesc`, `limit`, `offset` and `build()`. A member is a builder or a built
+statement, and its parameters are renumbered to follow the earlier ones:
+
+```oskl
+table("open").select(["id"]).where("at").gt(10)
+  .unionAll(table("closed").select(["id"]))
+  .orderDesc("id").limit(5).build();
+// SELECT "id" FROM "open" WHERE "at" > ?1
+//   UNION ALL SELECT "id" FROM "closed" ORDER BY "id" DESC LIMIT 5
+```
+
+`all` is compound-wide, which is what the map layer's single flag expresses:
+`A UNION ALL B UNION ALL C`, never a mix of `UNION` and `UNION ALL` in one
+compound.
 
 ## The map layer
 
@@ -421,7 +451,8 @@ insert({table: "people", row: {name: "Ada"}, returning: ["id"]});
 ## Compound statements
 
 `union({queries, all?, orderBy?, limit?, offset?})` joins two or more
-statements; `all: true` keeps duplicates. The queries' parameters are
+statements (the builder's `union`/`unionAll` produce this call); `all: true`
+keeps duplicates. The queries' parameters are
 concatenated in order and renumbered, and `orderBy`/`limit`/`offset` apply to
 the whole compound:
 

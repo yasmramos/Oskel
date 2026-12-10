@@ -128,9 +128,9 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
   available as an options map, which is what the builder produces. Every value
   is bound and every name quoted, a subquery renumbers its parameters to follow
   the ones already bound, a select column may be a searched `CASE`
-  (`case_("g").when("age").lt(18).then("minor")`), `union` composes
-  statements, and `update`/`delete` take `orderBy`/`limit` (never with
-  `returning`).
+  (`case_("g").when("age").lt(18).then("minor")`), `union`/`unionAll` compose
+  a statement with another, and `update`/`delete` take `orderBy`/`limit`
+  (never with `returning`).
   `minify` collapses a statement to one line without comments and `format`
   lays it out clause per line, both on the token stream. It opens no database
   and imports no driver; `std.sqlite` remains the driver, and the two compose.
