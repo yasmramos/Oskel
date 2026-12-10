@@ -14,6 +14,12 @@ may change between minor versions.
   clear control and a `withSearch(onSearch)` callback that runs on Return and
   on clear. It is plain Oskel over the portable surface;
   `examples/ui/search_field.oskl` and its screenshot show a package search.
+- **Time picker.** `std.ui.TimePicker` is a `TextField` for `HH:MM`:
+  `hour`/`minute`, `setTime`, `withStep` and Up/Down stepping that wraps at
+  midnight. A partial edit stays in the field without raising, and
+  `onChange(value)` runs only for a valid time. It is plain Oskel over the
+  portable surface; `examples/ui/time_picker.oskl` and its screenshot show a
+  scheduling form.
 
 - **Context menus.** `std.ui.ContextMenu` opens a `Menu` at a pointer
   position, clamps the panel to the viewport, closes on selection or an
