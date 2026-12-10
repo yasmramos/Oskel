@@ -181,6 +181,16 @@ may change between minor versions.
   `tests/native_build_sql.oskl`, `oskel.build_binary_101_std_sql` and
   `oskel.build_wasm_sql`.
 
+- **Path helpers in `std.fs.dir`.** `makePath` creates a directory and every
+  missing parent (idempotent, and a lost race with another process is not an
+  error), `abspath` resolves a path against the current directory, `files`
+  lists the regular files below a tree and `find(path, pattern)` filters them
+  by basename with the glob syntax of `std.glob` (`*`, `?`, `[...]`, `{a,b}`).
+  `removeTree` removes a tree recursively without following a symbolic link,
+  `copyTree` copies one, `std.path.toSlashes` is public now and `split` uses
+  `push`, and the path header no longer claims the AOT backend lacks the
+  collection methods.
+
 ### Changed
 
 - **A lambda no longer needs a type annotation.** The strict signature rule
