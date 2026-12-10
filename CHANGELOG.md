@@ -11,6 +11,10 @@ may change between minor versions.
 
 ### Added
 
+- **Home, temporary directory and user in `std.os.process`.** `homeDir()`,
+  `tmpDir()` and `userName()` wrap `getenv` with the POSIX and Windows variable
+  names, and `tmpDir()` falls back to `/tmp` or `.`.
+
 - **Time picker.** `std.ui.TimePicker` is a `TextField` for `HH:MM`:
   `hour`/`minute`, `setTime`, `withStep` and Up/Down stepping that wraps at
   midnight. A partial edit stays in the field without raising, and
@@ -25,6 +29,12 @@ may change between minor versions.
   portable display list, so the VM, `oskel build` and WebAssembly agree on
   every rect. `examples/ui/sparkline.oskl` and its screenshot show a trend
   dashboard.
+- **Dialogs.** `std.ui.Dialog` wraps `Modal` with a wrapped message and a
+  caller-supplied button row, and `std.ui.ConfirmDialog` is the Cancel/confirm
+  helper over it. Both stay on the portable Oskel surface, so the VM,
+  `oskel build` and WebAssembly share the layout, focus trap and close paths.
+  `examples/ui/dialog.oskl` and its screenshot show the destructive
+  confirmation case.
 - **Lazy log messages.** A `std.log` message may be a `() -> string` producer,
   so `logger.info(() => "slow " + str(ms))` builds the text only when the
   level is enabled. A plain string keeps working, and the fields map is
@@ -81,6 +91,12 @@ may change between minor versions.
   Oskel over the portable surface, so the VM, `oskel build` and WebAssembly
   agree on layout, display list, focus and interaction.
   `examples/ui/widgets_batch3.oskl` and its screenshot show the batch.
+- **Folding ranges in the language server.** `textDocument/foldingRange`
+  folds every multi-line brace block and each run of consecutive imports, with
+  the closing brace left visible. It uses the lexer rather than the parser, so
+  a document with a syntax error still folds. The ABI endpoint is
+  `oskel_frontend_folding_ranges`, shared by the C++ server and the Oskel image.
+
 - **Document symbols in the language server.** `textDocument/documentSymbol`
   returns the file outline: every top-level declaration, private names
   included, with class, struct and enum members as children. Each node carries
@@ -235,6 +251,20 @@ may change between minor versions.
   `tests/native_build_sql.oskl`, `oskel.build_binary_101_std_sql` and
   `oskel.build_wasm_sql`.
 
+- **`JsonReader` in `std.json`.** A forward-only reader over a string of JSON
+  values (JSON Lines or whitespace-separated): `next()`, `eof()` and
+  `position()`, so a stream is parsed one value at a time without an
+  intermediate array.
+
+- **JSON Patch in `std.json`.** `setPointer`, `addPointer`, `removePointer` and
+  `applyPatch`/`tryApplyPatch` (RFC 6902: `add`, `remove`, `replace`, `test`,
+  `copy`, `move`) work on a deep copy, so the input is never mutated and a
+  failed patch leaves it untouched.
+
+- **OS separators in `std.os`.** `pathSeparator()`, `lineSeparator()` and
+  `envSeparator()` answer the platform's separators from `platform()`, so they
+  are identical on the VM and in a binary and need no host.
+
 - **JSON Pointer in `std.json`.** `pointer(document, path)`,
   `tryPointer(document, path)` and `hasPointer(document, path)` resolve RFC 6901
   pointers over a parsed document, with `~0`/`~1` escaping and the array-index
@@ -286,6 +316,16 @@ may change between minor versions.
   portable surface, and the VM, AOT and WebAssembly fixtures still agree.
 
 ### Fixed
+
+- **The grammar's type-annotation rule is a regex Oniguruma can compile.**
+  `editors/vscode/syntaxes/oskel.tmLanguage.json` matched a capitalised user
+  type after a colon with `(?<=:\s*)[A-Z][A-Za-z0-9_]*\b`, a look-behind that
+  can match more than one length; Oniguruma — the tokenizer of both VS Code and
+  NetBeans — rejects it. VS Code dropped the rule silently, so the annotation
+  was never highlighted, and the NetBeans module threw while it rebuilt the
+  token hierarchy, which left an `.oskl` file impossible to type into. The colon
+  is now part of the match and only the identifier is captured, and
+  `check_vscode_grammar.cmake` fails on any variable-length look-behind.
 
 - **Asynchronous socket reads decode a multibyte character split across two
   reads.** `std.internal.net_async.recvExact` decoded each `recvSome` result on

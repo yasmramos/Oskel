@@ -1,0 +1,49 @@
+// A destructive confirmation dialog over a settings page.
+//
+//   oskel examples/ui/dialog.oskl
+//   oskel examples/ui/dialog.oskl --dump
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 900;
+const HEIGHT = 600;
+
+let theme = ui.darkTheme();
+let dialog = ui.Dialog("Delete project?", "The project and every local change "
+                       + "will be removed. This cannot be undone.", 420, 220,
+                       () => nil);
+let cancel = ui.Button("Cancel", () => { _ = dialog.close(); });
+let remove = ui.Button("Delete", () => { _ = dialog.close(); })
+  .withStyle(theme.danger, theme.onAccent);
+_ = dialog.withButtons([cancel, remove]);
+
+let root = ui.Window("Oskel dialog", WIDTH, HEIGHT,
+  ui.Padding(24, ui.Column(14, [
+    ui.Text("Project settings", theme.fontHeading),
+    ui.Text("Changes are saved to the local workspace.", theme.fontBody)
+      .withColor(theme.muted),
+    ui.Panel(theme.surfaceAlt, 16, ui.Column(10, [
+      ui.Text("Workspace", theme.fontTitle),
+      ui.Text("acme-dashboard", theme.fontBody).withColor(theme.muted),
+      ui.Divider(),
+      ui.Text("4 packages, 12 files", theme.fontSmall).withColor(theme.muted),
+    ])).withSize(420, 180),
+  ])));
+_ = root.withOverlay(dialog, 0, 0);
+root.background = theme.background;
+ui.applyTheme(root, theme);
+ui.layout(root, WIDTH, HEIGHT);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  ui_window.run("Oskel dialog", root, WIDTH, HEIGHT, 0);
+}

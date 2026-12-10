@@ -88,6 +88,7 @@ import std.ui.widgets.TabView as TabViewClass;
 import std.ui.widgets.Sparkline as SparklineClass;
 import std.ui.widgets.Spinner as SpinnerClass;
 import std.ui.widgets.Modal as ModalClass;
+import std.ui.widgets.Dialog as DialogClass;
 import std.ui.widgets.ContextMenu as ContextMenuClass;
 import std.ui.widgets.Popover as PopoverClass;
 import std.ui.widgets.Toast as ToastClass;
@@ -160,6 +161,7 @@ let TabView = TabViewClass;
 let Sparkline = SparklineClass;
 let Spinner = SpinnerClass;
 let Modal = ModalClass;
+let Dialog = DialogClass;
 let ContextMenu = ContextMenuClass;
 let Popover = PopoverClass;
 let Toast = ToastClass;
@@ -224,6 +226,20 @@ fn imageRect(x: int, y: int, w: int, h: int,
   let fittedHeight = int(float(naturalHeight) * scale + 0.5);
   return [x + (w - fittedWidth) / 2, y + (h - fittedHeight) / 2,
           fittedWidth, fittedHeight];
+}
+
+// A Dialog with Cancel and a labelled confirm action. The confirm handler runs
+// before the dialog closes, so it can read or mutate the state the dialog was
+// about.
+fn ConfirmDialog(title: string, message: string, confirmLabel: string,
+                 onConfirm: function, onClose: any): any {
+  let dialog = Dialog(title, message, 380, 210, onClose);
+  let cancel = Button("Cancel", () => { _ = dialog.close(); });
+  let confirm = Button(confirmLabel, () => {
+    onConfirm();
+    _ = dialog.close();
+  });
+  return dialog.withButtons([cancel, confirm]);
 }
 
 // Copies a theme's palette and radii onto a widget tree. A field is replaced
@@ -1079,7 +1095,7 @@ fn _applyThemeNode(node: any, t: any): void {
       node.titleColor = t.text;
     }
     _themeRadius(node, t.radiusLarge);
-  } else if (kind == "Modal") {
+  } else if (kind == "Modal" || kind == "Dialog") {
     if (node.background == 0xFFFFFFFF) {
       node.background = t.surface;
     }
