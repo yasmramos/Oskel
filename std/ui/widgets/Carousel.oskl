@@ -1,0 +1,91 @@
+// `std.ui.widgets.Carousel` is a class module: one file, one public class.
+
+import std.ui.widgets.Button as Button;
+import std.ui.widgets.Column as Column;
+import std.ui.widgets.Padding as Padding;
+import std.ui.widgets.Row as Row;
+import std.ui.widgets.Text as Text;
+
+// One slide at a time with previous/next controls and a position label.
+// `goTo` wraps in both directions, so `next()` on the last slide returns to
+// the first. `onChange(index)` runs after every move.
+class Carousel extends Column {
+  slides: array = [];
+  index: int = 0;
+  onChange: function;
+  viewport: any;
+  controls: any;
+
+  fn init(slides: array, onChange: function) {
+    super(8, []);
+    self.slides = slides;
+    self.onChange = onChange;
+    self.viewport = Padding(0, Text("No slides", 14));
+    self.controls = Row(8, []);
+    self.children = [self.viewport, self.controls];
+    self._rebuild();
+  }
+
+  fn count(): int {
+    return len(self.slides);
+  }
+
+  fn current(): any {
+    if (len(self.slides) == 0) {
+      return nil;
+    }
+    return self.slides[self.index];
+  }
+
+  fn _rebuild() {
+    if (len(self.slides) == 0) {
+      self.viewport.child = Text("No slides", 14);
+    } else {
+      self.viewport.child = self.slides[self.index];
+    }
+    let previous = Button("<", () => {
+      _ = self.previous();
+    });
+    let next = Button(">", () => {
+      _ = self.next();
+    });
+    previous.withDisabled(len(self.slides) < 2);
+    next.withDisabled(len(self.slides) < 2);
+    self.controls.children = [
+      previous,
+      Text(str(self.index + 1) + " / " + str(len(self.slides)), 13),
+      next,
+    ];
+  }
+
+  fn _notify() {
+    if (self.onChange != nil) {
+      self.onChange(self.index);
+    }
+  }
+
+  fn goTo(index: int): bool {
+    if (len(self.slides) == 0) {
+      return false;
+    }
+    var target = index % len(self.slides);
+    if (target < 0) {
+      target = target + len(self.slides);
+    }
+    if (target == self.index) {
+      return false;
+    }
+    self.index = target;
+    self._rebuild();
+    self._notify();
+    return true;
+  }
+
+  fn next(): bool {
+    return self.goTo(self.index + 1);
+  }
+
+  fn previous(): bool {
+    return self.goTo(self.index - 1);
+  }
+}
