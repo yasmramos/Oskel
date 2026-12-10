@@ -11,6 +11,14 @@ may change between minor versions.
 
 ### Added
 
+- **Workspace symbols in the language server.** `workspace/symbol` returns the
+  public top-level declarations of every `.oskl` file under the workspace root,
+  filtered by a case-insensitive substring, so a declaration is findable before
+  any open document imports it. The scan skips VCS metadata, build output and
+  dependency directories and caps the result at 200. It is the ABI endpoint
+  `oskel_frontend_workspace_symbols`, shared by the C++ server and the Oskel
+  image.
+
 - **Workspace configuration in the language server.** `oskel-lsp` reads
   `rootUri`/`rootPath` and `initializationOptions` on `initialize`, and the same
   shape from `workspace/didChangeConfiguration`. `moduleRoot` and `packagesDir`

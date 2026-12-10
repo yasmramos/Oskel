@@ -125,6 +125,7 @@ def main():
         check(completion.get("resolveProvider") is False, "completion resolve provider")
         check(capabilities.get("hoverProvider") is True, "hover provider")
         check(capabilities.get("definitionProvider") is True, "definition provider")
+        check(capabilities.get("workspaceSymbolProvider") is True, "workspace symbol provider")
         check(
             capabilities.get("renameProvider", {}).get("prepareProvider") is True,
             "rename provider",
@@ -1056,6 +1057,31 @@ def main():
             check(
                 location["uri"] == (config_modules / "helper.oskl").as_uri(),
                 "configured module root names the module file",
+            )
+
+        symbol_dir = pathlib.Path(cross_dir.name) / "symbols"
+        symbol_dir.mkdir()
+        symbol_file = symbol_dir / "alpha.oskl"
+        symbol_file.write_text(
+            "fn alphaTarget(): int {\n  return 1;\n}\n", encoding="utf-8"
+        )
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "id": 91,
+                "method": "workspace/symbol",
+                "params": {"query": "alphatarget"},
+            }
+        )
+        response = client.wait_for(lambda m: m.get("id") == 91, "workspace symbols")
+        symbols = response.get("result")
+        check(isinstance(symbols, list) and len(symbols) == 1, "workspace symbol result")
+        if isinstance(symbols, list) and symbols:
+            check(symbols[0].get("name") == "alphaTarget", "workspace symbol name")
+            check(symbols[0].get("kind") == 12, "workspace symbol kind")
+            check(
+                symbols[0].get("location", {}).get("uri") == symbol_file.as_uri(),
+                "workspace symbol location",
             )
 
         client.send({"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": None})
