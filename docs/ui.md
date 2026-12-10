@@ -45,6 +45,12 @@ files, a line-numbered `CodeEditor` and an open `Combobox`.
 
 ![Oskel widget batch 3](../examples/ui/screenshots/widgets_batch3.png)
 
+`examples/ui/sparkline.oskl` shows two trend cards and a full-width line over
+the dark theme: a line sparkline for requests, a bar sparkline for errors and a
+pinned range for the latency series.
+
+![Oskel sparklines](../examples/ui/screenshots/sparkline.png)
+
 The gallery uses the dark palette and shows the application widgets together:
 `Select`, `Spinner`, `Badge`, `TabView`, `Breadcrumb` and a resizable `Table`
 in a rounded panel, with a progress bar, switch and checkbox footer and a
@@ -484,6 +490,7 @@ they are not part of the public API and are not documented for users.
 | `Tooltip(message)` | floating label primitive; `show`, `showFor(ms)`, `hide`, `withVisible`, `withTimeout(ms)`, `withStyle` and `withSize` adjust it. It never takes focus or pointer events. Place it with `Window.withOverlay(tooltip, x, y)` and toggle it from the owner's hover state; a timeout hides it through `ui.tickAnimations(root)` |
 | `Button(label, onClick)` | blue button with white text, distinct hover/pressed shades and a focus ring |
 | `PasswordField(value, placeholder, onChange)` | a `TextField` that renders one `mask` per character. `reveal` (or `withReveal(true)`) shows the value, and the right-edge `show`/`hide` control toggles it; `text()` always returns the real value |
+| `TagInput(tags, placeholder, onTags)` | a row of removable `Chip`s over a `TextField`. A comma or Return commits the current word, a chip click removes it, duplicates and blanks are ignored; `addTag`, `removeTag`, `setTags`, `values()` and `text()` edit or read the list |
 | `Button(...).withStyle(background, color)` | explicit colours; hover and pressed reuse the background |
 | `Button(...).withStates(background, hoverBackground, pressedBackground, color)` | explicit colours for each pointer state |
 | `Checkbox(label, checked, onChange)` | 16 px box plus label; a click or Space toggles `checked` and calls `onChange(checked)`. A checked box paints a `✓` glyph; `withMark(glyph, size, color)` replaces it (an empty glyph keeps only the filled square) |
@@ -493,6 +500,7 @@ they are not part of the public API and are not documented for users.
 | `Slider(min, max, value, onChange)` | integer slider, horizontal by default; a click or drag sets `value`, the arrow keys adjust it while focused, and every change calls `onChange(value)`. `withVertical(true)` makes it vertical, fills upward from the bottom and swaps its preferred dimensions (24 × 160 by default); Up increases and Down decreases. `withStep(step)` snaps to a grid, `withTicks(step)` draws a mark every `step` values (`withTicks(0)` hides them), `withTickColor(color)` sets the tick colour, and `withStyle(trackColor, fillColor, thumbColor)` sets the track, fill and thumb colours |
 | `DoubleSlider(min, max, value, onChange)` | floating-point slider, horizontal by default; it maps a fixed internal grid to `[min, max]`, so the drawing, pointer hit testing and focus ring are the same path as `Slider`. A click or drag sets `value`, the arrow keys adjust it while focused, and every change calls `onChange(value)`. `withStep(step)` snaps to a decimal grid, `withVertical(true)` swaps the axes, `withTicks(step)` draws marks (`withTicks(0)` hides them), `withTickColor(color)` sets the tick colour, and `withStyle(trackColor, fillColor, thumbColor)` sets the track, fill and thumb colours |
 | `ProgressBar(value, max)` | horizontal track with a fill; `setValue(value)` clamps to `0..max` and `percent()` reports the rounded percentage. `withStyle(trackColor, fillColor, color)`, `withLabel(true)` and `withHeight(px)` adjust it. `withIndeterminate(true)` turns it into an animated loading bar: `tick()` advances a moving segment and `ui.tickAnimations(root)` does it from the window loop; the label is hidden, `isIndeterminate()` reports the mode and `withIndeterminate(false)` restores the determinate fill. Display-only |
+| `Sparkline(values, width, height)` | small trend chart: scales `values` into the box and draws a continuous line, or a row of bars with `withBars(true)`. `withRange(min, max)` pins the vertical scale, `withStyle(color, background)` sets the line and background, and `withGap(px)`, `withPadding(px)`, `withLineWidth(px)` and `withLastPoint(bool)` adjust the plot. Display-only |
 | `Pagination(page, pageCount, onChange)` | previous, one button per page and next; a click selects the page under the pointer, Left/Right (or Up/Down) move one page while focused and Home/End jump to the ends. `select(page)`, `selectFirst()` and `selectLast()` are programmatic; `withStyle(background, activeBackground, hoverBackground, color, activeColor)`, `withSize(paddingX, paddingY, size)` and `withGap(px)` adjust it |
 | `Stepper(value, min, max, step, onChange)` | numeric value between minus and plus buttons; a click, Left/Right or Up/Down adjusts it while focused and `onChange(value)` runs on every change. `withRange(min, max)`, `withStep(step)`, `withSize(buttonWidth, size)` and `withStyle(background, buttonBackground, hoverBackground, color)` adjust it; `selectFirst()` and `selectLast()` jump to the bounds |
 | `Rating(value, max, onChange)` | row of stars; a click sets the value, clicking the same star clears it to zero, and Left/Right while focused adjust it, Home/End jump to the ends. `withGlyphs(filled, empty)`, `withSize(px)`, `withGap(px)`, `withStyle(color, emptyColor, hoverColor)` and `withDisabled(true)` adjust it. Hovering previews the value without changing it |

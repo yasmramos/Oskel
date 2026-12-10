@@ -1,0 +1,341 @@
+// `std.database`: the standard database API over the SQLite driver.
+//
+// The test uses an in-memory database, so it needs no file and no cleanup.
+// `tests/build_hosted_sqlite.cmake` runs this same file through
+// `oskel build --mode hosted --link-lib sqlite3` and compares the output with
+// the VM's; `tests/native_build_database_freestanding.oskl` pins the clean
+// freestanding rejection. `tests/native_build_database.oskl` is the portable
+// half: the same API over a driver written in the test, with no SQLite.
+
+import std.database as db;
+import std.database.sqlite;
+import std.sql;
+
+fn run(): void {
+  // --- registry and URLs --------------------------------------------------
+
+  assertEq(db.version(), "1.0");
+  assertEq(len(db.drivers()), 1);
+  assertEq(db.drivers()[0].name(), "sqlite");
+  db.register(sqlite.driver());
+  assertEq(len(db.drivers()), 1);
+
+  let unknown = db.tryConnect("nope://x");
+  assertEq(unknown.ok, false);
+  assertEq(unknown.error.sqlState, db.SQLSTATE_CONNECTION_FAILED);
+  assertEq(unknown.error.message.indexOf("sqlite") >= 0, true);
+
+  let invalid = db.tryConnect("not a url");
+  assertEq(invalid.ok, false);
+  assertEq(invalid.error.sqlState, db.SQLSTATE_CONNECTION_FAILED);
+
+  assertEq(db.redact("postgres://ada:secret@host/app"),
+    "postgres://ada:***@host/app");
+  assertEq(db.redact("sqlite::memory:"), "sqlite::memory:");
+
+  let parsed = db.parseUrl("sqlite::memory:?mode=ro");
+  assertEq(parsed.scheme, "sqlite");
+  assertEq(parsed.path, ":memory:");
+  assertEq(parsed.params.mode, "ro");
+
+  // --- connect, DDL, DML ---------------------------------------------------
+
+  let conn = db.connect("sqlite::memory:");
+  defer { conn.close(); }
+  assertEq(conn.driver, "sqlite");
+  assertEq(conn.url(), "sqlite::memory:");
+  assertEq(conn.autocommit(), true);
+  assertEq(conn.inTransaction(), false);
+  assertEq(conn.isolation(), db.SERIALIZABLE);
+
+  conn.exec("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, score REAL, born TIMESTAMP)");
+  let first = conn.run("INSERT INTO people (name, score, born) VALUES (?, ?, ?)",
+    "Ada", 9.5, "1815-12-10");
+  assertEq(first.changes, 1);
+  assertEq(first.lastInsertId, 1);
+  conn.run("INSERT INTO people (name, score, born) VALUES (?, ?, ?)",
+    "Grace", 9.75, nil);
+
+  let rows = conn.all("SELECT id, name, score FROM people ORDER BY id");
+  assertEq(len(rows), 2);
+  assertEq(rows[0].id, 1);
+  assertEq(rows[0].name, "Ada");
+  assertEq(rows[0].score, 9.5);
+  assertEq(rows[1].name, "Grace");
+
+  // `std.sql` builds the text and the parameter array; `{sql, params}` goes
+  // straight into the API.
+  let named = sql.bindNamed("SELECT id, name FROM people WHERE name = :name",
+    {":name": "Ada"});
+  let namedRows = conn.all(named);
+  assertEq(len(namedRows), 1);
+  assertEq(namedRows[0].name, "Ada");
+
+  // --- prepared statement --------------------------------------------------
+
+  let stmt = conn.prepare("SELECT name FROM people WHERE id = ?");
+  defer { stmt.close(); }
+  assertEq(stmt.parameterCount(), 1);
+  assertEq(stmt.columnCount(), 1);
+  assertEq(stmt.columns(), ["name"]);
+  assertEq(stmt.meta()[0].name, "name");
+  assertEq(stmt.meta()[0].type, db.TYPE_TEXT);
+
+  stmt.bind([2]);
+  assertEq(stmt.step(), true);
+  assertEq(stmt.row().name, "Grace");
+  assertEq(stmt.step(), false);
+  stmt.reset();
+  stmt.set(0, 1);
+  assertEq(stmt.step(), true);
+  assertEq(stmt.row().name, "Ada");
+  stmt.reset();
+  stmt.clearBindings();
+  assertEq(stmt.step(), false);
+
+  let tooMany = conn.prepare("SELECT id FROM people WHERE id = ?");
+  defer { tooMany.close(); }
+  let tooManyResult = tooMany.tryBind([1, 2]);
+  assertEq(tooManyResult.ok, false);
+  assertEq(tooManyResult.error.sqlState, db.SQLSTATE_INVALID_PARAMETER);
+
+  let badValue = conn.prepare("SELECT id FROM people WHERE id = ?");
+  defer { badValue.close(); }
+  let badValueResult = badValue.tryBind([{a: 1}]);
+  assertEq(badValueResult.ok, false);
+  assertEq(badValueResult.error.sqlState, db.SQLSTATE_DATATYPE_MISMATCH);
+
+  let badSet = badValue.trySet(5, 1);
+  assertEq(badSet.ok, false);
+  assertEq(badSet.error.sqlState, db.SQLSTATE_INVALID_PARAMETER);
+
+  let badBind = badValue.tryBind("not an array");
+  assertEq(badBind.ok, false);
+  assertEq(badBind.error.sqlState, db.SQLSTATE_INVALID_PARAMETER);
+
+  // --- result set ----------------------------------------------------------
+
+  let rs = conn.query("SELECT id, name, score FROM people ORDER BY id");
+  defer { rs.close(); }
+  assertEq(rs.columns(), ["id", "name", "score"]);
+  let meta = rs.meta();
+  assertEq(meta[0].name, "id");
+  assertEq(meta[0].type, db.TYPE_INTEGER);
+  assertEq(meta[1].type, db.TYPE_TEXT);
+  assertEq(meta[2].type, db.TYPE_REAL);
+
+  assertEq(rs.next(), true);
+  assertEq(rs.get("id"), 1);
+  assertEq(rs.get(0), 1);
+  assertEq(rs.row().name, "Ada");
+  assertEq(rs.next(), true);
+  assertEq(rs.get("name"), "Grace");
+  assertEq(rs.next(), false);
+  assertEq(rs.next(), false);
+
+  let duplicate = conn.query("SELECT id AS x, name AS x FROM people WHERE id = 1");
+  defer { duplicate.close(); }
+  assertEq(duplicate.next(), true);
+  assertEq(duplicate.get(0), 1);
+  assertEq(duplicate.get(1), "Ada");
+
+  let materialized = conn.query("SELECT id FROM people ORDER BY id");
+  let materializedRows = materialized.rows();
+  materialized.close();
+  assertEq(len(materializedRows), 2);
+
+  var eachCount = 0;
+  let each = conn.query("SELECT id FROM people");
+  defer { each.close(); }
+  each.each((row) => { eachCount += 1; });
+  assertEq(eachCount, 2);
+
+  let beforeNext = conn.query("SELECT id FROM people");
+  let beforeNextResult = pcall(() => beforeNext.get("id"));
+  assertEq(beforeNextResult.ok, false);
+  let beforeNextIndex = pcall(() => beforeNext.get(0));
+  assertEq(beforeNextIndex.ok, false);
+  beforeNext.close();
+
+  let unknownColumn = conn.query("SELECT id FROM people");
+  unknownColumn.next();
+  let unknownColumnResult = pcall(() => unknownColumn.get("nope"));
+  assertEq(unknownColumnResult.ok, false);
+  unknownColumn.close();
+
+  let closedCursor = conn.query("SELECT id FROM people");
+  closedCursor.close();
+  let closedCursorResult = pcall(() => closedCursor.next());
+  assertEq(closedCursorResult.ok, false);
+
+  // --- execute / generated keys -------------------------------------------
+
+  let select = conn.prepare("SELECT id, name FROM people ORDER BY id");
+  defer { select.close(); }
+  assertEq(select.execute(), true);
+  let selected = select.getResultSet();
+  assertEq(selected.next(), true);
+  assertEq(selected.get("name"), "Ada");
+  assertEq(selected.next(), true);
+  assertEq(selected.get("name"), "Grace");
+  assertEq(selected.next(), false);
+  assertEq(selected.next(), false);
+  assertEq(select.getUpdateCount(), -1);
+
+  let insert = conn.prepare("INSERT INTO people (name) VALUES (?)");
+  defer { insert.close(); }
+  insert.bind(["Linus"]);
+  assertEq(insert.execute(), false);
+  assertEq(insert.getResultSet(), nil);
+  assertEq(insert.getUpdateCount(), 1);
+  assertEq(len(insert.generatedKeys()), 1);
+  assertEq(insert.generatedKeys()[0] > 0, true);
+
+  let selectAsUpdate = conn.prepare("SELECT id FROM people");
+  defer { selectAsUpdate.close(); }
+  let notUpdate = selectAsUpdate.tryUpdate();
+  assertEq(notUpdate.ok, false);
+  assertEq(notUpdate.error.sqlState, db.SQLSTATE_FEATURE_NOT_SUPPORTED);
+
+  let selectAsRun = conn.tryRun("SELECT id FROM people");
+  assertEq(selectAsRun.ok, false);
+  assertEq(selectAsRun.error.sqlState, db.SQLSTATE_FEATURE_NOT_SUPPORTED);
+
+  // --- batch ---------------------------------------------------------------
+
+  let batch = conn.prepare("INSERT INTO people (name) VALUES (?)");
+  defer { batch.close(); }
+  batch.addBatch(["B1"]);
+  batch.addBatch(["B2"]);
+  let batchResults = batch.executeBatch();
+  assertEq(len(batchResults), 2);
+  assertEq(batchResults[0].changes, 1);
+  batch.clearBatch();
+  assertEq(len(batch.executeBatch()), 0);
+
+  // --- transactions --------------------------------------------------------
+
+  conn.transaction(() => {
+    conn.run("INSERT INTO people (name) VALUES (?)", "Tx");
+  });
+  assertEq(conn.inTransaction(), false);
+
+  let failed = pcall(() => conn.transaction(() => {
+    conn.run("INSERT INTO people (name) VALUES (?)", "Rollback");
+    panic("boom");
+  }));
+  assertEq(failed.ok, false);
+  assertEq(conn.inTransaction(), false);
+  assertEq(len(conn.all("SELECT id FROM people WHERE name = 'Rollback'")), 0);
+
+  conn.begin();
+  assertEq(conn.inTransaction(), true);
+  let nested = pcall(() => conn.begin());
+  assertEq(nested.ok, false);
+  conn.rollback();
+  assertEq(conn.inTransaction(), false);
+
+  conn.begin();
+  conn.run("INSERT INTO people (name) VALUES (?)", "S1");
+  conn.savepoint("sp1");
+  conn.run("INSERT INTO people (name) VALUES (?)", "S2");
+  conn.rollbackTo("sp1");
+  conn.releaseSavepoint("sp1");
+  conn.commit();
+  assertEq(len(conn.all("SELECT id FROM people WHERE name LIKE 'S%'")), 1);
+
+  let autocommit = db.connect("sqlite::memory:");
+  defer { autocommit.close(); }
+  autocommit.exec("CREATE TABLE t (n INTEGER)");
+  autocommit.setAutocommit(false);
+  assertEq(autocommit.inTransaction(), true);
+  autocommit.run("INSERT INTO t VALUES (?)", 1);
+  autocommit.setAutocommit(true);
+  assertEq(autocommit.inTransaction(), false);
+  assertEq(len(autocommit.all("SELECT n FROM t")), 1);
+  autocommit.setAutocommit(false);
+  autocommit.run("INSERT INTO t VALUES (?)", 2);
+  autocommit.rollback();
+  assertEq(len(autocommit.all("SELECT n FROM t")), 1);
+
+  let isolation = db.connect("sqlite::memory:");
+  defer { isolation.close(); }
+  isolation.setIsolation(db.READ_COMMITTED);
+  assertEq(isolation.isolation(), db.READ_COMMITTED);
+  let beginResult = pcall(() => isolation.begin());
+  assertEq(beginResult.ok, false);
+  assertEq(isolation.lastError().sqlState, db.SQLSTATE_FEATURE_NOT_SUPPORTED);
+  assertEq(isolation.inTransaction(), false);
+  let badIsolation = pcall(() => isolation.setIsolation("NOPE"));
+  assertEq(badIsolation.ok, false);
+
+  // --- errors --------------------------------------------------------------
+
+  let duplicateName = conn.tryRun("INSERT INTO people (name) VALUES (?)", "Ada");
+  assertEq(duplicateName.ok, false);
+  assertEq(duplicateName.error.code, 2067);
+  assertEq(duplicateName.error.sqlState, db.SQLSTATE_UNIQUE_VIOLATION);
+  assertEq(duplicateName.error.isUniqueViolation(), true);
+  assertEq(duplicateName.error.isConstraint(), true);
+  assertEq(duplicateName.error.driver, "sqlite");
+  assertEq(duplicateName.error.operation, "step");
+  assertEq(conn.lastError().sqlState, db.SQLSTATE_UNIQUE_VIOLATION);
+
+  let syntax = conn.tryQuery("SELEC 1");
+  assertEq(syntax.ok, false);
+  assertEq(syntax.error.sqlState, db.SQLSTATE_SYNTAX);
+
+  let missingTable = conn.tryQuery("SELECT * FROM missing_table");
+  assertEq(missingTable.ok, false);
+  assertEq(missingTable.error.sqlState, db.SQLSTATE_UNDEFINED_TABLE);
+
+  let missingColumn = conn.tryQuery("SELECT nope FROM people");
+  assertEq(missingColumn.ok, false);
+  assertEq(missingColumn.error.sqlState, db.SQLSTATE_UNDEFINED_COLUMN);
+
+  let wrongType = conn.tryRun("INSERT INTO people (name) VALUES (?)", {a: 1});
+  assertEq(wrongType.ok, false);
+  assertEq(wrongType.error.sqlState, db.SQLSTATE_DATATYPE_MISMATCH);
+
+  let closed = db.connect("sqlite::memory:");
+  closed.close();
+  assertEq(closed.isClosed(), true);
+  let closedQuery = closed.tryQuery("SELECT 1");
+  assertEq(closedQuery.ok, false);
+  assertEq(closedQuery.error.sqlState, db.SQLSTATE_CONNECTION_CLOSED);
+  assertEq(closed.lastError().sqlState, db.SQLSTATE_CONNECTION_CLOSED);
+  closed.close();
+
+  // --- metadata and the connection helper ---------------------------------
+
+  let info = conn.meta();
+  assertEq(info.driver, "sqlite");
+  assertEq(info.url, "sqlite::memory:");
+  assertEq(info.autocommit, true);
+  assertEq(info.isolation, db.SERIALIZABLE);
+  assertEq(info.inTransaction, false);
+  assertEq(info.closed, false);
+  assertEq(info.path, ":memory:");
+  assertEq(info.readOnly, false);
+
+  let total = db.withConnection("sqlite::memory:", (c) => {
+    c.exec("CREATE TABLE t (n INTEGER)");
+    c.run("INSERT INTO t VALUES (?)", 5);
+    return c.all("SELECT n FROM t")[0].n;
+  });
+  assertEq(total, 5);
+
+  // --- registry removal ----------------------------------------------------
+
+  db.unregister("sqlite");
+  assertEq(len(db.drivers()), 0);
+  let noDriver = db.tryConnect("sqlite::memory:");
+  assertEq(noDriver.ok, false);
+  assertEq(noDriver.error.sqlState, db.SQLSTATE_CONNECTION_FAILED);
+  db.register(sqlite.driver());
+  assertEq(len(db.drivers()), 1);
+
+  print("std.database ok");
+}
+
+run();

@@ -8,6 +8,11 @@ import org.openide.util.HelpCtx;
 import org.openide.util.Lookup;
 
 /** The panel behind the "Oskel" category the package registration declares. */
+@OptionsPanelController.SubRegistration(
+        location = "Oskel",
+        displayName = "#LBL_OptionsPanel",
+        keywords = "#Keywords_OptionsPanel",
+        keywordsCategory = "Oskel")
 public final class OskelOptionsPanelController extends OptionsPanelController {
 
     private final OskelOptionsPanel panel = new OskelOptionsPanel();

@@ -1,0 +1,41 @@
+// A tag editor with removable chips.
+//
+//   oskel examples/ui/tag_input.oskl
+//   oskel examples/ui/tag_input.oskl --dump
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 900;
+const HEIGHT = 600;
+
+let theme = ui.darkTheme();
+let tags = ui.TagInput(["rust", "zig", "go", "c++"], "Add a language",
+  ((values: array) => nil));
+
+let root = ui.Window("Oskel tag input", WIDTH, HEIGHT,
+  ui.Padding(24, ui.Column(16, [
+    ui.Text("Filter by language", theme.fontHeading),
+    ui.Text("Type a comma to commit a tag, click a chip to remove it.",
+      theme.fontBody).withColor(theme.muted),
+    ui.Panel(theme.surfaceAlt, 20, ui.Column(12, [
+      tags,
+      ui.Text(tags.text(), theme.fontBody).withColor(theme.muted),
+    ])).withSize(420, 150),
+  ])));
+root.background = theme.background;
+ui.applyTheme(root, theme);
+ui.layout(root, WIDTH, HEIGHT);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  ui_window.run("Oskel tag input", root, WIDTH, HEIGHT, 0);
+}

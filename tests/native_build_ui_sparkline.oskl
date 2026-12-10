@@ -1,0 +1,65 @@
+// A sparkline scales samples into a line or a row of bars.
+
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any, line: int): void {
+  if (actual != expected) {
+    panic("line " + str(line) + ": expected " + str(expected) + ", got " +
+        str(actual));
+  }
+}
+
+let line = ui.Sparkline([1, 4, 2, 8, 5], 120, 40);
+assertEq(line.measure(500, ((text: string, size: int) => len(text) * size)),
+    [120, 40], 11);
+
+let root = ui.Window("spark", 120, 40, line);
+ui.layout(root, 120, 40);
+let commands = ui.commands(root);
+assertEq(len(commands), 114, 16);
+assertEq(commands[0].kind, "rect", 17);
+assertEq(commands[0].w, 120, 18);
+assertEq(commands[1].x, 4, 19);
+assertEq(commands[113].w, 5, 20);
+
+// Without the last-point marker the line has one command per pixel.
+let plain = ui.Sparkline([1, 2], 80, 30).withLastPoint(false);
+let plainRoot = ui.Window("plain", 80, 30, plain);
+ui.layout(plainRoot, 80, 30);
+assertEq(len(ui.commands(plainRoot)), 73, 26);
+
+// Bars: one rect per sample, no line and no marker.
+let bars = ui.Sparkline([3, 6, 1], 120, 40).withBars(true).withGap(2);
+let barsRoot = ui.Window("bars", 120, 40, bars);
+ui.layout(barsRoot, 120, 40);
+let barCommands = ui.commands(barsRoot);
+assertEq(len(barCommands), 4, 33);
+assertEq(barCommands[1].w, 36, 34);
+assertEq(barCommands[2].x, 42, 35);
+assertEq(barCommands[3].x, 80, 36);
+assertEq(barCommands[1].h > barCommands[3].h, true, 37);
+
+// A pinned range clamps a sample below the minimum to the bottom edge.
+let pinned = ui.Sparkline([0, 10], 20, 20).withRange(2.0, 10.0)
+  .withPadding(0).withLastPoint(false).withLineWidth(1);
+let pinnedRoot = ui.Window("pinned", 20, 20, pinned);
+ui.layout(pinnedRoot, 20, 20);
+let pinnedCommands = ui.commands(pinnedRoot);
+assertEq(pinnedCommands[1].y, 19, 44);
+assertEq(pinnedCommands[20].y, 0, 45);
+
+// An empty series draws only its background.
+let empty = ui.Sparkline([], 40, 20).withStyle(0xFF2563EB, 0xFFF9FAFB);
+let emptyRoot = ui.Window("empty", 40, 20, empty);
+ui.layout(emptyRoot, 40, 20);
+assertEq(len(ui.commands(emptyRoot)), 2, 50);
+
+// The theme replaces the default line and marker colours.
+ui.applyTheme(emptyRoot, ui.darkTheme());
+assertEq(empty.color == ui.darkTheme().accent, true, 54);
+assertEq(empty.lastColor == ui.darkTheme().accent, true, 55);
+
+let first = ui.commands(root);
+let second = ui.commands(root);
+assertEq(str(first) == str(second), true, 58);
+print("ui sparkline ok");
