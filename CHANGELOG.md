@@ -11,6 +11,12 @@ may change between minor versions.
 
 ### Added
 
+- **Context menus.** `std.ui.ContextMenu` opens a `Menu` at a pointer
+  position, clamps the panel to the viewport, closes on selection or an
+  outside click, and keeps the menu's separators, checks, submenus and
+  keyboard navigation. It is plain Oskel over the portable surface.
+  `examples/ui/context_menu.oskl` and its screenshot show the project-row
+  actions.
 - **The third application-widget batch.** `std.ui` now exports `Accordion`,
   `Timeline`, `Drawer` and `CommandPalette`. `Accordion` reports its open
   sections and supports multiple expansion; `Timeline` renders status events;
