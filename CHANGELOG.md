@@ -22,6 +22,12 @@ may change between minor versions.
   portable surface; `examples/ui/time_picker.oskl` and its screenshot show a
   scheduling form.
 
+- **Dialogs.** `std.ui.Dialog` wraps `Modal` with a wrapped message and a
+  caller-supplied button row, and `std.ui.ConfirmDialog` is the Cancel/confirm
+  helper over it. Both stay on the portable Oskel surface, so the VM,
+  `oskel build` and WebAssembly share the layout, focus trap and close paths.
+  `examples/ui/dialog.oskl` and its screenshot show the destructive
+  confirmation case.
 - **Lazy log messages.** A `std.log` message may be a `() -> string` producer,
   so `logger.info(() => "slow " + str(ms))` builds the text only when the
   level is enabled. A plain string keeps working, and the fields map is
