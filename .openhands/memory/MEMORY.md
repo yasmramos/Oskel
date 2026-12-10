@@ -64,3 +64,24 @@
 
 - `CommandPalette` row text overlap fix (PR #932, commit `cff64fe`): label baseline `top + rowHeight/2 - 1`, hint baseline `top + rowHeight - 4`; fixture asserts `hintY - labelY >= 14`. The palette screenshot changed (`34a414a…`). Main moved again to #935 and the branch was merged and re-tested (1065/1065, `mergeable_state=clean`).
 - UI PR sweep 2026-12-07: all UI branches were dirty after main `e176abc`; the recurring conflicts are only `CMakeLists.txt` (duplicate both test blocks + the shared `-P` tail) and `tools/capture_ui_screenshots.py` (keep both entries). Sparkline is PR #953 (`41d0b84`); full suite 1082/1082. A `Window` stretches its child to the window box, so size the window when a fixture asserts a widget's declared width.
+
+## NetBeans module (`editors/netbeans`, `org.netbeans.modules.oskel`)
+
+- `check_netbeans_module.cmake` is the gate; run it by hand with **absolute**
+  `-DROOT`/`-DOSKEL` and `NETBEANS_HOME=/path/to/netbeans` to include the real
+  `ant netbeans` build (CTest skips that step without the env var).
+- Toggle comment: the platform action (`ExtKit.toggleCommentAction`) is built
+  around a line-comment prefix and stays **disabled** for a kit with no syntax
+  support. A kit can replace it by returning its own action under that name from
+  `getCustomActions()` (merged last, per MIME). Edit through `AbstractDocument`
+  (one `replace` = one undoable edit); `BaseDocument` needs `LineDocument` and
+  `CustomUndoDocument` on the compile classpath, which are not exported.
+- Folding: a `FoldManager` behind `@MimeRegistration(service = FoldManagerFactory.class)`,
+  `editor.fold` in `nbproject/project.xml`. Diff the found ranges against the
+  existing folds (`range.equals`, `manager.isCollapsed`) so an expanded block
+  stays expanded; drop a pair that starts inside another block and ends outside.
+- Verify in a real IDE (Xvfb :99 + openbox, `--userdir /tmp/nbuserN`,
+  `--clusters ...::/tmp/nboskel`), not only by compiling: `Ctrl-/`, `Ctrl--`
+  (collapse-fold) and `Ctrl-Shift--` (collapse-all) are what a `--nogui` run
+  cannot see. Screenshots: `import -window root` at 1600x1000, cropped/uncropped
+  into `editors/netbeans/docs/`.
