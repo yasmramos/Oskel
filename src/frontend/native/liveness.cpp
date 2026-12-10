@@ -5,7 +5,9 @@
 namespace oskel::native {
 namespace {
 
-bool inRange(const RegSet& set, int reg) { return reg >= 0 && reg < static_cast<int>(set.registers()); }
+bool inRange(const RegSet& set, int reg) {
+  return reg >= 0 && reg < static_cast<int>(set.registers());
+}
 
 }  // namespace
 

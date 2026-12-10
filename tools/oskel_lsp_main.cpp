@@ -103,6 +103,69 @@ size_t lastLineIndex(const std::string& text) {
   return static_cast<size_t>(std::count(text.begin(), text.end(), '\n'));
 }
 
+size_t utf16ColumnToByte(const std::string& line, int character) {
+  if (character <= 0) return 0;
+  int units = 0;
+  size_t index = 0;
+  while (index < line.size() && units < character) {
+    const unsigned char c = static_cast<unsigned char>(line[index]);
+    size_t length = 1;
+    if ((c & 0x80) == 0) {
+      length = 1;
+    } else if ((c & 0xE0) == 0xC0) {
+      length = 2;
+    } else if ((c & 0xF0) == 0xE0) {
+      length = 3;
+    } else if ((c & 0xF8) == 0xF0) {
+      length = 4;
+    }
+    const int width = length == 4 ? 2 : 1;
+    if (units + width > character) break;
+    units += width;
+    index += length;
+  }
+  return index;
+}
+
+size_t offsetAt(const std::string& text, int line, int character) {
+  size_t start = 0;
+  for (int current = 0; current < line; ++current) {
+    const size_t newline = text.find('\n', start);
+    if (newline == std::string::npos) return text.size();
+    start = newline + 1;
+  }
+  const size_t end = text.find('\n', start);
+  const size_t lineEnd = end == std::string::npos ? text.size() : end;
+  return start + utf16ColumnToByte(text.substr(start, lineEnd - start), character);
+}
+
+std::string applyContentChange(const std::string& text, const lsp::Json& change) {
+  const lsp::Json* replacement = change.find("text");
+  if (replacement == nullptr || !replacement->isString()) return text;
+  const lsp::Json* range = change.find("range");
+  if (range == nullptr || !range->isObject()) return replacement->string;
+  const lsp::Json* start = range->find("start");
+  const lsp::Json* end = range->find("end");
+  if (start == nullptr || end == nullptr || !start->isObject() || !end->isObject()) {
+    return replacement->string;
+  }
+  const lsp::Json* startLine = start->find("line");
+  const lsp::Json* startCharacter = start->find("character");
+  const lsp::Json* endLine = end->find("line");
+  const lsp::Json* endCharacter = end->find("character");
+  if (startLine == nullptr || startCharacter == nullptr || endLine == nullptr ||
+      endCharacter == nullptr || !startLine->isNumber() || !startCharacter->isNumber() ||
+      !endLine->isNumber() || !endCharacter->isNumber()) {
+    return text;
+  }
+  size_t startOffset = offsetAt(text, static_cast<int>(startLine->intValue),
+                                static_cast<int>(startCharacter->intValue));
+  size_t endOffset =
+      offsetAt(text, static_cast<int>(endLine->intValue), static_cast<int>(endCharacter->intValue));
+  if (startOffset > endOffset) std::swap(startOffset, endOffset);
+  return text.substr(0, startOffset) + replacement->string + text.substr(endOffset);
+}
+
 int utf16Length(const std::string& line) {
   int units = 0;
   for (size_t index = 0; index < line.size();) {
@@ -328,6 +391,27 @@ const lsp::Json* textDocumentOf(const lsp::Json& message) {
   return document != nullptr && document->isObject() ? document : nullptr;
 }
 
+void applyProjectConfiguration(const lsp::Json* options, const std::string& fallbackRoot) {
+  const lsp::Json* settings = options;
+  if (settings != nullptr && settings->isObject()) {
+    const lsp::Json* nested = settings->find("oskel");
+    if (nested != nullptr && nested->isObject()) settings = nested;
+  }
+  std::string moduleRoot = fallbackRoot;
+  std::string packagesDir;
+  if (settings != nullptr && settings->isObject()) {
+    if (const lsp::Json* value = settings->find("moduleRoot");
+        value != nullptr && value->isString()) {
+      moduleRoot = value->string;
+    }
+    if (const lsp::Json* value = settings->find("packagesDir");
+        value != nullptr && value->isString()) {
+      packagesDir = value->string;
+    }
+  }
+  lsp_project::setProjectConfig(moduleRoot, packagesDir);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -353,6 +437,7 @@ int main(int argc, char** argv) {
 
   std::map<std::string, Document> documents;
   bool shutdownRequested = false;
+  std::string workspaceRoot;
   std::string body;
 
   while (readMessage(body)) {
@@ -380,9 +465,20 @@ int main(int argc, char** argv) {
     }
 
     if (name == "initialize") {
+      const lsp::Json* initParams = paramsOf(message);
+      const lsp::Json* rootUri = initParams != nullptr ? initParams->find("rootUri") : nullptr;
+      const lsp::Json* rootPath = initParams != nullptr ? initParams->find("rootPath") : nullptr;
+      if (rootUri != nullptr && rootUri->isString()) {
+        workspaceRoot = uriToPath(rootUri->string);
+      } else if (rootPath != nullptr && rootPath->isString()) {
+        workspaceRoot = rootPath->string;
+      }
+      applyProjectConfiguration(
+          initParams != nullptr ? initParams->find("initializationOptions") : nullptr,
+          workspaceRoot);
       lsp::Json sync = obj();
       sync.set("openClose", boolean(true));
-      sync.set("change", num(1));
+      sync.set("change", num(2));
       lsp::Json capabilities = obj();
       capabilities.set("textDocumentSync", std::move(sync));
       capabilities.set("documentFormattingProvider", boolean(true));
@@ -419,8 +515,14 @@ int main(int argc, char** argv) {
       continue;
     }
 
-    if (name == "initialized" || name == "$/cancelRequest" ||
-        name == "workspace/didChangeConfiguration") {
+    if (name == "initialized" || name == "$/cancelRequest") {
+      continue;
+    }
+
+    if (name == "workspace/didChangeConfiguration") {
+      const lsp::Json* params = paramsOf(message);
+      applyProjectConfiguration(params != nullptr ? params->find("settings") : nullptr,
+                                workspaceRoot);
       continue;
     }
 
@@ -456,10 +558,10 @@ int main(int argc, char** argv) {
       auto found = documents.find(uri->string);
       if (found == documents.end()) continue;
       const lsp::Json* changes = params->find("contentChanges");
-      if (changes != nullptr && changes->isArray() && !changes->array.empty()) {
-        const lsp::Json& change = changes->array.back();
-        const lsp::Json* text = change.find("text");
-        if (text != nullptr && text->isString()) found->second.text = text->string;
+      if (changes != nullptr && changes->isArray()) {
+        for (const lsp::Json& change : changes->array) {
+          found->second.text = applyContentChange(found->second.text, change);
+        }
       }
       const lsp::Json* version = document->find("version");
       if (version != nullptr && version->isNumber()) {

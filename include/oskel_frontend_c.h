@@ -142,6 +142,14 @@ oskel_frontend_result* oskel_frontend_rename_project(const char* source, const c
                                                      const char* argv0, int line, int character,
                                                      const char* new_name);
 
+/*
+ * Workspace configuration for the `_project` queries. `module_root` overrides
+ * the document's directory and `$OSKEL_MODULE_ROOT`; `packages_dir` overrides
+ * `$OSKEL_PACKAGES`. An empty string (or NULL) clears that override and falls
+ * back to the environment. One server owns one workspace.
+ */
+void oskel_frontend_set_project_config(const char* module_root, const char* packages_dir);
+
 /* Releases a result handle. NULL is accepted. */
 void oskel_frontend_result_free(oskel_frontend_result* result);
 

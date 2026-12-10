@@ -1353,6 +1353,42 @@ fn endFocused(root: any): bool {
 }
 
 @MustUse
+fn documentHomeFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.documentStart();
+}
+
+@MustUse
+fn documentEndFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.documentEnd();
+}
+
+@MustUse
+fn selectDocumentHomeFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.selectDocumentStart();
+}
+
+@MustUse
+fn selectDocumentEndFocused(root: any): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil || !internal.isTextInput(node)) {
+    return false;
+  }
+  return node.selectDocumentEnd();
+}
+
+@MustUse
 fn selectAllFocused(root: any): bool {
   let node = internal.focusedNode(root);
   if (node == nil || !internal.isTextInput(node)) {
@@ -1514,6 +1550,32 @@ fn pageFocused(root: any, delta: int): bool {
     return false;
   }
   return scroll.page(delta);
+}
+
+@MustUse
+fn selectPageFocused(root: any, delta: int): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil) {
+    return false;
+  }
+  let kind = type(node);
+  if (kind != "Input" && kind != "CodeEditor") {
+    return false;
+  }
+  return node.pageSelect(delta);
+}
+
+@MustUse
+fn selectAdjustFocused(root: any, delta: int): bool {
+  let node = internal.focusedNode(root);
+  if (node == nil) {
+    return false;
+  }
+  let kind = type(node);
+  if (kind != "Input" && kind != "CodeEditor") {
+    return false;
+  }
+  return node.adjustSelect(delta);
 }
 
 @MustUse

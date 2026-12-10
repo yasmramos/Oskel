@@ -28,6 +28,7 @@ extern "C" {
   new_name: cstring): ptr;
   fn oskel_frontend_rename_project(source: cstring, name: cstring, argv0: cstring, line: int32,
   character: int32, new_name: cstring): ptr;
+  fn oskel_frontend_set_project_config(module_root: cstring, packages_dir: cstring): void;
   fn oskel_frontend_read_stdin(length: int32): ptr;
   fn oskel_frontend_result_json(result: ptr): cstring;
   fn oskel_frontend_result_free(result: ptr): void;
@@ -35,6 +36,7 @@ extern "C" {
 }
 
 let documents: map = {};
+var workspaceRoot: string = "";
 
 // --- small string helpers ---------------------------------------------------
 
@@ -216,6 +218,64 @@ fn _byteColumnToUtf16(line: string, byteColumn: int): int {
     units = units + (width == 4 ? 2 : 1);
   }
   return units;
+}
+
+fn _utf16ColumnToCodePoint(line: string, character: int): int {
+  if (character <= 0) {
+    return 0;
+  }
+  var units = 0;
+  var index = 0;
+  for c in line {
+    if (units >= character) {
+      break;
+    }
+    let width = ord(c) >= 0x10000 ? 2 : 1;
+    if (units + width > character) {
+      break;
+    }
+    units = units + width;
+    index = index + 1;
+  }
+  return index;
+}
+
+fn _offsetAt(text: string, line: int, character: int): int {
+  var offset = 0;
+  var current = 0;
+  while (current < line) {
+    let newline = _find(text, "\n", offset);
+    if (newline < 0) {
+      return len(text);
+    }
+    offset = newline + 1;
+    current = current + 1;
+  }
+  return offset + _utf16ColumnToCodePoint(_lineAt(text, line), character);
+}
+
+fn _applyContentChange(text: string, change: map): string {
+  if (type(change["text"]) != "string") {
+    return text;
+  }
+  let replacement = str(change["text"]);
+  if (type(change["range"]) != "map") {
+    return replacement;
+  }
+  let range = change["range"];
+  if (type(range["start"]) != "map" || type(range["end"]) != "map") {
+    return text;
+  }
+  let start = range["start"];
+  let end = range["end"];
+  var startOffset = _offsetAt(text, _intOr(start["line"], 0), _intOr(start["character"], 0));
+  var endOffset = _offsetAt(text, _intOr(end["line"], 0), _intOr(end["character"], 0));
+  if (startOffset > endOffset) {
+    let swap = startOffset;
+    startOffset = endOffset;
+    endOffset = swap;
+  }
+  return text[0: startOffset] + replacement + text[endOffset: len(text)];
 }
 
 fn _position(line: int, character: int): map {
@@ -431,11 +491,12 @@ fn _changeDocument(message: map): void {
   }
   let params = message["params"];
   let changes = params["contentChanges"];
-  if (type(changes) == "array" && len(changes) > 0) {
-    let change = changes[len(changes) - 1];
-    if (type(change["text"]) == "string") {
-      stored["text"] = change["text"];
+  if (type(changes) == "array") {
+    var text = str(stored["text"]);
+    for change in changes {
+      text = _applyContentChange(text, change);
     }
+    stored["text"] = text;
   }
   if (type(document["version"]) == "int") {
     stored["version"] = document["version"];
@@ -589,9 +650,37 @@ fn _rename(id: any, message: map, document: map, position: map): void {
 
 // --- protocol dispatch ------------------------------------------------------
 
-fn _initialize(id: any): void {
+fn _applyProjectConfiguration(options: any, fallbackRoot: string): void {
+  var moduleRoot = fallbackRoot;
+  var packagesDir = "";
+  if (type(options) == "map") {
+    var settings = options;
+    if (type(options["oskel"]) == "map") {
+      settings = options["oskel"];
+    }
+    if (type(settings["moduleRoot"]) == "string") {
+      moduleRoot = str(settings["moduleRoot"]);
+    }
+    if (type(settings["packagesDir"]) == "string") {
+      packagesDir = str(settings["packagesDir"]);
+    }
+  }
+  oskel_frontend_set_project_config(moduleRoot, packagesDir);
+}
+
+fn _initialize(id: any, message: map): void {
+  var params = message["params"];
+  if (type(params) != "map") {
+    params = {};
+  }
+  if (type(params["rootUri"]) == "string") {
+    workspaceRoot = _uriToPath(str(params["rootUri"]));
+  } else if (type(params["rootPath"]) == "string") {
+    workspaceRoot = str(params["rootPath"]);
+  }
+  _applyProjectConfiguration(params["initializationOptions"], workspaceRoot);
   let capabilities = {
-    textDocumentSync: {openClose: true, change: 1},
+    textDocumentSync: {openClose: true, change: 2},
     documentFormattingProvider: true,
     completionProvider: {triggerCharacters: [".", "@"], resolveProvider: false},
     signatureHelpProvider: {triggerCharacters: ["(", ","], retriggerCharacters: [","]},
@@ -670,12 +759,18 @@ fn main(): void {
     }
     if (name == "initialize") {
       if (id != nil) {
-        _initialize(id);
+        _initialize(id, message);
       }
       continue;
     }
-    if (name == "initialized" || name == "$/cancelRequest" ||
-    name == "workspace/didChangeConfiguration") {
+    if (name == "workspace/didChangeConfiguration") {
+      let params = message["params"];
+      if (type(params) == "map") {
+        _applyProjectConfiguration(params["settings"], workspaceRoot);
+      }
+      continue;
+    }
+    if (name == "initialized" || name == "$/cancelRequest") {
       continue;
     }
     if (name == "shutdown") {
