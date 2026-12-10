@@ -76,6 +76,9 @@ EXAMPLES = [
     ("search_field", ROOT / "examples/ui/search_field.oskl",
      "Oskel search",
      ROOT / "examples/ui/screenshots/search_field.png"),
+    ("context_menu", ROOT / "examples/ui/context_menu.oskl",
+     "Oskel context menu",
+     ROOT / "examples/ui/screenshots/context_menu.png"),
     ("popover", ROOT / "examples/ui/popover.oskl", "Oskel popover",
      ROOT / "examples/ui/screenshots/popover.png"),
 ]

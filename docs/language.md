@@ -4027,6 +4027,7 @@ Oskel, so it runs identically on the VM and under `oskel build`.
 | `isAbsolute(p)` / `isRelative(p)` | Whether the path starts with `/`. |
 | `normalize(p)` | Resolves `.` and `..` and collapses separators, lexically. |
 | `relative(from, to)` | The path that reaches `to` from `from`. |
+| `toSlashes(p)` | Folds a Windows `\` to `/`, the module's canonical separator. |
 
 ```oskl
 import std.path.*;
@@ -4043,8 +4044,9 @@ print(relative("/a", "/a/b/c"));       // b/c
 ```
 
 The separator is `/` on every platform, and a `\` is folded to `/` on the way
-in, so the module is deterministic and its results are the same on Linux, macOS
-and Windows. Three cases deviate from POSIX `posixpath`, all deliberately:
+in (`toSlashes` exposes that fold for a path handed to a builtin directly), so
+the module is deterministic and its results are the same on Linux, macOS and
+Windows. Three cases deviate from POSIX `posixpath`, all deliberately:
 `basename("a/b/")` is `b` (a trailing separator is ignored, as Rust's
 `Path::file_name` does, so `basename` and `dirname` stay inverse),
 `dirname("a")` is `.` (the parent of a bare name is the current directory), and
@@ -4321,12 +4323,21 @@ fn main() {
 ```
 
 `std.fs.dir` holds the operations that need a host directory API:
-`remove`, `rename`, `makeDir`, `removeDir`, `listDir`, `walk`, `stat`,
-`exists`, `isDir`, `currentDir` and `changeDir`. `stat` returns
+`remove`, `rename`, `makeDir`, `makePath`, `removeDir`, `removeTree`,
+`copyTree`, `listDir`, `walk`, `files`, `find`, `stat`, `exists`, `isDir`,
+`currentDir`, `abspath` and `changeDir`. `makePath` creates every missing
+parent (idempotent, and a lost race with another process is not an error).
+`removeTree` removes a tree recursively (a missing path is a no-op, and a
+symbolic link is removed rather than followed); `copyTree` copies one
+recursively (a symbolic link is followed, and a tree deeper than 64 levels is
+reported). `stat` returns
 `{size, modified, isFile, isDir}` with `modified` in epoch seconds. `walk`
 returns every entry below a directory, recursively, as paths joined to that
 directory (the root itself is not included); directories are included and the
-result is sorted.
+result is sorted. `files` filters `walk` to regular files,
+`find(path, pattern)` filters them by basename with `std.glob`'s syntax (`*`,
+`?`, `[...]`, `{a,b}`; `**` is a whole segment), and `abspath` makes a path
+absolute against the current directory and normalises it.
 
 **Engine support.** Both surfaces are implemented by the VM and by
 `oskel build` on every target with a file system: freestanding Linux, Windows
