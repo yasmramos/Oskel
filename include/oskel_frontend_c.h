@@ -166,6 +166,12 @@ oskel_frontend_result* oskel_frontend_document_highlights(const char* source, co
                                                           int line, int character);
 
 /*
+ * Foldable regions: `{"ranges":[{"startLine":...,"endLine":...,"kind":...}]}`.
+ * Lines are zero-based.
+ */
+oskel_frontend_result* oskel_frontend_folding_ranges(const char* source, const char* name);
+
+/*
  * Workspace configuration for the `_project` queries. `module_root` overrides
  * the document's directory and `$OSKEL_MODULE_ROOT`; `packages_dir` overrides
  * `$OSKEL_PACKAGES`. An empty string (or NULL) clears that override and falls

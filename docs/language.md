@@ -142,6 +142,7 @@ The language surface this reference documents is implemented on the development 
    - [12.36 INI files](#1236-ini-files)
    - [12.37 Glob patterns](#1237-glob-patterns)
    - [12.38 SQL text](#1238-sql-text)
+   - [12.39 Database API](#1239-database-api)
 13. [Errors and diagnostics](#13-errors-and-diagnostics)
    - [13.1 Recovering from an error: `pcall`](#131-recovering-from-an-error-pcall)
    - [13.2 Errors as values](#132-errors-as-values)
@@ -3912,6 +3913,11 @@ onto Oskel's own values, so no new runtime type is introduced:
 | `pointer(document, path)` | The value `path` names, per RFC 6901; a missing member or index is a runtime error. |
 | `tryPointer(document, path)` | Resolves without aborting: `{ok, value, error}`. |
 | `hasPointer(document, path)` | `true` when `path` names a value (a `null` counts). |
+| `setPointer(document, path, value)` | The document with the value replaced; the input is not mutated. |
+| `addPointer(document, path, value)` | The document with the value added (`-` appends); the input is not mutated. |
+| `removePointer(document, path)` | The document without the value; the input is not mutated. |
+| `applyPatch(document, patch)` | Applies an RFC 6902 patch and returns the new document. |
+| `tryApplyPatch(document, patch)` | Applies without aborting: `{ok, value, error}`. |
 
 Details:
 
@@ -3944,6 +3950,28 @@ Details:
   `{ok: true, value: nil}`; a missing member is `{ok: false, ...}`. `pointer`
   raises on a missing member, an out-of-range index, a malformed escape and a
   step into a scalar.
+- A JSON Patch (RFC 6902) is an array of `{op, path, value?, from?}` maps.
+  `applyPatch` supports `add`, `remove`, `replace`, `test`, `copy` and `move`;
+  `add` on an array inserts at the index and `-` appends, `move` removes before
+  it adds, and a failed operation is a runtime error (`tryApplyPatch` answers
+  `{ok, value, error}` instead). Every patch function is **pure**: the input is
+  deep-copied, so a failed patch leaves it untouched, and `setPointer`,
+  `addPointer` and `removePointer` return the new document rather than mutating
+  it. `setPointer` replaces an existing value, `addPointer` follows `add`, and
+  `removePointer` follows `remove`; the root pointer `""` replaces the document
+  in `setPointer`/`addPointer` and is an error in `removePointer`.
+- A `JsonReader` reads a sequence of values from one string -- JSON Lines or
+  any whitespace-separated text -- without building an array:
+
+  | Method | Description |
+  | --- | --- |
+  | `next()` | The next value, or `nil` at the end. |
+  | `eof()` | `true` when no non-whitespace text is left. |
+  | `position()` | The position of the next unread character. |
+
+  `next()` answers `nil` both at the end and for a `null` value, so check
+  `eof()` to tell them apart; a malformed value is a `json.parse` runtime error
+  carrying its position.
 
 ```oskel
 import std.json.*;
@@ -4421,6 +4449,11 @@ so it also builds for bare metal:
 | `cwd()` / `chdir(path)` | Reads / changes the current working directory. |
 | `isWindows()`, `isLinux()`, `isMacOs()` | Platform predicates. |
 | `platform()`, `arch()`, `exit(code)` | Re-exported from the same builtins. |
+| `pathSeparator()` / `lineSeparator()` | `"/"` or `"\\"` / `"\n"` or `"\r\n"`, by platform. |
+| `envSeparator()` | `":"` or `";"`, the separator of a `PATH`-style list. |
+
+The separators are pure `platform()` checks, so they answer the same value on
+the VM and in a compiled binary and need no host.
 
 ```oskl
 import std.os;
@@ -4451,9 +4484,23 @@ freestanding-safe):
 | `env(name)` | The variable's value, or `""` when it is not set. |
 | `hasEnv(name)` | True when it is set, even to the empty string. |
 | `envOr(name, fallback)` | The value, or `fallback` when it is not set. |
+| `homeDir()` | The user's home directory (`HOME`; `USERPROFILE` on Windows). |
+| `tmpDir()` | The temporary directory (`TMPDIR`, `TMP`, `TEMP`; `/tmp` or `.`). |
+| `userName()` | The current user (`USER`; `USERNAME` on Windows). |
+| `homeDir()` | The user's home directory (`HOME`; `USERPROFILE` on Windows). |
+| `tmpDir()` | The temporary directory (`TMPDIR`, `TMP`, `TEMP`; `/tmp` or `.`). |
+| `userName()` | The current user (`USER`; `USERNAME` on Windows). |
 | `exec(command)` | Runs `command` through the host shell, inheriting stdio, and answers its exit code. |
 | `execArgs(program, args)` | `exec` with each argument quoted, so a value with a space stays one argument. |
 | `shellQuote(text)` | `text` as one shell word. |
+
+`homeDir`, `tmpDir` and `userName` are `getenv` wrappers: they answer `""`
+(and `tmpDir` its platform fallback) when the variable is unset, and they
+inherit the module's hosted requirement.
+
+`homeDir`, `tmpDir` and `userName` are `getenv` wrappers: they answer `""`
+(and `tmpDir` its platform fallback) when the variable is unset, and they
+inherit the module's hosted requirement.
 
 `exec` goes through the shell -- `/bin/sh -c` on Linux and macOS, `cmd /c` on
 Windows -- so its argument is a shell command line: a path with a space is two
@@ -4992,7 +5039,8 @@ left open makes `close()` report BUSY.
 
 See [SQLite](sqlite.md) for the binding, the build modes and the tests. To
 build the SQL text and bind named parameters before preparing a statement, use
-`std.sql` (§12.38).
+`std.sql` (§12.38). The standard, driver-based API over this wrapper is
+`std.database` (§12.39); `std.database.sqlite` is its SQLite driver.
 
 ### 12.28 Network addresses
 
@@ -5728,7 +5776,8 @@ identically on the VM, under `oskel build` and on WebAssembly.
 `import std.sql;` is the *text* half of SQL: it lexes a statement, splits a
 script, quotes identifiers and literals, numbers placeholders and turns named
 parameters into positional ones. It opens no database and imports no driver, so
-it is portable; `std.sqlite` (§12.27) is the driver, and a program composes the
+it is portable; `std.database` (§12.39) is the driver layer, its
+`std.database.sqlite` driver is the SQLite engine, and a program composes the
 two.
 
 | Function | Description |
@@ -5848,6 +5897,74 @@ INTEGER one.
 The module is plain Oskel over strings, arrays and `std.bytes`, so it behaves
 identically on the VM, under `oskel build` and on WebAssembly. See
 [SQL text](sql.md) for the full reference.
+
+### 12.39 Database API
+
+`import std.database;` is the JDBC-style standard layer: a program talks to
+`Connection`, `Statement` and `ResultSet`, and a separate **driver** module
+registers itself for a URL scheme. `std.database.sqlite` (§12.27) is the first
+driver; the core module is pure Oskel over maps, arrays, closures, `pcall`,
+`error` and `std.url`, so it runs on the VM, under `oskel build` and on
+WebAssembly. Only the driver may need a host.
+
+```oskl
+import std.database;
+import std.database.sqlite;
+
+fn main(): void {
+  let conn = database.connect("sqlite::memory:");
+  defer { conn.close(); }
+  conn.exec("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL)");
+  conn.run("INSERT INTO people (name) VALUES (?)", "Ada");
+  for row in conn.all("SELECT id, name FROM people") {
+    print(row.id, row.name);
+  }
+}
+```
+
+| Name | Description |
+| --- | --- |
+| `connect(url, options...)` / `tryConnect` | Opens a connection; the scheme picks the driver. |
+| `register(driver)` / `unregister(name)` / `drivers()` / `find(url)` | The registry; a driver module registers on import. |
+| `parseUrl(text)` / `tryParseUrl(text)` / `redact(text)` | The URL components, or `{ok, value, error}`; `redact` hides the password. |
+| `withConnection(url, body)` | Opens, runs `body(conn)`, closes in a `defer`. |
+| `Connection.prepare(sql)` | A `Statement`; `tryPrepare` returns the structured result. |
+| `conn.query` / `conn.all` / `conn.run` / `conn.exec` | A `ResultSet`, every row, `{changes, lastInsertId}`, or the changed-row count. |
+| `conn.begin` / `commit` / `rollback` / `transaction(body)` | Transactions; `transaction` commits on success, rolls back and re-raises. |
+| `conn.savepoint` / `rollbackTo` / `releaseSavepoint` | Nesting inside a transaction. |
+| `conn.setAutocommit` / `autocommit` / `setIsolation` / `isolation` | Transaction controls. |
+| `conn.meta()` | `driver`, redacted `url`, autocommit, isolation, in-transaction, closed and the driver's fields. |
+| `Statement.bind(array)` / `set(index, value)` / `clearBindings()` / `reset()` | Parameters; the index is 0-based. |
+| `Statement.step()` / `row()` / `query()` / `execute()` / `update()` | The cursor and the update path. |
+| `Statement.addBatch` / `executeBatch` / `generatedKeys` | Batching and the generated key. |
+| `Statement.meta()` | One `{index, name, type}` per column. |
+| `ResultSet.next()` / `get(nameOrIndex)` / `row()` / `rows()` / `each(body)` | A forward-only, read-only cursor. |
+| `ResultSet.columns()` / `meta()` / `lastError()` / `close()` | Column names, types, the last error and cleanup. |
+| `DbError` | `message`, `code`, `sqlState`, `driver`, `operation`, `retryable`, `cause`, and `isConstraint`/`isUniqueViolation`/`isConnectionError`/`isRetryable`/`isUnsupported`. |
+
+Every operation has a raising form and a `try*` form returning
+`{ok, value, error}`; the raised value carries the message, and the code and
+SQLSTATE stay on `lastError()` and on the `try*` result. A `{sql, params}` map
+from `std.sql.bindNamed` (§12.38) can be passed straight to `query`, `all`,
+`run` or `exec`.
+
+`std.database.sqlite` maps SQLite's extended result codes onto the
+ANSI/PostgreSQL SQLSTATE names (`23505` for a UNIQUE violation, `23503` for a
+foreign key, `40001` for BUSY/LOCKED, and so on), so a program compares against
+the names, not against engine numbers. The driver is hosted: a freestanding
+image or a WebAssembly module refuses it with exit 65.
+
+A driver implements `Driver` (`name`, `version`, `schemes`, `accepts`, `open`)
+and a `Connection`/`Statement` pair over the primitives `_prepare`,
+`_begin`/`_commit`/`_rollback`/`_close`/`_meta` and `_bindOne`,
+`_clearBindings`, `_parameterCount`, `_columns`, `_meta`, `_step`, `_row`,
+`_reset`, `_finalize`, `_changes`, `_lastInsertId` (and optionally `_value`).
+Each primitive is total and returns `{ok, value, error}`; the base classes add
+the raising form, the `try*` form, the error bookkeeping and the `ResultSet`
+wrapper.
+
+See [Database](database.md) for the full reference, the SQLite mapping and the
+driver-writing guide.
 
 ---
 

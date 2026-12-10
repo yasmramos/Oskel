@@ -30,13 +30,19 @@ ever runs is `oskel` itself, and only for diagnostics.
   warnings.
 - **Tools → Oskel → Check File** runs the check without saving, and
   **Clear Diagnostics** removes the annotations.
-- **Tools → Options → Editor → Oskel** sets the compiler path and whether the
-  check runs at all and on save.
+- **Tools → Options → Oskel** sets the compiler path and whether the check runs
+  at all and on save.
 
 There is no language server, and deliberately so: the compiler already prints
 `file:line:col: severity: message` and exits 65, which is everything a
 diagnostic needs. Completion, hover and go-to-definition are not provided (the
 same scope decision the VS Code extension took).
+
+![The editor after a save: the type error is underlined, marked in the left
+margin and listed in the annotation bar](docs/diagnostics-on-save.png)
+
+![The Oskel category in the Options dialog: compiler path, diagnostics and
+check-on-save](docs/options-panel.png)
 
 ## Requirements
 

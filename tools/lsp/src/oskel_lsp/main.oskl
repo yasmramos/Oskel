@@ -33,6 +33,7 @@ extern "C" {
   fn oskel_frontend_document_symbols(source: cstring, name: cstring): ptr;
   fn oskel_frontend_document_highlights(source: cstring, name: cstring, line: int32,
   character: int32): ptr;
+  fn oskel_frontend_folding_ranges(source: cstring, name: cstring): ptr;
   fn oskel_frontend_set_project_config(module_root: cstring, packages_dir: cstring): void;
   fn oskel_frontend_workspace_symbols(root: cstring, query: cstring): ptr;
   fn oskel_frontend_read_stdin(length: int32): ptr;
@@ -669,6 +670,26 @@ fn _documentSymbols(id: any, message: map): void {
   _sendResult(id, result["symbols"]);
 }
 
+fn _foldingRanges(id: any, message: map): void {
+  let document = _document(message);
+  if (document == nil) {
+    _sendResult(id, nil);
+    return;
+  }
+  let stored = documents[str(document["uri"])];
+  if (type(stored) != "map") {
+    _sendResult(id, nil);
+    return;
+  }
+  let result = _query(oskel_frontend_folding_ranges(str(stored["text"]),
+  _uriToPath(str(stored["uri"]))));
+  if (result == nil || type(result["ranges"]) != "array") {
+    _sendResult(id, []);
+    return;
+  }
+  _sendResult(id, result["ranges"]);
+}
+
 fn _references(id: any, message: map, document: map, position: map): void {
   var includeDeclaration = true;
   let params = message["params"];
@@ -795,6 +816,7 @@ fn _initialize(id: any, message: map): void {
     referencesProvider: true,
     documentHighlightProvider: true,
     documentSymbolProvider: true,
+    foldingRangeProvider: true,
     workspaceSymbolProvider: true,
     renameProvider: {prepareProvider: true}
   };
@@ -882,6 +904,12 @@ fn main(): void {
     if (name == "textDocument/documentSymbol") {
       if (id != nil) {
         _documentSymbols(id, message);
+      }
+      continue;
+    }
+    if (name == "textDocument/foldingRange") {
+      if (id != nil) {
+        _foldingRanges(id, message);
       }
       continue;
     }

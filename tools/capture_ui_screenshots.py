@@ -73,6 +73,11 @@ EXAMPLES = [
     ("widgets_batch3", ROOT / "examples/ui/widgets_batch3.oskl",
      "Oskel widget batch 3",
      ROOT / "examples/ui/screenshots/widgets_batch3.png"),
+    ("tag_input", ROOT / "examples/ui/tag_input.oskl",
+     "Oskel tag input",
+     ROOT / "examples/ui/screenshots/tag_input.png"),
+    ("dialog", ROOT / "examples/ui/dialog.oskl", "Oskel dialog",
+     ROOT / "examples/ui/screenshots/dialog.png"),
     ("time_picker", ROOT / "examples/ui/time_picker.oskl",
      "Oskel time picker",
      ROOT / "examples/ui/screenshots/time_picker.png"),
@@ -81,6 +86,8 @@ EXAMPLES = [
      ROOT / "examples/ui/screenshots/context_menu.png"),
     ("popover", ROOT / "examples/ui/popover.oskl", "Oskel popover",
      ROOT / "examples/ui/screenshots/popover.png"),
+    ("sparkline", ROOT / "examples/ui/sparkline.oskl", "Oskel sparklines",
+     ROOT / "examples/ui/screenshots/sparkline.png"),
 ]
 
 # GIFs are rendered at 2x and quantized to 256 colours: 128 colours left

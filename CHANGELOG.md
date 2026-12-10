@@ -10,6 +10,30 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Tag input.** `std.ui.TagInput` shows removable `Chip`s over a
+  `TextField`. A comma or Return commits the current word, a chip click removes
+  it, and blanks and duplicates are ignored. `addTag`, `removeTag`, `setTags`,
+  `values()` and `text()` edit or read the list, and `onTags(tags)` receives a
+  copy after every change. It is plain Oskel over the portable surface;
+  `examples/ui/tag_input.oskl` and its screenshot show a language filter.
+
+- **Home, temporary directory and user in `std.os.process`.** `homeDir()`,
+  `tmpDir()` and `userName()` wrap `getenv` with the POSIX and Windows variable
+  names, and `tmpDir()` falls back to `/tmp` or `.`.
+
+- **The standard database API (`std.database`).** A JDBC-style, driver-based
+  layer: `Driver`/`Connection`/`Statement`/`ResultSet`, a URL scheme registry,
+  prepared statements with positional parameters, a forward-only cursor,
+  `try*` forms and `DbError` with a driver code and SQLSTATE, transactions,
+  savepoints, autocommit, batching, generated keys and column metadata. The
+  module is pure Oskel and runs on the VM, `oskel build` and WebAssembly.
+  `import std.database.sqlite;` is the first driver: `connect("sqlite:...")`,
+  extended result codes mapped onto SQLSTATE (`23505` for a UNIQUE violation,
+  `40001` for BUSY/LOCKED), and the same API for a future engine. The driver
+  is hosted-only; a freestanding or WebAssembly build refuses it with exit 65.
+  `std.sqlite` gains `Statement.set` and `Statement.declType`, and
+  `bindings/sqlite/sqlite3_subset.h` gains `sqlite3_column_decltype` and the
+  extended constraint codes. See [Database](docs/database.md).
 
 - **Time picker.** `std.ui.TimePicker` is a `TextField` for `HH:MM`:
   `hour`/`minute`, `setTime`, `withStep` and Up/Down stepping that wraps at
@@ -18,6 +42,19 @@ may change between minor versions.
   portable surface; `examples/ui/time_picker.oskl` and its screenshot show a
   scheduling form.
 
+- **Sparklines.** `std.ui.Sparkline` scales a series into a small chart and
+  draws a continuous line or a row of bars. `withRange` pins the vertical
+  scale, `withStyle` sets the line and background, and `withGap`, `withPadding`,
+  `withLineWidth` and `withLastPoint` tune the plot. It is plain Oskel over the
+  portable display list, so the VM, `oskel build` and WebAssembly agree on
+  every rect. `examples/ui/sparkline.oskl` and its screenshot show a trend
+  dashboard.
+- **Dialogs.** `std.ui.Dialog` wraps `Modal` with a wrapped message and a
+  caller-supplied button row, and `std.ui.ConfirmDialog` is the Cancel/confirm
+  helper over it. Both stay on the portable Oskel surface, so the VM,
+  `oskel build` and WebAssembly share the layout, focus trap and close paths.
+  `examples/ui/dialog.oskl` and its screenshot show the destructive
+  confirmation case.
 - **Lazy log messages.** A `std.log` message may be a `() -> string` producer,
   so `logger.info(() => "slow " + str(ms))` builds the text only when the
   level is enabled. A plain string keeps working, and the fields map is
@@ -80,6 +117,11 @@ may change between minor versions.
   as writes, other uses as reads. The ABI endpoint is
   `oskel_frontend_document_highlights`, shared by the C++ server and the Oskel
   image.
+- **Folding ranges in the language server.** `textDocument/foldingRange`
+  folds every multi-line brace block and each run of consecutive imports, with
+  the closing brace left visible. It uses the lexer rather than the parser, so
+  a document with a syntax error still folds. The ABI endpoint is
+  `oskel_frontend_folding_ranges`, shared by the C++ server and the Oskel image.
 
 - **Document symbols in the language server.** `textDocument/documentSymbol`
   returns the file outline: every top-level declaration, private names
@@ -235,6 +277,20 @@ may change between minor versions.
   `tests/native_build_sql.oskl`, `oskel.build_binary_101_std_sql` and
   `oskel.build_wasm_sql`.
 
+- **`JsonReader` in `std.json`.** A forward-only reader over a string of JSON
+  values (JSON Lines or whitespace-separated): `next()`, `eof()` and
+  `position()`, so a stream is parsed one value at a time without an
+  intermediate array.
+
+- **JSON Patch in `std.json`.** `setPointer`, `addPointer`, `removePointer` and
+  `applyPatch`/`tryApplyPatch` (RFC 6902: `add`, `remove`, `replace`, `test`,
+  `copy`, `move`) work on a deep copy, so the input is never mutated and a
+  failed patch leaves it untouched.
+
+- **OS separators in `std.os`.** `pathSeparator()`, `lineSeparator()` and
+  `envSeparator()` answer the platform's separators from `platform()`, so they
+  are identical on the VM and in a binary and need no host.
+
 - **JSON Pointer in `std.json`.** `pointer(document, path)`,
   `tryPointer(document, path)` and `hasPointer(document, path)` resolve RFC 6901
   pointers over a parsed document, with `~0`/`~1` escaping and the array-index
@@ -286,6 +342,25 @@ may change between minor versions.
   portable surface, and the VM, AOT and WebAssembly fixtures still agree.
 
 ### Fixed
+
+- **The NetBeans options panel is reachable.** The module declared the "Oskel"
+  category in the Options dialog with `@ContainerRegistration` and never
+  registered the panel inside it, so the category opened on an empty page and
+  the compiler path and the two check switches could not be set. A
+  `@OptionsPanelController.SubRegistration(location = "Oskel")` on
+  `OskelOptionsPanelController` fills it, and `netbeans_module` now compares the
+  container's id with the controller's location. Found in a real IDE: the
+  headless checks compile the annotations but cannot see an empty panel.
+
+- **The grammar's type-annotation rule is a regex Oniguruma can compile.**
+  `editors/vscode/syntaxes/oskel.tmLanguage.json` matched a capitalised user
+  type after a colon with `(?<=:\s*)[A-Z][A-Za-z0-9_]*\b`, a look-behind that
+  can match more than one length; Oniguruma — the tokenizer of both VS Code and
+  NetBeans — rejects it. VS Code dropped the rule silently, so the annotation
+  was never highlighted, and the NetBeans module threw while it rebuilt the
+  token hierarchy, which left an `.oskl` file impossible to type into. The colon
+  is now part of the match and only the identifier is captured, and
+  `check_vscode_grammar.cmake` fails on any variable-length look-behind.
 
 - **Asynchronous socket reads decode a multibyte character split across two
   reads.** `std.internal.net_async.recvExact` decoded each `recvSome` result on

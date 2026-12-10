@@ -48,6 +48,7 @@ oskel_frontend_result *oskel_frontend_references_project(const char *source, con
 oskel_frontend_result *oskel_frontend_document_symbols(const char *source, const char *name);
 oskel_frontend_result *oskel_frontend_document_highlights(const char *source, const char *name,
                                                           int line, int character);
+oskel_frontend_result *oskel_frontend_folding_ranges(const char *source, const char *name);
 void oskel_frontend_set_project_config(const char *module_root,
                                        const char *packages_dir);
 oskel_frontend_result *oskel_frontend_workspace_symbols(const char *root, const char *query);
@@ -70,6 +71,8 @@ declaration itself is listed. `oskel_frontend_document_symbols` answers the
 outline as `{"symbols":[...]}` with nested `children`, LSP ranges and
 `selectionRange`. `oskel_frontend_document_highlights` answers the occurrences
 of the symbol under the cursor as `{"highlights":[{"range":...,"kind":...}]}`.
+`oskel_frontend_folding_ranges` answers the foldable brace blocks and import
+runs as `{"ranges":[{"startLine":...,"endLine":...,"kind":...}]}`.
 `oskel_frontend_workspace_symbols` scans a workspace root and
 answers `{"symbols":[{"name":...,"kind":...,"file":...,"range":...}]}`.
 `oskel_frontend_read_stdin` is the one host primitive: it reads exactly

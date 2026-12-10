@@ -269,6 +269,19 @@ void testProjectNavigation() {
   assert(contains(highlights, "\"kind\":3"));
   assert(contains(highlights, "\"kind\":2"));
 
+  const std::string foldable =
+      "import std.math;\n"
+      "import std.io;\n"
+      "\n"
+      "struct Point {\n"
+      "  x: int;\n"
+      "  y: int;\n"
+      "}\n";
+  const std::string folding =
+      resultText(oskel_frontend_folding_ranges(foldable.c_str(), name.c_str()));
+  assert(contains(folding, "\"startLine\":0,\"endLine\":1,\"kind\":\"imports\""));
+  assert(contains(folding, "\"startLine\":3,\"endLine\":5,\"kind\":\"region\""));
+
   std::filesystem::remove_all(root);
 }
 
