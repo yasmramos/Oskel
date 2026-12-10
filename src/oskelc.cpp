@@ -21,6 +21,7 @@ const char* kUsage =
     "  oskelc <file.oskl> [-o <out>]   compile to a native binary (AOT)\n"
     "  oskelc -c <file.oskl> [-o <out>]  compile to a portable .oskc image\n"
     "  oskelc --list-tests <file.oskl> [-o <out>]  list top-level @Test names\n"
+    "  oskelc --dump-liveness <file.oskl> [-o <out>]  registers live at each instruction\n"
     "  oskelc <file.oskc> [-o <out>]   build a native binary from a .oskc image\n"
     "\n"
     "options:\n"
@@ -65,6 +66,18 @@ int main(int argc, char **argv) {
     if (arg == "-v" || arg == "--version") {
       std::cout << "Oskel " << kVersion << '\n';
       return 0;
+    }
+  }
+
+  // `--dump-liveness` is a front-end-only query: it prints every proto with the
+  // registers live at each instruction, the input the AOT register allocation
+  // is built on.
+  for (size_t i = 0; i < arguments.size(); ++i) {
+    if (arguments[i] == "--dump-liveness") {
+      return runDumpLivenessCommand(
+          std::vector<std::string>(arguments.begin() + static_cast<std::ptrdiff_t>(i + 1),
+                                   arguments.end()),
+          argv[0], "oskelc", kUsage);
     }
   }
 

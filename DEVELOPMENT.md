@@ -3570,8 +3570,17 @@ three lowerings.
   instruction in between is a `LOADK`, `MOVE`, `GETGLOBAL` or a call to a
   builtin with no observable effect (`str`, `len`, `ord`, `chr`, `repr`,
   `bool`, `type`, none of them reassigned in the proto), which is what the
-  fallback may replay. Those last two
-  rules are what keep the fallback exact: a part that is not a string jumps to
+  fallback may replay. A part whose only producer is `str(<int>)` is rendered
+  by the helper itself: the step checks the operand's tag, stages the integer
+  instead of the call and leaves the call out, so the temporary the
+  concatenation would copy and drop is never allocated. The call is only
+  skipped while its slot is read by this chain alone, and a call before the
+  first `ADD` widens the range the fallback replays to start at it (which
+  requires everything from there to the `ADD` to be pure). On the `memory` row
+  this took 19.12 MiB to 15.38 and 49.6 ms to 41.6, and `str(i)` in a chain is
+  the shape most string building takes.
+
+  Two rules are what keep the fallback exact: a part that is not a string jumps to
   a replay of the whole range, which is sound because the fused path never
   writes the accumulator until the very end and the instructions it skipped are
   pure. A `SETGLOBAL` of the partial result, a `GETGLOBAL` between the parts or
@@ -3583,6 +3592,22 @@ three lowerings.
   Test: `tests/native_build_concat_chain.oskl` (three- and five-part chains, a
   chain in a loop and in a function, and the `int`/array/field shapes that must
   fall back), compared with the VM byte for byte.
+
+- **14.12 (done) — the liveness analysis the register allocation reads.**
+  `include/native/liveness.h` (`computeLiveness`) is a backward dataflow to a
+  fixpoint over the proto's control-flow graph that answers, per instruction,
+  which virtual registers are live on entry and on exit. It is the input a
+  register allocation needs and the reason it is a separate piece: the answer
+  decides whether a value can leave its 16-byte frame slot, so a wrong answer
+  does not fail a build, it drops a value that is still needed.
+  `instrUsesWrites` describes every opcode's operands in one switch with **no
+  `default`**, so a new opcode fails the build under `-Wswitch` instead of being
+  silently treated as pure. Two operand shapes are easy to get wrong and are
+  pinned by `tests/liveness_test.cpp`: a `GETTABLE`/`SETTABLE` with `c < 0`
+  names a *constant* key and reads no register, and `ITER` writes `a`, `d` and
+  `e` (`d` is -1 when the loop has no value variable). `oskelc --dump-liveness
+  <file.oskl>` prints the same sets for a real file, and `dump_liveness` checks
+  the query writes no image.
 
 ### PHASE 15 — Real threads (`std.thread`) ✅
 
