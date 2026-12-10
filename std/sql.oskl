@@ -19,10 +19,12 @@
 //     db.exec(statement);
 //   }
 //
-// The query builder goes one step further and writes the statement from an
-// options map: `select`, `insert`, `insertMany`, `upsert`, `update` and
-// `deleteFrom` return `{sql, params}`, with every value bound as `?N` and
-// every name quoted. A builder takes `with` (a `{name, query, columns}` CTE
+// A statement is written as a fluent chain that reads like the SQL it
+// produces: `table("people").select(["id"]).where("active").eq(true).build()`
+// returns `{sql, params}`. The chain is a front end over the options-map
+// builders (`select`, `insert`, `insertMany`, `upsert`, `update`,
+// `deleteFrom`), which stay public for a condition assembled from data; both
+// bind every value as `?N` and quote every name. A builder takes `with` (a `{name, query, columns}` CTE
 // list), a condition takes a `query` for `IN (SELECT ...)` and `EXISTS`, a
 // select column takes a searched `CASE`, `union` composes statements, and a
 // write takes `returning`. `minify` and `format` normalise the whitespace of a
@@ -1940,6 +1942,586 @@ fn union(options: map): map {
   }
   sql = sql + _renderLimitOffset(options, who);
   return _withStatement(options, sql, st.params, who);
+}
+
+// --- the fluent builder -----------------------------------------------------
+//
+// `table("people").select(["id"]).where("active").eq(true).build()` reads as
+// the statement it writes. `where`/`and` joins with AND and `or` with OR, and
+// an `or` groups with the condition immediately before it. The map layer above
+// is the low-level form the builder produces, and both answer `{sql, params}`.
+
+class _Condition {
+  parent: any;
+  target: string;
+  columnName: string;
+  joiner: string;
+
+  fn init(parent: any, target: string, columnName: string,
+          joiner: string): void {
+    self.parent = parent;
+    self.target = target;
+    self.columnName = columnName;
+    self.joiner = joiner;
+    parent._markPending();
+  }
+
+  fn eq(value: any): any {
+    return self._compare("eq", value);
+  }
+
+  fn ne(value: any): any {
+    return self._compare("ne", value);
+  }
+
+  fn lt(value: any): any {
+    return self._compare("lt", value);
+  }
+
+  fn le(value: any): any {
+    return self._compare("le", value);
+  }
+
+  fn gt(value: any): any {
+    return self._compare("gt", value);
+  }
+
+  fn ge(value: any): any {
+    return self._compare("ge", value);
+  }
+
+  fn like(value: any): any {
+    return self._compare("like", value);
+  }
+
+  fn notLike(value: any): any {
+    return self._compare("notLike", value);
+  }
+
+  fn between(low: any, high: any): any {
+    self._append({op: "between", column: self.columnName, low: low,
+      high: high});
+    return self.parent;
+  }
+
+  fn inList(values: array): any {
+    self._append({op: "in", column: self.columnName, values: values});
+    return self.parent;
+  }
+
+  fn notInList(values: array): any {
+    self._append({op: "notIn", column: self.columnName, values: values});
+    return self.parent;
+  }
+
+  fn inQuery(query: map): any {
+    self._append({op: "in", column: self.columnName, query: query});
+    return self.parent;
+  }
+
+  fn notInQuery(query: map): any {
+    self._append({op: "notIn", column: self.columnName, query: query});
+    return self.parent;
+  }
+
+  fn isNull(): any {
+    self._append({op: "isNull", column: self.columnName});
+    return self.parent;
+  }
+
+  fn notNull(): any {
+    self._append({op: "isNotNull", column: self.columnName});
+    return self.parent;
+  }
+
+  fn eqColumn(other: string): any {
+    return self._compareColumn("=", other);
+  }
+
+  fn neColumn(other: string): any {
+    return self._compareColumn("<>", other);
+  }
+
+  // Reached only when the chain ends on the condition itself; without it the
+  // call would report "cannot call a value of type 'nil'".
+  fn build(): map {
+    panic("std.sql.table: a condition needs a comparison before build " +
+      "(call eq, ne, inList, ...)");
+    return {};
+  }
+
+  fn _compare(op: string, value: any): any {
+    self._append({op: op, column: self.columnName, value: value});
+    return self.parent;
+  }
+
+  fn _compareColumn(operator: string, other: string): any {
+    self._append({op: "column", left: self.columnName, right: other,
+      operator: operator});
+    return self.parent;
+  }
+
+  fn _append(cond: map): void {
+    if (self.target == "join") {
+      self.parent._addJoinCondition(self.joiner, cond);
+    } else if (self.target == "having") {
+      self.parent._addHaving(self.joiner, cond);
+    } else {
+      self.parent._addWhere(self.joiner, cond);
+    }
+  }
+}
+
+class _Builder {
+  verb: string;
+  tableName: string;
+  aliasText: string;
+  columnsList: array;
+  distinctOn: bool;
+  joins: array;
+  withEntries: array;
+  wheres: array;
+  groupBys: array;
+  havings: array;
+  orderBys: array;
+  limitValue: int;
+  offsetValue: int;
+  returningCols: array;
+  rowValues: any;
+  rowsValues: array;
+  setValues: any;
+  conflictCols: array;
+  updateCols: array;
+  pendingCondition: bool;
+
+  fn init(tableName: string): void {
+    self.verb = "";
+    self.tableName = tableName;
+    self.aliasText = "";
+    self.columnsList = [];
+    self.distinctOn = false;
+    self.joins = [];
+    self.withEntries = [];
+    self.wheres = [];
+    self.groupBys = [];
+    self.havings = [];
+    self.orderBys = [];
+    self.limitValue = -1;
+    self.offsetValue = -1;
+    self.returningCols = [];
+    self.rowValues = nil;
+    self.rowsValues = [];
+    self.setValues = nil;
+    self.conflictCols = [];
+    self.updateCols = [];
+    self.pendingCondition = false;
+  }
+
+  fn select(columns: array): any {
+    let b = self._clone();
+    b.verb = "select";
+    b.columnsList = columns;
+    return b;
+  }
+
+  fn insert(row: map): any {
+    let b = self._clone();
+    b.verb = "insert";
+    b.rowValues = row;
+    return b;
+  }
+
+  fn insertMany(columns: array, rows: array): any {
+    let b = self._clone();
+    b.verb = "insertMany";
+    b.columnsList = columns;
+    b.rowsValues = rows;
+    return b;
+  }
+
+  fn upsert(row: map, conflict: array): any {
+    let b = self._clone();
+    b.verb = "upsert";
+    b.rowValues = row;
+    b.conflictCols = conflict;
+    return b;
+  }
+
+  fn update(values: map): any {
+    let b = self._clone();
+    b.verb = "update";
+    b.setValues = values;
+    return b;
+  }
+
+  fn delete(): any {
+    let b = self._clone();
+    b.verb = "delete";
+    return b;
+  }
+
+  fn alias(name: string): any {
+    self.aliasText = name;
+    return self;
+  }
+
+  fn distinct(): any {
+    self.distinctOn = true;
+    return self;
+  }
+
+  fn returning(columns: any): any {
+    if (type(columns) == "array") {
+      self.returningCols = columns;
+    } else {
+      self.returningCols = [columns];
+    }
+    return self;
+  }
+
+  fn with(name: string, query: map, columns: array): any {
+    self.withEntries[len(self.withEntries)] = {name: name, query: query,
+      columns: _arrayOrNil(columns)};
+    return self;
+  }
+
+  fn innerJoin(target: string, alias: string): any {
+    return self._join(target, "inner", alias);
+  }
+
+  fn leftJoin(target: string, alias: string): any {
+    return self._join(target, "left", alias);
+  }
+
+  fn rightJoin(target: string, alias: string): any {
+    return self._join(target, "right", alias);
+  }
+
+  fn fullJoin(target: string, alias: string): any {
+    return self._join(target, "full", alias);
+  }
+
+  fn crossJoin(target: string, alias: string): any {
+    return self._join(target, "cross", alias);
+  }
+
+  fn on(column: string): any {
+    if (len(self.joins) == 0) {
+      panic("std.sql.table: 'on' needs a join before it");
+    }
+    return _Condition(self, "join", column, "and");
+  }
+
+  fn where(column: string): any {
+    return _Condition(self, "where", column, "and");
+  }
+
+  fn and(column: string): any {
+    return _Condition(self, "where", column, "and");
+  }
+
+  fn or(column: string): any {
+    return _Condition(self, "where", column, "or");
+  }
+
+  fn whereRaw(sql: string): any {
+    self._addWhere("and", {op: "raw", sql: sql});
+    return self;
+  }
+
+  fn whereExists(query: map): any {
+    self._addWhere("and", {op: "exists", query: query});
+    return self;
+  }
+
+  fn whereNotExists(query: map): any {
+    self._addWhere("and", {op: "notExists", query: query});
+    return self;
+  }
+
+  fn groupBy(columns: array): any {
+    self.groupBys = columns;
+    return self;
+  }
+
+  fn having(column: string): any {
+    return _Condition(self, "having", column, "and");
+  }
+
+  fn havingOr(column: string): any {
+    return _Condition(self, "having", column, "or");
+  }
+
+  fn orderBy(column: string, direction: string): any {
+    var desc = false;
+    if (direction == "desc") {
+      desc = true;
+    } else if (direction != "" && direction != "asc") {
+      panic("std.sql.table: an order direction must be 'asc' or 'desc'");
+    }
+    self.orderBys[len(self.orderBys)] = {column: column, desc: desc};
+    return self;
+  }
+
+  fn orderAsc(column: string): any {
+    return self.orderBy(column, "asc");
+  }
+
+  fn orderDesc(column: string): any {
+    return self.orderBy(column, "desc");
+  }
+
+  fn limit(count: int): any {
+    self.limitValue = count;
+    return self;
+  }
+
+  fn offset(count: int): any {
+    self.offsetValue = count;
+    return self;
+  }
+
+  // The `upsert` update list; an empty one means every column.
+  fn updateColumns(columns: array): any {
+    self.updateCols = columns;
+    return self;
+  }
+
+  fn build(): map {
+    if (self.pendingCondition) {
+      panic("std.sql.table: a condition was left without a comparison " +
+        "(call eq, ne, inList, ...)");
+    }
+    if (self.verb == "select") {
+      return select({
+        table: self.tableName,
+        alias: _textOrNil(self.aliasText),
+        columns: _arrayOrNil(self.columnsList),
+        distinct: self.distinctOn,
+        with: _arrayOrNil(self.withEntries),
+        join: _joinSpecs(self.joins),
+        where: _foldConditions(self.wheres),
+        groupBy: _arrayOrNil(self.groupBys),
+        having: _foldConditions(self.havings),
+        orderBy: _arrayOrNil(self.orderBys),
+        limit: _countOrNil(self.limitValue),
+        offset: _countOrNil(self.offsetValue),
+      });
+    }
+    if (self.verb == "insert") {
+      return insert({
+        table: self.tableName,
+        row: self.rowValues,
+        returning: _arrayOrNil(self.returningCols),
+        with: _arrayOrNil(self.withEntries),
+      });
+    }
+    if (self.verb == "insertMany") {
+      return insertMany({
+        table: self.tableName,
+        columns: self.columnsList,
+        rows: self.rowsValues,
+        with: _arrayOrNil(self.withEntries),
+      });
+    }
+    if (self.verb == "upsert") {
+      return upsert({
+        table: self.tableName,
+        row: self.rowValues,
+        conflict: _arrayOrNil(self.conflictCols),
+        update: _arrayOrNil(self.updateCols),
+        returning: _arrayOrNil(self.returningCols),
+        with: _arrayOrNil(self.withEntries),
+      });
+    }
+    if (self.verb == "update") {
+      return update({
+        table: self.tableName,
+        set: self.setValues,
+        where: _foldConditions(self.wheres),
+        orderBy: _arrayOrNil(self.orderBys),
+        limit: _countOrNil(self.limitValue),
+        offset: _countOrNil(self.offsetValue),
+        returning: _arrayOrNil(self.returningCols),
+        with: _arrayOrNil(self.withEntries),
+      });
+    }
+    if (self.verb == "delete") {
+      return deleteFrom({
+        table: self.tableName,
+        where: _foldConditions(self.wheres),
+        orderBy: _arrayOrNil(self.orderBys),
+        limit: _countOrNil(self.limitValue),
+        offset: _countOrNil(self.offsetValue),
+        returning: _arrayOrNil(self.returningCols),
+        with: _arrayOrNil(self.withEntries),
+      });
+    }
+    panic("std.sql.table: no statement was started (call select, insert, " +
+      "insertMany, upsert, update or delete)");
+    return {};
+  }
+
+  // A verb returns a copy, so `table("t")` stays a reusable prototype and
+  // `build()` never mutates what the caller named.
+  fn _clone(): any {
+    let b = _Builder(self.tableName);
+    b.aliasText = self.aliasText;
+    b.columnsList = _copyArray(self.columnsList);
+    b.distinctOn = self.distinctOn;
+    b.joins = _copyJoins(self.joins);
+    b.withEntries = _copyArray(self.withEntries);
+    b.wheres = _copyArray(self.wheres);
+    b.groupBys = _copyArray(self.groupBys);
+    b.havings = _copyArray(self.havings);
+    b.orderBys = _copyArray(self.orderBys);
+    b.limitValue = self.limitValue;
+    b.offsetValue = self.offsetValue;
+    b.returningCols = _copyArray(self.returningCols);
+    b.rowValues = self.rowValues;
+    b.rowsValues = _copyArray(self.rowsValues);
+    b.setValues = self.setValues;
+    b.conflictCols = _copyArray(self.conflictCols);
+    b.updateCols = _copyArray(self.updateCols);
+    b.pendingCondition = self.pendingCondition;
+    return b;
+  }
+
+  fn _markPending(): void {
+    self.pendingCondition = true;
+  }
+
+  fn _join(target: string, kind: string, alias: string): any {
+    self.joins[len(self.joins)] = {table: target, kind: kind, alias: alias,
+      ons: []};
+    return self;
+  }
+
+  fn _addWhere(joiner: string, cond: map): void {
+    self.pendingCondition = false;
+    self.wheres[len(self.wheres)] = {joiner: joiner, cond: cond};
+  }
+
+  fn _addHaving(joiner: string, cond: map): void {
+    self.pendingCondition = false;
+    self.havings[len(self.havings)] = {joiner: joiner, cond: cond};
+  }
+
+  fn _addJoinCondition(joiner: string, cond: map): void {
+    self.pendingCondition = false;
+    let last = len(self.joins) - 1;
+    if (last < 0) {
+      panic("std.sql.table: a join condition needs a join before it");
+    }
+    let ons = self.joins[last]["ons"];
+    ons[len(ons)] = {joiner: joiner, cond: cond};
+  }
+}
+
+// A table-scoped builder: `table("people")` starts a statement on `people`.
+@MustUse
+fn table(name: string): any {
+  if (type(name) != "string") {
+    panic("std.sql.table: expected a table name");
+  }
+  if (len(name) == 0) {
+    panic("std.sql.table: the table name is empty");
+  }
+  return _Builder(name);
+}
+
+// Arrays are reference values, so a clone that shares one would let a
+// statement's conditions leak into the next one built from the same table.
+@MustUse
+fn _copyArray(values: array): array {
+  let out = [];
+  var i = 0;
+  while (i < len(values)) {
+    out[len(out)] = values[i];
+    i = i + 1;
+  }
+  return out;
+}
+
+@MustUse
+fn _copyJoins(joins: array): array {
+  let out = [];
+  var i = 0;
+  while (i < len(joins)) {
+    let join = joins[i];
+    out[len(out)] = {table: join["table"], kind: join["kind"],
+      alias: join["alias"], ons: _copyArray(join["ons"])};
+    i = i + 1;
+  }
+  return out;
+}
+
+@MustUse
+fn _textOrNil(text: string): any {
+  if (len(text) == 0) {
+    return nil;
+  }
+  return text;
+}
+
+@MustUse
+fn _arrayOrNil(values: array): any {
+  if (len(values) == 0) {
+    return nil;
+  }
+  return values;
+}
+
+@MustUse
+fn _countOrNil(count: int): any {
+  if (count < 0) {
+    return nil;
+  }
+  return count;
+}
+
+// Folds `{joiner, cond}` entries left to right, so an `or` groups with the
+// condition immediately before it and the SQL states the precedence.
+@MustUse
+fn _foldConditions(entries: array): any {
+  if (len(entries) == 0) {
+    return nil;
+  }
+  var acc = entries[0]["cond"];
+  var accOp = "";
+  var i = 1;
+  while (i < len(entries)) {
+    let entry = entries[i];
+    var op = "and";
+    if (entry["joiner"] == "or") {
+      op = "or";
+    }
+    if (accOp == op) {
+      let parts = acc["parts"];
+      parts[len(parts)] = entry["cond"];
+    } else {
+      acc = {op: op, parts: [acc, entry["cond"]]};
+      accOp = op;
+    }
+    i = i + 1;
+  }
+  return acc;
+}
+
+@MustUse
+fn _joinSpecs(joins: array): any {
+  if (len(joins) == 0) {
+    return nil;
+  }
+  let out = [];
+  var i = 0;
+  while (i < len(joins)) {
+    let join = joins[i];
+    out[len(out)] = {table: join["table"], kind: join["kind"],
+      alias: _textOrNil(join["alias"]), on: _foldConditions(join["ons"])};
+    i = i + 1;
+  }
+  return out;
 }
 
 // --- normalisation ----------------------------------------------------------
