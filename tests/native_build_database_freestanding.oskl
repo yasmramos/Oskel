@@ -1,0 +1,17 @@
+// `std.database.sqlite` is a hosted driver: it reaches SQLite3 through C
+// declarations, so a freestanding image or a WebAssembly module has no host to
+// resolve them against. The build must fail with exit 65 and a message naming
+// the symbol, never emit a mis-compiled image.
+//
+// `tests/build_error.cmake` drives this file for both destinations; the VM does
+// not run it (the script glob skips it, like `native_build_sqlite_freestanding`).
+
+import std.database as db;
+import std.database.sqlite;
+
+fn run(): void {
+  let conn = db.connect("sqlite::memory:");
+  conn.close();
+}
+
+run();

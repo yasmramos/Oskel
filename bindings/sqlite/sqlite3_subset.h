@@ -57,6 +57,14 @@ typedef struct sqlite3_stmt sqlite3_stmt;
 #define SQLITE_SCHEMA 17
 #define SQLITE_TOOBIG 18
 #define SQLITE_CONSTRAINT 19
+/* Extended result codes, enabled by `sqlite3_extended_result_codes`. The real
+   header builds them as `SQLITE_CONSTRAINT | (N << 8)`; `bindgen` reads only
+   literal defines, so the value is spelled out here. */
+#define SQLITE_CONSTRAINT_CHECK 275
+#define SQLITE_CONSTRAINT_FOREIGNKEY 787
+#define SQLITE_CONSTRAINT_NOTNULL 1299
+#define SQLITE_CONSTRAINT_PRIMARYKEY 1555
+#define SQLITE_CONSTRAINT_UNIQUE 2067
 #define SQLITE_MISMATCH 20
 #define SQLITE_MISUSE 21
 #define SQLITE_NOLFS 22
@@ -121,6 +129,7 @@ int sqlite3_bind_parameter_index(sqlite3_stmt* stmt, const char* zName);
 int sqlite3_column_count(sqlite3_stmt* stmt);
 const char* sqlite3_column_name(sqlite3_stmt* stmt, int column);
 int sqlite3_column_type(sqlite3_stmt* stmt, int column);
+const char* sqlite3_column_decltype(sqlite3_stmt* stmt, int column);
 sqlite3_int64 sqlite3_column_int64(sqlite3_stmt* stmt, int column);
 double sqlite3_column_double(sqlite3_stmt* stmt, int column);
 const char* sqlite3_column_text(sqlite3_stmt* stmt, int column);
