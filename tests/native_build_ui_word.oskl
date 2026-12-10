@@ -99,6 +99,55 @@ assertEq(input.value, "one \nthree");
 assertEq(ui.undoFocused(inputRoot), true);
 assertEq(input.value, "one two\nthree");
 
+// Double click selects the word under the pointer; a third click selects the
+// logical line, and a fourth starts a new single click.
+let clickField = ui.TextField(text, "", onChange);
+let clickRoot = ui.Window("Click", 320, 120, ui.Padding(12, clickField));
+ui.layout(clickRoot, 320, 120);
+focusAt(clickRoot, clickField);
+clickField.clickCount = 0;
+clickField.clickTime = 0.0;
+let wordX = clickField.charX[8];
+let wordY = clickField.y + int(clickField.h / 2);
+_ = browser.dispatch(clickRoot, browser.EVENT_POINTER_DOWN, wordX, wordY, 0);
+_ = browser.dispatch(clickRoot, browser.EVENT_POINTER_UP, wordX, wordY, 0);
+_ = browser.dispatch(clickRoot, browser.EVENT_POINTER_DOWN, wordX, wordY, 0);
+_ = browser.dispatch(clickRoot, browser.EVENT_POINTER_UP, wordX, wordY, 0);
+assertEq(clickField.selectedText(), "world_test");
+assertEq(clickField.selectionStart(), 7);
+assertEq(clickField.selectionEnd(), 17);
+_ = browser.dispatch(clickRoot, browser.EVENT_POINTER_DOWN, wordX, wordY, 0);
+_ = browser.dispatch(clickRoot, browser.EVENT_POINTER_UP, wordX, wordY, 0);
+assertEq(clickField.selectedText(), text);
+_ = browser.dispatch(clickRoot, browser.EVENT_POINTER_DOWN, wordX, wordY, 0);
+_ = browser.dispatch(clickRoot, browser.EVENT_POINTER_UP, wordX, wordY, 0);
+assertEq(clickField.selectedText(), "");
+
+// The programmatic forms use the same ranges, and a wrapped Input selects its
+// logical line rather than one visual row.
+assertEq(clickField.selectWordAt(8), true);
+assertEq(clickField.selectedText(), "world_test");
+assertEq(clickField.selectLineAt(8), true);
+assertEq(clickField.selectedText(), text);
+
+let clickInput = ui.Input("one two\nthree", "", (value: string) => nil);
+let clickInputRoot = ui.Window("ClickInput", 320, 160, ui.Padding(12, clickInput));
+ui.layout(clickInputRoot, 320, 160);
+assertEq(clickInput.selectLineAt(0), true);
+assertEq(clickInput.selectedText(), "one two");
+assertEq(clickInput.selectLineAt(8), true);
+assertEq(clickInput.selectedText(), "three");
+focusAt(clickInputRoot, clickInput);
+clickInput.clickCount = 0;
+clickInput.clickTime = 0.0;
+let lineX = clickInput.x + clickInput.padding + 4;
+let lineY = clickInput.y + clickInput.padding + clickInput.lineHeight + 4;
+_ = browser.dispatch(clickInputRoot, browser.EVENT_POINTER_DOWN, lineX, lineY, 0);
+_ = browser.dispatch(clickInputRoot, browser.EVENT_POINTER_UP, lineX, lineY, 0);
+_ = browser.dispatch(clickInputRoot, browser.EVENT_POINTER_DOWN, lineX, lineY, 0);
+_ = browser.dispatch(clickInputRoot, browser.EVENT_POINTER_UP, lineX, lineY, 0);
+assertEq(clickInput.selectedText(), "three");
+
 // A non-ASCII letter is a word character too.
 let unicode = ui.TextField("café au lait", "", onChange);
 let unicodeRoot = ui.Window("WordUnicode", 320, 120, ui.Padding(12, unicode));
