@@ -21,6 +21,11 @@ may change between minor versions.
   installed `oskel-lsp` remains the C++ fallback until the shared ABI library
   is packaged with the Oskel image.
 
+- **`Input` soft-wraps.** A long multi-line row now wraps at its last space,
+  or at a character boundary for a single word wider than the field. The
+  wrapped rows keep source indices, so caret movement, selection, composition,
+  pointer hit testing and vertical scrolling follow the visual rows.
+
 ## [0.7.0] - 2026-12-09
 
 ### Fixed
@@ -101,6 +106,11 @@ may change between minor versions.
   renumbered to follow the earlier ones, `recursive: true` writes
   `WITH RECURSIVE`) and `returning` appends a `RETURNING` clause to a write;
   `in`/`notIn` and `exists`/`notExists` take a `query` instead of values.
+  A select column may be a searched `CASE` (`{cases: [{when, then}],
+  otherwise, as}`), `union` composes two or more statements with
+  `UNION`/`UNION ALL`, and `update`/`deleteFrom` take `orderBy`/`limit`/
+  `offset` (SQLite's `SQLITE_ENABLE_UPDATE_DELETE_LIMIT` form, never with
+  `returning`).
   `minify` puts a statement on one line without comments and
   `format` lays it out one clause per line, both on the token stream. It opens
   no database and imports no driver, so it runs on the VM, under `oskel build`

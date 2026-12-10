@@ -608,6 +608,29 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     for the whole program, so ~50 ns per append. The next target is the method
     dispatch: `xs.push(i)` resolves the name at run time on every call.
 
+    PHASE 14.9 sized the remaining gap before touching it, and the numbers move
+    the target. A 200 000-iteration append loop is ~85 machine instructions per
+    turn, of which ~25 are pure virtual-register-file copies (`mov -0x10(%rbp),
+    %rax` right after the store that wrote it). Dispatch is not what the row
+    pays: `xs[i] = i`, which has no name resolution at all, costs 8.7 ms against
+    `xs.push(i)`'s 8.0, and the fused call is *faster* than a cached bound
+    method (9.0 ms). A self-`MOVE` elision was measured at 1% and dropped. The
+    `classes` row is the representation, not the dispatch either: a `Point(1, 2)`
+    costs 125 ns against 54 ns for the same two-entry map literal plus one read,
+    and an `init` adds another 77 ns (200 000 constructions plus one method call:
+    42.4 ms with `init`, 27.0 without), because the instance pays ~4 calls and
+    four map inserts per construction while C writes two stack words. So the
+    next step is one of two multi-session pieces, not a fast path:
+    (i) the whole-body register allocator (liveness + spill around every `CALL`)
+    for the call/append rows, or (ii) a typed instance layout for `classes`,
+    which is item 42's type system applied to objects. Both are PHASE 14.9+.
+    Promoting the parameter alone was written and reverted: with `n` in rbx:r12
+    the entry stops storing the argument, but the body's first `GETLOCAL` writes
+    the pair straight back into a slot for the instruction that consumes it, so
+    `fib` moved 19.7 -> 19.2 ms -- noise. A single value cannot be promoted out
+    of a body that is not allocated; the register file has to be assigned for
+    the whole proto for any of it to pay.
+
 43. **[P1] The signature rule is the default; the escape is the debt.**
     The language is heading to strong typing with `any` as the only dynamic
     type, so a signature must spell out every type. Every compile now rejects a
@@ -1127,8 +1150,9 @@ closed item and a `§N #M` reference that is not in this file resolves there.
    the tutorial can use `examples/ui/window.oskl` as its starting point.
 
 9. **[P2]** UI input is incomplete. The SDL3 bindings, the Skia bridge,
-   `std/ui.oskl` and the window loop landed, including text wrapping, keyboard
-   focus, a single-line `TextField` with SDL text input, inline IME composition
+   `std/ui.oskl` and the window loop landed, including text wrapping, a
+   multi-line `Input` that soft-wraps long rows, keyboard focus, a single-line
+   `TextField` with SDL text input, inline IME composition
    (with selection, commit, cancel, candidate-window placement, SDL composition
    reset and focus-loss handling), Home/End caret movement, Shift selection,
    mouse click/drag selection and Ctrl+A/C/X/V clipboard editing, window-resize

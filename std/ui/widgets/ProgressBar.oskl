@@ -3,9 +3,12 @@
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// A determinate progress bar. `value` is clamped to `0..max`; the fill width
-// is the same ratio and `withLabel(true)` draws the percentage below the bar.
-// It is display-only and takes no focus.
+// A progress bar. The default mode is determinate: `value` is clamped to
+// `0..max`, the fill width is the same ratio and `withLabel(true)` draws the
+// percentage below the bar. `withIndeterminate(true)` turns it into an
+// animated loading bar whose segment advances on `tick()`; the window loop
+// reaches that through `ui.tickAnimations(root)`. It is display-only and takes
+// no focus.
 class ProgressBar extends Component {
   value: int;
   max: int;
@@ -16,6 +19,8 @@ class ProgressBar extends Component {
   color: int = 0xFF111827;
   labelSize: int = 12;
   showLabel: bool = false;
+  indeterminate: bool = false;
+  phase: int = 0;
 
   fn init(value: int, max: int) {
     self.value = value;
@@ -36,6 +41,29 @@ class ProgressBar extends Component {
   fn withLabel(enabled: bool) {
     self.showLabel = enabled;
     return self;
+  }
+
+  fn withIndeterminate(enabled: bool) {
+    self.indeterminate = enabled;
+    self.phase = 0;
+    return self;
+  }
+
+  fn isIndeterminate(): bool {
+    return self.indeterminate;
+  }
+
+  // Advances the loading segment. A determinate bar has nothing to animate,
+  // so the window loop can keep it out of the repaint path.
+  fn tick(): bool {
+    if (!self.indeterminate) {
+      return false;
+    }
+    self.phase = self.phase + 3;
+    if (self.phase > 100) {
+      self.phase = 0;
+    }
+    return true;
   }
 
   fn withStyle(track: int, fill: int, color: int) {
@@ -76,7 +104,7 @@ class ProgressBar extends Component {
 
   fn measure(maxWidth: int, measure: function): array {
     var height = self.height;
-    if (self.showLabel) {
+    if (self.showLabel && !self.indeterminate) {
       height = height + self.labelSize + 6;
     }
     return [self.width, height];
@@ -86,12 +114,32 @@ class ProgressBar extends Component {
     let percent = self.percent();
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.height,
           self.track, "", 0, self.radius);
-    let filled = int(self.w * percent / 100);
-    if (filled > 0) {
-      internal.pushRound(out, "rect", self.x, self.y, filled, self.height,
-            self.fill, "", 0, self.radius);
+    if (self.indeterminate) {
+      var segment = int(self.w * 25 / 100);
+      if (segment < 1) {
+        segment = 1;
+      }
+      let span = self.w + segment;
+      var left = int(self.phase * span / 100) - segment;
+      var right = left + segment;
+      if (left < 0) {
+        left = 0;
+      }
+      if (right > self.w) {
+        right = self.w;
+      }
+      if (right > left) {
+        internal.pushRound(out, "rect", self.x + left, self.y, right - left,
+              self.height, self.fill, "", 0, self.radius);
+      }
+    } else {
+      let filled = int(self.w * percent / 100);
+      if (filled > 0) {
+        internal.pushRound(out, "rect", self.x, self.y, filled, self.height,
+              self.fill, "", 0, self.radius);
+      }
     }
-    if (self.showLabel) {
+    if (self.showLabel && !self.indeterminate) {
       internal.push(out, "text", self.x, self.y + self.height + self.labelSize + 2,
             self.w, self.labelSize, self.color, str(percent) + "%", self.labelSize);
     }

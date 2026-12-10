@@ -774,7 +774,15 @@ what is not true rather than reporting it as a caveat:
   builtin (`emitArenaRewindBody`). The analysis reads the *type* of a local
   (`arenaShapeOf`), so a `var` whose initializer is a scalar is scalar; an
   unannotated parameter, a member read, a ternary of two unknowns and every
-  string are not. `tests/native_build_arena_loop_scope.oskl` is the fixture.
+  string are not. An **assignment** answers the shape of the value it stores
+  (`s = s + i * 2` is scalar), and that case is what keeps a loop like `arith`'s
+  free of the pair: without it every loop that assigned anything looked like it
+  allocated, and the `oskel_arena_rewind` call at the back edge cost 175 ms
+  against 12 ms for the same 20 000 000-iteration loop. A compound operator
+  combines both sides (`s += 1` on a string stays unknown) and `++`/`--` answer
+  the target. `tests/native_build_arena_loop_scope.oskl` is the fixture and
+  `compiler_test`'s `testScalarAssignmentLoopHasNoArenaScope` pins the absence
+  of the opcodes.
 - A frame that outgrows its chunk must not rewind to a mark the end register no
   longer describes: the cursor would be paired with a foreign chunk's end, and
   the next allocation would hand out memory past that mapping. The epilogue
@@ -1211,6 +1219,15 @@ corpus are clean.
   value is the median of `--reps` runs after one warm-up. The `startup` row is
   the baseline: an empty Node process costs ~28 ms against ~0.2 ms for a static
   Oskel image, so a single-digit-millisecond row is mostly start-up.
+- The `## Peak RSS` table comes from `benchmarks/maxrss.c`, not from `wait4` on
+  a `posix_spawn`ed child. A `fork` copies the runner's page tables into the
+  child, so the copied pages are resident before the program starts and every
+  cell floors at the runner's own ~10 MiB -- C's 9 MiB `memory` row reported
+  16, and a small program's real peak was invisible. The helper `vfork`s and
+  execs, so the measurement is the program's own; it is built `-static` because
+  the launcher's peak is still the floor (a dynamic one adds ~0.6 MiB), with a
+  plain build as the fallback where there is no static libc. `vfork`/`wait4`
+  are POSIX only, so Windows keeps `n/a` for that column.
 - A local cell is recycled, not freed, when its frame returns: `leaveFrame` and
   `unwindFramesTo` hand the cells of `locals_[localBase..]` to `cellPool_` when
   `Ref::unique()` says nothing else holds them, and `DECLLOCAL` takes one from

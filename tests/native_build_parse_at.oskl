@@ -1,0 +1,42 @@
+// `parseIntAt`/`parseDoubleAt` scan a number from a byte offset without
+// allocating the substring. The same file runs on the VM, as a native binary
+// and as a WebAssembly module; every line is deterministic.
+
+fn message(f: function): string {
+  let result = pcall(f);
+  if (result.ok) {
+    return "<no error>";
+  }
+  return result.error.message;
+}
+
+fn show(f: function): void {
+  let result = pcall(f);
+  if (result.ok) {
+    print(result.value);
+  } else {
+    print("ERR:" + result.error.message);
+  }
+}
+
+let line = "xx-123.45e2yy";
+print(line.parseIntAt(2), line.parseDoubleAt(2));
+print("500".parseIntAt(0), type("500".parseIntAt(0)));
+print("500.5".parseDoubleAt(0), type("500.5".parseDoubleAt(0)));
+print("+42z".parseIntAt(0), "-7x".parseIntAt(0));
+print("1e2x".parseDoubleAt(0), "1.2.3".parseDoubleAt(0));
+print("1e".parseDoubleAt(0), "7.9".parseIntAt(0));
+print("0.000001x".parseDoubleAt(0), "-0.0x".parseDoubleAt(0));
+print(" 12".parseIntAt(1));
+print("9223372036854775807x".parseIntAt(0), "-9223372036854775808x".parseIntAt(0));
+
+show(() => "x".parseIntAt(0));
+show(() => "12".parseIntAt(-1));
+show(() => "12".parseIntAt(2));
+show(() => "12".parseIntAt("x"));
+show(() => "x".parseDoubleAt(0));
+show(() => "12".parseDoubleAt(2));
+show(() => "12".parseDoubleAt("x"));
+show(() => "9223372036854775808x".parseIntAt(0));
+show(() => "1e999x".parseDoubleAt(0));
+print(message(() => "12".parseIntAt("x")));

@@ -3167,6 +3167,8 @@ assertEq(s[::-1], "olleh");
 | `byteAt(index)` | The UTF-8 byte at a **byte** offset, as an `int` in `0..255`; no allocation. |
 | `byteIndexOf(byte, start?)` | Byte offset of the first occurrence of a byte (`0..255`) at or after `start`, or `-1`. |
 | `byteSlice(start, end)` | A new string from the **byte** range `[start, end)`, clamped to the string. |
+| `parseIntAt(offset)` | Parses a decimal integer at a **byte** offset without a substring; stops at the first non-digit. |
+| `parseDoubleAt(offset)` | Parses a JSON-style number at a **byte** offset without a substring. |
 
 Details:
 
@@ -3199,6 +3201,15 @@ Details:
   walks a large buffer in a loop should use `byteIndexOf` plus `byteSlice`
   instead of `indexOf` plus `s[a:b]`, which would scan the buffer from the
   start for every slice.
+- `parseIntAt` accepts an optional `+`/`-` and decimal digits and stops at the
+  first other byte: `"v=-12x".parseIntAt(2)` is `-12` and `"7.9".parseIntAt(0)`
+  is `7`. `parseDoubleAt` follows the JSON number grammar (sign, digits,
+  optional fraction and exponent), so it stops before a trailing dot or an
+  incomplete exponent (`"1e".parseDoubleAt(0)` is `1.0`). Both require an
+  in-range byte offset, reject text with no digits/number at that offset and
+  answer `int` and `double` respectively. The AOT and WebAssembly backends scan
+  the source in place, so a numeric field costs no `byteSlice` allocation; the
+  double path uses the same correctly rounded parser as `double(string)`.
 
 ```oskel
 assertEq("  hello  ".trim(), "hello");
@@ -3209,6 +3220,8 @@ assertEq("aé".byteLength, 3);
 assertEq("aé".byteAt(0), 97);
 assertEq("aé".byteIndexOf(10), 3);
 assertEq("aé".byteSlice(0, 1), "a");
+assertEq("v=-12x".parseIntAt(2), -12);
+assertEq("v=12.5x".parseDoubleAt(2), 12.5);
 ```
 
 ---
@@ -5646,7 +5659,8 @@ two.
 | `select(options)` | `SELECT` from `{table, alias, join, with, columns, where, groupBy, having, orderBy, limit, offset, distinct}`. |
 | `insert({table, row})` / `insertMany({table, columns, rows})` | `INSERT` for one row or many. |
 | `upsert({table, row, conflict, update})` | `INSERT ... ON CONFLICT ... DO UPDATE`, reading `excluded."column"`. |
-| `update({table, set, where})` / `deleteFrom({table, where})` | `UPDATE` and `DELETE`. |
+| `update({table, set, where})` / `deleteFrom({table, where})` | `UPDATE` and `DELETE`, with an optional `orderBy`/`limit`/`offset`. |
+| `union({queries, all, orderBy, limit, offset})` | `UNION`/`UNION ALL` of two or more statements. |
 | `with` / `returning` | A CTE list on any builder; a `RETURNING` clause on the writes. |
 | `minify(text)` / `format(text)` | One line with comments dropped; a layout pass that keeps the tokens and the comments. |
 
@@ -5699,6 +5713,10 @@ follow the ones already rendered.
 quote a dotted name part by part. `with` prefixes any statement with
 `{name, query, columns}` CTE entries (`recursive: true` writes
 `WITH RECURSIVE`) and `returning` appends a `RETURNING` clause to a write.
+A select column may be a searched `CASE` (`{cases: [{when, then}], otherwise,
+as}`), `union` composes two or more statements, and `update`/`deleteFrom` take
+`orderBy`/`limit`/`offset` (which SQLite accepts only when built with
+`SQLITE_ENABLE_UPDATE_DELETE_LIMIT`, and never together with `returning`).
 `minify` drops the comments and puts the statement on one line; `format` lays
 it out one clause per line, keeps the comments and leaves the keyword case
 alone.

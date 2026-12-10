@@ -35,13 +35,15 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import sys
+import tempfile
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 WASM_RUNNER = REPO / "tests" / "run_wasm.cjs"
-BENCHMARKS = ("startup", "fib", "arith", "arrays", "strings", "classes", "classes-shared")
+BENCHMARKS = ("startup", "fib", "arith", "arrays", "strings", "classes", "classes-shared", "memory")
 DEFAULT_BASELINE = "oskel-aot"
 TIMEOUT = 300.0
 
@@ -257,10 +259,87 @@ def interpreter_impls():
     return impls
 
 
-def run_once(argv):
+def run_once(argv, launcher=None):
+    """Answers (proc, milliseconds, peak RSS in MiB or None).
+
+    Peak RSS comes from `wait4`, which only reports for a child this process
+    reaped itself; `subprocess.run` hides the rusage. `launcher` is the
+    `maxrss` helper: without it a `fork` copies the runner's page tables into
+    the child and the number floors at the runner's own size. The fallback
+    keeps the runner working where `wait4` does not exist (Windows), reporting
+    `None` instead of a number it cannot measure.
+    """
+    launch = list(argv)
+    rss_file = None
+    if launcher is not None:
+        handle, rss_file = tempfile.mkstemp(prefix="oskel-rss-")
+        os.close(handle)
+        launch = [launcher, rss_file, *argv]
+    if hasattr(os, "posix_spawn") and hasattr(os, "wait4"):
+        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+            actions = [(os.POSIX_SPAWN_DUP2, out.fileno(), 1),
+                       (os.POSIX_SPAWN_DUP2, err.fileno(), 2)]
+            started = time.perf_counter()
+            pid = os.posix_spawn(launch[0], launch, os.environ, file_actions=actions)
+            _, status, usage = os.wait4(pid, 0)
+            elapsed = (time.perf_counter() - started) * 1000.0
+            out.seek(0)
+            err.seek(0)
+            proc = subprocess.CompletedProcess(
+                argv, os.waitstatus_to_exitcode(status),
+                out.read().decode("utf-8", "replace"),
+                err.read().decode("utf-8", "replace"))
+            # Linux reports KiB, macOS bytes; both answer MiB.
+            scale = 1024.0 * 1024.0 if sys.platform == "darwin" else 1024.0
+            peak = usage.ru_maxrss / scale
+            if rss_file is not None:
+                try:
+                    peak = float(Path(rss_file).read_text().strip() or peak) / scale
+                except (OSError, ValueError):
+                    pass
+                Path(rss_file).unlink(missing_ok=True)
+            return proc, elapsed, peak
     started = time.perf_counter()
-    proc = subprocess.run(argv, capture_output=True, text=True, timeout=TIMEOUT)
-    return proc, (time.perf_counter() - started) * 1000.0
+    proc = subprocess.run(launch, capture_output=True, text=True, timeout=TIMEOUT)
+    if rss_file is not None:
+        Path(rss_file).unlink(missing_ok=True)
+    return proc, (time.perf_counter() - started) * 1000.0, None
+
+
+# The compiled `maxrss` helper, or "" once it is known to be unavailable.
+RSS_LAUNCHER = None
+
+
+def rss_launcher(workdir):
+    """Builds `benchmarks/maxrss.c` once and answers its path, or None.
+
+    Only a `vfork`ed launcher measures the program instead of the runner plus
+    the program: a `fork` copies the parent's resident pages into the child, so
+    `wait4` reports the runner's ~10 MiB as the floor of every cell. `vfork` and
+    `wait4` are POSIX only, so Windows keeps `n/a` for the memory column.
+    """
+    global RSS_LAUNCHER
+    if RSS_LAUNCHER is not None:
+        return RSS_LAUNCHER or None
+    RSS_LAUNCHER = ""
+    if os.name != "posix":
+        return None
+    cc = os.environ.get("CC") or which("cc", "gcc", "clang")
+    if not cc:
+        return None
+    target = workdir / "maxrss"
+    # A static launcher keeps its own peak at ~0.5 MiB. The kernel's high-water
+    # mark survives the `exec` (a smaller program still reports the launcher's
+    # size), so a dynamically linked helper adds ~0.6 MiB to every cell and
+    # hides the difference between two small programs. macOS has no static
+    # libc, so the plain build is the fallback.
+    for extra in (["-static"], []):
+        proc = subprocess.run([cc, "-O2", *extra, "-o", str(target), str(HERE / "maxrss.c")],
+                              capture_output=True, text=True, timeout=TIMEOUT)
+        if proc.returncode == 0:
+            RSS_LAUNCHER = str(target)
+            return RSS_LAUNCHER
+    return None
 
 
 def cpu_name():
@@ -273,12 +352,19 @@ def cpu_name():
     return platform.processor() or "unknown CPU"
 
 
+# Peak RSS per (bench, implementation), in MiB, filled by `measure` and printed
+# as a second table: time is what the README leads with, but a runtime that is
+# fast and allocates three times what C does has not won.
+PEAK = {}
+
+
 def measure(args, impls):
     """Returns ({bench: {impl: median_ms}}, {(bench, impl): reason})."""
     times = {}
     failures = {}
+    launcher = rss_launcher(args.workdir)
     for bench in args.only:
-        reference_proc, _ = run_once([str(args.oskel), str(HERE / f"{bench}.oskl")])
+        reference_proc, _, _ = run_once([str(args.oskel), str(HERE / f"{bench}.oskl")])
         if reference_proc.returncode != 0:
             raise SystemExit(f"run.py: the VM failed on '{bench}':\n{reference_proc.stderr}")
         reference = reference_proc.stdout.strip()
@@ -292,12 +378,14 @@ def measure(args, impls):
                     raise Unavailable(f"no {bench}{impl.source}")
                 impl.prepare(bench, args.workdir)
                 argv = impl.argv_for(bench, args.workdir)
-                proc, _ = run_once(argv)
+                proc, _, rss = run_once(argv, launcher)
                 if proc.returncode != 0:
                     detail = (proc.stderr or proc.stdout).strip().splitlines()
                     raise Broken(detail[-1] if detail else f"exit {proc.returncode}")
                 if proc.stdout.strip() != reference:
                     raise Broken(f"output {proc.stdout.strip()!r} != {reference!r}")
+                if rss is not None:
+                    PEAK.setdefault(bench, {})[impl.name] = rss
                 samples = [run_once(argv)[1] for _ in range(args.warmup + args.reps)]
                 times[bench][impl.name] = statistics.median(samples[args.warmup:])
             except (Unavailable, Broken) as error:
@@ -370,6 +458,20 @@ def markdown(args, impls, times, failures):
     versions = [f"- `{impl.name}`: {first_line(impl.version)}" for impl in impls if impl.version]
     if versions:
         lines += ["", "Runtimes:", ""] + versions
+    if PEAK:
+        lines += ["", "## Peak RSS", "",
+                  "Highest resident set of the timed run, in MiB, from the `maxrss`",
+                  "launcher (a `vfork` + `wait4`, so the number is the program's own).",
+                  "It is what a streaming program pays that a timing table cannot show:",
+                  "a value representation costs memory per live element, not per second.", "",
+                  "| benchmark | " + " | ".join(names) + " |",
+                  "|---|" + "---|" * len(names)]
+        for bench in args.only:
+            cells = []
+            for impl in impls:
+                rss = PEAK.get(bench, {}).get(impl.name)
+                cells.append("n/a" if rss is None else f"{rss:.1f}")
+            lines.append(f"| {bench} | " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
 
 
