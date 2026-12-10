@@ -1,0 +1,48 @@
+// `Input` soft wrapping is pure Oskel over the same portable surface as the
+// rest of `std.ui`, so the VM, `oskel build` and WebAssembly must agree on the
+// visual rows, caret movement and selection rectangles.
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+// A break prefers the last space on the row, so a word moves whole to the next
+// row. The space stays at the end of the row it follows, which keeps every
+// source index on one row.
+let wrapped = ui.Input("aaaa bbbb", "", (value: string) => nil)
+  .withPreferredWidth(80).withRows(3);
+let wrappedRoot = ui.Window("Wrapped", 80, 120, ui.Column(0, [wrapped]));
+ui.layout(wrappedRoot, 80, 120);
+assertEq(len(wrapped.lineTexts), 2);
+assertEq(wrapped.lineTexts[0], "aaaa ");
+assertEq(wrapped.lineTexts[1], "bbbb");
+assertEq(wrapped.lineTexts.join(""), "aaaa bbbb");
+
+// Home/End and Up/Down follow the visual rows, not the hard newlines.
+_ = wrapped.caretTo(0);
+_ = wrapped.end();
+assertEq(wrapped.caret, 5);
+assertEq(wrapped.adjust(1), true);
+assertEq(wrapped.caret, 9);
+
+// A selection that crosses a wrap boundary paints one rectangle per row.
+_ = wrapped.caretTo(0);
+_ = wrapped.selectTo(9);
+ui.layout(wrappedRoot, 80, 120);
+assertEq(len(wrapped.selectionRects), 2);
+_ = wrapped.caretTo(0);
+
+// A single word wider than the field breaks at a character boundary.
+let longWord = ui.Input("abcdefghij", "", (value: string) => nil)
+  .withPreferredWidth(80).withRows(3);
+let longWordRoot = ui.Window("Long word", 80, 120, ui.Column(0, [longWord]));
+ui.layout(longWordRoot, 80, 120);
+assertEq(len(longWord.lineTexts), 2);
+assertEq(longWord.lineTexts[0], "abcdef");
+assertEq(longWord.lineTexts[1], "ghij");
+assertEq(longWord.lineTexts.join(""), "abcdefghij");
+
+print("ui input wrap ok");

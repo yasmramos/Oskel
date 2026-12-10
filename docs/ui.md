@@ -844,13 +844,15 @@ build.
   arrives through `SDL_EVENT_TEXT_EDITING`, is rendered inline with an
   underline and its selected range, and is committed by the final text-input
   event; the candidate window is owned by SDL and the platform IME.
-- An `Input` is multi-line but hard-wrapped: only explicit newlines start a
-  row, and a row wider than the field scrolls horizontally. It scrolls
-  vertically to keep the caret visible; `withRows(n)` sets the visible height
-  and `withPreferredWidth(px)` its intrinsic width when a `Row` measures it.
+- An `Input` is multi-line and soft-wraps: an explicit newline starts a row,
+  and a row wider than the field wraps at its last space, or at a character
+  boundary when one word is wider than the field. It scrolls vertically to
+  keep the caret visible; `withRows(n)` sets the visible height and
+  `withPreferredWidth(px)` its intrinsic width when a `Row` measures it.
   Up/Down preserve the caret's horizontal offset as closely as the target row
-  allows, Home/End stay on the caret's row, and PageUp/PageDown move by one
-  viewport. Return inserts a newline unless `withSubmit` installed `onSubmit`.
+  allows, Home/End stay on the caret's visual row, and PageUp/PageDown move by
+  one viewport. Return inserts a newline unless `withSubmit` installed
+  `onSubmit`.
 - There is no automatic transition on every widget; `Spinner` is the
   built-in animated widget, `Toast`/`Tooltip` have expiration timers, and
   `std.ui.animation` supplies `Tween`/`Animated` for a value the owner applies
@@ -953,7 +955,7 @@ build.
   IME will replace; `compositionX`/`compositionW` are its painted position and
   width. The composition is drawn after the value prefix with an underline and
   is not committed until the final text input. An `Input` adds `rows`,
-  `lineHeight`, `scrollY`, `caretY`, `lineTexts` (one entry per hard row) and
+  `lineHeight`, `scrollY`, `caretY`, `lineTexts` (one entry per visual row) and
   `selectionRects` (one painted range per selected row). The window loop
   updates the state from mouse and keyboard events, runs the button handler, toggles the
   checkbox on release or Space, changes the slider on press, drag or arrow key,
@@ -981,6 +983,7 @@ build.
 | `oskel.native_build_ui` | The shared `Component` base, widget tree, wrapping, focus traversal, disabled widgets, text editing, horizontal text-field scrolling, keyboard/mouse selection and IME composition, slider dragging, list selection, table layout, cell clipping and row selection, menu highlighting and activation, a capped popup that scrolls to its highlighted row, vertical and horizontal Scroll offsets, auto-viewport scrolling, scrollbar dragging and paging, wheel and keyboard scrolling, responsive windows, image commands and the decode-failure placeholder, layout, display list, hit test and checkbox toggle run on the VM and under `oskel build`. |
 | `sdl.bindings` / `oskel.build_hosted_sdl` | The SDL3 bindings, including the clipboard round-trip, run headless in the VM and in the hosted AOT image. |
 | `oskel.build_binary_ui` | The same fixture builds with `oskel build` and prints exactly the VM's output. |
+| `native_build_ui_input_wrap` / `oskel.build_binary_ui_input_wrap` / `oskel.build_wasm_ui_input_wrap` | `Input` soft-wraps a long row at its last space or at a character boundary for one long word; `lineTexts` keeps every source index, Home/End and Up/Down follow the visual rows, and a selection crossing a wrap boundary paints one rectangle per row. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_layout` / `oskel.build_binary_ui_layout` / `oskel.build_wasm_ui_layout` | `FlexLayout`, `GridLayout` and `StackLayout` measure and place rows, columns, grids, overlays, grow, shrink, basis, every `justify`, `align` and `alignContent` mode, wrapping, padding, disabled propagation, focus, hit testing, stack hit order and scrolling on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_controls` / `oskel.build_binary_ui_controls` / `oskel.build_wasm_ui_controls` | `DoubleSlider` maps the pointer, drag and arrow keys to a snapped `double`, including vertical mode, ticks, styling and disabled state; a `Table` sorts on a header click, flips direction, reports `onSort`, resets selection, handles short rows, weighted columns, right/center alignment, a custom header style, a blank right-aligned cell, drags a header divider to resize a column and keeps the width across a relayout, edits a selected cell from the keyboard and the pointer, commits through `onEdit`, cancels a draft, and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_tree` / `oskel.build_binary_ui_tree` / `oskel.build_wasm_ui_tree` | `TreeView` flattens nested nodes, expands and collapses branches from the arrow and the keyboard, selects labels and reports `onSelect`, resets the selection on a toggle, pages the visible rows, starts from an `expanded` node, stays inert when disabled, and paints hover, selected and disabled colours, loads a lazy branch once on expansion, drags a node after a leaf and onto a branch, and renames a label through the inline editor. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
