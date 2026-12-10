@@ -105,6 +105,10 @@ import std.ui.widgets.DatePicker as DatePickerClass;
 import std.ui.widgets.ColorPicker as ColorPickerClass;
 import std.ui.widgets.FilePicker as FilePickerClass;
 import std.ui.widgets.CodeEditor as CodeEditorClass;
+import std.ui.widgets.Accordion as AccordionClass;
+import std.ui.widgets.Timeline as TimelineClass;
+import std.ui.widgets.Drawer as DrawerClass;
+import std.ui.widgets.CommandPalette as CommandPaletteClass;
 import std.ui.widgets.internal as internal;
 import std.ui.layout as layoutModule;
 import std.ui.theme as themeModule;
@@ -169,6 +173,10 @@ let DatePicker = DatePickerClass;
 let ColorPicker = ColorPickerClass;
 let FilePicker = FilePickerClass;
 let CodeEditor = CodeEditorClass;
+let Accordion = AccordionClass;
+let Timeline = TimelineClass;
+let Drawer = DrawerClass;
+let CommandPalette = CommandPaletteClass;
 let FlexLayout = layoutModule.FlexLayout;
 let GridLayout = layoutModule.GridLayout;
 let StackLayout = layoutModule.StackLayout;
@@ -643,6 +651,112 @@ fn _applyThemeNode(node: any, t: any): void {
     }
     if (node.focusColor == 0xFF111827) {
       node.focusColor = t.accent;
+    }
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Accordion") {
+    if (node.background == 0xFFFFFFFF) {
+      node.background = t.surface;
+    }
+    if (node.borderColor == 0xFFE5E7EB) {
+      node.borderColor = t.border;
+    }
+    if (node.headerBackground == 0xFFF9FAFB) {
+      node.headerBackground = t.surfaceAlt;
+    }
+    if (node.headerHover == 0xFFF3F4F6) {
+      node.headerHover = t.background;
+    }
+    if (node.headerActive == 0xFFEFF6FF) {
+      node.headerActive = t.accentSoft;
+    }
+    if (node.color == 0xFF111827) {
+      node.color = t.text;
+    }
+    if (node.mutedColor == 0xFF6B7280) {
+      node.mutedColor = t.muted;
+    }
+    if (node.disabledBackground == 0xFFF9FAFB) {
+      node.disabledBackground = t.surfaceAlt;
+    }
+    if (node.disabledColor == 0xFF9CA3AF) {
+      node.disabledColor = t.disabledText;
+    }
+    if (node.focusColor == 0xFF111827) {
+      node.focusColor = t.accent;
+    }
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "Timeline") {
+    if (node.lineColor == 0xFFE5E7EB) {
+      node.lineColor = t.border;
+    }
+    if (node.dotColor == 0xFF9CA3AF) {
+      node.dotColor = t.muted;
+    }
+    if (node.doneColor == 0xFF16A34A) {
+      node.doneColor = t.success;
+    }
+    if (node.activeColor == 0xFF2563EB) {
+      node.activeColor = t.accent;
+    }
+    if (node.errorColor == 0xFFDC2626) {
+      node.errorColor = t.danger;
+    }
+    if (node.pendingColor == 0xFF9CA3AF) {
+      node.pendingColor = t.muted;
+    }
+    if (node.titleColor == 0xFF111827) {
+      node.titleColor = t.text;
+    }
+    if (node.descriptionColor == 0xFF6B7280) {
+      node.descriptionColor = t.muted;
+    }
+    if (node.timeColor == 0xFF9CA3AF) {
+      node.timeColor = t.muted;
+    }
+    if (node.disabledColor == 0xFF9CA3AF) {
+      node.disabledColor = t.disabledText;
+    }
+  } else if (kind == "Drawer") {
+    if (node.background == 0xFFFFFFFF) {
+      node.background = t.surface;
+    }
+    if (node.borderColor == 0xFFE5E7EB) {
+      node.borderColor = t.border;
+    }
+    _themeRadius(node, t.radiusSmall);
+  } else if (kind == "CommandPalette") {
+    if (node.panelBackground == 0xFFFFFFFF) {
+      node.panelBackground = t.surface;
+    }
+    if (node.borderColor == 0xFFE5E7EB) {
+      node.borderColor = t.border;
+    }
+    if (node.rowHover == 0xFFF3F4F6) {
+      node.rowHover = t.background;
+    }
+    if (node.rowActive == 0xFFEFF6FF) {
+      node.rowActive = t.accentSoft;
+    }
+    if (node.rowColor == 0xFF111827) {
+      node.rowColor = t.text;
+    }
+    if (node.rowActiveColor == 0xFF1D4ED8) {
+      node.rowActiveColor = t.accent;
+    }
+    if (node.hintColor == 0xFF6B7280) {
+      node.hintColor = t.muted;
+    }
+    if (node.mutedColor == 0xFF9CA3AF) {
+      node.mutedColor = t.disabledText;
+    }
+    if (node.background == 0xFFFFFFFF) {
+      node.background = t.surface;
+    }
+    if (node.color == 0xFF111827) {
+      node.color = t.text;
+    }
+    if (node.placeholderColor == 0xFF9CA3AF) {
+      node.placeholderColor = t.muted;
     }
     _themeRadius(node, t.radiusSmall);
   } else if (kind == "Alert" || kind == "Toast") {
@@ -1325,7 +1439,8 @@ fn homeFocused(root: any): bool {
       kind == "SegmentedControl" ||
       kind == "Rating" || kind == "Pagination" || kind == "Stepper" ||
       kind == "Select" || kind == "Calendar" || kind == "DatePicker" ||
-      kind == "ColorPicker" || kind == "FilePicker") {
+      kind == "ColorPicker" || kind == "FilePicker" ||
+      kind == "Accordion") {
     return node.selectFirst();
   }
   return false;
@@ -1346,7 +1461,8 @@ fn endFocused(root: any): bool {
       kind == "SegmentedControl" ||
       kind == "Rating" || kind == "Pagination" || kind == "Stepper" ||
       kind == "Select" || kind == "Calendar" || kind == "DatePicker" ||
-      kind == "ColorPicker" || kind == "FilePicker") {
+      kind == "ColorPicker" || kind == "FilePicker" ||
+      kind == "Accordion") {
     return node.selectLast();
   }
   return false;
@@ -1593,7 +1709,8 @@ fn adjustFocused(root: any, delta: int): bool {
       kind != "Rating" && kind != "Pagination" && kind != "Stepper" &&
       kind != "Select" && kind != "Combobox" && kind != "Calendar" &&
       kind != "DatePicker" && kind != "ColorPicker" &&
-      kind != "FilePicker" && kind != "CodeEditor") {
+      kind != "FilePicker" && kind != "CodeEditor" &&
+      kind != "Accordion" && kind != "CommandPalette") {
     return false;
   }
   return node.adjust(delta);

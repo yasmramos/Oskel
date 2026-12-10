@@ -1,0 +1,71 @@
+// The third application-widget batch: a disclosure list, a timeline, a side
+// drawer and a searchable command palette.
+//
+//   oskel examples/ui/widgets_batch3.oskl
+//   oskel examples/ui/widgets_batch3.oskl --dump
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 900;
+const HEIGHT = 760;
+
+let theme = ui.darkTheme();
+let accordion = ui.Accordion([
+  {title: "General", child: ui.Text("Theme, language and updates.", 13)},
+  {title: "Advanced", child: ui.Text("Cache, diagnostics and logs.", 13)},
+  {title: "About", child: ui.Text("Oskel widget gallery.", 13)},
+], [0, 1], (open: array) => nil).withMultiple(true);
+let timeline = ui.Timeline([
+  {title: "Build", description: "Static image ready", time: "09:12",
+   status: "done"},
+  {title: "Test", description: "Running the full suite", time: "09:18",
+   status: "active"},
+  {title: "Publish", description: "Waiting for the tag", time: "09:24",
+   status: "pending"},
+]);
+let drawer = ui.Drawer(
+  ui.Column(8, [
+    ui.Text("Navigation", 16),
+    ui.Text("Overview", 13),
+    ui.Text("Reports", 13),
+    ui.Text("Settings", 13),
+  ]), "right", 190, () => nil).withPadding(10);
+_ = drawer.show();
+let palette = ui.CommandPalette([
+  {label: "Open file", hint: "Ctrl+O"},
+  {label: "Toggle theme", hint: "Ctrl+T"},
+  {label: "Run tests", hint: "Ctrl+R"},
+], (command: any) => nil).withWidth(300).withMaxRows(3);
+_ = palette.show();
+
+let root = ui.Window("Oskel widget batch 3", WIDTH, HEIGHT,
+  ui.Padding(24, ui.Column(16, [
+    ui.Text("Disclosure and navigation", theme.fontHeading),
+    ui.Text("Accordion, timeline, drawer and command palette.",
+            theme.fontBody).withColor(theme.muted),
+    ui.Row(20, [
+      ui.Panel(theme.surfaceAlt, 10, accordion).withSize(360, 300),
+      ui.Panel(theme.surfaceAlt, 10, timeline).withSize(480, 300),
+    ]),
+    ui.Row(20, [
+      ui.Panel(theme.surfaceAlt, 10, drawer).withSize(360, 280),
+      ui.Panel(theme.surfaceAlt, 10, palette).withSize(480, 280),
+    ]),
+  ])));
+root.background = theme.background;
+ui.applyTheme(root, theme);
+ui.layout(root, WIDTH, HEIGHT);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  ui_window.run("Oskel widget batch 3", root, WIDTH, HEIGHT, 0);
+}

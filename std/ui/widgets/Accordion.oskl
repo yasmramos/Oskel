@@ -1,0 +1,453 @@
+// `std.ui.widgets.Accordion` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+// A disclosure list of titled sections. Each item is `{title, child,
+// disabled?}`; a header click, Space or Return toggles it, the arrow keys move
+// the active header, and `onChange(openIndexes)` reports the new open set.
+// `withMultiple(true)` keeps several sections open at once.
+class Accordion extends Component implements contracts.Interactive {
+  items: array = [];
+  open: array = [];
+  onChange: any = nil;
+  multiple: bool = false;
+  headerHeight: int = 36;
+  padding: int = 12;
+  gap: int = 6;
+  background: int = 0xFFFFFFFF;
+  borderColor: int = 0xFFE5E7EB;
+  headerBackground: int = 0xFFF9FAFB;
+  headerHover: int = 0xFFF3F4F6;
+  headerActive: int = 0xFFEFF6FF;
+  color: int = 0xFF111827;
+  mutedColor: int = 0xFF6B7280;
+  disabledBackground: int = 0xFFF9FAFB;
+  disabledColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  hoverIndex: int = -1;
+  pressedIndex: int = -1;
+  rows: array = [];
+
+  fn init(items: array, open: array, onChange: any) {
+    self.items = items;
+    self.open = open;
+    self.onChange = onChange;
+  }
+
+  fn withMultiple(multiple: bool) {
+    self.multiple = multiple;
+    return self;
+  }
+
+  fn withGap(gap: int) {
+    self.gap = gap > 0 ? gap : 0;
+    return self;
+  }
+
+  fn withPadding(padding: int) {
+    self.padding = padding > 0 ? padding : 0;
+    return self;
+  }
+
+  fn withHeaderHeight(height: int) {
+    self.headerHeight = height > 0 ? height : 36;
+    return self;
+  }
+
+  fn withStyle(background: int, borderColor: int, headerBackground: int,
+               color: int) {
+    self.background = background;
+    self.borderColor = borderColor;
+    self.headerBackground = headerBackground;
+    self.color = color;
+    return self;
+  }
+
+  fn withDisabled(enabled: bool) {
+    _ = super.withDisabled(enabled);
+    var i = 0;
+    while (i < len(self.items)) {
+      let child = self.items[i].child;
+      if (child != nil) {
+        _ = child.withDisabled(enabled);
+      }
+      i = i + 1;
+    }
+    return self;
+  }
+
+  fn isOpen(index: int): bool {
+    var i = 0;
+    while (i < len(self.open)) {
+      if (self.open[i] == index) {
+        return true;
+      }
+      i = i + 1;
+    }
+    return false;
+  }
+
+  fn _itemEnabled(index: int): bool {
+    if (index < 0 || index >= len(self.items)) {
+      return false;
+    }
+    return self.items[index].disabled != true;
+  }
+
+  fn _copyOpen(): array {
+    let copy = [];
+    for index in self.open {
+      copy[len(copy)] = index;
+    }
+    return copy;
+  }
+
+  fn _changed(): void {
+    if (self.onChange != nil) {
+      self.onChange(self._copyOpen());
+    }
+  }
+
+  fn toggle(index: int): bool {
+    if (self.disabled || !self._itemEnabled(index)) {
+      return false;
+    }
+    if (self.isOpen(index)) {
+      let next = [];
+      for value in self.open {
+        if (value != index) {
+          next[len(next)] = value;
+        }
+      }
+      self.open = next;
+    } else if (self.multiple) {
+      self.open[len(self.open)] = index;
+    } else {
+      self.open = [index];
+    }
+    self._changed();
+    return true;
+  }
+
+  fn openAll(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    let next = [];
+    var i = 0;
+    while (i < len(self.items)) {
+      if (self._itemEnabled(i)) {
+        next[len(next)] = i;
+      }
+      i = i + 1;
+    }
+    if (len(next) == len(self.open)) {
+      return false;
+    }
+    self.open = next;
+    self._changed();
+    return true;
+  }
+
+  fn closeAll(): bool {
+    if (len(self.open) == 0) {
+      return false;
+    }
+    self.open = [];
+    self._changed();
+    return true;
+  }
+
+  fn _headerAt(y: int): int {
+    var i = 0;
+    while (i < len(self.rows)) {
+      let row = self.rows[i];
+      if (y >= self.y + row.headerY &&
+          y < self.y + row.headerY + self.headerHeight) {
+        return row.index;
+      }
+      i = i + 1;
+    }
+    return -1;
+  }
+
+  fn _rowFor(index: int): any {
+    var i = 0;
+    while (i < len(self.rows)) {
+      if (self.rows[i].index == index) {
+        return self.rows[i];
+      }
+      i = i + 1;
+    }
+    return nil;
+  }
+
+  fn _contentAt(x: int, y: int): any {
+    var i = 0;
+    while (i < len(self.rows)) {
+      let row = self.rows[i];
+      if (self.isOpen(row.index) && y >= self.y + row.headerY +
+          self.headerHeight && y < self.y + row.headerY +
+          self.headerHeight + row.contentH) {
+        return row.index;
+      }
+      i = i + 1;
+    }
+    return nil;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    self.rows = [];
+    var width = 0;
+    var y = 0;
+    var i = 0;
+    while (i < len(self.items)) {
+      let title = self.items[i].title;
+      width = internal.max(width, measure(title, 14) + self.padding * 2 + 18);
+      let row = {
+        index: i,
+        headerY: y,
+        headerH: self.headerHeight,
+        contentH: 0,
+      };
+      y = y + self.headerHeight;
+      if (self.isOpen(i)) {
+        var innerWidth = maxWidth - self.padding * 2;
+        if (innerWidth < 0) {
+          innerWidth = 0;
+        }
+        let child = self.items[i].child;
+        if (child != nil) {
+          let inner = child.measure(innerWidth, measure);
+          width = internal.max(width, inner[0] + self.padding * 2);
+          row.contentH = inner[1] + self.padding * 2;
+          y = y + row.contentH;
+        }
+      }
+      self.rows[len(self.rows)] = row;
+      y = y + self.gap;
+      i = i + 1;
+    }
+    if (len(self.rows) > 0) {
+      y = y - self.gap;
+    }
+    return [width, y];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    _ = self.measure(w, measure);
+    var i = 0;
+    while (i < len(self.rows)) {
+      let row = self.rows[i];
+      if (self.isOpen(row.index)) {
+        let child = self.items[row.index].child;
+        if (child != nil) {
+          var innerWidth = w - self.padding * 2;
+          var innerHeight = row.contentH - self.padding * 2;
+          if (innerWidth < 0) {
+            innerWidth = 0;
+          }
+          if (innerHeight < 0) {
+            innerHeight = 0;
+          }
+          child.place(x + self.padding,
+                      y + row.headerY + self.headerHeight + self.padding,
+                      innerWidth, innerHeight, measure);
+        }
+      }
+      i = i + 1;
+    }
+    return self;
+  }
+
+  fn collect(out: array) {
+    let border = self.disabled ? self.disabledBackground : self.borderColor;
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, border,
+          "", 0, self.radius);
+    internal.pushRound(out, "rect", self.x + 1, self.y + 1, self.w - 2,
+          self.h - 2, self.background, "", 0,
+          self.radius > 1 ? self.radius - 1 : 0);
+    var i = 0;
+    while (i < len(self.rows)) {
+      let row = self.rows[i];
+      let enabled = self._itemEnabled(row.index);
+      var fill = self.headerBackground;
+      if (!enabled || self.disabled) {
+        fill = self.disabledBackground;
+      } else if (row.index == self.pressedIndex) {
+        fill = self.headerActive;
+      } else if (row.index == self.hoverIndex) {
+        fill = self.headerHover;
+      }
+      internal.pushRound(out, "rect", self.x + 1,
+            self.y + row.headerY, self.w - 2, self.headerHeight, fill,
+            "", 0, self.radius > 1 ? self.radius - 1 : 0);
+      let marker = self.isOpen(row.index) ? "v" : ">";
+      let baseline = self.y + row.headerY +
+            int((self.headerHeight + 14) / 2);
+      let textColor = enabled && !self.disabled ? self.color : self.disabledColor;
+      let markerColor = enabled && !self.disabled ? self.mutedColor :
+            self.disabledColor;
+      internal.push(out, "text", self.x + self.padding, baseline, 14, 14,
+            markerColor, marker, 14);
+      internal.push(out, "text", self.x + self.padding + 18, baseline,
+            self.w - self.padding * 2 - 18, 14, textColor,
+            self.items[row.index].title, 14);
+      if (self.focus && row.index == self.pressedIndex && !self.disabled) {
+        internal.push(out, "focus", self.x + 1, self.y + row.headerY,
+              self.w - 2, self.headerHeight, self.focusColor, "", 2);
+      }
+      if (self.isOpen(row.index)) {
+        let child = self.items[row.index].child;
+        if (child != nil) {
+          child.collect(out);
+        }
+      }
+      i = i + 1;
+    }
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (self.disabled || !internal.contains(self, x, y)) {
+      return nil;
+    }
+    let content = self._contentAt(x, y);
+    if (content != nil) {
+      let child = self.items[content].child;
+      if (child != nil) {
+        let hit = child.hitTest(x, y);
+        if (hit != nil) {
+          return hit;
+        }
+      }
+    }
+    return self;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    var changed = false;
+    let next = self._headerAt(y);
+    if (next != self.hoverIndex) {
+      self.hoverIndex = next;
+      changed = true;
+    }
+    var i = 0;
+    while (i < len(self.rows)) {
+      let row = self.rows[i];
+      let child = self.items[row.index].child;
+      if (child != nil) {
+        if (self.isOpen(row.index) && !self.disabled) {
+          if (child.setHover(x, y)) {
+            changed = true;
+          }
+        } else if (child.setHover(-1, -1)) {
+          changed = true;
+        }
+      }
+      i = i + 1;
+    }
+    if (super.setHover(x, y)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    let next = self._headerAt(y);
+    var changed = false;
+    if (next != self.pressedIndex) {
+      self.pressedIndex = next;
+      changed = true;
+    }
+    var i = 0;
+    while (i < len(self.rows)) {
+      let row = self.rows[i];
+      let child = self.items[row.index].child;
+      if (child != nil) {
+        if (self.isOpen(row.index) && !self.disabled) {
+          if (child.setPressed(x, y)) {
+            changed = true;
+          }
+        } else if (child.setPressed(-1, -1)) {
+          changed = true;
+        }
+      }
+      i = i + 1;
+    }
+    if (super.setPressed(x, y)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn clearPressed(): bool {
+    var changed = false;
+    if (super.clearPressed()) {
+      changed = true;
+    }
+    var i = 0;
+    while (i < len(self.items)) {
+      let child = self.items[i].child;
+      if (child != nil && child.clearPressed()) {
+        changed = true;
+      }
+      i = i + 1;
+    }
+    return changed;
+  }
+
+  fn activate(): bool {
+    if (self.disabled || self.pressedIndex < 0) {
+      return false;
+    }
+    let index = self.pressedIndex;
+    self.pressedIndex = -1;
+    return self.toggle(index);
+  }
+
+  fn selectFirst(): bool {
+    var i = 0;
+    while (i < len(self.items)) {
+      if (self._itemEnabled(i)) {
+        self.pressedIndex = i;
+        return true;
+      }
+      i = i + 1;
+    }
+    return false;
+  }
+
+  fn selectLast(): bool {
+    var i = len(self.items) - 1;
+    while (i >= 0) {
+      if (self._itemEnabled(i)) {
+        self.pressedIndex = i;
+        return true;
+      }
+      i = i - 1;
+    }
+    return false;
+  }
+
+  fn adjust(delta: int): bool {
+    if (self.disabled || delta == 0 || len(self.items) == 0) {
+      return false;
+    }
+    var start = self.pressedIndex;
+    if (start < 0) {
+      start = delta > 0 ? -1 : len(self.items);
+    }
+    var next = start + delta;
+    while (next >= 0 && next < len(self.items) && !self._itemEnabled(next)) {
+      next = next + delta;
+    }
+    if (next < 0 || next >= len(self.items)) {
+      return false;
+    }
+    self.pressedIndex = next;
+    return true;
+  }
+}

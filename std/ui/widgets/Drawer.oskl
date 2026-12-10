@@ -1,0 +1,233 @@
+// `std.ui.widgets.Drawer` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+// A side sheet over the viewport. Place it in `Window.withOverlay(drawer, 0,
+// 0)`; `show()` and `hide()` drive it, and a scrim click or `dismiss()` closes
+// it when `dismissible` is true. The child fills the panel below the padding.
+class Drawer extends Component implements contracts.Interactive {
+  child;
+  side: string = "left";
+  width: int = 320;
+  open: bool = false;
+  onClose: any = nil;
+  dismissible: bool = true;
+  padding: int = 16;
+  scrimColor: int = 0x99000000;
+  background: int = 0xFFFFFFFF;
+  borderColor: int = 0xFFE5E7EB;
+  shadowColor: int = 0x33000000;
+  panelX: int = 0;
+  panelY: int = 0;
+  panelW: int = 0;
+  panelH: int = 0;
+  pressedScrim: bool = false;
+
+  fn init(child: any, side: string, width: int, onClose: any) {
+    self.child = child;
+    self.side = side == "right" ? "right" : "left";
+    self.width = width > 0 ? width : 320;
+    self.onClose = onClose;
+  }
+
+  fn withSide(side: string) {
+    self.side = side == "right" ? "right" : "left";
+    return self;
+  }
+
+  fn withWidth(width: int) {
+    self.width = width > 0 ? width : 320;
+    return self;
+  }
+
+  fn withPadding(padding: int) {
+    self.padding = padding > 0 ? padding : 0;
+    return self;
+  }
+
+  fn withDismissible(dismissible: bool) {
+    self.dismissible = dismissible;
+    return self;
+  }
+
+  fn withScrim(color: int) {
+    self.scrimColor = color;
+    return self;
+  }
+
+  fn withStyle(background: int, borderColor: int, shadowColor: int) {
+    self.background = background;
+    self.borderColor = borderColor;
+    self.shadowColor = shadowColor;
+    return self;
+  }
+
+  fn withDisabled(enabled: bool) {
+    self.disabled = enabled;
+    _ = self.child.withDisabled(enabled);
+    return self;
+  }
+
+  fn show() {
+    self.open = true;
+    return self;
+  }
+
+  fn hide() {
+    self.open = false;
+    self.pressedScrim = false;
+    return self;
+  }
+
+  fn close() {
+    if (!self.open) {
+      return self;
+    }
+    self.hide();
+    if (self.onClose != nil) {
+      self.onClose();
+    }
+    return self;
+  }
+
+  fn dismiss(): bool {
+    if (!self.open || !self.dismissible) {
+      return false;
+    }
+    _ = self.close();
+    return true;
+  }
+
+  fn _insidePanel(x: int, y: int): bool {
+    return x >= self.panelX && x < self.panelX + self.panelW &&
+           y >= self.panelY && y < self.panelY + self.panelH;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    if (!self.open) {
+      return [0, 0];
+    }
+    if (self.viewW > 0 && self.viewH > 0) {
+      return [self.viewW, self.viewH];
+    }
+    return [self.width, 240];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    if (!self.open) {
+      return self;
+    }
+    self.panelW = self.width;
+    self.panelH = h;
+    if (self.panelW > w) {
+      self.panelW = w;
+    }
+    self.panelX = self.side == "right" ? x + w - self.panelW : x;
+    self.panelY = y;
+    var innerWidth = self.panelW - self.padding * 2;
+    var innerHeight = self.panelH - self.padding * 2;
+    if (innerWidth < 0) {
+      innerWidth = 0;
+    }
+    if (innerHeight < 0) {
+      innerHeight = 0;
+    }
+    self.child.place(self.panelX + self.padding,
+                     self.panelY + self.padding, innerWidth, innerHeight,
+                     measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    if (!self.open) {
+      return;
+    }
+    internal.push(out, "rect", self.x, self.y, self.w, self.h,
+          self.scrimColor, "", 0);
+    let edge = self.side == "right" ? self.panelX - 4 : self.panelX +
+          self.panelW;
+    internal.push(out, "rect", edge, self.panelY, 4, self.panelH,
+          self.shadowColor, "", 0);
+    internal.pushRound(out, "rect", self.panelX, self.panelY, self.panelW,
+          self.panelH, self.borderColor, "", 0, self.radius);
+    internal.pushRound(out, "rect", self.panelX + 1, self.panelY + 1,
+          self.panelW - 2, self.panelH - 2, self.background, "", 0,
+          self.radius > 1 ? self.radius - 1 : 0);
+    self.child.collect(out);
+  }
+
+  fn hitTest(x: int, y: int) {
+    if (!self.open || self.disabled || !internal.contains(self, x, y)) {
+      return nil;
+    }
+    if (self._insidePanel(x, y)) {
+      let hit = self.child.hitTest(x, y);
+      if (hit != nil) {
+        return hit;
+      }
+      return self;
+    }
+    if (self.dismissible) {
+      return self;
+    }
+    return nil;
+  }
+
+  fn setHover(x: int, y: int): bool {
+    if (!self.open) {
+      return self.child.setHover(-1, -1);
+    }
+    var changed = self.child.setHover(x, y);
+    if (super.setHover(x, y)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn setPressed(x: int, y: int): bool {
+    if (!self.open) {
+      return self.child.setPressed(-1, -1);
+    }
+    var changed = false;
+    if (self._insidePanel(x, y)) {
+      self.pressedScrim = false;
+      if (self.child.setPressed(x, y)) {
+        changed = true;
+      }
+    } else {
+      self.pressedScrim = self.dismissible;
+      if (self.child.setPressed(-1, -1)) {
+        changed = true;
+      }
+    }
+    if (super.setPressed(x, y)) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn clearPressed(): bool {
+    var changed = false;
+    if (super.clearPressed()) {
+      changed = true;
+    }
+    if (self.child.clearPressed()) {
+      changed = true;
+    }
+    return changed;
+  }
+
+  fn activate(): bool {
+    if (!self.open) {
+      return false;
+    }
+    if (self.pressedScrim) {
+      self.pressedScrim = false;
+      return self.dismiss();
+    }
+    return false;
+  }
+}
