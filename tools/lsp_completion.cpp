@@ -84,14 +84,25 @@ std::string typeSpelling(const TypeRef& type) {
   return out;
 }
 
+std::vector<std::string> parameterLabels(const std::vector<Param>& params) {
+  std::vector<std::string> labels;
+  labels.reserve(params.size());
+  for (const Param& param : params) {
+    std::string label = param.name;
+    const std::string type = typeSpelling(param.type);
+    if (!type.empty()) label += ": " + type;
+    if (param.variadic) label += "...";
+    labels.push_back(std::move(label));
+  }
+  return labels;
+}
+
 std::string parameterList(const std::vector<Param>& params) {
+  const std::vector<std::string> labels = parameterLabels(params);
   std::string out = "(";
-  for (size_t index = 0; index < params.size(); ++index) {
+  for (size_t index = 0; index < labels.size(); ++index) {
     if (index > 0) out += ", ";
-    out += params[index].name;
-    const std::string type = typeSpelling(params[index].type);
-    if (!type.empty()) out += ": " + type;
-    if (params[index].variadic) out += "...";
+    out += labels[index];
   }
   out += ")";
   return out;
@@ -231,6 +242,7 @@ struct Symbol {
   std::string detail;
   int kind = Text;
   std::vector<Item> members;
+  std::vector<std::string> parameters;
   int line = 1;
   int col = 1;
   int endLine = 1;
@@ -287,6 +299,7 @@ void addClassMethods(const std::vector<ClassMethodSig>& methods, std::vector<Ite
     item.kind = Method;
     item.role = "method";
     item.owner = owner;
+    item.parameters = parameterLabels(method.params);
     members.push_back(std::move(item));
   }
 }
@@ -302,6 +315,7 @@ void addClassInfoMethods(const std::vector<ClassMethodInfo>& methods, std::vecto
     item.col = method.col;
     item.role = "method";
     item.owner = owner;
+    item.parameters = parameterLabels(method.params);
     members.push_back(std::move(item));
   }
 }
@@ -389,6 +403,7 @@ void collectTopLevel(const Stmt& program, const std::vector<Token>& tokens, Cont
                                                   : functionSignature(*fn));
         symbol.kind = Function;
       }
+      symbol.parameters = parameterLabels(fn->params);
       const NamePosition name = findNameAfter(tokens, child->line, child->col, symbol.label);
       symbol.nameLine = name.line;
       symbol.nameCol = name.col;
@@ -492,6 +507,7 @@ void collectTopLevel(const Stmt& program, const std::vector<Token>& tokens, Cont
         symbol.label = declaration.name;
         symbol.detail = "extern \"" + externBlock->abi + "\" " + functionSignature(declaration);
         symbol.kind = Function;
+        symbol.parameters = parameterLabels(declaration.params);
         symbol.line = child->line;
         symbol.col = child->col;
         const NamePosition name = findNameAfter(tokens, child->line, child->col, symbol.label);
@@ -1223,4 +1239,144 @@ RenameResult rename(const std::string& source, const std::string& name, int line
   return result;
 }
 
+int openCallBefore(const std::vector<Token>& tokens, int line, int col) {
+  int depth = 0;
+  for (int index = static_cast<int>(tokens.size()) - 1; index >= 0; --index) {
+    const Token& token = tokens[static_cast<size_t>(index)];
+    if (token.line > line || (token.line == line && token.col >= col)) continue;
+    if (token.type == Tok::RParen) {
+      ++depth;
+      continue;
+    }
+    if (token.type == Tok::LParen) {
+      if (depth == 0) return index;
+      --depth;
+    }
+  }
+  return -1;
+}
+
+int calleeIndexBefore(const std::vector<Token>& tokens, int openIndex) {
+  int index = openIndex - 1;
+  if (index < 0 || tokens[static_cast<size_t>(index)].type != Tok::Gt) return index;
+  int depth = 1;
+  for (--index; index >= 0; --index) {
+    const Tok type = tokens[static_cast<size_t>(index)].type;
+    if (type == Tok::Gt) {
+      ++depth;
+    } else if (type == Tok::Lt) {
+      --depth;
+      if (depth == 0) return index - 1;
+    }
+  }
+  return openIndex - 1;
+}
+
+bool isDeclarationParenthesis(const std::vector<Token>& tokens, int calleeIndex) {
+  if (calleeIndex <= 0) return false;
+  const Tok previous = tokens[static_cast<size_t>(calleeIndex - 1)].type;
+  return previous == Tok::Fn || previous == Tok::Class || previous == Tok::Struct ||
+         previous == Tok::Enum || previous == Tok::Interface || previous == Tok::Trait ||
+         previous == Tok::If || previous == Tok::While || previous == Tok::For ||
+         previous == Tok::Switch || previous == Tok::Catch;
+}
+
+std::string joinParameters(const std::vector<std::string>& parameters) {
+  std::string out;
+  for (const std::string& parameter : parameters) {
+    if (!out.empty()) out += ", ";
+    out += parameter;
+  }
+  return out;
+}
+
+SignatureHelp signatureHelp(const std::string& source, const std::string& name, int line,
+                            int character) {
+  SignatureHelp result;
+  const Parsed parsed = parse(source, name);
+  if (!parsed.ok) return result;
+
+  const std::string text = lineTextAt(source, line);
+  const int byteColumn = utf16ColumnToByte(text, character);
+  const int cursorLine = line + 1;
+  const int cursorCol = byteColumn + 1;
+  const int openIndex = openCallBefore(parsed.tokens, cursorLine, cursorCol);
+  if (openIndex < 0) return result;
+  const int calleeIndex = calleeIndexBefore(parsed.tokens, openIndex);
+  if (calleeIndex < 0) return result;
+  const Token& callee = parsed.tokens[static_cast<size_t>(calleeIndex)];
+  if (callee.type != Tok::Ident || isDeclarationParenthesis(parsed.tokens, calleeIndex)) {
+    return result;
+  }
+
+  const Token* before =
+      calleeIndex > 0 ? &parsed.tokens[static_cast<size_t>(calleeIndex - 1)] : nullptr;
+  const bool memberCall =
+      before != nullptr && (before->type == Tok::Dot || before->type == Tok::QuestionDot);
+  std::string label;
+  std::vector<std::string> parameters;
+  const Snapshot snapshot = snapshotAt(parsed, cursorLine);
+
+  if (memberCall) {
+    const Token* receiver =
+        calleeIndex >= 2 ? &parsed.tokens[static_cast<size_t>(calleeIndex - 2)] : nullptr;
+    std::string receiverType;
+    if (receiver != nullptr && receiver->type == Tok::Ident) {
+      receiverType = typeOfName(snapshot, receiver->lexeme);
+    } else if (receiver != nullptr && receiver->type == Tok::Str) {
+      receiverType = "string";
+    }
+    if (!receiverType.empty()) {
+      const auto types = typeIndex(snapshot.symbols);
+      for (const Item& member : membersOf(receiverType, types)) {
+        if (member.label != callee.lexeme || member.detail == "builtin method") continue;
+        label = member.detail;
+        parameters = member.parameters;
+        break;
+      }
+    }
+  } else {
+    for (const Symbol& symbol : snapshot.symbols) {
+      if (symbol.label != callee.lexeme) continue;
+      if (symbol.kind != Function && symbol.kind != Class) continue;
+      label = symbol.kind == Class ? symbol.label + "(" + joinParameters(symbol.parameters) + ")"
+                                   : symbol.detail;
+      parameters = symbol.parameters;
+      break;
+    }
+  }
+  if (label.empty()) return result;
+
+  int activeParameter = 0;
+  int depth = 0;
+  for (int index = openIndex + 1; index < static_cast<int>(parsed.tokens.size()); ++index) {
+    const Token& token = parsed.tokens[static_cast<size_t>(index)];
+    if (token.line > cursorLine || (token.line == cursorLine && token.col >= cursorCol)) break;
+    if (token.type == Tok::LParen || token.type == Tok::LBracket || token.type == Tok::LBrace) {
+      ++depth;
+    } else if (token.type == Tok::RParen || token.type == Tok::RBracket ||
+               token.type == Tok::RBrace) {
+      if (depth == 0) break;
+      --depth;
+    } else if (token.type == Tok::Comma && depth == 0) {
+      ++activeParameter;
+    }
+  }
+  if (parameters.empty()) {
+    activeParameter = 0;
+  } else if (activeParameter >= static_cast<int>(parameters.size())) {
+    activeParameter = static_cast<int>(parameters.size()) - 1;
+  }
+
+  Signature signature;
+  signature.label = label;
+  for (const std::string& parameter : parameters) {
+    signature.parameters.push_back({parameter});
+  }
+  result.valid = true;
+  result.signatures.push_back(std::move(signature));
+  result.activeSignature = 0;
+  result.activeParameter = activeParameter;
+  return result;
+}
 }  // namespace lsp_completion

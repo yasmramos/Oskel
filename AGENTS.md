@@ -2881,8 +2881,8 @@ corpus are clean.
 ## Tooling migration and the front end C ABI
 
 - `include/oskel_frontend_c.h` is ABI version 2 over the C++ front end. It
-  exposes `check`, `format`, `complete`, `hover`, `definition`,
-  `prepare_rename`, `rename`, `read_stdin` and `version` as opaque
+  exposes `check`, `format`, `complete`, `signature_help`, `hover`,
+  `definition`, `prepare_rename`, `rename`, `read_stdin` and `version` as opaque
   `oskel_frontend_result` handles whose JSON is read with
   `oskel_frontend_result_json` and released with
   `oskel_frontend_result_free`. Do not return a bare `char *` the caller frees:
@@ -2903,7 +2903,8 @@ corpus are clean.
   runs it, and is registered only on x86-64 because the hosted image is
   x86-64. `tools/lsp/src/oskel_lsp/main.oskl` is the Oskel language server:
   it owns JSON-RPC, the document store, capabilities, diagnostics, formatting
-  and the dispatch of completion/hover/definition/rename; the language answers
+  and the dispatch of completion, signature help, hover, definition and rename;
+  the language answers
   come from the ABI. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
   `oskel.lsp_oskl` runs the same `tests/lsp_session.py` as the C++ server. On
   those platforms CMake installs the image as `oskel-lsp` beside its private

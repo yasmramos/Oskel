@@ -11,9 +11,17 @@ may change between minor versions.
 
 ### Added
 
+- **Signature help in the language server.** `textDocument/signatureHelp`
+  resolves the call whose argument list contains the cursor, including a
+  function, a class constructor and a method on a receiver with a known type.
+  The active parameter comes from the top-level commas, so nested calls and
+  literals do not advance it. The query is ABI endpoint
+  `oskel_frontend_signature_help`; the C++ server and the Oskel image answer
+  the same shape, and `tests/lsp_session.py` covers both.
+
 - **The Oskel language server.** `tools/lsp/src/oskel_lsp/main.oskl` implements
   JSON-RPC framing, the document store, capabilities, diagnostics, formatting
-  and the dispatch of completion/hover/definition/rename in Oskel. The compiler
+  and the dispatch of completion, signature help, hover, definition and rename in Oskel. The compiler
   and symbol index stay in C++ behind ABI version 2 of the
   `oskel-frontend` library (`liboskel-frontend.so`/`.dylib`,
   `oskel-frontend.dll`), which now also exposes the navigation queries and an

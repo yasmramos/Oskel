@@ -22,6 +22,8 @@ oskel_frontend_result *oskel_frontend_check(const char *source, const char *name
 oskel_frontend_result *oskel_frontend_format(const char *source);
 oskel_frontend_result *oskel_frontend_complete(const char *source, const char *name,
                                                int line, int character);
+oskel_frontend_result *oskel_frontend_signature_help(const char *source, const char *name,
+                                                     int line, int character);
 oskel_frontend_result *oskel_frontend_hover(const char *source, const char *name,
                                             int line, int character);
 oskel_frontend_result *oskel_frontend_definition(const char *source, const char *name,
@@ -36,8 +38,9 @@ void oskel_frontend_result_free(oskel_frontend_result *result);
 ```
 
 The navigation queries use the same zero-based UTF-16 position as LSP and
-return compact JSON: `{"items":[...]}` for completion, `{"found":...}` for
-hover, `{"valid":...,"range":...}` for definition and prepare-rename, and
+return compact JSON: `{"items":[...]}` for completion, `{"signatures":[...]}`
+for signature help, `{"found":...}` for hover, `{"valid":...,"range":...}` for
+definition and prepare-rename, and
 `{"valid":...,"locations":[...]}` or `{"valid":false,"error":"..."}` for
 rename. `oskel_frontend_read_stdin` is the one host primitive: it reads exactly
 `length` bytes without iostream buffering, because a JSON-RPC body is not
@@ -85,7 +88,7 @@ needs a bootstrap plan; the earlier phases do not.
 
 Phase 1 and 2 are implemented in `tools/lsp/src/oskel_lsp/main.oskl`. The server
 owns JSON-RPC, the document store, capabilities, diagnostics, formatting and
-the dispatch of completion/hover/definition/rename; the language answers come
+the dispatch of completion, signature help, hover, definition and rename; the language answers come
 from the ABI. CMake builds it as `oskel-lsp-oskl` on x86-64 and registers
 `oskel.lsp_oskl` against the same `tests/lsp_session.py`. On those platforms
 the image is installed as `oskel-lsp` beside its private
