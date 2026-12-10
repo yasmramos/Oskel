@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <iostream>
 #include <map>
 #include <string>
@@ -500,6 +501,7 @@ int main(int argc, char** argv) {
       capabilities.set("signatureHelpProvider", std::move(signature));
       capabilities.set("hoverProvider", boolean(true));
       capabilities.set("definitionProvider", boolean(true));
+      capabilities.set("workspaceSymbolProvider", boolean(true));
       lsp::Json renameProvider = obj();
       renameProvider.set("prepareProvider", boolean(true));
       capabilities.set("renameProvider", std::move(renameProvider));
@@ -523,6 +525,31 @@ int main(int argc, char** argv) {
       const lsp::Json* params = paramsOf(message);
       applyProjectConfiguration(params != nullptr ? params->find("settings") : nullptr,
                                 workspaceRoot);
+      continue;
+    }
+
+    if (name == "workspace/symbol") {
+      if (id == nullptr) continue;
+      const lsp::Json* params = paramsOf(message);
+      const lsp::Json* query = params != nullptr ? params->find("query") : nullptr;
+      std::string root = workspaceRoot;
+      if (root.empty() && !documents.empty()) {
+        root = std::filesystem::path(uriToPath(documents.begin()->first)).parent_path().string();
+      }
+      const std::vector<lsp_project::WorkspaceSymbol> symbols = lsp_project::workspaceSymbols(
+          root, query != nullptr && query->isString() ? query->string : std::string());
+      lsp::Json result = arr();
+      for (const lsp_project::WorkspaceSymbol& symbol : symbols) {
+        lsp::Json location = obj();
+        location.set("uri", str(pathToUri(symbol.file)));
+        location.set("range", rangeJson(symbol.range));
+        lsp::Json item = obj();
+        item.set("name", str(symbol.name));
+        item.set("kind", num(symbol.kind));
+        item.set("location", std::move(location));
+        result.array.push_back(std::move(item));
+      }
+      sendResult(*id, result);
       continue;
     }
 
