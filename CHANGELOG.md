@@ -14,6 +14,11 @@ may change between minor versions.
   clear control and a `withSearch(onSearch)` callback that runs on Return and
   on clear. It is plain Oskel over the portable surface;
   `examples/ui/search_field.oskl` and its screenshot show a package search.
+- **Transfer list.** `std.ui.TransferList` shows two `List`s with move
+  buttons between them. `items()` reads the picked column, the single and
+  bulk moves keep both columns in sync, and `onChange` runs after every move.
+  It is plain Oskel over the portable surface; `examples/ui/transfer_list.oskl`
+  and its screenshot show a team roster.
 - **Number field.** `std.ui.NumberField` is an integer `TextField` with
   minus/plus steppers. Free-form typing commits only when the text is a whole
   number, `adjust(delta)` applies the step, and `setNumber(n)` clamps to the
