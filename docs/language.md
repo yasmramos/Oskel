@@ -4299,6 +4299,8 @@ The streaming half is deliberately small and works on both engines:
 | `writeText(path, text)` | Creates or truncates `path` and writes `text`. |
 | `appendText(path, text)` | Creates `path` if needed and appends `text`. |
 | `copyFile(from, to)` | Copies in 64 KiB chunks; `to` is created or truncated. |
+| `readLines(path)` | The file as an array of lines, without the newline. |
+| `writeLines(path, lines)` | Creates or truncates `path` and writes one line per element. |
 | `exists(path)` | True when `path` can be opened for reading. |
 | `File.read(count)` | Up to `count` bytes; a negative count reads to the end. |
 | `File.readAll()` | The rest of the file. |

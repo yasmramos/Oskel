@@ -181,9 +181,10 @@ may change between minor versions.
   lists the regular files below a tree and `find(path, pattern)` filters them
   by basename with the glob syntax of `std.glob` (`*`, `?`, `[...]`, `{a,b}`).
   `removeTree` removes a tree recursively without following a symbolic link,
-  `copyTree` copies one, `std.path.toSlashes` is public now and `split` uses
-  `push`, and the path header no longer claims the AOT backend lacks the
-  collection methods.
+  `copyTree` copies one, `readLines`/`writeLines` read and write a file as an
+  array of lines, `std.path.toSlashes` is public now and `split` uses `push`,
+  and the path header no longer claims the AOT backend lacks the collection
+  methods.
 
 ### Changed
 
