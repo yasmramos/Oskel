@@ -37,6 +37,26 @@ class Dialog extends Modal {
     return self;
   }
 
+  // The message stays at the top of the card and the button row sits against
+  // the bottom-right corner, whatever the message measures.
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    super.place(x, y, w, h, measure);
+    if (!self.visible) {
+      return self;
+    }
+    var innerW = self.cardW - self.padding * 2;
+    if (innerW < 0) {
+      innerW = 0;
+    }
+    let size = self.actionRow.measure(innerW, measure);
+    let rowW = size[0];
+    let rowH = size[1];
+    let right = self.cardX + self.cardW - self.padding;
+    let bottom = self.cardY + self.cardH - self.padding;
+    self.actionRow.place(right - rowW, bottom - rowH, rowW, rowH, measure);
+    return self;
+  }
+
   fn withMessageStyle(color: int, size: int) {
     self.messageColor = color;
     self.messageSize = size > 0 ? size : 14;

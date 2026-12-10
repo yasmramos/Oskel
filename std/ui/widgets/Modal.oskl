@@ -174,8 +174,11 @@ class Modal extends Component implements contracts.Interactive {
     if (self.onClose != nil) {
       let rect = self._closeRect();
       let closeColor = self.hoverClose ? self.closeHoverColor : self.mutedColor;
-      internal.push(out, "text", rect[0] + 6, rect[1] + 6, rect[2] - 12,
-            rect[3] - 12, closeColor, "x", 14);
+      let glyphSize = 14;
+      let glyphX = rect[0] + (rect[2] - 8) / 2;
+      let glyphY = rect[1] + (rect[3] + glyphSize) / 2;
+      internal.push(out, "text", glyphX, glyphY, rect[2] - 12,
+            rect[3] - 12, closeColor, "x", glyphSize);
     }
     self.child.collect(out);
   }

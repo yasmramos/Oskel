@@ -386,6 +386,13 @@ may change between minor versions.
 
 ### Fixed
 
+- **`Dialog` places its actions at the bottom-right.** The message and button
+  row shared a `Column`, so the buttons followed the message and stayed at the
+  top of the card; the close glyph was also drawn against the top of its hit
+  box instead of its centre. `Dialog` now re-places the action row against the
+  inner bottom-right corner, and `Modal` centres the close glyph vertically.
+  `ui_dialog` pins both positions.
+
 - **The NetBeans options panel is reachable.** The module declared the "Oskel"
   category in the Options dialog with `@ContainerRegistration` and never
   registered the panel inside it, so the category opened on an empty page and
