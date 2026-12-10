@@ -213,7 +213,8 @@ starts several statements and `build()` never changes what the caller named.
 | `.select(columns)` | `SELECT`; a column is a name, `"*"`, `{sql, as}` or a CASE map. |
 | `.insert(row)` | One `INSERT`; the map's insertion order is the column order. |
 | `.insertMany(columns, rows)` | One `VALUES` tuple per row. |
-| `.upsert(row, conflict)` | `INSERT ... ON CONFLICT (...) DO UPDATE`; `.updateColumns([...])` narrows the update list. |
+| `.insertFrom(query)` | `INSERT INTO t SELECT ...`; the query may be a builder or a built statement. |
+| `.upsert(row, conflict)` | `INSERT ... ON CONFLICT (...) DO UPDATE`; `.updateColumns([...])` narrows the update list, and `.doNothing()` replaces the update with `DO NOTHING`. |
 | `.update(set)` | `UPDATE ... SET`. |
 | `.delete()` | `DELETE FROM`. |
 
@@ -289,11 +290,22 @@ table("people").alias("p").select(["p.id", "o.total"])
 | `.distinct()` | `SELECT DISTINCT`. |
 | `.groupBy([...])` | `GROUP BY ...` |
 | `.having(column)` / `.havingOr(column)` | A condition on the grouped rows. |
-| `.orderBy(column, "asc" or "desc")`, `.orderAsc(column)`, `.orderDesc(column)` | `ORDER BY ...` |
+| `.havingRaw(sql)` | `HAVING <sql>`, for an aggregate no column names. |
+| `.orderBy(entry, "asc" or "desc")`, `.orderAsc(entry)`, `.orderDesc(entry)` | `ORDER BY ...`; an entry is a column name, a `{sql}` expression or a `case_()` column. |
 | `.limit(n)`, `.offset(n)` | `LIMIT n`, `OFFSET n` |
 | `.with(name, query, columns)` | A CTE; `query` is another statement's `{sql, params}`. |
 | `.returning(names)` | `RETURNING ...`; a name or an array of names. |
 | `.build()` | `{sql, params}`. |
+
+An order entry carries its own parameters, so a `CASE` there binds after the
+ones the `WHERE` already used:
+
+```oskl
+table("t").select(["id"]).where("x").eq(9)
+  .orderDesc(case_("").when("a").eq(1).then(0).otherwise(1).build());
+// SELECT "id" FROM "t" WHERE "x" = ?1
+//   ORDER BY CASE WHEN "a" = ?2 THEN ?3 ELSE ?4 END DESC   → [9, 1, 0, 1]
+```
 
 A CTE is another statement's result, and its parameters are renumbered to
 follow the ones already bound:
@@ -307,6 +319,46 @@ table("orders").select(["id"]).with("recent", recent, []).where("total").gt(5);
 
 `update` and `delete` take `.orderBy()` and `.limit()` as well; SQLite's grammar
 rejects `RETURNING` on that form, so the pair is reported instead of emitted.
+
+### Compounding statements
+
+`union(query)` and `unionAll(query)` append a member and answer a compound
+builder, with `union`/`unionAll`/`all`, `with`, `orderBy`/`orderAsc`/
+`orderDesc`, `limit`, `offset` and `build()`. A member is a builder or a built
+statement, and its parameters are renumbered to follow the earlier ones:
+
+```oskl
+table("open").select(["id"]).where("at").gt(10)
+  .unionAll(table("closed").select(["id"]))
+  .orderDesc("id").limit(5).build();
+// SELECT "id" FROM "open" WHERE "at" > ?1
+//   UNION ALL SELECT "id" FROM "closed" ORDER BY "id" DESC LIMIT 5
+```
+
+`all` is compound-wide, which is what the map layer's single flag expresses:
+`A UNION ALL B UNION ALL C`, never a mix of `UNION` and `UNION ALL` in one
+compound.
+
+### The insert side
+
+`insertFrom(query)` copies the rows a statement selects, and `doNothing()`
+turns an insert or an upsert into `ON CONFLICT DO NOTHING`, so a repeated key
+is kept instead of raising:
+
+```oskl
+table("archive").insertFrom(table("t").select(["id", "at"]).where("at").lt(cut));
+// INSERT INTO "archive" SELECT "id", "at" FROM "t" WHERE "at" < ?1
+
+table("t").insert({id: 1, name: "Ada"}).doNothing();
+// INSERT INTO "t" ("id", "name") VALUES (?1, ?2) ON CONFLICT DO NOTHING
+
+table("t").upsert({id: 1, name: "Ada"}, ["id"]).doNothing();
+// INSERT INTO "t" ("id", "name") VALUES (?1, ?2)
+//   ON CONFLICT ("id") DO NOTHING
+```
+
+`insertFrom` writes no column list: the target's column order is the
+statement's. The map layer's `insertSelect` takes one when you need it.
 
 ## The map layer
 
@@ -334,13 +386,17 @@ q.params  // [true, 18]
 | `select(options)` | `SELECT ... FROM ...` with the clauses below. |
 | `insert({table, row})` | One row; the map's insertion order is the column order. |
 | `insertMany({table, columns, rows})` | One `VALUES` tuple per row. |
+| `insertSelect({table, columns?, query})` | `INSERT INTO t [(columns)] SELECT ...`; the query's parameters become the statement's. |
 | `upsert({table, row, conflict?, update?})` | `INSERT ... ON CONFLICT ... DO UPDATE`, reading `excluded."column"`. |
 | `update({table, set, where?, orderBy?, limit?, offset?})` | `UPDATE ... SET ...`; no `where` updates every row. |
 | `deleteFrom({table, where?, orderBy?, limit?, offset?})` | `DELETE FROM ...`; no `where` deletes every row. |
 | `union({queries, all?, orderBy?, limit?, offset?})` | `UNION`/`UNION ALL` of two or more statements. |
 
 Every builder accepts `with` (a common table expression list), and every builder
-except `select` accepts `returning`; both are described below.
+except `select` accepts `returning`; both are described below. The inserts
+(`insert`, `insertMany`, `insertSelect` and `upsert`) also accept
+`nothing: true`, which appends `ON CONFLICT DO NOTHING` -- for `upsert` that
+replaces the `DO UPDATE` and cannot be combined with `update`.
 
 `select` options:
 
@@ -421,7 +477,8 @@ insert({table: "people", row: {name: "Ada"}, returning: ["id"]});
 ## Compound statements
 
 `union({queries, all?, orderBy?, limit?, offset?})` joins two or more
-statements; `all: true` keeps duplicates. The queries' parameters are
+statements (the builder's `union`/`unionAll` produce this call); `all: true`
+keeps duplicates. The queries' parameters are
 concatenated in order and renumbered, and `orderBy`/`limit`/`offset` apply to
 the whole compound:
 
