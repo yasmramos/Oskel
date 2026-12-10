@@ -1,0 +1,101 @@
+// `label: loop` names a loop, so a nested `break`/`continue` can target it.
+// The compiler resolves the label to a jump, so the VM, the AOT backend and
+// WebAssembly must agree on every case below.
+
+// `continue outer;` re-tests the outer loop, skipping the rest of the inner one.
+var hits = [];
+outer: for (i in 0..3) {
+  for (j in 0..3) {
+    if (j == 2) { continue outer; }
+    hits.push(i * 10 + j);
+  }
+}
+assertEq(hits, [0, 1, 10, 11, 20, 21]);
+
+// `break search;` leaves both loops at once.
+var found = [];
+search: for (i in 0..3) {
+  for (j in 0..3) {
+    if (i * 3 + j == 4) { break search; }
+    found.push(i * 3 + j);
+  }
+}
+assertEq(found, [0, 1, 2, 3]);
+
+// A labeled `while`: `continue` jumps to the condition, not the body.
+var w = 0;
+outerWhile: while (w < 3) {
+  w += 1;
+  var k = 0;
+  while (k < 3) {
+    k += 1;
+    if (k == 2) { continue outerWhile; }
+  }
+}
+assertEq(w, 3);
+
+// A labeled `do`/`while`: `continue` jumps to the post-test.
+var d = 0;
+outerDo: do {
+  d += 1;
+  if (d < 2) { continue outerDo; }
+} while (d < 3);
+assertEq(d, 3);
+
+// A labeled classic `for`: `continue` runs the step, `break` does not.
+var seen = [];
+outerFor: for (var i = 0; i < 3; i += 1) {
+  for (var j = 0; j < 3; j += 1) {
+    if (j == 1) { continue outerFor; }
+    seen.push(i * 10 + j);
+  }
+}
+assertEq(seen, [0, 10, 20]);
+
+var last = -1;
+stopFor: for (var a = 0; a < 5; a += 1) {
+  if (a == 2) { break stopFor; }
+  last = a;
+}
+assertEq(last, 1);
+
+// A labeled break runs the deferred blocks of every scope it leaves.
+fn withDefer(): any {
+  var events = [];
+  run: for (i in 0..2) {
+    for (j in 0..2) {
+      defer { events.push("d" + str(i) + str(j)); }
+      if (i == 1 && j == 0) { break run; }
+    }
+  }
+  return events;
+}
+assertEq(withDefer(), ["d00", "d01", "d10"]);
+
+// The async state machine boxes the loop locals, so a labeled jump across an
+// `await` must still target the outer loop.
+async fn twice(x: int): int { return x * 2; }
+async fn viaAwait(): any {
+  var out = [];
+  outer: for (i in 0..3) {
+    for (j in 0..3) {
+      let v = await twice(j);
+      if (v == 2) { continue outer; }
+      out.push(i * 10 + j);
+    }
+  }
+  return out;
+}
+assertEq(await viaAwait(), [0, 10, 20]);
+
+// A nested loop may reuse a label; the innermost one wins.
+var shadow = [];
+a: for (i in 0..2) {
+  a: for (j in 0..2) {
+    if (j == 1) { break a; }
+    shadow.push(i * 10 + j);
+  }
+}
+assertEq(shadow, [0, 10]);
+
+print("ok");
