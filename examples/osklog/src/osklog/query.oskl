@@ -1,9 +1,11 @@
 // The query half: `--where`, `--select` and the regular-expression filter.
 //
-// A `--where` condition is a small map `{field, op, value, raw, regex}`. The
-// syntax is deliberately not a general expression language: `field OP value`
-// covers the log query everyone writes (`status >= 500`, `level = error`,
-// `msg ~ timeout`) and keeps the parser small enough to audit.
+// A `--where` condition is a small map `{field, op, value, raw, regex}` plus
+// the compiled `opCode`, value `kind`, `numeric` and `intValue`, so the hot
+// loop does not parse the operator text again. The syntax is deliberately not
+// a general expression language: `field OP value` covers the log query
+// everyone writes (`status >= 500`, `level = error`, `msg ~ timeout`) and
+// keeps the parser small enough to audit.
 //
 // Parsing returns a result map `{ok, condition, error}` instead of raising,
 // because `catch` recovers error values, not runtime errors, and a typo in a
@@ -32,6 +34,38 @@ fn _firstOf(text: string, candidates: array): map {
     }
   }
   return {at: best, text: found};
+}
+
+// The numeric code of a parsed operator, so the per-row path compares an int
+// instead of the operator text. A condition the parser did not produce gets
+// -1 and stays on the general path.
+@MustUse
+fn _opCode(op: string): int {
+  if (op == "=" || op == "==") {
+    return 0;
+  }
+  if (op == "!=") {
+    return 1;
+  }
+  if (op == ">") {
+    return 2;
+  }
+  if (op == ">=") {
+    return 3;
+  }
+  if (op == "<") {
+    return 4;
+  }
+  if (op == "<=") {
+    return 5;
+  }
+  if (op == "~") {
+    return 6;
+  }
+  if (op == "contains") {
+    return 7;
+  }
+  return -1;
 }
 
 // Parses one `field OP value` condition. The value is JSON when it can be
@@ -79,14 +113,19 @@ fn parseWhere(text: string): map {
   }
   let parsed = std.json.tryParse(valueText);
   let value = parsed.ok ? parsed.value : valueText;
+  let kind = type(value);
   let condition = {
     field: field,
     op: op,
+    opCode: _opCode(op),
     value: value,
+    kind: kind,
+    numeric: kind == "int",
+    intValue: kind == "int" ? value : nil,
     raw: valueText,
     regex: nil,
     quoted: "\"" + field + "\"",
-    stringValue: type(value) == "string" ? value : nil,
+    stringValue: kind == "string" ? value : nil,
     simple: field.indexOf(".") < 0,
   };
   if (op == "~") {
@@ -177,16 +216,41 @@ fn matchesAllRow(row: map, conditions: array): bool {
 // uses this directly, so it does not build a row map for every line.
 @MustUse
 fn matchesWhereText(text: string, condition: map): bool {
-  let op = str(condition.op);
   let expected = condition.stringValue;
   if (expected != nil && condition.simple == true) {
-    if (op == "=" || op == "==" || op == "!=") {
+    let code = condition.opCode;
+    if (code == 0 || code == 1) {
       let same = topLevelRawStringEquals(text, str(condition.quoted), text.byteLength, str(expected));
       if (same != nil) {
-        if (op == "!=") {
+        if (code == 1) {
           return same != true;
         }
         return same == true;
+      }
+    }
+  }
+  if (expected == nil && condition.numeric == true && condition.simple == true) {
+    let code = condition.opCode;
+    if (code >= 0 && code <= 5) {
+      let raw = topLevelRawQuoted(text, str(condition.quoted), text.byteLength, true);
+      if (type(raw) == "int") {
+        let target = condition.intValue;
+        if (code == 0) {
+          return raw == target;
+        }
+        if (code == 1) {
+          return raw != target;
+        }
+        if (code == 2) {
+          return raw > target;
+        }
+        if (code == 3) {
+          return raw >= target;
+        }
+        if (code == 4) {
+          return raw < target;
+        }
+        return raw <= target;
       }
     }
   }

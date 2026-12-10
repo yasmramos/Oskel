@@ -117,15 +117,15 @@ fn isColumnLike(kind: string): bool {
 fn isSingleChild(kind: string): bool {
   return kind == "Padding" || kind == "Panel" || kind == "Scroll" ||
          kind == "Card" || kind == "Expander" || kind == "CenterLayout" ||
-         kind == "Modal" || kind == "Animated" || kind == "Drawer" ||
-         kind == "Popover";
+         kind == "Modal" || kind == "Dialog" || kind == "Animated" ||
+         kind == "Drawer" || kind == "Popover";
 }
 
 fn visibleChild(node: any): any {
   if (type(node) == "Expander" && !node.expanded) {
     return nil;
   }
-  if (type(node) == "Modal" && !node.visible) {
+  if ((type(node) == "Modal" || type(node) == "Dialog") && !node.visible) {
     return nil;
   }
   if (type(node) == "Drawer" && !node.open) {
@@ -199,7 +199,7 @@ fn walk(node: any, visit: function): void {
 // modal itself or a container that composes several layers.
 fn visibleModal(node: any): any {
   let kind = type(node);
-  if (kind == "Modal") {
+  if (kind == "Modal" || kind == "Dialog") {
     return node.visible ? node : nil;
   }
   if (kind == "CommandPalette") {
@@ -617,7 +617,7 @@ fn dismissPopups(node: any): bool {
   if (kind == "Select") {
     return node.collapse();
   }
-  if (kind == "Modal") {
+  if (kind == "Modal" || kind == "Dialog") {
     if (!node.visible) {
       return false;
     }
