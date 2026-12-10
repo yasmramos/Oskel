@@ -40,6 +40,7 @@
 #include "frontend/module_resolver.h"
 #include "frontend/parser.h"
 #include "native/liveness.h"
+#include "native/register_plan.h"
 #include "native/bare_metal.h"
 #include "native/codegen.h"
 #include "native/elf.h"
@@ -755,7 +756,7 @@ std::string registerList(const oskel::native::RegSet& set) {
   return out.empty() ? "-" : out;
 }
 
-void dumpProto(const Bytecode& proto, std::string& out) {
+void dumpProto(const Bytecode& proto, std::string& out, bool withPlan) {
   const oskel::native::Liveness live = oskel::native::computeLiveness(proto);
   out += "proto " + proto.name + " registers=" + std::to_string(live.registers) + "\n";
   for (std::size_t k = 0; k < proto.code.size(); ++k) {
@@ -764,15 +765,29 @@ void dumpProto(const Bytecode& proto, std::string& out) {
            std::to_string(in.b) + " " + std::to_string(in.c) +
            "  in=" + registerList(live.liveIn[k]) + " out=" + registerList(live.liveOut[k]) + "\n";
   }
+  if (withPlan) {
+    // The allocation the live sets above produce. `calleeSaved` is `rbx` or
+    // `r12`; every other value keeps its slot.
+    const oskel::native::RegisterPlan plan = oskel::native::computeRegisterPlan(proto, live);
+    out += "plan calls=" + std::to_string(plan.calls) +
+           " allocated=" + std::to_string(plan.allocated) + "\n";
+    for (const oskel::native::RegisterInterval& iv : plan.intervals) {
+      if (iv.reads == 0 && iv.writes == 0) continue;
+      out += "  r" + std::to_string(iv.reg) + " [" + std::to_string(iv.first) + "," +
+             std::to_string(iv.last) + "] reads=" + std::to_string(iv.reads) +
+             " writes=" + std::to_string(iv.writes) + " cross=" + (iv.crossesCall ? "yes" : "no") +
+             " -> " + (iv.calleeSaved == 0 ? "rbx" : (iv.calleeSaved == 1 ? "r12" : "slot")) + "\n";
+    }
+  }
   for (const std::shared_ptr<Bytecode>& child : proto.children) {
-    if (child) dumpProto(*child, out);
+    if (child) dumpProto(*child, out, withPlan);
   }
 }
 
 }  // namespace
 
 int runDumpLivenessCommand(const std::vector<std::string>& arguments, const std::string& argv0,
-                           const std::string& tool, const std::string& usage) {
+                           const std::string& tool, const std::string& usage, bool withPlan) {
   std::string file;
   std::string output;
   for (size_t i = 0; i < arguments.size(); ++i) {
@@ -838,7 +853,7 @@ int runDumpLivenessCommand(const std::vector<std::string>& arguments, const std:
   }
 
   std::string listing;
-  dumpProto(bytecode, listing);
+  dumpProto(bytecode, listing, withPlan);
   if (output.empty()) {
     std::cout << listing;
     return 0;
