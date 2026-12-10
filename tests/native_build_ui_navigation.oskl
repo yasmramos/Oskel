@@ -1,0 +1,113 @@
+// Text-field keyboard navigation: Ctrl+Home/End reach the document ends,
+// Ctrl+Shift+Home/End select to them, and Shift+Up/Down/PageUp/PageDown extend
+// by a row or a page. The same helpers must agree on the VM, under
+// `oskel build` and on WASM.
+import std.ui as ui;
+import std.ui.browser as browser;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn onChange(value: string): void {
+}
+
+fn focusAt(root: any, node: any): void {
+  _ = browser.dispatch(root, browser.EVENT_POINTER_DOWN,
+                       node.x + 8, node.y + int(node.h / 2), 0);
+  _ = browser.dispatch(root, browser.EVENT_POINTER_UP,
+                       node.x + 8, node.y + int(node.h / 2), 0);
+}
+
+let text = "alpha beta";
+let field = ui.TextField(text, "", onChange);
+let root = ui.Window("Navigation", 320, 120, ui.Padding(12, field));
+ui.layout(root, 320, 120);
+focusAt(root, field);
+
+assertEq(field.caretTo(len(text)), true);
+assertEq(browser.dispatch(root, browser.EVENT_KEY_DOWN, browser.KEY_HOME,
+                          browser.MOD_CTRL, 0), true);
+assertEq(field.caret, 0);
+assertEq(browser.dispatch(root, browser.EVENT_KEY_DOWN, browser.KEY_END,
+                          browser.MOD_CTRL, 0), true);
+assertEq(field.caret, len(text));
+assertEq(field.caretTo(0), true);
+assertEq(browser.dispatch(root, browser.EVENT_KEY_DOWN, browser.KEY_END,
+                          browser.MOD_CTRL | browser.MOD_SHIFT, 0), true);
+assertEq(field.selectedText(), text);
+assertEq(field.caretTo(len(text)), true);
+assertEq(browser.dispatch(root, browser.EVENT_KEY_DOWN, browser.KEY_HOME,
+                          browser.MOD_CTRL | browser.MOD_SHIFT, 0), true);
+assertEq(field.selectedText(), text);
+assertEq(ui.documentHomeFocused(root), true);
+assertEq(field.caret, 0);
+assertEq(ui.documentEndFocused(root), true);
+assertEq(field.caret, len(text));
+assertEq(ui.selectPageFocused(root, 1), false);
+assertEq(ui.selectAdjustFocused(root, 1), false);
+
+let body = "one\ntwo\nthree\nfour";
+let input = ui.Input(body, "", onChange).withRows(2);
+let inputRoot = ui.Window("NavigationInput", 320, 180, ui.Padding(12, input));
+ui.layout(inputRoot, 320, 180);
+focusAt(inputRoot, input);
+
+assertEq(input.caretTo(0), true);
+assertEq(browser.dispatch(inputRoot, browser.EVENT_KEY_DOWN,
+                          browser.KEY_DOWN, browser.MOD_SHIFT, 0), true);
+assertEq(input.selectedText(), "one\n");
+assertEq(browser.dispatch(inputRoot, browser.EVENT_KEY_DOWN,
+                          browser.KEY_DOWN, browser.MOD_SHIFT, 0), true);
+assertEq(input.selectedText(), "one\ntwo\n");
+assertEq(input.caretTo(0), true);
+assertEq(browser.dispatch(inputRoot, browser.EVENT_KEY_DOWN,
+                          browser.KEY_PAGE_DOWN, browser.MOD_SHIFT, 0), true);
+assertEq(input.selectedText(), "one\ntwo\n");
+assertEq(input.caretTo(0), true);
+assertEq(browser.dispatch(inputRoot, browser.EVENT_KEY_DOWN,
+                          browser.KEY_PAGE_UP, browser.MOD_SHIFT, 0), false);
+assertEq(input.caretTo(14), true);
+assertEq(browser.dispatch(inputRoot, browser.EVENT_KEY_DOWN,
+                          browser.KEY_PAGE_UP, browser.MOD_SHIFT, 0), true);
+assertEq(input.selectedText(), "two\nthree\n");
+assertEq(input.caretTo(14), true);
+assertEq(browser.dispatch(inputRoot, browser.EVENT_KEY_DOWN, browser.KEY_HOME,
+                          browser.MOD_CTRL, 0), true);
+assertEq(input.caret, 0);
+assertEq(browser.dispatch(inputRoot, browser.EVENT_KEY_DOWN, browser.KEY_END,
+                          browser.MOD_CTRL, 0), true);
+assertEq(input.caret, len(body));
+assertEq(input.caretTo(0), true);
+assertEq(browser.dispatch(inputRoot, browser.EVENT_KEY_DOWN, browser.KEY_END,
+                          browser.MOD_CTRL | browser.MOD_SHIFT, 0), true);
+assertEq(input.selectedText(), body);
+assertEq(input.caretTo(len(body)), true);
+assertEq(browser.dispatch(inputRoot, browser.EVENT_KEY_DOWN, browser.KEY_HOME,
+                          browser.MOD_CTRL | browser.MOD_SHIFT, 0), true);
+assertEq(input.selectedText(), body);
+assertEq(input.caretTo(0), true);
+assertEq(ui.selectPageFocused(inputRoot, 1), true);
+assertEq(input.caret, 8);
+
+// Shift on a list keeps its old row and page movement; only a text field
+// interprets it as selection extension.
+let list = ui.List(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"], 0,
+                   (index: any) => nil);
+let listRoot = ui.Window("NavigationList", 160, 120, list);
+ui.layout(listRoot, 160, 120);
+focusAt(listRoot, list);
+let start = list.selected;
+assertEq(browser.dispatch(listRoot, browser.EVENT_KEY_DOWN, browser.KEY_DOWN,
+                          browser.MOD_SHIFT, 0), true);
+assertEq(list.selected, start + 1);
+assertEq(browser.dispatch(listRoot, browser.EVENT_KEY_DOWN,
+                          browser.KEY_PAGE_DOWN, browser.MOD_SHIFT, 0), true);
+assert(list.selected > 1);
+assertEq(browser.dispatch(listRoot, browser.EVENT_KEY_DOWN, browser.KEY_HOME,
+                          browser.MOD_CTRL, 0), true);
+assertEq(list.selected, 0);
+
+print("ui navigation ok");

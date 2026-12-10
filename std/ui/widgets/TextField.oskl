@@ -818,6 +818,22 @@ class TextField extends Component {
     return self.selectTo(len(self.value));
   }
 
+  fn documentStart(): bool {
+    return self.caretTo(0);
+  }
+
+  fn documentEnd(): bool {
+    return self.caretTo(len(self.value));
+  }
+
+  fn selectDocumentStart(): bool {
+    return self.selectTo(0);
+  }
+
+  fn selectDocumentEnd(): bool {
+    return self.selectTo(len(self.value));
+  }
+
   fn submit(): bool {
     if (self.disabled || self.onSubmit == nil) {
       return false;
