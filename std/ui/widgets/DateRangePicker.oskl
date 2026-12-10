@@ -1,0 +1,116 @@
+// `std.ui.widgets.DateRangePicker` is a class module: one file, one public class.
+
+import std.datetime as dt;
+import std.ui.widgets.Column as Column;
+import std.ui.widgets.DatePicker as DatePicker;
+import std.ui.widgets.Row as Row;
+import std.ui.widgets.Text as Text;
+
+// Two inline calendars for a `[start, end]` range. Choosing a start after the
+// end moves the end with it, and the reverse for an end before the start, so
+// the range is never inverted. `onRange(start, end)` runs on every change.
+class DateRangePicker extends Row {
+  start: any;
+  end: any;
+  startPicker: any;
+  endPicker: any;
+  onRange: function;
+  syncing: bool = false;
+
+  fn init(start: any, end: any, onRange: function) {
+    var first = start;
+    var last = end;
+    if (first == nil) {
+      first = dt.today();
+    }
+    if (last == nil) {
+      last = first;
+    }
+    if (dt.toDays(first) > dt.toDays(last)) {
+      let swap = first;
+      first = last;
+      last = swap;
+    }
+    let left = DatePicker(first, ((date: any) => nil));
+    let right = DatePicker(last, ((date: any) => nil));
+    super(16, [
+      Column(6, [Text("Start", 12), left]),
+      Column(6, [Text("End", 12), right]),
+    ]);
+    self.start = first;
+    self.end = last;
+    self.startPicker = left;
+    self.endPicker = right;
+    self.onRange = onRange;
+    left.onChange = (date: any) => {
+      _ = self._setStart(date);
+    };
+    right.onChange = (date: any) => {
+      _ = self._setEnd(date);
+    };
+  }
+
+  fn _setStart(date: any): bool {
+    if (self.syncing) {
+      return false;
+    }
+    let day = dt.toDays(date);
+    self.start = date;
+    if (day > dt.toDays(self.end)) {
+      self.end = date;
+      self.syncing = true;
+      _ = self.endPicker.select(date.year, date.month, date.day);
+      self.syncing = false;
+    }
+    if (self.onRange != nil) {
+      self.onRange(self.start, self.end);
+    }
+    return true;
+  }
+
+  fn _setEnd(date: any): bool {
+    if (self.syncing) {
+      return false;
+    }
+    let day = dt.toDays(date);
+    self.end = date;
+    if (day < dt.toDays(self.start)) {
+      self.start = date;
+      self.syncing = true;
+      _ = self.startPicker.select(date.year, date.month, date.day);
+      self.syncing = false;
+    }
+    if (self.onRange != nil) {
+      self.onRange(self.start, self.end);
+    }
+    return true;
+  }
+
+  fn range(): array {
+    return [self.start, self.end];
+  }
+
+  fn days(): int {
+    return dt.daysBetween(self.start, self.end);
+  }
+
+  fn text(): string {
+    return dt.iso(self.start) + " .. " + dt.iso(self.end);
+  }
+
+  fn selectToday(): bool {
+    let today = dt.today();
+    let changed = self.startPicker.select(today.year, today.month, today.day);
+    if (changed) {
+      self.start = today;
+      self.end = today;
+      self.syncing = true;
+      _ = self.endPicker.select(today.year, today.month, today.day);
+      self.syncing = false;
+      if (self.onRange != nil) {
+        self.onRange(self.start, self.end);
+      }
+    }
+    return changed;
+  }
+}

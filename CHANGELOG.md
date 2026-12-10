@@ -14,6 +14,12 @@ may change between minor versions.
   clear control and a `withSearch(onSearch)` callback that runs on Return and
   on clear. It is plain Oskel over the portable surface;
   `examples/ui/search_field.oskl` and its screenshot show a package search.
+- **Date range picker.** `std.ui.DateRangePicker` puts two inline
+  `DatePicker`s side by side and keeps the range ordered: a start after the end
+  moves the end with it, and the reverse. `range()`, `days()`, `text()` and
+  `selectToday()` summarise the pair. It is plain Oskel over the portable
+  surface; `examples/ui/date_range_picker.oskl` and its screenshot show a trip
+  range.
 - **Tag input.** `std.ui.TagInput` shows removable `Chip`s over a
   `TextField`. A comma or Return commits the current word, a chip click removes
   it, and blanks and duplicates are ignored. `addTag`, `removeTag`, `setTags`,
