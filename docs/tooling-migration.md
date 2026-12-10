@@ -28,10 +28,19 @@ oskel_frontend_result *oskel_frontend_hover(const char *source, const char *name
                                             int line, int character);
 oskel_frontend_result *oskel_frontend_definition(const char *source, const char *name,
                                                  int line, int character);
+oskel_frontend_result *oskel_frontend_definition_project(const char *source, const char *name,
+                                                         const char *argv0, int line,
+                                                         int character);
 oskel_frontend_result *oskel_frontend_prepare_rename(const char *source, const char *name,
                                                      int line, int character);
+oskel_frontend_result *oskel_frontend_prepare_rename_project(const char *source, const char *name,
+                                                             const char *argv0, int line,
+                                                             int character);
 oskel_frontend_result *oskel_frontend_rename(const char *source, const char *name,
                                              int line, int character, const char *new_name);
+oskel_frontend_result *oskel_frontend_rename_project(const char *source, const char *name,
+                                                     const char *argv0, int line, int character,
+                                                     const char *new_name);
 oskel_frontend_result *oskel_frontend_read_stdin(int length);
 const char *oskel_frontend_result_json(const oskel_frontend_result *result);
 void oskel_frontend_result_free(oskel_frontend_result *result);
@@ -42,7 +51,10 @@ return compact JSON: `{"items":[...]}` for completion, `{"signatures":[...]}`
 for signature help, `{"found":...}` for hover, `{"valid":...,"range":...}` for
 definition and prepare-rename, and
 `{"valid":...,"locations":[...]}` or `{"valid":false,"error":"..."}` for
-rename. `oskel_frontend_read_stdin` is the one host primitive: it reads exactly
+rename. The `_project` variants take `argv0` (for the shipped standard
+library) and answer with a file path: `{"valid":...,"file":...,"range":...}`
+for definition and `{"valid":...,"files":[{"file":...,"locations":[...]}]}`
+for rename. `oskel_frontend_read_stdin` is the one host primitive: it reads exactly
 `length` bytes without iostream buffering, because a JSON-RPC body is not
 newline-terminated even though its headers are.
 

@@ -54,3 +54,23 @@ class ModuleResolver {
 // "myapp/utils.oskl". The first segment is kept as-is; later segments become
 // directory separators.
 std::string modulePathToFile(const std::string& path);
+
+// Absolute path of the running executable, so `standardLibraryDir` can find
+// the shipped `std/` even when the toolchain was invoked through `PATH` and
+// `argv[0]` has no directory part. Falls back to `argv0` when it cannot be
+// determined.
+std::string executablePath(const std::string& argv0);
+
+// Directory of the standard library shipped with the toolchain. `$OSKEL_STDLIB`
+// overrides the search; otherwise it walks up from the executable and then
+// checks the install layout (`<prefix>/share/oskel/std`).
+std::string standardLibraryDir(const std::string& argv0);
+
+// Installed-packages root: `$OSKEL_PACKAGES`, else `$HOME/.oskel/packages`.
+std::string packagesDir();
+
+// Resolver for a program named `name`: imports resolve from `$OSKEL_MODULE_ROOT`
+// or the directory of the file. `platform` enables the `<stem>.<platform>.oskl`
+// variant probe.
+ModuleResolver resolverFor(const std::string& name, const std::string& argv0,
+                           const std::string& platform);

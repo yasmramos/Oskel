@@ -1262,6 +1262,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     those platforms CMake installs it as `oskel-lsp` beside the private
     `oskel-frontend` and `oskel.lsp_install` drives the staged binary
     without a library path. The C++ server remains the arm64 fallback.
-    Remaining: cross-file navigation and rename, incremental sync (the server
+    Cross-file definition, hover and rename are implemented over the import
+    graph (the open document and its resolved modules); a workspace-wide index
+    for files outside that graph remains. Remaining: incremental sync (the server
     asks for full documents today); and workspace configuration for
     `OSKEL_MODULE_ROOT`/`OSKEL_PACKAGES`.

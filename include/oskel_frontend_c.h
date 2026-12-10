@@ -88,11 +88,29 @@ oskel_frontend_result* oskel_frontend_hover(const char* source, const char* name
                                             int character);
 
 /*
+ * Cross-file hover: the imported declaration's signature when the name resolves
+ * through an import, otherwise the same answer as `oskel_frontend_hover`.
+ *   {"found":true,"contents":"...","range":{"start":...,"end":...}}
+ */
+oskel_frontend_result* oskel_frontend_hover_project(const char* source, const char* name,
+                                                    const char* argv0, int line, int character);
+
+/*
  * Definition at a zero-based UTF-16 position:
  *   {"valid":true,"range":{"start":...,"end":...}} or {"valid":false}.
  */
 oskel_frontend_result* oskel_frontend_definition(const char* source, const char* name, int line,
                                                  int character);
+
+/*
+ * Cross-file definition: resolves the name against the document's imports as
+ * well as the document itself. `argv0` locates the shipped standard library.
+ *   {"valid":true,"file":"/path/helper.oskl","range":{"start":...,"end":...}}
+ * or {"valid":false}. A same-document declaration keeps the single-file answer.
+ */
+oskel_frontend_result* oskel_frontend_definition_project(const char* source, const char* name,
+                                                         const char* argv0, int line,
+                                                         int character);
 
 /*
  * Rename preparation:
@@ -108,6 +126,21 @@ oskel_frontend_result* oskel_frontend_prepare_rename(const char* source, const c
  */
 oskel_frontend_result* oskel_frontend_rename(const char* source, const char* name, int line,
                                              int character, const char* new_name);
+
+/*
+ * Cross-file rename. An imported export is renamed in its defining module and
+ * in every reference in the open document. The result groups edits by file:
+ *   {"valid":true,"files":[{"file":"...","locations":[range,...]}]}
+ * A same-document symbol keeps the single-file answer under the document's own
+ * path. A reference in another loaded module makes the rename fail rather than
+ * leave a stale name behind.
+ */
+oskel_frontend_result* oskel_frontend_prepare_rename_project(const char* source, const char* name,
+                                                             const char* argv0, int line,
+                                                             int character);
+oskel_frontend_result* oskel_frontend_rename_project(const char* source, const char* name,
+                                                     const char* argv0, int line, int character,
+                                                     const char* new_name);
 
 /* Releases a result handle. NULL is accepted. */
 void oskel_frontend_result_free(oskel_frontend_result* result);

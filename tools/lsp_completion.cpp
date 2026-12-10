@@ -1112,6 +1112,26 @@ bool isBuiltinName(const std::string& name) {
 
 }  // namespace
 
+std::vector<Export> exports(const std::string& source, const std::string& name) {
+  std::vector<Export> result;
+  const Parsed parsed = parse(source, name);
+  if (!parsed.ok) return result;
+  Context context;
+  std::vector<Symbol> symbols;
+  collectTopLevel(*parsed.program, parsed.tokens, context, symbols);
+  for (const Symbol& symbol : symbols) {
+    if (symbol.kind == Module || isPrivateName(symbol.label)) continue;
+    Export entry;
+    entry.name = symbol.label;
+    entry.detail = symbol.detail;
+    entry.kind = symbol.kind;
+    entry.line = symbol.nameLine;
+    entry.col = symbol.nameCol;
+    result.push_back(std::move(entry));
+  }
+  return result;
+}
+
 Hover hover(const std::string& source, const std::string& name, int line, int character) {
   const Resolved resolved = resolveAt(source, name, line, character);
   Hover result;

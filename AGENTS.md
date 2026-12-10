@@ -2883,7 +2883,8 @@ corpus are clean.
 
 - `include/oskel_frontend_c.h` is ABI version 2 over the C++ front end. It
   exposes `check`, `format`, `complete`, `signature_help`, `hover`,
-  `definition`, `prepare_rename`, `rename`, `read_stdin` and `version` as opaque
+  `definition`, `prepare_rename`, `rename`, their `_project` cross-file
+  variants, `read_stdin` and `version` as opaque
   `oskel_frontend_result` handles whose JSON is read with
   `oskel_frontend_result_json` and released with
   `oskel_frontend_result_free`. Do not return a bare `char *` the caller frees:
@@ -2899,7 +2900,14 @@ corpus are clean.
   consumer. `src/frontend/frontend_c.cpp` is excluded from `oskel_frontend` so
   the compiler does not carry the ABI unused.
 - `tests/frontend_c_test.cpp` pins the JSON shape, ownership, navigation
-  queries and version; it runs on every platform.
+  queries and version; it runs on every platform. The cross-file index is
+  `tools/lsp_project.cpp`: it parses the open buffer, resolves each `import`
+  with the compiler's `ModuleResolver` and indexes the public names of the
+  modules, so definition, hover and rename understand qualified, alias,
+  selective and wildcard imports. The resolver helpers (`executablePath`,
+  `standardLibraryDir`, `packagesDir`, `resolverFor`) live in
+  `src/frontend/module_resolver.cpp`, so the C ABI does not pull `cli.cpp` in
+  just to find the standard library.
   `tests/run_frontend_c_spike.cmake` builds `tools/lsp/spike/check.oskl` and
   runs it, and is registered only on x86-64 because the hosted image is
   x86-64. `tools/lsp/src/oskel_lsp/main.oskl` is the Oskel language server:

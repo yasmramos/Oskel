@@ -11,6 +11,19 @@ may change between minor versions.
 
 ### Added
 
+- **Cross-file navigation in the language server.** `textDocument/definition`
+  and `textDocument/hover` now resolve through the document's imports: a
+  qualified module member (`helper.greet`), a selective import
+  (`import { greet } from helper`), an alias and a wildcard. The project index
+  uses the compiler's `ModuleResolver`, so `$OSKEL_MODULE_ROOT`, the standard
+  library and installed packages resolve exactly as in `oskel --check`.
+  `textDocument/rename` renames an imported export in its defining module and
+  in every reference in the open document, and refuses when another loaded
+  module imports the same module. New ABI endpoints are
+  `oskel_frontend_definition_project`, `oskel_frontend_hover_project`,
+  `oskel_frontend_prepare_rename_project` and
+  `oskel_frontend_rename_project`; `tests/lsp_session.py` covers both servers.
+
 - **The first application-widget batch.** `std.ui` now exports `Icon`,
   `IconButton`, `Link`, `Avatar`, `Skeleton`, `EmptyState`, `Toolbar`,
   `StatusBar`, `SegmentedControl` and `ToggleButton`. They are plain Oskel over
