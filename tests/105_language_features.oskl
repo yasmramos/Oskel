@@ -1,0 +1,129 @@
+// Every language feature the standard library does not need, in one program.
+//
+// `std` is the largest Oskel corpus, but it stays on the portable surface and
+// therefore has no custom annotation, generic declaration, post-test loop or
+// spawned task. This fixture is their consumer: it runs on the VM, through
+// `oskel build` and on WebAssembly, so a regression in any of them fails a
+// real program instead of only a focused unit test.
+
+// --- @interface: a required field, a default and a marker ------------------
+
+@interface Route {
+  path: string;
+  level: int = 1;
+}
+
+@interface Marker {}
+
+@Marker
+struct Point {
+  x: int;
+  y: int;
+}
+
+@Marker
+enum State { ON, OFF }
+
+@Route(path = "/health")
+fn health(): string {
+  return "ok";
+}
+
+@Route(path = "/users", level = 2)
+class User {
+  name: string;
+  fn init(name: string) {
+    self.name = name;
+  }
+}
+
+assertEq(health(), "ok");
+assertEq(Point { x: 1, y: 2 }.y, 2);
+assertEq(User("ada").name, "ada");
+assertEq(State.OFF, 1);
+
+// --- generics: erased, but checked at the call site ------------------------
+
+struct Box<T> {
+  value: T;
+}
+
+struct Pair<A, B> {
+  first: A;
+  second: B;
+}
+
+fn boxOf<T>(value: T): Box<T> {
+  return Box<T> { value: value };
+}
+
+fn firstOf<A, B>(pair: Pair<A, B>): A {
+  return pair.first;
+}
+
+let boxed = boxOf("seven");
+let boxedText: string = boxed.value;
+assertEq(boxedText, "seven");
+assertEq(type(boxed), "map");
+assertEq(firstOf(Pair { first: 3, second: "three" }), 3);
+
+// --- do/while: post-test, `continue` jumps to the condition ----------------
+
+var runs = 0;
+do {
+  runs += 1;
+} while (false);
+assertEq(runs, 1);
+
+var kept = [];
+var i = 0;
+do {
+  i += 1;
+  if (i == 2) { continue; }
+  if (i > 4) { break; }
+  kept.push(i);
+} while (i < 10);
+assertEq(kept, [1, 3, 4]);
+
+// --- spawn/await: an explicit enqueue inside an async body -----------------
+
+async fn double(n: int): int {
+  yield();
+  return n * 2;
+}
+
+async fn sumDoubled(): int {
+  let a = spawn double(3);
+  let b = spawn double(4);
+  return await a + await b;
+}
+
+assertEq(await sumDoubled(), 14);
+
+// --- ?. and !!: the null-safe operators the std does not need --------------
+
+let missing: map? = nil;
+assertEq(missing?.k, nil);
+let present: map? = {k: 5};
+assertEq(present?.k, 5);
+
+let text: string? = "here";
+assertEq(text!!, "here");
+
+// --- switch and ??: already used by std, kept here for the combination -----
+
+fn classify(n: int): string {
+  switch (n) {
+    case 0: { return "zero"; }
+    case 1..=9: { return "small"; }
+    default: { return "big"; }
+  }
+}
+
+assertEq(classify(0), "zero");
+assertEq(classify(5), "small");
+assertEq(classify(50), "big");
+
+let fallback: string? = nil;
+assertEq(fallback ?? "default", "default");
+assertEq("kept" ?? "default", "kept");
