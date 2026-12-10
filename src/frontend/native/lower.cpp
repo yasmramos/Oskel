@@ -3150,6 +3150,146 @@ std::unordered_set<std::size_t> checkedGlobalReads(
   return checked;
 }
 
+// PHASE 14.10: `a + b + c` as one allocation.
+//
+// The compiler lowers a concatenation left to right and in place, so
+// `a + b + c` is `t = a; t = t + b; t = t + c`: two `ADD`s whose first result
+// is an intermediate string that is copied once more and then dropped. Every
+// part is read exactly once, so the whole chain can be one allocation. Each
+// `ADD` of the chain stages its own part into a stack window, checks it against
+// `Str`, and the last one calls `oskel_concat_parts`; a chain whose parts are
+// not all strings runs the individual `ADD`s instead, which is sound because
+// the fused path never writes the accumulator's slot until the very end.
+struct ConcatChain {
+  std::vector<std::size_t> adds;  // every ADD, in order
+  std::vector<int> parts;         // register slots, in concatenation order
+};
+
+// One instruction of a fused chain: which part it stages and the two labels
+// the chain shares.
+struct ConcatStep {
+  ConcatChain chain;
+  std::size_t index = 0;  // position inside `chain.adds`
+  CodeGen::Label fallback;
+  CodeGen::Label done;
+};
+
+std::unordered_map<std::size_t, ConcatStep> concatChains(
+    const Bytecode& proto, const std::unordered_set<std::size_t>& jumpTargets,
+    const std::vector<std::vector<SlotTy>>& types, CodeGen& cg) {
+  std::unordered_map<std::size_t, ConcatStep> steps;
+  const std::vector<Instruction>& code = proto.code;
+  const std::size_t size = code.size();
+  // The next instruction that writes `slot`. A jump target ends the search:
+  // control can enter there from a path this one knows nothing about.
+  auto nextWrite = [&](std::size_t from, int slot) {
+    for (std::size_t j = from + 1; j < size; ++j) {
+      if (jumpTargets.count(j) != 0) return size;
+      if (instrWritesReg(code[j], slot)) return j;
+    }
+    return size;
+  };
+  for (std::size_t i = 0; i < size; ++i) {
+    if (code[i].op != OpCode::ADD) continue;
+    if (steps.count(i) != 0) continue;
+    // An `int + int` chain is arithmetic, not concatenation.
+    if (types[i][static_cast<std::size_t>(code[i].b)] == SlotTy::Int &&
+        types[i][static_cast<std::size_t>(code[i].c)] == SlotTy::Int) {
+      continue;
+    }
+    std::vector<std::size_t> adds{i};
+    std::size_t cur = i;
+    while (true) {
+      const std::size_t next = nextWrite(cur, code[cur].a);
+      if (next >= size || code[next].op != OpCode::ADD) break;
+      const Instruction& in = code[next];
+      // Only a left-deep chain: the previous result has to be the left operand,
+      // because the parts are staged in the order they are concatenated.
+      if (in.b != code[cur].a) break;
+      // Nothing may jump into the chain and nothing inside it may branch: the
+      // accumulator is only written at the end, so the run is straight line.
+      bool straight = true;
+      for (std::size_t k = cur + 1; k <= next && straight; ++k) {
+        if (jumpTargets.count(k) != 0) straight = false;
+        if (k < next) {
+          const Instruction& mid = code[k];
+          if (mid.op == OpCode::JMP || mid.op == OpCode::JMP_IF_FALSE ||
+              mid.op == OpCode::JMP_IF_TRUE) {
+            straight = false;
+          }
+        }
+      }
+      if (!straight) break;
+      adds.push_back(next);
+      cur = next;
+    }
+    if (adds.size() < 2) continue;
+    // Nothing between the chain's own `ADD`s may touch the accumulator: the
+    // fused path does not compute the intermediate values, so an instruction
+    // that reads one (a `SETGLOBAL` of the partial result) or writes one (a
+    // `GETGLOBAL` between the parts) has to keep the chain unfused.
+    bool isolated = true;
+    for (std::size_t k = adds.front() + 1; k < adds.back() && isolated; ++k) {
+      if (std::find(adds.begin(), adds.end(), k) != adds.end()) continue;
+      const Instruction& mid = code[k];
+      // The fallback re-runs this range, so an instruction in it has to be
+      // free of side effects and cheap to repeat: a constant, a move or a
+      // global read. Anything else keeps the chain unfused.
+      if (mid.op != OpCode::LOADK && mid.op != OpCode::MOVE && mid.op != OpCode::GETGLOBAL) {
+        isolated = false;
+      }
+      if (instrReadsReg(mid, code[adds.front()].a) || instrWritesReg(mid, code[adds.front()].a)) {
+        isolated = false;
+      }
+    }
+    if (!isolated) continue;
+    ConcatChain chain;
+    chain.parts.push_back(code[adds[0]].b);
+    for (std::size_t idx : adds) chain.parts.push_back(code[idx].c);
+
+    chain.adds = std::move(adds);
+    const CodeGen::Label fallback = cg.newLabel();
+    const CodeGen::Label done = cg.newLabel();
+    for (std::size_t k = 0; k < chain.adds.size(); ++k) {
+      steps.emplace(chain.adds[k], ConcatStep{chain, k, fallback, done});
+    }
+  }
+  return steps;
+}
+
+// Emits one instruction of a fused chain. The first one opens the staging
+// window and checks the accumulator's own part, every one stages its right
+// operand, and the last calls the helper and publishes the result.
+void emitConcatStep(CodeGen& cg, const Bytecode& proto, const ConcatStep& step,
+                    const AotRuntimeHandles& rt) {
+  const ConcatChain& chain = step.chain;
+  const std::size_t count = chain.parts.size();
+  const std::size_t words = count + (count % 2);
+  const auto bytes = static_cast<std::int32_t>(8 * words);
+  const std::size_t firstPart = step.index == 0 ? 0 : step.index + 1;
+  if (step.index == 0) cg.subRegImm32(X64Reg::Rsp, bytes);
+  for (std::size_t j = firstPart; j <= step.index + 1; ++j) {
+    cg.movFromMem(X64Reg::Rax, kFileBase, slotOffset(chain.parts[j]));
+    cg.cmpImm32(X64Reg::Rax, static_cast<std::int32_t>(AotTag::Str));
+    cg.jcc(Jcc::Ne, step.fallback);
+    cg.movFromMem(X64Reg::Rdx, kFileBase, slotOffset(chain.parts[j]) + 8);
+    cg.movToMem(X64Reg::Rsp, static_cast<std::int64_t>(8 * j), X64Reg::Rdx);
+  }
+  if (step.index + 1 != chain.adds.size()) return;
+  cg.movReg(X64Reg::Rdi, X64Reg::Rsp);
+  cg.movImm(X64Reg::Rsi, static_cast<std::int64_t>(count));
+  cg.callLabel(rt.concatParts);
+  cg.addImm32(X64Reg::Rsp, bytes);
+  storeValue(cg, proto.code[chain.adds.back()].a, X64Reg::Rax, X64Reg::Rdx);
+  cg.jmp(step.done);
+}
+
+// The staged window's size in bytes, rounded so `rsp` stays 16-byte aligned.
+std::int32_t concatWindowBytes(const ConcatChain& chain) {
+  const std::size_t count = chain.parts.size();
+  return static_cast<std::int32_t>(8 * (count + (count % 2)));
+}
+
 void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecode& proto,
                       CodeGen& cg, const std::vector<CodeGen::Label>& labels,
                       const AotRuntimeHandles& rt, const GlobalSlots& globals,
@@ -4810,6 +4950,8 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     const std::vector<const Bytecode*> rootDirect =
         directCalls(proto, knownFunctions, functionWrites);
     const std::vector<PromotedLoop> rootPromoted = promotedLoops(proto, frame, jumpTargets);
+    const std::unordered_map<std::size_t, ConcatStep> rootChains =
+        concatChains(proto, jumpTargets, rootTypes, cg);
     for (std::size_t i = 0; i < proto.code.size(); ++i) {
       const PromotedLoop* entering = promotedLoopEntering(rootPromoted, i);
       const PromotedLoop* leaving = promotedLoopLeaving(rootPromoted, i);
@@ -4826,6 +4968,30 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       }
       cg.bind(labels[i]);
       if (leaving != nullptr) emitPromotedPublish(cg, *leaving, frame);
+      const auto rootChainIt = rootChains.find(i);
+      if (rootChainIt != rootChains.end()) {
+        const ConcatStep& step = rootChainIt->second;
+        emitConcatStep(cg, proto, step, rt);
+        if (step.index + 1 == step.chain.adds.size()) {
+          cg.bind(step.fallback);
+          cg.addImm32(X64Reg::Rsp, concatWindowBytes(step.chain));
+          for (std::size_t k = step.chain.adds.front(); k <= step.chain.adds.back(); ++k) {
+            const Instruction& in = proto.code[k];
+            if (std::find(step.chain.adds.begin(), step.chain.adds.end(), k) !=
+                step.chain.adds.end()) {
+              emitIntArith(cg, rt.arithValues, in.b, in.c, in.a, IntArith::Add,
+                           static_cast<std::int64_t>(AotArithOp::Add));
+            } else {
+              lowerInstruction(k, in, proto, cg, labels, rt, globals, frame, protoEntry, displayOf,
+                               stringConstants, checked, lastPublishedLine, lastPublishedCol,
+                               jumpTargets.count(k) != 0, rootFusedMembers, rootDirect,
+                               protoScalarEntry, rootTypes);
+            }
+          }
+          cg.bind(step.done);
+        }
+        continue;
+      }
       lowerInstruction(i, proto.code[i], proto, cg, labels, rt, globals, frame, protoEntry,
                        displayOf, stringConstants, checked, lastPublishedLine, lastPublishedCol,
                        jumpTargets.count(i) != 0, rootFusedMembers, rootDirect, protoScalarEntry,
@@ -5038,6 +5204,8 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     int lastPublishedLine = 0;
     int lastPublishedCol = 0;
     const std::vector<std::vector<SlotTy>> fnTypes = slotTypes(fn);
+    const std::unordered_map<std::size_t, ConcatStep> fnChains =
+        concatChains(fn, jumpTargets, fnTypes, cg);
     const std::vector<int> fnFusedMembers = fusedMemberCalls(fn, jumpTargets);
     const std::vector<const Bytecode*> fnDirect = directCalls(fn, knownFunctions, functionWrites);
     for (std::size_t i = 0; i < fn.code.size(); ++i) {
@@ -5054,6 +5222,33 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       }
       cg.bind(labels[i]);
       if (leaving != nullptr) emitPromotedPublish(cg, *leaving, frame);
+      const auto chainIt = fnChains.find(i);
+      if (chainIt != fnChains.end()) {
+        const ConcatStep& step = chainIt->second;
+        emitConcatStep(cg, fn, step, rt);
+        if (step.index + 1 == step.chain.adds.size()) {
+          // The fused path never wrote the accumulator, so re-running the range
+          // rebuilds exactly what the unfused code would have produced. The
+          // instructions between the `ADD`s are pure, so repeating them is free.
+          cg.bind(step.fallback);
+          cg.addImm32(X64Reg::Rsp, concatWindowBytes(step.chain));
+          for (std::size_t k = step.chain.adds.front(); k <= step.chain.adds.back(); ++k) {
+            const Instruction& in = fn.code[k];
+            if (std::find(step.chain.adds.begin(), step.chain.adds.end(), k) !=
+                step.chain.adds.end()) {
+              emitIntArith(cg, rt.arithValues, in.b, in.c, in.a, IntArith::Add,
+                           static_cast<std::int64_t>(AotArithOp::Add));
+            } else {
+              lowerInstruction(k, in, fn, cg, labels, rt, globals, frame, protoEntry, displayOf,
+                               stringConstants, checked, lastPublishedLine, lastPublishedCol,
+                               jumpTargets.count(k) != 0, fnFusedMembers, fnDirect,
+                               protoScalarEntry, fnTypes);
+            }
+          }
+          cg.bind(step.done);
+        }
+        continue;
+      }
       lowerInstruction(i, fn.code[i], fn, cg, labels, rt, globals, frame, protoEntry, displayOf,
                        stringConstants, checked, lastPublishedLine, lastPublishedCol,
                        jumpTargets.count(i) != 0, fnFusedMembers, fnDirect, protoScalarEntry,

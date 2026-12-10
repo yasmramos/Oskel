@@ -3295,6 +3295,79 @@ void emitConcat(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
   emitFailCall(cg, fail, msgOom);
 }
 
+// `AotValue oskel_concat_parts(AotString** parts, long count)`: one allocation
+// for a whole `a + b + c`. The caller checked that every part is a string, so
+// the helper totals the lengths, allocates the header plus the bytes once and
+// copies the parts back to back. `oskel_alloc` clobbers only rax and the
+// r10/r11 scratch pair, so the total is kept in the frame across it and the
+// parts cursor and counter live in r8/r9, which it leaves alone.
+void emitConcatParts(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
+                     CodeGen::Label fail, const DataBlob& msgOom) {
+  CodeGen::Label totalLoop = cg.newLabel();
+  CodeGen::Label totalDone = cg.newLabel();
+  CodeGen::Label copyLoop = cg.newLabel();
+  CodeGen::Label copyDone = cg.newLabel();
+  CodeGen::Label oom = cg.newLabel();
+
+  cg.bind(label);
+  cg.push(Rbp);
+  cg.movReg(Rbp, Rsp);
+  cg.push(Rbx);
+  cg.push(R12);
+  cg.subRegImm32(Rsp, 16);       // [rbp-24]: the total, kept across the allocation
+  cg.movReg(Rbx, Rdi);           // parts
+  cg.movReg(R12, Rsi);           // count
+
+  cg.xorReg(R10, R10);           // total
+  cg.movReg(R8, Rbx);
+  cg.movReg(R9, R12);
+  cg.bind(totalLoop);
+  cg.testReg(R9);
+  cg.jcc(Jcc::Eq, totalDone);
+  cg.movFromMem(Rax, R8, 0);
+  cg.addImm32(R8, 8);
+  cg.movFromMem(R11, Rax, 0);    // the part's length
+  cg.addReg(R10, R11);
+  cg.subRegImm32(R9, 1);
+  cg.jmp(totalLoop);
+
+  cg.bind(totalDone);
+  cg.movToMem(Rbp, -24, R10);
+  cg.movReg(Rdi, R10);
+  cg.addImm32(Rdi, static_cast<std::int32_t>(kAotStringHeaderSize));
+  cg.callLabel(allocLabel);
+  cg.testReg(Rax);
+  cg.jcc(Jcc::Eq, oom);
+  cg.movReg(R11, Rax);           // the result's base
+  cg.movReg(Rdi, Rax);
+  cg.addImm32(Rdi, static_cast<std::int32_t>(kAotStringHeaderSize));
+  cg.movReg(R8, Rbx);
+  cg.movReg(R9, R12);
+  cg.bind(copyLoop);
+  cg.testReg(R9);
+  cg.jcc(Jcc::Eq, copyDone);
+  cg.movFromMem(Rax, R8, 0);
+  cg.addImm32(R8, 8);
+  cg.movFromMem(Rcx, Rax, 0);    // the part's length
+  cg.movReg(Rsi, Rax);
+  cg.addImm32(Rsi, static_cast<std::int32_t>(kAotStringHeaderSize));
+  cg.repMovsb();
+  cg.subRegImm32(R9, 1);
+  cg.jmp(copyLoop);
+
+  cg.bind(copyDone);
+  cg.movFromMem(R10, Rbp, -24);
+  cg.movToMem(R11, 0, R10);      // the combined length
+  cg.movReg(Rdx, R11);
+  cg.movImm(Rax, kTagStr);
+  cg.movReg(Rsp, Rbp);
+  cg.pop(Rbp);
+  cg.retInsn();
+
+  cg.bind(oom);
+  emitFailCall(cg, fail, msgOom);
+}
+
 // `AotValue oskel_array_concat(AotValue a, AotValue b)`: the array twin of
 // `oskel_concat`. Both operands are arrays (the caller, `oskel_arith`, checks
 // the tags), so this allocates a fresh `AotArray` of `lenA + lenB` items,
@@ -24195,6 +24268,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     cg.retInsn();
   }
   emitConcat(cg, handles.concat, handles.alloc, fail, msgOom);
+  emitConcatParts(cg, handles.concatParts, handles.alloc, fail, msgOom);
   emitArrayConcat(cg, handles.arrayConcat, handles.alloc, env.blockEnsure, fail, msgOom);
   if (hasArrayMethods) {
     emitBindArrayMethod(cg, handles.bindArrayMethod, handles.cellNew, handles.closure,

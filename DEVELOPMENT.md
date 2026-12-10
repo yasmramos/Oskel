@@ -3558,6 +3558,28 @@ three lowerings.
   `tests/native_build_mem.oskl` (AOT and WASM parity) and
   `tests/native_build_mem_ptr_at.oskl` (a hosted `memset` writes through the
   borrowed address and the buffer sees the bytes).
+- **14.10 (done) — one allocation per `a + b + c`.** The compiler lowers a
+  concatenation left to right and in place, so `a + b + c` is two `ADD`s whose
+  first result is an intermediate string that is copied once more and then
+  dropped. `concatChains` in the lowering recognises the run and stages each
+  part into a stack window at its own `ADD`, checks it against `Str`, and has
+  the last one call `oskel_concat_parts`, which totals the lengths and copies
+  every part into one allocation. The chain stays unfused unless the run is
+  straight line, the previous result is the *left* operand of the next `ADD`,
+  nothing between the `ADD`s reads or writes the accumulator, and every
+  instruction in between is a `LOADK`, `MOVE` or `GETGLOBAL`. Those last two
+  rules are what keep the fallback exact: a part that is not a string jumps to
+  a replay of the whole range, which is sound because the fused path never
+  writes the accumulator until the very end and the instructions it skipped are
+  pure. A `SETGLOBAL` of the partial result, a `GETGLOBAL` between the parts or
+  a chain over `int`s therefore keeps the old code (an `int` chain is skipped by
+  the type analysis, and the tag check catches the rest at run time).
+  Measured on `benchmarks/memory.oskl` (200 000 live `"item-" + str(i) +
+  "-padpadpad"`): peak RSS 24.62 -> 19.12 MiB and 59.7 -> 48.9 ms, because the
+  intermediate string of every iteration is no longer allocated and abandoned.
+  Test: `tests/native_build_concat_chain.oskl` (three- and five-part chains, a
+  chain in a loop and in a function, and the `int`/array/field shapes that must
+  fall back), compared with the VM byte for byte.
 
 ### PHASE 15 — Real threads (`std.thread`) ✅
 

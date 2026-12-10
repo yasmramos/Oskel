@@ -67,6 +67,10 @@ struct AotRuntimeHandles {
   // combined length and bytes, and returns an `AotValue` (tag Str). Used by
   // `oskel_arith` for `Add` when both operands are strings.
   CodeGen::Label concat;         // AotValue oskel_concat(AotValue a, AotValue b)
+  // The whole of `a + b + c` in one allocation: `parts` is an array of `count`
+  // `AotString` pointers whose bytes are copied back to back. The caller has
+  // already checked that every part is a string, so this never falls back.
+  CodeGen::Label concatParts;    // AotValue oskel_concat_parts(AotString** parts, long count)
   // The global table (PHASE 7c.2a). It is a contiguous array of `AotValue`
   // slots in the arena; the chunk allocates it once at entry and keeps its
   // base in r15. `initGlobals` takes the slot count in rdi. `globalSet` takes
