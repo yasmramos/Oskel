@@ -75,6 +75,9 @@ EXAMPLES = [
      ROOT / "examples/ui/screenshots/widgets_batch3.png"),
     ("dialog", ROOT / "examples/ui/dialog.oskl", "Oskel dialog",
      ROOT / "examples/ui/screenshots/dialog.png"),
+    ("context_menu", ROOT / "examples/ui/context_menu.oskl",
+     "Oskel context menu",
+     ROOT / "examples/ui/screenshots/context_menu.png"),
     ("popover", ROOT / "examples/ui/popover.oskl", "Oskel popover",
      ROOT / "examples/ui/screenshots/popover.png"),
 ]
