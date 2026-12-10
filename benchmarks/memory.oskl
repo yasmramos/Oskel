@@ -1,0 +1,22 @@
+// Benchmark: hold n strings live at once and sum their lengths.
+//
+// This is the row that measures the *representation*, not the speed: the timing
+// benchmarks allocate a few hundred KB and sit at the process floor, so their
+// peak RSS says nothing about what a value costs. Here 200 000 strings are kept
+// alive in one array, which is the shape that makes the per-value overhead --
+// a 16-byte tagged slot plus the arena's block header -- show up as megabytes
+// against C's `char *`.
+var n = 200000;
+var xs = [];
+var i = 0;
+while (i < n) {
+  xs.push("item-" + str(i) + "-padpadpad");
+  i = i + 1;
+}
+var total = 0;
+var j = 0;
+while (j < n) {
+  total = total + len(xs[j]);
+  j = j + 1;
+}
+print(total);

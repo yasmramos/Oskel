@@ -35,13 +35,15 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import sys
+import tempfile
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 WASM_RUNNER = REPO / "tests" / "run_wasm.cjs"
-BENCHMARKS = ("startup", "fib", "arith", "arrays", "strings", "classes", "classes-shared")
+BENCHMARKS = ("startup", "fib", "arith", "arrays", "strings", "classes", "classes-shared", "memory")
 DEFAULT_BASELINE = "oskel-aot"
 TIMEOUT = 300.0
 
@@ -258,9 +260,33 @@ def interpreter_impls():
 
 
 def run_once(argv):
+    """Answers (proc, milliseconds, peak RSS in KiB or None).
+
+    Peak RSS comes from `wait4`, which only reports for a child this process
+    reaped itself; `subprocess.run` hides the rusage. The fallback keeps the
+    runner working where `wait4` does not exist (Windows), reporting `None`
+    instead of a number it cannot measure.
+    """
+    if hasattr(os, "posix_spawn") and hasattr(os, "wait4"):
+        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+            actions = [(os.POSIX_SPAWN_DUP2, out.fileno(), 1),
+                       (os.POSIX_SPAWN_DUP2, err.fileno(), 2)]
+            started = time.perf_counter()
+            pid = os.posix_spawn(argv[0], list(argv), os.environ, file_actions=actions)
+            _, status, usage = os.wait4(pid, 0)
+            elapsed = (time.perf_counter() - started) * 1000.0
+            out.seek(0)
+            err.seek(0)
+            proc = subprocess.CompletedProcess(
+                argv, os.waitstatus_to_exitcode(status),
+                out.read().decode("utf-8", "replace"),
+                err.read().decode("utf-8", "replace"))
+            # Linux reports KiB, macOS bytes; both answer MiB.
+            scale = 1024.0 * 1024.0 if sys.platform == "darwin" else 1024.0
+            return proc, elapsed, usage.ru_maxrss / scale
     started = time.perf_counter()
     proc = subprocess.run(argv, capture_output=True, text=True, timeout=TIMEOUT)
-    return proc, (time.perf_counter() - started) * 1000.0
+    return proc, (time.perf_counter() - started) * 1000.0, None
 
 
 def cpu_name():
@@ -273,12 +299,18 @@ def cpu_name():
     return platform.processor() or "unknown CPU"
 
 
+# Peak RSS per (bench, implementation), in MiB, filled by `measure` and printed
+# as a second table: time is what the README leads with, but a runtime that is
+# fast and allocates three times what C does has not won.
+PEAK = {}
+
+
 def measure(args, impls):
     """Returns ({bench: {impl: median_ms}}, {(bench, impl): reason})."""
     times = {}
     failures = {}
     for bench in args.only:
-        reference_proc, _ = run_once([str(args.oskel), str(HERE / f"{bench}.oskl")])
+        reference_proc, _, _ = run_once([str(args.oskel), str(HERE / f"{bench}.oskl")])
         if reference_proc.returncode != 0:
             raise SystemExit(f"run.py: the VM failed on '{bench}':\n{reference_proc.stderr}")
         reference = reference_proc.stdout.strip()
@@ -292,12 +324,14 @@ def measure(args, impls):
                     raise Unavailable(f"no {bench}{impl.source}")
                 impl.prepare(bench, args.workdir)
                 argv = impl.argv_for(bench, args.workdir)
-                proc, _ = run_once(argv)
+                proc, _, rss = run_once(argv)
                 if proc.returncode != 0:
                     detail = (proc.stderr or proc.stdout).strip().splitlines()
                     raise Broken(detail[-1] if detail else f"exit {proc.returncode}")
                 if proc.stdout.strip() != reference:
                     raise Broken(f"output {proc.stdout.strip()!r} != {reference!r}")
+                if rss is not None:
+                    PEAK.setdefault(bench, {})[impl.name] = rss
                 samples = [run_once(argv)[1] for _ in range(args.warmup + args.reps)]
                 times[bench][impl.name] = statistics.median(samples[args.warmup:])
             except (Unavailable, Broken) as error:
@@ -370,6 +404,19 @@ def markdown(args, impls, times, failures):
     versions = [f"- `{impl.name}`: {first_line(impl.version)}" for impl in impls if impl.version]
     if versions:
         lines += ["", "Runtimes:", ""] + versions
+    if PEAK:
+        lines += ["", "## Peak RSS", "",
+                  "Highest resident set of the timed run, in MiB, from `wait4` on the child.",
+                  "It is what a streaming program pays that a timing table cannot show:",
+                  "a value representation costs memory per live element, not per second.", "",
+                  "| benchmark | " + " | ".join(names) + " |",
+                  "|---|" + "---|" * len(names)]
+        for bench in args.only:
+            cells = []
+            for impl in impls:
+                rss = PEAK.get(bench, {}).get(impl.name)
+                cells.append("n/a" if rss is None else f"{rss:.1f}")
+            lines.append(f"| {bench} | " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
 
 
