@@ -19,6 +19,7 @@ Examples:
     python3 tools/capture_ui_screenshots.py
     python3 tools/capture_ui_screenshots.py --only todo
     python3 tools/capture_ui_screenshots.py --only gallery
+    python3 tools/capture_ui_screenshots.py --only input_scroll --gif
     python3 tools/capture_ui_screenshots.py --renderer native
 
 The script is idempotent: it caches the venv, the stub library, the vcpkg tree
@@ -36,6 +37,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -60,6 +62,16 @@ EXAMPLES = [
      "Oskel Input scroll",
      ROOT / "examples/ui/screenshots/input_scroll.png"),
 ]
+
+# (name, source, output, frame scroll offsets)
+GIFS = {
+    "input_scroll": (
+        ROOT / "examples/ui/input_scroll.oskl",
+        ROOT / "examples/ui/screenshots/input_scroll.gif",
+        (0, 16, 32, 48, 64, 80, 96, 112, 128, 144, 160,
+         144, 128, 112, 96, 80, 64, 48, 32, 16, 0),
+    ),
+}
 
 # The UI modules only import these families. Restricting the stubs to them
 # keeps a libc name such as `memcpy` or `strlen` out of the preload, which
@@ -216,6 +228,19 @@ def ensure_skia_python(args: argparse.Namespace) -> None:
                            *sys.argv[1:]])
 
 
+def ensure_pillow(args: argparse.Namespace) -> None:
+    try:
+        import PIL  # noqa: F401
+        return
+    except ImportError:
+        pass
+    if args.no_install:
+        raise SystemExit(
+            "[screenshots] Pillow is missing; install it or drop --no-install")
+    say("installing Pillow into the screenshot venv")
+    run([sys.executable, "-m", "pip", "install", "--quiet", "pillow"])
+
+
 def _graphics_libs_available() -> bool:
     for library in ("libEGL.so.1", "libGL.so.1"):
         try:
@@ -299,14 +324,15 @@ def ensure_stub_library() -> Path:
     return library
 
 
-def dump_display_list(oskel: Path, example: Path, stubs: Path) -> dict:
+def dump_display_list(oskel: Path, example: Path, stubs: Path,
+                      extra: tuple[str, ...] = ()) -> dict:
     env = os.environ.copy()
     env.pop("OSKEL_MODULE_ROOT", None)
     if sys.platform == "darwin":
         env["DYLD_INSERT_LIBRARIES"] = str(stubs)
     else:
         env["LD_PRELOAD"] = str(stubs)
-    command = [str(oskel), str(example), "--dump"]
+    command = [str(oskel), str(example), "--dump", *extra]
     say("$ " + " ".join(command))
     result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True,
                             text=True, timeout=180)
@@ -460,6 +486,28 @@ def capture_display_list(args: argparse.Namespace, oskel: Path) -> None:
             f"{len(document['commands'])} commands)")
 
 
+def capture_gifs(args: argparse.Namespace, oskel: Path, stubs: Path) -> None:
+    from PIL import Image
+
+    for name, (example, output, offsets) in GIFS.items():
+        if args.only and name not in args.only:
+            continue
+        frames = []
+        with tempfile.TemporaryDirectory(prefix="oskel-gif-") as tmp:
+            for index, offset in enumerate(offsets):
+                document = dump_display_list(oskel, example, stubs,
+                                             (str(offset),))
+                frame = Path(tmp) / f"{index:03d}.png"
+                render_display_list(document, frame)
+                frames.append(Image.open(frame).convert(
+                    "P", palette=Image.Palette.ADAPTIVE, colors=128))
+            output.parent.mkdir(parents=True, exist_ok=True)
+            frames[0].save(output, save_all=True, append_images=frames[1:],
+                           duration=100, loop=0, optimize=True, disposal=2)
+        say(f"wrote {output.relative_to(ROOT)} "
+            f"({len(offsets)} frames, {document['width']}x{document['height']})")
+
+
 def selected(args: argparse.Namespace):
     for item in EXAMPLES:
         if args.only and item[0] not in args.only:
@@ -606,15 +654,23 @@ def main() -> int:
                         help="never install packages; fail when one is missing")
     parser.add_argument("--no-build", action="store_true",
                         help="use the existing engine binary without rebuilding")
+    parser.add_argument("--gif", action="store_true",
+                        help="also render the animated examples as GIFs")
     args = parser.parse_args()
     args.build_dir = args.build_dir.resolve()
 
     if args.renderer == "native":
+        if args.gif:
+            raise SystemExit("[screenshots] --gif needs the display-list renderer")
         capture_native(args)
     else:
         ensure_skia_python(args)
+        if args.gif:
+            ensure_pillow(args)
         oskel = ensure_engine(args)
         capture_display_list(args, oskel)
+        if args.gif:
+            capture_gifs(args, oskel, ensure_stub_library())
     return 0
 
 
