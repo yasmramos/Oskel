@@ -120,6 +120,14 @@ may change between minor versions.
   `tests/72_net_async.oskl` sends the two bytes of `é` in separate writes to pin
   the split.
 
+- **`std.url` keeps an empty port, so `format(parse(text))` round-trips.**
+  `parse("http://x:/")` dropped the `:`, while the module promises that
+  `format(parse(text))` is the input again. The parser now records the port as
+  `""` when the colon is present but empty, `format` writes the delimiter back,
+  and `defaultPort`/`hostPort`/`origin` treat it as no explicit port (so
+  `hostPort("http://x:/")` is `"x:80"`). `std.http`'s authority handling treats
+  an empty port the same way.
+
 ## [0.7.0] - 2026-12-09
 
 ### Fixed

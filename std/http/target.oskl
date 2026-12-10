@@ -52,7 +52,7 @@ fn _authority(url: string): map {
   }
   let u = parsed.value;
   if (u.host == nil || str(u.host) == "" || u.user != nil || u.port == nil ||
-      str(u.path) != "" || u.query != nil || u.fragment != nil) {
+      u.port == "" || str(u.path) != "" || u.query != nil || u.fragment != nil) {
     return {ok: false, scheme: nil, host: nil, port: nil, target: nil, error: nil};
   }
   return {ok: true, scheme: nil, host: u.host, port: u.port, target: url, error: nil};
