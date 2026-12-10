@@ -74,6 +74,14 @@ may change between minor versions.
   Oskel over the portable surface, so the VM, `oskel build` and WebAssembly
   agree on layout, display list, focus and interaction.
   `examples/ui/widgets_batch3.oskl` and its screenshot show the batch.
+- **Document symbols in the language server.** `textDocument/documentSymbol`
+  returns the file outline: every top-level declaration, private names
+  included, with class, struct and enum members as children. Each node carries
+  the LSP `SymbolKind`, the declaration `range` and the name `selectionRange`,
+  so "go to symbol in file" lands on the name. The ABI endpoint is
+  `oskel_frontend_document_symbols`, shared by the C++ server and the Oskel
+  image.
+
 - **References in the language server.** `textDocument/references` finds every
   reference to a function, type, local, parameter, field, method or enum member
   in the open document and, for an imported export, in its defining module.
@@ -199,7 +207,10 @@ may change between minor versions.
   complete too: `insertFrom(query)` writes `INSERT INTO t SELECT ...` and
   `doNothing()` writes `ON CONFLICT DO NOTHING` on an insert, an insertMany or
   an upsert (the map layer's `insertSelect` and `nothing: true`), and
-  `groupBy` takes the same expressions as `orderBy`. The options-map functions stay public as the low-level
+  `groupBy` takes the same expressions as `orderBy`. Every argument that holds
+  a statement -- `with`, `inQuery`/`notInQuery`, `whereExists`/`whereNotExists`,
+  `whenExists`/`whenNotExists`, `union`/`unionAll`, `insertFrom` -- takes a
+  builder or a built map, so an inner statement never needs `build()`. The options-map functions stay public as the low-level
   layer the builder produces, so an existing program is unchanged.
   `tests/104_std_sql_builder.oskl` and `oskel.build_binary_104_std_sql_builder`
   pin it on the VM and in a compiled binary.

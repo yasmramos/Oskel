@@ -3000,7 +3000,11 @@ corpus are clean.
   `textDocument/references` shares the rename resolver through
   `oskel_frontend_references_project`; `includeDeclaration` removes the
   declaration from the answer, and an imported export is searched in its
-  defining module as well as the open document. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
+  defining module as well as the open document. `textDocument/documentSymbol`
+  returns the outline through `oskel_frontend_document_symbols`: every
+  top-level declaration, private names included, with class/struct/enum
+  members as children; `symbolKind` in `lsp_completion.cpp` is the single
+  CompletionItemKind -> SymbolKind mapping, shared with `workspace/symbol`. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
   `oskel.lsp_oskl` runs the same `tests/lsp_session.py` as the C++ server. On
   those platforms CMake installs the image as `oskel-lsp` beside its private
   `oskel-frontend` library; the image carries an `$ORIGIN` rpath (`@loader_path`

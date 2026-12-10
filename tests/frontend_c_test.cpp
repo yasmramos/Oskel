@@ -235,6 +235,25 @@ void testProjectNavigation() {
   assert(contains(rename, helperFile));
   assert(contains(rename, name));
 
+  const std::string outline =
+      "struct Point {\n"
+      "  x: int;\n"
+      "  y: int;\n"
+      "}\n"
+      "\n"
+      "fn helper(value: int): int {\n"
+      "  return value;\n"
+      "}\n"
+      "fn _hidden(): void {}\n";
+  const std::string symbols =
+      resultText(oskel_frontend_document_symbols(outline.c_str(), name.c_str()));
+  assert(contains(symbols, "\"name\":\"Point\""));
+  assert(contains(symbols, "\"kind\":23"));
+  assert(contains(symbols, "\"name\":\"x\""));
+  assert(contains(symbols, "\"name\":\"helper\""));
+  assert(contains(symbols, "\"name\":\"_hidden\""));
+  assert(contains(symbols, "\"selectionRange\":"));
+
   std::filesystem::remove_all(root);
 }
 
