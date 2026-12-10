@@ -1,0 +1,371 @@
+// `std.database` on the portable surface, with a driver written in this file.
+//
+// The point is that the standard API -- registry, URLs, `Connection`,
+// `Statement`, `ResultSet`, transactions, batching, errors -- needs no host.
+// The fixture is registered for the native backend and for WebAssembly, so the
+// VM, `oskel build` and the module agree byte for byte. SQLite has its own
+// fixture (`107_std_database.oskl` and the hosted build) and its own module.
+
+import std.database as db;
+
+fn _countMarks(sql: string): int {
+  var count = 0;
+  var i = 0;
+  while (i < len(sql)) {
+    if (sql[i] == "?") {
+      count += 1;
+    }
+    i += 1;
+  }
+  return count;
+}
+
+class MemoryDriver extends db.Driver {
+  fn name(): string {
+    return "memory";
+  }
+
+  fn schemes(): array {
+    return ["mem"];
+  }
+
+  fn open(url: map, options: map): map {
+    return {ok: true, value: MemoryConnection(url, options), error: nil};
+  }
+}
+
+class MemoryConnection extends db.Connection {
+  fn init(url: map, options: map) {
+    super("memory", url, options);
+  }
+
+  fn _prepare(sql: string): map {
+    return {ok: true, value: MemoryStatement(self, sql), error: nil};
+  }
+
+  fn _begin(isolation: string): map {
+    return {ok: true, value: nil, error: nil};
+  }
+
+  fn _commit(): map {
+    return {ok: true, value: nil, error: nil};
+  }
+
+  fn _rollback(): map {
+    return {ok: true, value: nil, error: nil};
+  }
+
+  fn _close(): map {
+    return {ok: true, value: nil, error: nil};
+  }
+
+  fn _meta(): map {
+    return {serverVersion: "memory-1", engine: "memory"};
+  }
+}
+
+class MemoryStatement extends db.Statement {
+  _params: array;
+  _cursor: int;
+  _rows: array;
+  _columnsList: array;
+  _done: bool;
+
+  fn init(conn: any, sql: string) {
+    super(conn, sql);
+    self._params = [];
+    self._cursor = 0;
+    self._done = false;
+    if (sql.indexOf("select_empty") >= 0) {
+      self._rows = [];
+      self._columnsList = ["id"];
+    } else if (sql.indexOf("select") >= 0) {
+      self._rows = [{id: 1, name: "Ada"}, {id: 2, name: "Grace"}];
+      if (sql.indexOf("name") >= 0) {
+        self._columnsList = ["id", "name"];
+      } else {
+        self._columnsList = ["id"];
+      }
+    } else {
+      self._rows = [];
+      self._columnsList = [];
+    }
+  }
+
+  fn _bindOne(index: int, value: any): map {
+    if (index < 0 || index >= self._parameterCount()) {
+      return {ok: false, value: nil, error: db.DbError({
+        message: "parameter index out of range: " + str(index),
+        driver: "memory",
+        operation: "bind",
+        sqlState: db.SQLSTATE_INVALID_PARAMETER,
+      })};
+    }
+    let kind = type(value);
+    let allowed = value == nil || kind == "bool" || kind == "int"
+      || kind == "float" || kind == "double" || kind == "string"
+      || kind == "array";
+    if (!allowed) {
+      return {ok: false, value: nil, error: db.DbError({
+        message: "cannot bind a value of type '" + kind + "'",
+        driver: "memory",
+        operation: "bind",
+        sqlState: db.SQLSTATE_DATATYPE_MISMATCH,
+      })};
+    }
+    while (len(self._params) <= index) {
+      self._params.push(nil);
+    }
+    self._params[index] = value;
+    return {ok: true, value: nil, error: nil};
+  }
+
+  fn _clearBindings(): map {
+    self._params = [];
+    return {ok: true, value: nil, error: nil};
+  }
+
+  fn _parameterCount(): int {
+    return _countMarks(self._sql);
+  }
+
+  fn _columns(): array {
+    return self._columnsList;
+  }
+
+  fn _meta(): array {
+    var out = [];
+    var i = 0;
+    while (i < len(self._columnsList)) {
+      var kind = db.TYPE_INTEGER;
+      if (self._columnsList[i] == "name") {
+        kind = db.TYPE_TEXT;
+      }
+      out.push({index: i, name: self._columnsList[i], type: kind});
+      i += 1;
+    }
+    return out;
+  }
+
+  fn _step(): map {
+    if (self._sql.indexOf("unique") >= 0) {
+      return {ok: false, value: nil, error: db.DbError({
+        message: "UNIQUE constraint failed: people.name",
+        code: 2067,
+        sqlState: db.SQLSTATE_UNIQUE_VIOLATION,
+        driver: "memory",
+        operation: "step",
+      })};
+    }
+    if (self._sql.indexOf("unsupported") >= 0) {
+      return {ok: false, value: nil, error: db.DbError({
+        message: "feature not supported",
+        driver: "memory",
+        operation: "step",
+        sqlState: db.SQLSTATE_FEATURE_NOT_SUPPORTED,
+      })};
+    }
+    var limit = len(self._rows);
+    if (self._sql.indexOf("select") >= 0 && self._parameterCount() > 0) {
+      limit = 1;
+    }
+    if (self._cursor < limit) {
+      self._cursor += 1;
+      return {ok: true, value: true, error: nil};
+    }
+    self._done = true;
+    return {ok: true, value: false, error: nil};
+  }
+
+  fn _row(): map {
+    let base = self._rows[self._cursor - 1];
+    if (len(self._params) > 0 && self._params[0] != nil && base.id != nil) {
+      return {ok: true, value: {id: self._params[0], name: base.name}, error: nil};
+    }
+    return {ok: true, value: base, error: nil};
+  }
+
+  fn _reset(): map {
+    self._cursor = 0;
+    self._done = false;
+    return {ok: true, value: nil, error: nil};
+  }
+
+  fn _finalize(): map {
+    return {ok: true, value: nil, error: nil};
+  }
+
+  fn _changes(): int {
+    if (self._sql.indexOf("insert") >= 0) {
+      return 1;
+    }
+    return 0;
+  }
+
+  fn _lastInsertId(): any {
+    if (self._sql.indexOf("insert") >= 0) {
+      return 7;
+    }
+    return nil;
+  }
+}
+
+db.register(MemoryDriver());
+
+fn run(): void {
+  assertEq(db.version(), "1.0");
+  assertEq(len(db.drivers()), 1);
+  assertEq(db.drivers()[0].name(), "memory");
+
+  let unknown = db.tryConnect("nope://x");
+  assertEq(unknown.ok, false);
+  assertEq(unknown.error.sqlState, db.SQLSTATE_CONNECTION_FAILED);
+  let invalid = db.tryConnect("no scheme");
+  assertEq(invalid.ok, false);
+  assertEq(invalid.error.sqlState, db.SQLSTATE_CONNECTION_FAILED);
+  assertEq(db.redact("postgres://ada:secret@host/app"),
+    "postgres://ada:***@host/app");
+
+  let conn = db.connect("mem::memory:");
+  defer { conn.close(); }
+  assertEq(conn.driver, "memory");
+  assertEq(conn.url(), "mem::memory:");
+  assertEq(conn.autocommit(), true);
+  assertEq(conn.meta().serverVersion, "memory-1");
+
+  let rows = conn.all("select id, name from people");
+  assertEq(len(rows), 2);
+  assertEq(rows[0].id, 1);
+  assertEq(rows[0].name, "Ada");
+  assertEq(rows[1].name, "Grace");
+
+  let rs = conn.query("select id, name from people");
+  defer { rs.close(); }
+  assertEq(rs.columns(), ["id", "name"]);
+  assertEq(rs.meta()[0].type, db.TYPE_INTEGER);
+  assertEq(rs.next(), true);
+  assertEq(rs.get("id"), 1);
+  assertEq(rs.get(0), 1);
+  assertEq(rs.get(1), "Ada");
+  assertEq(rs.next(), true);
+  assertEq(rs.get("name"), "Grace");
+  assertEq(rs.next(), false);
+  assertEq(rs.next(), false);
+
+  let stmt = conn.prepare("select id from people where id = ?");
+  defer { stmt.close(); }
+  assertEq(stmt.parameterCount(), 1);
+  assertEq(stmt.columnCount(), 1);
+  stmt.bind([2]);
+  assertEq(stmt.step(), true);
+  assertEq(stmt.row().id, 2);
+  assertEq(stmt.step(), false);
+  stmt.reset();
+  stmt.set(0, 1);
+  assertEq(stmt.step(), true);
+  assertEq(stmt.row().id, 1);
+  stmt.reset();
+  stmt.clearBindings();
+  assertEq(stmt.parameterCount(), 1);
+
+  let tooMany = conn.prepare("select id from people where id = ?");
+  defer { tooMany.close(); }
+  let tooManyResult = tooMany.tryBind([1, 2]);
+  assertEq(tooManyResult.ok, false);
+  assertEq(tooManyResult.error.sqlState, db.SQLSTATE_INVALID_PARAMETER);
+
+  let badValue = conn.prepare("select id from people where id = ?");
+  defer { badValue.close(); }
+  let badValueResult = badValue.tryBind([{a: 1}]);
+  assertEq(badValueResult.ok, false);
+  assertEq(badValueResult.error.sqlState, db.SQLSTATE_DATATYPE_MISMATCH);
+  let badSet = badValue.trySet(4, 1);
+  assertEq(badSet.ok, false);
+  assertEq(badSet.error.sqlState, db.SQLSTATE_INVALID_PARAMETER);
+
+  let insert = conn.prepare("insert into people (name) values (?)");
+  defer { insert.close(); }
+  insert.bind(["Lin"]);
+  assertEq(insert.execute(), false);
+  assertEq(insert.getResultSet(), nil);
+  assertEq(insert.getUpdateCount(), 1);
+  assertEq(insert.generatedKeys(), [7]);
+
+  let select = conn.prepare("select id from people");
+  defer { select.close(); }
+  assertEq(select.execute(), true);
+  let selected = select.getResultSet();
+  assertEq(selected.next(), true);
+  assertEq(selected.get("id"), 1);
+  assertEq(selected.next(), true);
+  assertEq(selected.next(), false);
+  assertEq(select.getUpdateCount(), -1);
+
+  let batch = conn.prepare("insert into people (name) values (?)");
+  defer { batch.close(); }
+  batch.addBatch(["A"]);
+  batch.addBatch(["B"]);
+  let batchResults = batch.executeBatch();
+  assertEq(len(batchResults), 2);
+  assertEq(batchResults[0].changes, 1);
+  batch.clearBatch();
+  assertEq(len(batch.executeBatch()), 0);
+
+  let value = conn.transaction(() => {
+    conn.run("insert into people (name) values (?)", "Tx");
+    return 42;
+  });
+  assertEq(value, 42);
+  assertEq(conn.inTransaction(), false);
+
+  let failed = pcall(() => conn.transaction(() => {
+    panic("rollback");
+  }));
+  assertEq(failed.ok, false);
+  assertEq(conn.inTransaction(), false);
+
+  let duplicate = conn.tryRun("insert unique into people");
+  assertEq(duplicate.ok, false);
+  assertEq(duplicate.error.sqlState, db.SQLSTATE_UNIQUE_VIOLATION);
+  assertEq(duplicate.error.isUniqueViolation(), true);
+  assertEq(duplicate.error.driver, "memory");
+  assertEq(conn.lastError().sqlState, db.SQLSTATE_UNIQUE_VIOLATION);
+
+  let unsupported = conn.tryRun("select unsupported");
+  assertEq(unsupported.ok, false);
+  assertEq(unsupported.error.sqlState, db.SQLSTATE_FEATURE_NOT_SUPPORTED);
+
+  let empty = conn.query("select_empty");
+  defer { empty.close(); }
+  assertEq(empty.next(), false);
+  assertEq(empty.next(), false);
+
+  let beforeNext = conn.query("select id from people");
+  let beforeNextResult = pcall(() => beforeNext.get("id"));
+  assertEq(beforeNextResult.ok, false);
+  let beforeNextIndex = pcall(() => beforeNext.get(0));
+  assertEq(beforeNextIndex.ok, false);
+  beforeNext.close();
+
+  let closed = db.connect("mem::memory:");
+  closed.close();
+  let closedQuery = closed.tryQuery("select id from people");
+  assertEq(closedQuery.ok, false);
+  assertEq(closedQuery.error.sqlState, db.SQLSTATE_CONNECTION_CLOSED);
+
+  let total = db.withConnection("mem::memory:", (c) => {
+    return c.all("select id from people").length;
+  });
+  assertEq(total, 2);
+
+  db.unregister("memory");
+  assertEq(len(db.drivers()), 0);
+  let noDriver = db.tryConnect("mem::memory:");
+  assertEq(noDriver.ok, false);
+  db.register(MemoryDriver());
+  assertEq(len(db.drivers()), 1);
+
+  print("std.database core ok");
+}
+
+run();

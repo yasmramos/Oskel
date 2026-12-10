@@ -1,0 +1,201 @@
+// `std.ui.widgets.Sparkline` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.internal as internal;
+
+// A small trend chart. `values` holds one number per sample; the widget scales
+// them into its box and draws either a continuous line (the default) or a row
+// of bars. It is display-only and takes no focus. `withRange` pins the vertical
+// scale, `withStyle` sets the line and background colours, and `withPadding`
+// insets the plot.
+class Sparkline extends Component {
+  values: array;
+  width: int = 180;
+  height: int = 48;
+  color: int = 0xFF2563EB;
+  background: int = 0x00000000;
+  lastColor: int = 0xFF1D4ED8;
+  gap: int = 2;
+  padding: int = 4;
+  lineWidth: int = 2;
+  bars: bool = false;
+  showLast: bool = true;
+  hasRange: bool = false;
+  minValue: double = 0.0;
+  maxValue: double = 0.0;
+
+  fn init(values: array, width: int, height: int) {
+    self.values = values;
+    self.width = width > 0 ? width : 180;
+    self.height = height > 0 ? height : 48;
+  }
+
+  fn withSize(width: int, height: int) {
+    self.width = width > 0 ? width : 180;
+    self.height = height > 0 ? height : 48;
+    return self;
+  }
+
+  fn withStyle(color: int, background: int) {
+    self.color = color;
+    self.background = background;
+    return self;
+  }
+
+  fn withRange(minValue: double, maxValue: double) {
+    self.hasRange = true;
+    self.minValue = minValue;
+    self.maxValue = maxValue;
+    return self;
+  }
+
+  fn withBars(enabled: bool) {
+    self.bars = enabled;
+    return self;
+  }
+
+  fn withGap(gap: int) {
+    self.gap = gap >= 0 ? gap : 0;
+    return self;
+  }
+
+  fn withPadding(padding: int) {
+    self.padding = padding >= 0 ? padding : 0;
+    return self;
+  }
+
+  fn withLineWidth(width: int) {
+    self.lineWidth = width > 0 ? width : 1;
+    return self;
+  }
+
+  fn withLastPoint(enabled: bool) {
+    self.showLast = enabled;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    return [self.width, self.height];
+  }
+
+  fn _bounds(): array {
+    if (self.hasRange && self.maxValue > self.minValue) {
+      return [self.minValue, self.maxValue];
+    }
+    if (len(self.values) == 0) {
+      return [0.0, 1.0];
+    }
+    var low = double(self.values[0]);
+    var high = low;
+    for raw in self.values {
+      let value = double(raw);
+      if (value < low) {
+        low = value;
+      }
+      if (value > high) {
+        high = value;
+      }
+    }
+    if (high <= low) {
+      high = low + 1.0;
+    }
+    return [low, high];
+  }
+
+  fn _yOf(value: double, low: double, high: double, top: int, inner: int): int {
+    var clamped = value;
+    if (clamped < low) {
+      clamped = low;
+    }
+    if (clamped > high) {
+      clamped = high;
+    }
+    let ratio = (clamped - low) / (high - low);
+    let span = inner > 1 ? inner - 1 : 1;
+    return top + int((1.0 - ratio) * double(span));
+  }
+
+  fn collect(out: array) {
+    if (self.background != 0) {
+      internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
+            self.background, "", 0, self.radius);
+    }
+    let count = len(self.values);
+    if (count == 0) {
+      return;
+    }
+    let bounds = self._bounds();
+    let low = bounds[0];
+    let high = bounds[1];
+    var pad = self.padding;
+    if (pad * 2 >= self.w || pad * 2 >= self.h) {
+      pad = 0;
+    }
+    let left = self.x + pad;
+    let top = self.y + pad;
+    let innerW = self.w - pad * 2;
+    let innerH = self.h - pad * 2;
+    if (innerW <= 0 || innerH <= 0) {
+      return;
+    }
+    if (self.bars) {
+      var barW = (innerW - self.gap * (count - 1)) / count;
+      if (barW < 1) {
+        barW = 1;
+      }
+      var index = 0;
+      while (index < count) {
+        let value = double(self.values[index]);
+        let y = self._yOf(value, low, high, top, innerH);
+        var barHeight = top + innerH - y;
+        if (barHeight < 1) {
+          barHeight = 1;
+        }
+        let barX = left + index * (barW + self.gap);
+        internal.pushRound(out, "rect", barX, y, barW, barHeight, self.color,
+              "", 0, 0);
+        index = index + 1;
+      }
+      return;
+    }
+
+    let steps = innerW;
+    var previousY = -1;
+    var step = 0;
+    while (step < steps) {
+      let position = count == 1 ? 0.0
+        : double(step) * double(count - 1) / double(steps - 1);
+      let lower = int(position);
+      var upper = lower + 1;
+      if (upper >= count) {
+        upper = count - 1;
+      }
+      let fraction = position - double(lower);
+      let value = double(self.values[lower]) +
+        (double(self.values[upper]) - double(self.values[lower])) * fraction;
+      let y = self._yOf(value, low, high, top, innerH);
+      var segmentTop = y;
+      var segmentHeight = self.lineWidth;
+      if (previousY >= 0) {
+        if (previousY < y) {
+          segmentTop = previousY;
+          segmentHeight = y - previousY + self.lineWidth;
+        } else {
+          segmentTop = y;
+          segmentHeight = previousY - y + self.lineWidth;
+        }
+      }
+      internal.pushRound(out, "rect", left + step, segmentTop, 1, segmentHeight,
+            self.color, "", 0, 0);
+      previousY = y;
+      step = step + 1;
+    }
+    if (self.showLast) {
+      let lastValue = double(self.values[count - 1]);
+      let y = self._yOf(lastValue, low, high, top, innerH);
+      let dot = self.lineWidth + 3;
+      internal.pushRound(out, "rect", left + innerW - dot, y - dot / 2, dot, dot,
+            self.lastColor, "", 0, dot / 2);
+    }
+  }
+}
