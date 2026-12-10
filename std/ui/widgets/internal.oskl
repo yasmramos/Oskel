@@ -105,8 +105,8 @@ fn pushRound(out: array, kind: string, x: int, y: int, w: int, h: int,
 fn isColumnLike(kind: string): bool {
   return kind == "Column" || kind == "Row" || kind == "RadioGroup" ||
          kind == "FormField" ||
-         kind == "Carousel" ||
          kind == "DateRangePicker" ||
+         kind == "Carousel" ||
          kind == "TagInput" ||
          kind == "FlexLayout" ||
          kind == "GridLayout" || kind == "StackLayout" ||
