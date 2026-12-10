@@ -110,6 +110,7 @@ fn main(): void {
   print(std.fs.dir.files("nested/a/b"));
   print(std.fs.dir.find("nested/a/b", "*.txt"));
   print(std.fs.dir.find("nested/a/b", "*a*b*"));
+  print(std.fs.dir.find("nested/a/b", "[ot]*"));
   print(std.fs.dir.abspath("nested") == std.path.normalize(std.path.join(std.fs.dir.currentDir(), "nested")));
 
   std.fs.dir.changeDir(original);

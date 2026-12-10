@@ -15,6 +15,7 @@
 // Paths are ordinary strings, so `std.path.join` composes with every function.
 // A NUL byte is rejected at the primitive.
 
+import std.glob as _glob;
 import std.path as _path;
 
 // Removes a file or an empty directory.
@@ -110,46 +111,19 @@ fn files(path: string): array {
   return out;
 }
 
-// The regular files below `path` whose basename matches `pattern`, a glob with
-// `*` (any run) and `?` (one character). The result is sorted.
+// The regular files below `path` whose basename matches `pattern`, with the
+// syntax of `std.glob` (`*`, `?`, `[...]`, `{a,b}`; `**` is a whole segment).
+// The result is sorted.
 @MustUse
 fn find(path: string, pattern: string): array {
+  let glob = _glob.compile(pattern);
   let out = [];
   for entry in files(path) {
-    if (_globMatch(_path.basename(entry), pattern)) {
+    if (_glob.match(glob, _path.basename(entry))) {
       out.push(entry);
     }
   }
   return out;
-}
-
-// Matches `text` against a glob with `*` and `?`, with the usual backtracking:
-// `*a*b` gives the last `a` that lets the rest match.
-fn _globMatch(text: string, pattern: string): bool {
-  var ti = 0;
-  var pi = 0;
-  var star = -1;
-  var mark = 0;
-  while (ti < len(text)) {
-    if (pi < len(pattern) && (pattern[pi] == "?" || pattern[pi] == text[ti])) {
-      ti = ti + 1;
-      pi = pi + 1;
-    } else if (pi < len(pattern) && pattern[pi] == "*") {
-      star = pi;
-      mark = ti;
-      pi = pi + 1;
-    } else if (star >= 0) {
-      pi = star + 1;
-      mark = mark + 1;
-      ti = mark;
-    } else {
-      return false;
-    }
-  }
-  while (pi < len(pattern) && pattern[pi] == "*") {
-    pi = pi + 1;
-  }
-  return pi == len(pattern);
 }
 
 // Metadata for `path`: `{size, modified, isFile, isDir}`. `modified` is epoch

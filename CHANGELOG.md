@@ -179,8 +179,9 @@ may change between minor versions.
   missing parent (idempotent, and a lost race with another process is not an
   error), `abspath` resolves a path against the current directory, `files`
   lists the regular files below a tree and `find(path, pattern)` filters them
-  by basename with a `*`/`?` glob. `std.path.split` now uses `push`, and its
-  header no longer claims the AOT backend lacks the collection methods.
+  by basename with the glob syntax of `std.glob` (`*`, `?`, `[...]`, `{a,b}`).
+  `std.path.toSlashes` is public now and `split` uses `push`, and its header no
+  longer claims the AOT backend lacks the collection methods.
 
 ### Changed
 

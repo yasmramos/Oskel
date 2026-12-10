@@ -156,6 +156,10 @@ fn testPathHelpers(): void {
            ["deep/tree/a-b.txt", "deep/tree/a.txt", "deep/tree/sub/c.txt"]);
   assertEq(std.fs.dir.find("deep/tree", "*a*b*"), ["deep/tree/a-b.txt"]);
   assertEq(std.fs.dir.find("deep/tree", "*.log"), ["deep/tree/b.log"]);
+  assertEq(std.fs.dir.find("deep/tree", "[ab]*.txt"), ["deep/tree/a-b.txt", "deep/tree/a.txt"]);
+  assertEq(std.fs.dir.find("deep/tree", "{a,b}.txt"), ["deep/tree/a.txt"]);
+  assertEq(std.fs.dir.find("deep/tree", "*.{txt,log}"),
+           ["deep/tree/a-b.txt", "deep/tree/a.txt", "deep/tree/b.log", "deep/tree/sub/c.txt"]);
 
   assertEq(std.fs.dir.abspath("deep/tree"),
            std.path.normalize(std.path.join(std.fs.dir.currentDir(), "deep/tree")));
