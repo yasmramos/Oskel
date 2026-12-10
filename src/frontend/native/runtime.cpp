@@ -398,7 +398,7 @@ struct CollectionEnv {
   CodeGen::Label byteIndexOfConst;  // data: the string "byteIndexOf"
   CodeGen::Label byteSliceConst;    // data: the string "byteSlice"
   CodeGen::Label parseIntAtConst;   // data: the string "parseIntAt"
-  CodeGen::Label parseDoubleAtConst; // data: the string "parseDoubleAt"
+  CodeGen::Label parseDoubleAtConst;  // data: the string "parseDoubleAt"
   CodeGen::Label byteLengthConst;   // data: the string "byteLength"
   CodeGen::Label spaceConst;       // data: the string " " (the default pad fill)
   const DataBlob* msgUpperArgc;
@@ -23896,8 +23896,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
        {"upper",      "lower",    "trim",        "trimStart", "trimEnd",      "contains",
         "startsWith", "endsWith", "indexOf",     "substr",    "reversed",     "repeat",
         "split",      "lines",    "chars",       "replace",   "replaceFirst", "padStart",
-        "padEnd",     "byteAt",   "byteIndexOf", "byteSlice",   "parseIntAt",
-        "parseDoubleAt"}) {
+        "padEnd",     "byteAt",   "byteIndexOf", "byteSlice", "parseIntAt",   "parseDoubleAt"}) {
     env.stringMethodDisplays.push_back(cg.newLabel());
     env.stringDisplayTexts.emplace_back(nameDisplay("string", method));
   }

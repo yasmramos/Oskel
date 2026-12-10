@@ -939,8 +939,7 @@ struct Runtime {
   std::uint32_t sByteIndexOf = 0, sByteIndexOfType = 0, sByteIndexOfRange = 0;
   std::uint32_t sByteIndexOfStartType = 0;
   std::uint32_t sByteSlice = 0, sByteSliceStartType = 0, sByteSliceEndType = 0;
-  std::uint32_t sParseIntAt = 0, sParseIntAtType = 0, sParseIntAtRange = 0,
-                sParseIntAtNoDigits = 0;
+  std::uint32_t sParseIntAt = 0, sParseIntAtType = 0, sParseIntAtRange = 0, sParseIntAtNoDigits = 0;
   std::uint32_t sParseDoubleAt = 0, sParseDoubleAtType = 0, sParseDoubleAtRange = 0,
                 sParseDoubleAtNoNumber = 0;
   std::uint32_t upperTable = 0, lowerTable = 0;
@@ -9784,9 +9783,9 @@ void Runtime::emitStringMethods() {
   {
     Func f(m, methodHelpers[kMethodStrParseIntAt], {kI32, kI32, kI64, kI64});
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
-                  recvPayload = f.addLocal(kI64), offset = f.addLocal(kI32),
-                  len = f.addLocal(kI32), p = f.addLocal(kI32), end = f.addLocal(kI32),
-                  scan = f.addLocal(kI32), digits = f.addLocal(kI32), b = f.addLocal(kI32);
+                  recvPayload = f.addLocal(kI64), offset = f.addLocal(kI32), len = f.addLocal(kI32),
+                  p = f.addLocal(kI32), end = f.addLocal(kI32), scan = f.addLocal(kI32),
+                  digits = f.addLocal(kI32), b = f.addLocal(kI32);
     arity1(f, kMethodStrParseIntAt);
     emitReadReceiver(f, header, recvTag, recvPayload);
     argAt(f, 0);
@@ -9891,10 +9890,10 @@ void Runtime::emitStringMethods() {
   {
     Func f(m, methodHelpers[kMethodStrParseDoubleAt], {kI32, kI32, kI64, kI64});
     std::uint32_t header = f.addLocal(kI32), recvTag = f.addLocal(kI64),
-                  recvPayload = f.addLocal(kI64), offset = f.addLocal(kI32),
-                  len = f.addLocal(kI32), p = f.addLocal(kI32), end = f.addLocal(kI32),
-                  scan = f.addLocal(kI32), digits = f.addLocal(kI32), b = f.addLocal(kI32),
-                  exp = f.addLocal(kI32), expDigits = f.addLocal(kI32);
+                  recvPayload = f.addLocal(kI64), offset = f.addLocal(kI32), len = f.addLocal(kI32),
+                  p = f.addLocal(kI32), end = f.addLocal(kI32), scan = f.addLocal(kI32),
+                  digits = f.addLocal(kI32), b = f.addLocal(kI32), exp = f.addLocal(kI32),
+                  expDigits = f.addLocal(kI32);
     arity1(f, kMethodStrParseDoubleAt);
     emitReadReceiver(f, header, recvTag, recvPayload);
     argAt(f, 0);
