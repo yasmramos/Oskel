@@ -11,6 +11,10 @@ may change between minor versions.
 
 ### Added
 
+- **Home, temporary directory and user in `std.os.process`.** `homeDir()`,
+  `tmpDir()` and `userName()` wrap `getenv` with the POSIX and Windows variable
+  names, and `tmpDir()` falls back to `/tmp` or `.`.
+
 - **Time picker.** `std.ui.TimePicker` is a `TextField` for `HH:MM`:
   `hour`/`minute`, `setTime`, `withStep` and Up/Down stepping that wraps at
   midnight. A partial edit stays in the field without raising, and
