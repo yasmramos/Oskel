@@ -496,11 +496,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `Transfer-Encoding` whose final coding is `chunked` is decoded while the
     message is parsed (hexadecimal byte-counted chunks, `;extension` ignored,
     trailers folded into the fields, `Trailer`/`Content-Length` dropped), and
-    the socket helpers count UTF-8 bytes, so a multibyte body round-trips. Still
-    open: TLS (a crypto library the project does not vendor), and the async
-    `std.internal.net_async.recvExact` still compares `len` (code points) with a
-    byte count and decodes each read, so a multibyte stream split across reads
-    is a follow-up there (the sync client does not have that gap).
+    the socket helpers count UTF-8 bytes, so a multibyte body round-trips. The
+    async `recvExact` accumulates raw bytes and decodes once at the end (and
+    compares the byte length, not `len`), so a multibyte character split across
+    two reads decodes whole; `tests/72_net_async.oskl` sends the two bytes of
+    `é` in separate writes to pin it. Still open: TLS (a crypto library the
+    project does not vendor).
     arm64 macOS is a separate ABI case for the hosted image. A real-network test is still out of scope; the loopback fixture is
     the deterministic harness. `std.net` keeps the address half, so the text
     module never gains a host dependency.

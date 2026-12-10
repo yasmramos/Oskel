@@ -85,6 +85,18 @@ may change between minor versions.
   `tests/native_build_sql.oskl`, `oskel.build_binary_101_std_sql` and
   `oskel.build_wasm_sql`.
 
+### Fixed
+
+- **Asynchronous socket reads decode a multibyte character split across two
+  reads.** `std.internal.net_async.recvExact` decoded each `recvSome` result on
+  its own and compared `len` (code points) with the requested byte count, so a
+  UTF-8 sequence whose bytes arrived in two reads failed with "the bytes are not
+  valid UTF-8" instead of decoding whole. It now accumulates the raw bytes and
+  decodes once at the end. `std.internal.net` gains `recvSomeBytes` and
+  `sendAllBytes`, the raw-byte pair the sync and async readers share, and
+  `tests/72_net_async.oskl` sends the two bytes of `é` in separate writes to pin
+  the split.
+
 ## [0.7.0] - 2026-12-09
 
 ### Fixed
