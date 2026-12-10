@@ -57,4 +57,5 @@ print("bad fields =", pcall(() => l2.info("x", 42)).ok);
 print("bad options =", pcall(() => create("nope")).ok);
 print("bad clock =", pcall(() => create({clock: 1})).ok);
 print("bad sink =", pcall(() => create({sink: 1})).ok);
+print("bad thread =", pcall(() => create({thread: 1})).ok);
 print("log ok");

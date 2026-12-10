@@ -4788,14 +4788,20 @@ db.error("failed", {code: 500});
 ```
 
 The levels are `trace` (10), `debug` (20), `info` (30), `warn` (40), `error`
-(50) and `off` (100). A record below the level is dropped before the clock is
-read or the sink is called. `create` accepts `level`, `name`, `clock` (a
-`() -> int` returning epoch seconds, `time` by default) and `sink` (a
+(50) and `off` (100). A record below the level is dropped before the message
+producer runs, the clock is read or the sink is called. `create` accepts
+`level`, `name` (`"root"` by default), `thread` (`"main"` by default), `clock`
+(a `() -> int` returning epoch seconds, `time` by default) and `sink` (a
 `(record) -> nil`, `print(format(record))` by default). A record is
-`{level, levelValue, name, message, time, fields}`; `format` renders
-`[2026-11-26T20:38:00Z] INFO  app: started ms=120 path=/a`. `child(name)` keeps
-the level, clock and sink and prefixes the name; `enabled(level)` tests a level
-without building a record; `setLevel` changes it.
+`{level, levelValue, name, thread, message, time, fields}`; `format` renders
+Logback's default pattern,
+`22:13:20.000 [main] INFO  app - started ms=120 path=/a`: UTC time with second
+resolution, the level padded to five characters, the logger name abbreviated
+to 36 characters and the fields appended as `key=value`. A message may be a
+`() -> string` producer, so `logger.info(() => "slow " + str(ms))` builds no
+text when `info` is off. `child(name)` keeps the level, thread, clock and sink
+and prefixes the name; `enabled(level)` tests a level without building a
+record; `setLevel` changes it.
 
 A test passes `clock: () => 1700000000` and a sink that writes to a
 `std.io.StringWriter`, so the output is deterministic. The default sink prints

@@ -10,24 +10,33 @@
 //   logger.info("started");
 //   logger.warn("slow request", {ms: 120, path: "/a"});
 //   logger.debug("hidden by the level");
+//   let ms = 120;
+//   logger.info(() => "slow " + str(ms));
 //
 // The levels are `trace` (10), `debug` (20), `info` (30), `warn` (40) and
 // `error` (50); `off` (100) disables every record. A record below the
-// logger's level is dropped before the clock is read or the sink is called.
+// logger's level is dropped before the message producer runs, the clock is
+// read or the sink is called.
 //
 // `create` accepts:
 //
 //   - `level`: a level name or number, `"info"` by default;
-//   - `name`: a label printed after the level;
+//   - `name`: a label printed before the message, `"root"` by default;
+//   - `thread`: the label in brackets, `"main"` by default;
 //   - `clock`: a `() -> int` function returning epoch seconds, `time` by
 //     default (pass a fixed value in a test);
 //   - `sink`: a `(record) -> nil` function, `print(format(record))` by default.
 //
-// A record is `{level, levelValue, name, message, time, fields}` and `format`
-// renders it as `[2026-11-26T20:38:00Z] INFO  app: started ms=120 path=/a`.
-// `child(name)` returns a logger with the same level, clock and sink and a
-// dotted name (`app.db`), and `enabled(level)` tests a level without building
-// a record.
+// A record is `{level, levelValue, name, thread, message, time, fields}` and
+// `format` renders it with Logback's default pattern:
+//
+//   22:13:20.000 [main] INFO  app - started ms=120 path=/a
+//
+// The timestamp is UTC with second resolution, the level is padded to five
+// characters and the logger name is abbreviated to 36 characters the way
+// Logback's `%logger{36}` does. `child(name)` returns a logger with the same
+// level, thread, clock and sink and a dotted name (`app.db`), and
+// `enabled(level)` tests a level without building a record.
 //
 // The module is plain Oskel over maps, closures, `time` and `std.datetime`,
 // so it behaves identically on the development VM, under `oskel build` and on
@@ -98,8 +107,38 @@ fn _fieldText(value: any): string {
   return "\"" + value.replace("\"", "\\\"") + "\"";
 }
 
-// The text of one record: an optional `[ISO-8601]` stamp, the level padded to
-// five characters, the optional `name:`, the message and `key=value` fields.
+// Logback's `%logger{36}`: a name longer than `maxLen` keeps its last segment
+// and shortens every package segment to its first character; a name still too
+// long keeps its rightmost `maxLen` characters.
+@MustUse
+fn _shortName(name: string, maxLen: int): string {
+  if (len(name) <= maxLen) {
+    return name;
+  }
+  let parts = name.split(".");
+  if (len(parts) <= 1) {
+    return name[len(name) - maxLen:len(name)];
+  }
+  var short = "";
+  var i = 0;
+  while (i < len(parts) - 1) {
+    if (i > 0) {
+      short = short + ".";
+    }
+    short = short + parts[i][0:1];
+    i = i + 1;
+  }
+  short = short + "." + parts[len(parts) - 1];
+  if (len(short) <= maxLen) {
+    return short;
+  }
+  return short[len(short) - maxLen:len(short)];
+}
+
+// The text of one record in Logback's default pattern:
+// `HH:mm:ss.SSS [thread] LEVEL logger - message key=value ...`. The timestamp
+// is omitted when the record has none, and a missing thread or name reads as
+// `main` or `root`.
 @MustUse
 fn format(record: any): string {
   if (type(record) != "map") {
@@ -107,16 +146,23 @@ fn format(record: any): string {
   }
   var line = "";
   if (record.time != nil) {
-    line = "[" + _datetime.iso(_datetime.fromEpoch(record.time)) + "] ";
+    line = _datetime.format(_datetime.fromEpoch(record.time), "%H:%M:%S") + ".000 ";
   }
+  var thread = "main";
+  if (record.thread != nil && str(record.thread) != "") {
+    thread = str(record.thread);
+  }
+  line = line + "[" + thread + "] ";
   var level = "info";
   if (record.level != nil) {
     level = type(record.level) == "int" ? levelName(record.level) : str(record.level);
   }
   line = line + level.upper().padEnd(5);
+  var name = "root";
   if (record.name != nil && str(record.name) != "") {
-    line = line + " " + str(record.name) + ":";
+    name = str(record.name);
   }
+  line = line + " " + _shortName(name, 36) + " -";
   if (record.message != nil) {
     line = line + " " + str(record.message);
   }
@@ -129,10 +175,16 @@ fn format(record: any): string {
 }
 
 // Builds a record and hands it to the sink, unless the level is below the
-// logger's threshold. The optional third argument is a map of fields.
+// logger's threshold. The optional third argument is a map of fields. A
+// function message is a producer that runs only when the level is enabled, so
+// `info(() => "slow " + str(ms))` builds no text when `info` is off.
 fn _emit(state: map, level: int, message: any, rest: array): any {
   if (level < state.level || level >= OFF) {
     return nil;
+  }
+  var text = message;
+  if (type(message) == "function") {
+    text = message();
   }
   var fields = {};
   if (len(rest) > 0) {
@@ -145,7 +197,8 @@ fn _emit(state: map, level: int, message: any, rest: array): any {
     level: levelName(level),
     levelValue: level,
     name: state.name,
-    message: str(message),
+    thread: state.thread,
+    message: str(text),
     time: state.clock(),
     fields: fields,
   };
@@ -165,7 +218,17 @@ fn create(options: any): map {
     panic("std.log.create: expected an options map");
   }
   let level = levelOf(config.level ?? "info");
-  let name = str(config.name ?? "");
+  var name = str(config.name ?? "root");
+  if (name == "") {
+    name = "root";
+  }
+  if (config.thread != nil && type(config.thread) != "string") {
+    panic("std.log.create: thread must be a string");
+  }
+  var thread = config.thread ?? "main";
+  if (thread == "") {
+    thread = "main";
+  }
   var clock = config.clock;
   if (clock == nil) {
     clock = () => time();
@@ -180,7 +243,7 @@ fn create(options: any): map {
   if (type(sink) != "function") {
     panic("std.log.create: sink must be a function taking a record");
   }
-  let state = {level: level, name: name, clock: clock, sink: sink};
+  let state = {level: level, name: name, thread: thread, clock: clock, sink: sink};
   return {
     trace: (message: any, rest: any...) => _emit(state, TRACE, message, rest),
     debug: (message: any, rest: any...) => _emit(state, DEBUG, message, rest),
@@ -188,7 +251,10 @@ fn create(options: any): map {
     warn: (message: any, rest: any...) => _emit(state, WARN, message, rest),
     error: (message: any, rest: any...) => _emit(state, ERROR, message, rest),
     log: (level: any, message: any, rest: any...) => _emit(state, levelOf(level), message, rest),
-    enabled: (level: any) => levelOf(level) >= state.level,
+    enabled: (level: any) => {
+      let n = levelOf(level);
+      return n >= state.level && n < OFF;
+    },
     level: () => levelName(state.level),
     levelValue: () => state.level,
     setLevel: (level: any) => {
@@ -196,9 +262,11 @@ fn create(options: any): map {
       return nil;
     },
     name: () => state.name,
+    thread: () => state.thread,
     child: (childName: any) => create({
       level: levelName(state.level),
-      name: state.name == "" ? str(childName) : state.name + "." + str(childName),
+      name: state.name + "." + str(childName),
+      thread: state.thread,
       clock: state.clock,
       sink: state.sink,
     }),

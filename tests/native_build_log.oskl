@@ -12,6 +12,7 @@ let logger = create({
 
 print("level =", logger.level(), logger.levelValue(), logger.name());
 print("enabled =", logger.enabled("debug"), logger.enabled("warn"), logger.enabled("error"));
+assertEq(logger.enabled("off"), false);
 logger.debug("hidden");
 logger.info("started");
 logger.warn("slow request", {ms: 120, path: "/a", note: "hello world", ok: true, none: nil});
@@ -49,5 +50,30 @@ let l2 = create({level: "debug", name: "cap", clock: () => 0, sink: (rec: any) =
 l2.info("one", {a: 1});
 l2.error("two");
 print("records =", seen);
+
+// Logback's default pattern and the lazy message producer.
+assertEq(format({level: "info", name: "app", message: "started", time: 1700000000, thread: "main", fields: {ms: 120}}), "22:13:20.000 [main] INFO  app - started ms=120");
+assertEq(format({level: 30, message: "m"}), "[main] INFO  root - m");
+assertEq(format({level: "warn", name: "com.example.service.VeryLongClassName", message: "x", time: 0}), "00:00:00.000 [main] WARN  c.e.s.VeryLongClassName - x");
+print("logback =", format({level: "error", name: "app.db", message: "failed", time: 1700000000, thread: "worker-1", fields: {code: 500}}));
+
+let worker = create({name: "app", level: "info", thread: "worker-1", clock: () => 0, sink: (rec: any) => { seen[len(seen)] = rec; }});
+worker.info("from worker");
+assertEq(seen[len(seen) - 1].thread, "worker-1");
+assertEq(format(seen[len(seen) - 1]), "00:00:00.000 [worker-1] INFO  app - from worker");
+assertEq(worker.thread(), "worker-1");
+
+var produced = 0;
+let lazy = create({name: "lazy", level: "info", clock: () => 0, sink: (rec: any) => { seen[len(seen)] = rec; }});
+lazy.debug(() => { produced = produced + 1; return "expensive"; });
+assertEq(produced, 0);
+lazy.info(() => { produced = produced + 1; return "expensive"; });
+assertEq(produced, 1);
+assertEq(seen[len(seen) - 1].message, "expensive");
+assertEq(format(seen[len(seen) - 1]), "00:00:00.000 [main] INFO  lazy - expensive");
+
+let root = create({clock: () => 0, sink: (rec: any) => { seen[len(seen)] = rec; }});
+assertEq(root.name(), "root");
+assertEq(root.child("db").name(), "root.db");
 
 print("log ok");

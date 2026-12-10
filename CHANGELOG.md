@@ -11,6 +11,11 @@ may change between minor versions.
 
 ### Added
 
+- **Lazy log messages.** A `std.log` message may be a `() -> string` producer,
+  so `logger.info(() => "slow " + str(ms))` builds the text only when the
+  level is enabled. A plain string keeps working, and the fields map is
+  unchanged.
+
 - **Labeled loops.** `label: for`/`while`/`do` names a loop, and
   `break label;`/`continue label;` leave or re-test that loop instead of the
   innermost one. A label may precede only a loop, is visible only inside its
@@ -176,6 +181,15 @@ may change between minor versions.
   `oskel.build_wasm_sql`.
 
 ### Changed
+
+- **`std.log` renders Logback's default pattern.** `format` prints
+  `HH:mm:ss.SSS [thread] LEVEL logger - message` with UTC time (second
+  resolution), the level padded to five characters, the logger name
+  abbreviated to 36 characters and the fields appended as `key=value`. The
+  record gains `thread`, `create` accepts `thread` (`"main"` by default) and
+  the default logger name is `root`; a hand-built record falls back to
+  `main`/`root`. `tests/native_build_log.oskl` pins the exact text on the VM,
+  the AOT backend and WebAssembly.
 
 - **A lambda no longer needs a type annotation.** The strict signature rule
   (BACKLOG item 43) rejected any `fn` or lambda that left a parameter or return
