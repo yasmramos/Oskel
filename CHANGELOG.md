@@ -10,6 +10,10 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Search field.** `std.ui.SearchField` extends `TextField` with an `x`
+  clear control and a `withSearch(onSearch)` callback that runs on Return and
+  on clear. It is plain Oskel over the portable surface;
+  `examples/ui/search_field.oskl` and its screenshot show a package search.
 - **Password field.** `std.ui.PasswordField` is a `TextField` that masks one
   character per input and offers a `show`/`hide` control at its right edge.
   `reveal`/`withReveal(true)` toggle it, while `text()` keeps returning the
