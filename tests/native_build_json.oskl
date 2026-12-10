@@ -30,3 +30,9 @@ let pointerDoc = std.json.parse("{\"a\": {\"b\": [10, 20]}, \"x/y\": 2}");
 print("pointer =", std.json.pointer(pointerDoc, "/a/b/0"), std.json.pointer(pointerDoc, "/x~1y"));
 print("hasPointer =", std.json.hasPointer(pointerDoc, "/a/b/1"), std.json.hasPointer(pointerDoc, "/a/b/2"));
 print("tryPointer =", std.json.tryPointer(pointerDoc, "/a/b/1").value, std.json.tryPointer(pointerDoc, "/a/b/2").ok);
+
+let patched = std.json.applyPatch({"a": [1, 2]}, [{"op": "add", "path": "/a/-", "value": 3}]);
+print("patch =", patched, std.json.pointer(patched, "/a/2"));
+print("setPointer =", std.json.setPointer({"a": 1}, "/a", 2));
+print("removePointer =", std.json.removePointer({"a": 1, "b": 2}, "/b"));
+print("tryApplyPatch =", std.json.tryApplyPatch({}, [{"op": "nope", "path": ""}]).ok);

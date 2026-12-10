@@ -217,6 +217,11 @@ may change between minor versions.
   `tests/native_build_sql.oskl`, `oskel.build_binary_101_std_sql` and
   `oskel.build_wasm_sql`.
 
+- **JSON Patch in `std.json`.** `setPointer`, `addPointer`, `removePointer` and
+  `applyPatch`/`tryApplyPatch` (RFC 6902: `add`, `remove`, `replace`, `test`,
+  `copy`, `move`) work on a deep copy, so the input is never mutated and a
+  failed patch leaves it untouched.
+
 - **OS separators in `std.os`.** `pathSeparator()`, `lineSeparator()` and
   `envSeparator()` answer the platform's separators from `platform()`, so they
   are identical on the VM and in a binary and need no host.
