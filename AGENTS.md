@@ -2486,6 +2486,14 @@ corpus are clean.
 - `$`-prefixed builtins (`$str`, `$slice`, `$range`, `$isError`, `$nonNull`)
   are compiler-private: Oskel source cannot spell them, so the grammar must not
   offer them and the test skips them on purpose.
+- Every regex in the grammar runs on **Oniguruma** — VS Code's
+  vscode-oniguruma and NetBeans' TM4E alike — and Oniguruma has no
+  variable-length look-behind. `(?<=:\s*)[A-Z][A-Za-z0-9_]*` shipped that way:
+  VS Code dropped the rule without a word (an annotation was never
+  highlighted), and NetBeans threw while it rebuilt the token hierarchy, so the
+  file could not even be typed into. Match the delimiter and capture the token
+  instead; `vscode_grammar` fails on any look-behind whose body can match more
+  than one length, so a new rule cannot reintroduce one.
 - **Diagnostics** are the compiler's own, not a language server's. On save (and
   on `Oskel: Check file`) `extension.js` runs `oskel -c <file>` and turns its
   stderr into a `DiagnosticCollection`; `src/diagnostics.js` does the parsing and
