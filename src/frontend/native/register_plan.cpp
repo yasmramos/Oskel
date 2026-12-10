@@ -30,6 +30,15 @@ RegisterPlan computeRegisterPlan(const Bytecode& proto, const Liveness& live) {
 
   std::vector<int> reads;
   std::vector<int> writes;
+  std::vector<bool> jumpTarget(count, false);
+  for (std::size_t k = 0; k < count; ++k) {
+    const Instruction& in = proto.code[k];
+    if (in.op == OpCode::JMP || in.op == OpCode::JMP_IF_FALSE || in.op == OpCode::JMP_IF_TRUE) {
+      if (in.jump >= 0 && static_cast<std::size_t>(in.jump) < count) {
+        jumpTarget[static_cast<std::size_t>(in.jump)] = true;
+      }
+    }
+  }
   for (std::size_t k = 0; k < count; ++k) {
     const Instruction& in = proto.code[k];
     if (in.op == OpCode::CALL) ++plan.calls;
@@ -39,13 +48,26 @@ RegisterPlan computeRegisterPlan(const Bytecode& proto, const Liveness& live) {
       ValueInterval value;
       value.reg = reg;
       value.def = k;
-      // The value lives until the register stops being live out, or until the
-      // register is overwritten: the next write puts a different value there,
-      // with its own range.
+      // The value lives until the register stops being live in, or until an
+      // instruction writes it -- that write defines a different value. The
+      // write itself may still read the old one (`CALL` takes its callee from
+      // `a` and leaves the result there), so the value is live through it and
+      // dies after it.
       value.last = k;
-      for (std::size_t j = k; j < count; ++j) {
-        if (j != k && writesRegister(proto.code[j], reg)) break;
-        if (live.liveIn[j].test(reg)) value.last = j;
+      for (std::size_t j = k + 1; j < count; ++j) {
+        if (!live.liveIn[j].test(reg)) break;
+        value.last = j;
+        if (writesRegister(proto.code[j], reg)) break;
+      }
+      value.straightLine = true;
+      for (std::size_t j = k; j <= value.last && value.straightLine; ++j) {
+        const Instruction& step = proto.code[j];
+        if (step.op == OpCode::JMP || step.op == OpCode::JMP_IF_FALSE ||
+            step.op == OpCode::JMP_IF_TRUE) {
+          value.straightLine = false;
+        } else if (j > k && jumpTarget[j]) {
+          value.straightLine = false;
+        }
       }
       for (std::size_t j = k; j <= value.last; ++j) {
         const Instruction& step = proto.code[j];
@@ -60,9 +82,13 @@ RegisterPlan computeRegisterPlan(const Bytecode& proto, const Liveness& live) {
   // Hand `rbx`/`r12` to the values that cross a call, in order of definition. A
   // value is a range `[def, last]`, so two values may share a register when
   // their ranges do not overlap -- the reuse a per-register map could not see.
+  // Only a straight-line range is eligible: a range that spans a join does not
+  // describe one value at every point of it. The lowering drops the rest (a
+  // range a helper reads from the register file, a promoted loop, a barrier
+  // call), because the copy back to the slot costs what the register saves.
   std::vector<std::size_t> candidates;
   for (std::size_t i = 0; i < plan.values.size(); ++i) {
-    if (plan.values[i].crossesCall) candidates.push_back(i);
+    if (plan.values[i].crossesCall && plan.values[i].straightLine) candidates.push_back(i);
   }
   std::sort(candidates.begin(), candidates.end(), [&plan](std::size_t lhs, std::size_t rhs) {
     const ValueInterval& l = plan.values[lhs];

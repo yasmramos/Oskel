@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project basedir=".." name="org.netbeans.modules.oskel">
+    <property name="harness.file" location="${nbplatform.default.harness.dir}/build.xml"/>
+    <import file="${harness.file}"/>
+</project>

@@ -30,6 +30,7 @@ extern "C" {
   character: int32, new_name: cstring): ptr;
   fn oskel_frontend_references_project(source: cstring, name: cstring, argv0: cstring, line: int32,
   character: int32, include_declaration: int32): ptr;
+  fn oskel_frontend_document_symbols(source: cstring, name: cstring): ptr;
   fn oskel_frontend_set_project_config(module_root: cstring, packages_dir: cstring): void;
   fn oskel_frontend_workspace_symbols(root: cstring, query: cstring): ptr;
   fn oskel_frontend_read_stdin(length: int32): ptr;
@@ -646,6 +647,26 @@ fn _workspaceSymbols(id: any, message: map): void {
   _sendResult(id, symbols);
 }
 
+fn _documentSymbols(id: any, message: map): void {
+  let document = _document(message);
+  if (document == nil) {
+    _sendResult(id, nil);
+    return;
+  }
+  let stored = documents[str(document["uri"])];
+  if (type(stored) != "map") {
+    _sendResult(id, nil);
+    return;
+  }
+  let result = _query(oskel_frontend_document_symbols(str(stored["text"]),
+  _uriToPath(str(stored["uri"]))));
+  if (result == nil || type(result["symbols"]) != "array") {
+    _sendResult(id, []);
+    return;
+  }
+  _sendResult(id, result["symbols"]);
+}
+
 fn _references(id: any, message: map, document: map, position: map): void {
   var includeDeclaration = true;
   let params = message["params"];
@@ -760,6 +781,7 @@ fn _initialize(id: any, message: map): void {
     hoverProvider: true,
     definitionProvider: true,
     referencesProvider: true,
+    documentSymbolProvider: true,
     workspaceSymbolProvider: true,
     renameProvider: {prepareProvider: true}
   };
@@ -841,6 +863,12 @@ fn main(): void {
     if (name == "workspace/symbol") {
       if (id != nil) {
         _workspaceSymbols(id, message);
+      }
+      continue;
+    }
+    if (name == "textDocument/documentSymbol") {
+      if (id != nil) {
+        _documentSymbols(id, message);
       }
       continue;
     }

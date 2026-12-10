@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <string>
@@ -502,6 +503,7 @@ int main(int argc, char** argv) {
       capabilities.set("hoverProvider", boolean(true));
       capabilities.set("definitionProvider", boolean(true));
       capabilities.set("referencesProvider", boolean(true));
+      capabilities.set("documentSymbolProvider", boolean(true));
       capabilities.set("workspaceSymbolProvider", boolean(true));
       lsp::Json renameProvider = obj();
       renameProvider.set("prepareProvider", boolean(true));
@@ -785,6 +787,48 @@ int main(int argc, char** argv) {
         target.set("range", rangeJson(location.range));
         lsp::Json result = arr();
         result.array.push_back(std::move(target));
+        sendResult(*id, result);
+      } catch (const std::exception&) {
+        sendResult(*id, lsp::Json::nullValue());
+      }
+      continue;
+    }
+
+    if (name == "textDocument/documentSymbol") {
+      if (id == nullptr) continue;
+      const lsp::Json* document = textDocumentOf(message);
+      const lsp::Json* uri = document != nullptr ? document->find("uri") : nullptr;
+      if (uri == nullptr || !uri->isString()) {
+        sendResult(*id, lsp::Json::nullValue());
+        continue;
+      }
+      auto found = documents.find(uri->string);
+      if (found == documents.end()) {
+        sendResult(*id, lsp::Json::nullValue());
+        continue;
+      }
+      try {
+        const std::vector<lsp_completion::DocumentSymbol> symbols =
+            lsp_completion::documentSymbols(found->second.text, uriToPath(found->second.uri));
+        std::function<lsp::Json(const lsp_completion::DocumentSymbol&)> toJson =
+            [&](const lsp_completion::DocumentSymbol& symbol) {
+              lsp::Json node = obj();
+              node.set("name", str(symbol.name));
+              node.set("detail", str(symbol.detail));
+              node.set("kind", lsp::Json::numberValue(symbol.kind));
+              node.set("range", rangeJson(symbol.range));
+              node.set("selectionRange", rangeJson(symbol.selectionRange));
+              lsp::Json children = arr();
+              for (const lsp_completion::DocumentSymbol& child : symbol.children) {
+                children.array.push_back(toJson(child));
+              }
+              node.set("children", std::move(children));
+              return node;
+            };
+        lsp::Json result = arr();
+        for (const lsp_completion::DocumentSymbol& symbol : symbols) {
+          result.array.push_back(toJson(symbol));
+        }
         sendResult(*id, result);
       } catch (const std::exception&) {
         sendResult(*id, lsp::Json::nullValue());

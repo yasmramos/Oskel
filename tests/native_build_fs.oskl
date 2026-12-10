@@ -25,6 +25,20 @@ fn cleanDir(path: string): void {
   }
 }
 
+// The VM, freestanding and hosted runs of this fixture run concurrently under
+// `ctest`, so each process takes its own directory with an atomic `makeDir`.
+fn _uniqueDir(): string {
+  var i = 0;
+  while (i < 1000) {
+    let candidate = "oskel_native_fs_dir_fixture_" + str(i);
+    if (pcall(() => std.fs.dir.makeDir(candidate)).ok) {
+      return candidate;
+    }
+    i = i + 1;
+  }
+  panic("native_build_fs: cannot create a test directory");
+}
+
 fn main(): void {
   let path = "oskel_native_fs_fixture.txt";
   std.fs.writeText(path, "alpha\nbeta\n");
@@ -55,7 +69,13 @@ fn main(): void {
   print(std.fs.exists(path));
   print(std.fs.exists("oskel_native_fs_missing.txt"));
 
-  let dir = "oskel_native_fs_dir_fixture";
+  std.fs.writeLines("lines.txt", ["one", "two", ""]);
+  print(std.fs.readLines("lines.txt"));
+  print(std.fs.readText("lines.txt"));
+  std.fs.dir.remove("lines.txt");
+
+  let dir = _uniqueDir();
+  cleanDir(dir);
   // Seed the shape an interrupted earlier run leaves behind: a non-empty
   // nested directory. `cleanDir` must remove it, not fail on it.
   if (!std.fs.dir.exists(dir)) {
