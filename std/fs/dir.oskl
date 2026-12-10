@@ -6,11 +6,19 @@
 //
 //   import std.fs.dir;
 //   std.fs.dir.makeDir("out");
+//   std.fs.dir.makePath("out/logs/archive");   // every missing parent
 //   let names = std.fs.dir.listDir("out");
 //   let info = std.fs.dir.stat("out");
+//   let logs = std.fs.dir.find("logs", "*.log");
+//   let absolute = std.fs.dir.abspath("out");
+//   std.fs.dir.copyTree("out", "backup");
+//   std.fs.dir.removeTree("backup");           // a link is removed, not followed
 //
 // Paths are ordinary strings, so `std.path.join` composes with every function.
 // A NUL byte is rejected at the primitive.
+
+import std.glob as _glob;
+import std.path as _path;
 
 // Removes a file or an empty directory.
 fn remove(path: string): void {
@@ -27,9 +35,53 @@ fn makeDir(path: string): void {
   fsMkdir(path);
 }
 
+// Creates `path` and every missing parent, like `mkdir -p`. Idempotent: an
+// existing directory is not an error, and a directory another process created
+// between the check and the call is not one either.
+fn makePath(path: string): void {
+  let target = _path.normalize(path);
+  if (target == "." || target == "/" || (_path.isAbsolute(target) && len(target) <= 3)) {
+    return;
+  }
+  if (exists(target) && isDir(target)) {
+    return;
+  }
+  let parent = _path.dirname(target);
+  if (parent != target && parent != ".") {
+    makePath(parent);
+  }
+  let result = pcall(() => makeDir(target));
+  if (!result.ok && !(exists(target) && isDir(target))) {
+    panic("makePath: cannot create '" + target + "'");
+  }
+}
+
 // Removes an empty directory.
 fn removeDir(path: string): void {
   fsRmdir(path);
+}
+
+// Removes `path` and everything below it. A missing path is not an error. A
+// symbolic link is removed, never followed: the directory is tried first, then
+// the file, and only a real non-empty directory is walked.
+fn removeTree(path: string): void {
+  if (pcall(() => removeDir(path)).ok) {
+    return;
+  }
+  if (pcall(() => remove(path)).ok) {
+    return;
+  }
+  let entries = pcall(() => listDir(path));
+  if (!entries.ok) {
+    if (!exists(path)) {
+      return;
+    }
+    panic("removeTree: cannot remove '" + path + "'");
+  }
+  for name in entries.value {
+    removeTree(_join(path, name));
+  }
+  removeDir(path);
 }
 
 // The entry names in `path`, sorted. The names are basenames, not paths.
@@ -71,6 +123,78 @@ fn _join(path: string, name: string): string {
   return path + "/" + name;
 }
 
+// Every regular file below `path`, recursively, as paths joined to `path`.
+// The result is sorted, like `walk`.
+@MustUse
+fn files(path: string): array {
+  let out = [];
+  for entry in walk(path) {
+    if (!isDir(entry)) {
+      out.push(entry);
+    }
+  }
+  return out;
+}
+
+// The regular files below `path` whose basename matches `pattern`, with the
+// syntax of `std.glob` (`*`, `?`, `[...]`, `{a,b}`; `**` is a whole segment).
+// The result is sorted.
+@MustUse
+fn find(path: string, pattern: string): array {
+  let glob = _glob.compile(pattern);
+  let out = [];
+  for entry in files(path) {
+    if (_glob.match(glob, _path.basename(entry))) {
+      out.push(entry);
+    }
+  }
+  return out;
+}
+
+// Copies the directory `from` to `to`, recursively. `to` is created and an
+// existing one is merged into; a file with the same name is overwritten. A
+// symbolic link is followed (the target is copied), and a tree nested deeper
+// than 64 levels is reported instead of looping forever.
+fn copyTree(from: string, to: string): void {
+  if (!isDir(from)) {
+    panic("copyTree: '" + from + "' is not a directory");
+  }
+  if (_path.normalize(from) == _path.normalize(to)) {
+    panic("copyTree: source and destination are the same directory");
+  }
+  _copyTree(from, to, 0);
+}
+
+fn _copyTree(from: string, to: string, depth: int): void {
+  if (depth > 64) {
+    panic("copyTree: too deep (a symbolic link loop?)");
+  }
+  makePath(to);
+  for name in listDir(from) {
+    let source = _join(from, name);
+    let target = _join(to, name);
+    if (isDir(source)) {
+      _copyTree(source, target, depth + 1);
+    } else {
+      _copyFile(source, target);
+    }
+  }
+}
+
+fn _copyFile(from: string, to: string): void {
+  let input = fsOpen(from, "r");
+  defer { fsClose(input); }
+  let output = fsOpen(to, "w");
+  defer { fsClose(output); }
+  while (true) {
+    let chunk = fsRead(input, 65536);
+    if (chunk == "") {
+      break;
+    }
+    fsWrite(output, chunk);
+  }
+}
+
 // Metadata for `path`: `{size, modified, isFile, isDir}`. `modified` is epoch
 // seconds, the same unit as `time()`.
 @MustUse
@@ -96,6 +220,17 @@ fn isDir(path: string): bool {
 @MustUse
 fn currentDir(): string {
   return fsCwd();
+}
+
+// `path` made absolute against the current directory and normalised. An
+// already-absolute path is only normalised.
+@MustUse
+fn abspath(path: string): string {
+  let normalized = _path.normalize(path);
+  if (_path.isAbsolute(normalized)) {
+    return normalized;
+  }
+  return _path.normalize(_path.join(currentDir(), normalized));
 }
 
 // Changes the current working directory.
