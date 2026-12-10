@@ -15,6 +15,12 @@
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
+// <windows.h> defines `IN` as a parameter annotation. `cli_internal.h` has
+// already pulled `bytecode.h` in, so its own `#undef` has run and the include
+// guard keeps it from running again.
+#ifdef IN
+#undef IN
+#endif
 #else
 #include <csignal>
 #include <spawn.h>
