@@ -23,6 +23,9 @@ fn main(): void {
   print(std.sys.time() > 0);
   print(std.sys.clock() >= 0);
   print(std.os.cwd() == std.fs.dir.currentDir());
+  print(std.os.pathSeparator());
+  print(std.os.lineSeparator() == (std.os.isWindows() ? "\r\n" : "\n"));
+  print(std.os.envSeparator());
   print(type(std.os.exit));
   print(type(std.sys.exit));
 }

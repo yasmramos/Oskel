@@ -76,6 +76,8 @@ EXAMPLES = [
     ("date_range_picker", ROOT / "examples/ui/date_range_picker.oskl",
      "Oskel date range",
      ROOT / "examples/ui/screenshots/date_range_picker.png"),
+    ("dialog", ROOT / "examples/ui/dialog.oskl", "Oskel dialog",
+     ROOT / "examples/ui/screenshots/dialog.png"),
     ("time_picker", ROOT / "examples/ui/time_picker.oskl",
      "Oskel time picker",
      ROOT / "examples/ui/screenshots/time_picker.png"),

@@ -103,6 +103,57 @@ fn parsesAndAppliesWhere(): void {
 }
 
 @Test
+fn appliesNumericWhereInPlace(): void {
+  let line = "{\"status\":500,\"level\":\"info\"}";
+  let trueCases = [
+    "status = 500",
+    "status == 500",
+    "status > 499",
+    "status >= 500",
+    "status < 501",
+    "status <= 500",
+    "status = 500.0",
+  ];
+  for query in trueCases {
+    let parsed = parseWhere(str(query));
+    if (!parsed.ok) {
+      panic("a valid numeric condition was rejected: ${parsed.error}");
+    }
+    if (!matchesWhereText(line, parsed.condition)) {
+      panic("the numeric condition must match: ${query}");
+    }
+  }
+  let falseCases = [
+    "status != 500",
+    "status > 500",
+    "status >= 501",
+    "status < 500",
+    "status <= 499",
+    "status > 500.5",
+    "missing = 500",
+  ];
+  for query in falseCases {
+    let parsed = parseWhere(str(query));
+    if (!parsed.ok) {
+      panic("a valid numeric condition was rejected: ${parsed.error}");
+    }
+    if (matchesWhereText(line, parsed.condition)) {
+      panic("the numeric condition must not match: ${query}");
+    }
+  }
+  let parsed = parseWhere("status >= 500");
+  if (parsed.condition.numeric != true || parsed.condition.opCode != 3) {
+    panic("the numeric condition was not compiled");
+  }
+  if (parsed.condition.intValue != 500) {
+    panic("the integer operand was not kept");
+  }
+  if (parseWhere("level = info").condition.numeric == true) {
+    panic("a string condition must not take the integer path");
+  }
+}
+
+@Test
 fn appliesRegexWhere(): void {
   let parsed = parseWhere("msg ~ timeout|unavailable");
   if (!parsed.ok) {
