@@ -22,6 +22,9 @@ Examples:
     python3 tools/capture_ui_screenshots.py --only input_scroll --gif
     python3 tools/capture_ui_screenshots.py --renderer native
 
+GIFs are rendered at 2x and quantized to 256 colours, so text stays sharp on
+high-density displays and the GIF does not show palette fringes.
+
 The script is idempotent: it caches the venv, the stub library, the vcpkg tree
 and the `build-ui` directory, and it only installs a missing package.
 """
@@ -61,15 +64,23 @@ EXAMPLES = [
     ("input_scroll", ROOT / "examples/ui/input_scroll.oskl",
      "Oskel Input scroll",
      ROOT / "examples/ui/screenshots/input_scroll.png"),
+    ("widgets_batch1", ROOT / "examples/ui/widgets_batch1.oskl",
+     "Oskel widget batch 1",
+     ROOT / "examples/ui/screenshots/widgets_batch1.png"),
 ]
+
+# GIFs are rendered at 2x and quantized to 256 colours: 128 colours left
+# coloured fringes around antialiased text, and 1x is soft on dense displays.
+GIF_SCALE = 2
+GIF_COLORS = 256
+GIF_FRAME_MS = 80
 
 # (name, source, output, frame scroll offsets)
 GIFS = {
     "input_scroll": (
         ROOT / "examples/ui/input_scroll.oskl",
         ROOT / "examples/ui/screenshots/input_scroll.gif",
-        (0, 16, 32, 48, 64, 80, 96, 112, 128, 144, 160,
-         144, 128, 112, 96, 80, 64, 48, 32, 16, 0),
+        tuple(range(0, 161, 8)) + tuple(range(152, -1, -8)),
     ),
 }
 
@@ -375,16 +386,19 @@ def load_typeface():
     return make_default() if make_default else None
 
 
-def render_display_list(document: dict, output: Path) -> None:
+def render_display_list(document: dict, output: Path, scale: int = 1) -> None:
     import skia
 
     width = int(document["width"])
     height = int(document["height"])
     if width <= 0 or height <= 0:
         raise SystemExit(f"[screenshots] invalid canvas {width}x{height}")
+    if scale < 1:
+        raise SystemExit(f"[screenshots] invalid render scale {scale}")
 
-    surface = skia.Surface(width, height)
+    surface = skia.Surface(width * scale, height * scale)
     canvas = surface.getCanvas()
+    canvas.scale(scale, scale)
     canvas.clear(skia_color(int(document["background"])))
 
     typeface = load_typeface()
@@ -498,14 +512,16 @@ def capture_gifs(args: argparse.Namespace, oskel: Path, stubs: Path) -> None:
                 document = dump_display_list(oskel, example, stubs,
                                              (str(offset),))
                 frame = Path(tmp) / f"{index:03d}.png"
-                render_display_list(document, frame)
+                render_display_list(document, frame, scale=GIF_SCALE)
                 frames.append(Image.open(frame).convert(
-                    "P", palette=Image.Palette.ADAPTIVE, colors=128))
+                    "P", palette=Image.Palette.ADAPTIVE, colors=GIF_COLORS))
             output.parent.mkdir(parents=True, exist_ok=True)
             frames[0].save(output, save_all=True, append_images=frames[1:],
-                           duration=100, loop=0, optimize=True, disposal=2)
+                           duration=GIF_FRAME_MS, loop=0, optimize=True,
+                           disposal=2)
         say(f"wrote {output.relative_to(ROOT)} "
-            f"({len(offsets)} frames, {document['width']}x{document['height']})")
+            f"({len(offsets)} frames, {document['width'] * GIF_SCALE}x"
+            f"{document['height'] * GIF_SCALE})")
 
 
 def selected(args: argparse.Namespace):

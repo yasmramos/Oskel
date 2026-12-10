@@ -2,8 +2,8 @@
 
 `std.sql` is the *text* half of SQL: it lexes a statement, splits a script into
 statements, quotes identifiers and literals, numbers placeholders, turns named
-parameters into positional ones, builds `SELECT`/`INSERT`/`UPDATE`/`DELETE`
-statements from an options map, and normalises the whitespace of a statement.
+parameters into positional ones, builds statements from a fluent chain or from
+an options map, and normalises the whitespace of a statement.
 It opens no database and imports no driver, so it is part of the portable
 surface and runs on the VM, in a native image and on WebAssembly.
 
@@ -179,11 +179,119 @@ statements.
 | `bindNamed(text, values)` | `{sql, params}`; raises on a missing value. |
 | `tryBindNamed(text, values)` | `{ok, value, error}` instead of raising. |
 
-## Query builder
+## The builder
 
-The builder turns an options map into a statement and its parameter array.
-Values always become `?N` parameters and names are always quoted, so a value
-never reaches the SQL text:
+`table(name)` starts a statement, and every method returns the builder, so the
+code reads as the SQL it writes:
+
+```oskl
+import std.sql;
+
+let q = table("people")
+  .select(["id", "name"])
+  .where("active").eq(true)
+  .where("age").ge(18)
+  .or("role").eq("admin")
+  .orderDesc("name")
+  .limit(10)
+  .build();
+
+q.sql     // SELECT "id", "name" FROM "people"
+          //   WHERE (("active" = ?1 AND "age" >= ?2) OR "role" = ?3)
+          //   ORDER BY "name" DESC LIMIT 10
+q.params  // [true, 18, "admin"]
+```
+
+`build()` answers `{sql, params}`, the same shape the map layer returns and the
+driver binds. A table is a prototype: every verb copies it, so one `table()`
+starts several statements and `build()` never changes what the caller named.
+
+### Verbs
+
+| Method | Statement |
+| --- | --- |
+| `.select(columns)` | `SELECT`; a column is a name, `"*"`, `{sql, as}` or a CASE map. |
+| `.insert(row)` | One `INSERT`; the map's insertion order is the column order. |
+| `.insertMany(columns, rows)` | One `VALUES` tuple per row. |
+| `.upsert(row, conflict)` | `INSERT ... ON CONFLICT (...) DO UPDATE`; `.updateColumns([...])` narrows the update list. |
+| `.update(set)` | `UPDATE ... SET`. |
+| `.delete()` | `DELETE FROM`. |
+
+### Conditions
+
+`where(column)`, `and(column)` and `or(column)` start a condition on a column;
+the terminal method finishes it and returns the builder:
+
+| Terminal | SQL |
+| --- | --- |
+| `.eq(v)` `.ne(v)` `.lt(v)` `.le(v)` `.gt(v)` `.ge(v)` | `=`, `<>`, `<`, `<=`, `>`, `>=` |
+| `.like(v)` `.notLike(v)` | `LIKE`, `NOT LIKE` |
+| `.inList([...])` `.notInList([...])` | `IN (...)`, `NOT IN (...)` |
+| `.inQuery(q)` `.notInQuery(q)` | `IN (SELECT ...)`, `NOT IN (SELECT ...)` |
+| `.between(low, high)` | `BETWEEN ... AND ...` |
+| `.isNull()` `.notNull()` | `IS NULL`, `IS NOT NULL` |
+| `.eqColumn(other)` `.neColumn(other)` | a column against a column |
+
+Conditions join with `AND`; `or(column)` joins with `OR` and groups with the
+condition immediately before it, so the precedence is visible in the SQL:
+
+```oskl
+table("t").select(["id"]).where("a").eq(1).where("b").eq(2).or("c").eq(3)
+// WHERE (("a" = ?1 AND "b" = ?2) OR "c" = ?3)
+```
+
+`whereRaw(sql)`, `whereExists(query)` and `whereNotExists(query)` cover the
+shapes with no column on the left. A condition that is started and not finished
+is an error: `.where("x").build()` reports that it needs a comparison.
+
+### Joins
+
+The kind is the method name, and `on(column)` starts a condition on the join it
+follows:
+
+```oskl
+table("people").alias("p").select(["p.id", "o.total"])
+  .leftJoin("orders", "o").on("o.person_id").eqColumn("p.id")
+// SELECT "p"."id", "o"."total" FROM "people" AS "p"
+//   LEFT JOIN "orders" AS "o" ON "o"."person_id" = "p"."id"
+```
+
+`innerJoin`, `leftJoin`, `rightJoin`, `fullJoin` and `crossJoin` take
+`(table, alias)`; `crossJoin` takes no `on`. Two `on` calls join with `AND`.
+
+### The rest of the clauses
+
+| Method | Clause |
+| --- | --- |
+| `.alias(name)` | `AS name` on the table. |
+| `.distinct()` | `SELECT DISTINCT`. |
+| `.groupBy([...])` | `GROUP BY ...` |
+| `.having(column)` / `.havingOr(column)` | A condition on the grouped rows. |
+| `.orderBy(column, "asc" or "desc")`, `.orderAsc(column)`, `.orderDesc(column)` | `ORDER BY ...` |
+| `.limit(n)`, `.offset(n)` | `LIMIT n`, `OFFSET n` |
+| `.with(name, query, columns)` | A CTE; `query` is another statement's `{sql, params}`. |
+| `.returning(names)` | `RETURNING ...`; a name or an array of names. |
+| `.build()` | `{sql, params}`. |
+
+A CTE is another statement's result, and its parameters are renumbered to
+follow the ones already bound:
+
+```oskl
+let recent = table("orders").select(["id"]).where("at").gt(10).build();
+table("orders").select(["id"]).with("recent", recent, []).where("total").gt(5);
+// WITH "recent" AS (SELECT "id" FROM "orders" WHERE "at" > ?1)
+//   SELECT "id" FROM "orders" WHERE "total" > ?2      → [10, 5]
+```
+
+`update` and `delete` take `.orderBy()` and `.limit()` as well; SQLite's grammar
+rejects `RETURNING` on that form, so the pair is reported instead of emitted.
+
+## The map layer
+
+The builder produces these calls, and they stay public for a condition that is
+assembled from data rather than written by hand. The builder turns an options
+map into a statement and its parameter array. Values always become `?N`
+parameters and names are always quoted, so a value never reaches the SQL text:
 
 ```oskl
 let q = select({
@@ -321,8 +429,9 @@ select({table: "people", columns: [
 
 ## Ordering and limiting a write
 
-`update` and `deleteFrom` also take `orderBy`, `limit` and `offset`; SQLite
-accepts that form only when the library is built with
+`update` and `deleteFrom` also take `orderBy`, `limit` and `offset` (and the
+builder's `.orderBy()`/`.limit()`/`.offset()` on a write reach the same code);
+SQLite accepts that form only when the library is built with
 `SQLITE_ENABLE_UPDATE_DELETE_LIMIT`:
 
 ```oskl
@@ -421,6 +530,13 @@ A malformed statement raises `std.sql: line:column: reason`, the same shape
 in `error` without aborting. A binding problem names the function:
 `std.sql.bindNamed: no value for parameter ':id'`, and the argument checks do
 the same (`std.sql.quoteIdent: the identifier is empty`).
+
+A builder mistake names the entry point: `std.sql.table: 'on' needs a join
+before it`, `std.sql.table: a condition needs a comparison before build`, and
+`std.sql.table: no statement was started`. Everything the map layer validates
+-- a missing `set`, an `offset` without a `limit`, a `returning` with a
+`limit` -- keeps its own `std.sql.<verb>` prefix, because the builder reaches
+the same code.
 
 ## Portability
 

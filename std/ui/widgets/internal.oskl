@@ -106,7 +106,8 @@ fn isColumnLike(kind: string): bool {
   return kind == "Column" || kind == "Row" || kind == "RadioGroup" ||
          kind == "FormField" || kind == "FlexLayout" ||
          kind == "GridLayout" || kind == "StackLayout" ||
-         kind == "SplitLayout" || kind == "TabView" || kind == "Overlay";
+         kind == "SplitLayout" || kind == "TabView" || kind == "Overlay" ||
+         kind == "EmptyState" || kind == "Toolbar" || kind == "StatusBar";
 }
 
 // Container kinds that hold one child. `Card` extends `Panel`; `Expander` and
@@ -232,7 +233,9 @@ fn collectFocusable(node: any, out: array): void {
       kind == "List" || kind == "TreeView" || kind == "Breadcrumb" ||
       kind == "Switch" || kind == "Radio" || kind == "Tabs" ||
       kind == "Rating" || kind == "Chip" || kind == "Pagination" ||
-      kind == "Stepper" || kind == "Select") {
+      kind == "Stepper" || kind == "Select" || kind == "IconButton" ||
+      kind == "ToggleButton" || kind == "Link" ||
+      kind == "SegmentedControl") {
     if (!node.disabled) {
       out[len(out)] = node;
     }
@@ -319,7 +322,9 @@ fn focusHit(root: any, x: int, y: int): bool {
       kind != "Breadcrumb" && kind != "Menu" && kind != "MenuBar" &&
       kind != "Switch" && kind != "Radio" && kind != "Tabs" &&
       kind != "Expander" && kind != "Rating" && kind != "Chip" &&
-      kind != "Pagination" && kind != "Stepper" && kind != "Select") {
+      kind != "Pagination" && kind != "Stepper" && kind != "Select" &&
+      kind != "IconButton" && kind != "ToggleButton" && kind != "Link" &&
+      kind != "SegmentedControl") {
     return clearFocus(root);
   }
   let list = [];

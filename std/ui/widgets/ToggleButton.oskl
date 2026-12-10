@@ -1,0 +1,64 @@
+// `std.ui.widgets.ToggleButton` is a class module: one file, one public class.
+
+import std.ui.widgets.Button as Button;
+import std.ui.widgets.internal as internal;
+
+// A Button that keeps a checked state. A click or Space flips `checked` and
+// calls `onChange(checked)`; `withCheckedStyle` replaces the selected colours.
+// The unchecked colours are the inherited Button ones.
+class ToggleButton extends Button {
+  checked: bool;
+  onChange: function;
+  checkedBackground: int = 0xFFDBEAFE;
+  checkedHoverBackground: int = 0xFFBFDBFE;
+  checkedPressedBackground: int = 0xFF93C5FD;
+  checkedColor: int = 0xFF1D4ED8;
+
+  fn init(label: string, checked: bool, onChange: function) {
+    self.checked = checked;
+    self.onChange = onChange;
+    super(label, () => nil);
+  }
+
+  fn withCheckedStyle(background: int, hoverBackground: int,
+                      pressedBackground: int, color: int) {
+    self.checkedBackground = background;
+    self.checkedHoverBackground = hoverBackground;
+    self.checkedPressedBackground = pressedBackground;
+    self.checkedColor = color;
+    return self;
+  }
+
+  fn collect(out: array) {
+    var fill = self.checked ? self.checkedBackground : self.background;
+    var textColor = self.checked ? self.checkedColor : self.color;
+    if (self.disabled) {
+      fill = self.disabledBackground;
+      textColor = self.disabledColor;
+    } else if (self.pressed) {
+      fill = self.checked ? self.checkedPressedBackground
+                          : self.pressedBackground;
+    } else if (self.hover) {
+      fill = self.checked ? self.checkedHoverBackground
+                          : self.hoverBackground;
+    }
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0,
+          self.radius);
+    internal.push(out, "text", self.x + 12,
+          self.y + int((self.h + self.size) / 2), self.w - 24, self.size,
+          textColor, self.label, self.size);
+    if (self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.h,
+            self.focusColor, "", self.focusWidth);
+    }
+  }
+
+  fn activate(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    self.checked = !self.checked;
+    self.onChange(self.checked);
+    return true;
+  }
+}

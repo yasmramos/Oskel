@@ -1,0 +1,74 @@
+// `std.ui.widgets.Link` is a class module: one file, one public class.
+
+import std.ui.widgets.Component as Component;
+import std.ui.widgets.contracts as contracts;
+import std.ui.widgets.internal as internal;
+
+// A text link with an optional underline. A click, Space or Return runs
+// `onClick`; the widget is focusable and honours `withDisabled`. The default
+// colour follows the theme accent, while `withStyle` sets both normal and
+// hover colours explicitly.
+class Link extends Component implements contracts.Interactive {
+  label: string;
+  onClick: function;
+  size: int = 14;
+  color: int = 0xFF2563EB;
+  hoverColor: int = 0xFF1D4ED8;
+  disabledColor: int = 0xFF9CA3AF;
+  focusColor: int = 0xFF111827;
+  focusWidth: int = 2;
+  underline: bool = true;
+  labelWidth: int = 0;
+
+  fn init(label: string, onClick: function) {
+    self.label = label;
+    self.onClick = onClick;
+  }
+
+  fn withStyle(color: int, hoverColor: int) {
+    self.color = color;
+    self.hoverColor = hoverColor;
+    return self;
+  }
+
+  fn withSize(size: int) {
+    self.size = size > 0 ? size : 14;
+    return self;
+  }
+
+  fn withUnderline(enabled: bool) {
+    self.underline = enabled;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    self.labelWidth = measure(self.label, self.size);
+    return [self.labelWidth, int(self.size * 1.4)];
+  }
+
+  fn collect(out: array) {
+    var textColor = self.hover ? self.hoverColor : self.color;
+    if (self.disabled) {
+      textColor = self.disabledColor;
+    }
+    let baseline = self.y + int((self.h + self.size) / 2);
+    internal.push(out, "text", self.x, baseline, self.w, self.size,
+          textColor, self.label, self.size);
+    if (self.underline && !self.disabled) {
+      internal.push(out, "rect", self.x, baseline + 2, self.labelWidth, 1,
+            textColor, "", 0);
+    }
+    if (self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.h,
+            self.focusColor, "", self.focusWidth);
+    }
+  }
+
+  fn activate(): bool {
+    if (self.disabled) {
+      return false;
+    }
+    self.onClick();
+    return true;
+  }
+}

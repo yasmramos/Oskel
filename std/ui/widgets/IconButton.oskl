@@ -1,0 +1,64 @@
+// `std.ui.widgets.IconButton` is a class module: one file, one public class.
+
+import std.ui.widgets.Button as Button;
+import std.ui.widgets.internal as internal;
+
+// A square button with a single glyph and no label. It inherits the Button
+// colours, disabled state, focus ring and `activate`; `withSize` changes the
+// glyph and `withPadding` the square's inset.
+class IconButton extends Button {
+  glyph: string;
+  glyphWidth: int = 0;
+  padding: int = 10;
+
+  fn init(glyph: string, onClick: function) {
+    self.glyph = glyph;
+    self.size = 16;
+    super(glyph, onClick);
+  }
+
+  fn withSize(size: int) {
+    self.size = size > 0 ? size : 16;
+    return self;
+  }
+
+  fn withPadding(padding: int) {
+    self.padding = padding > 0 ? padding : 0;
+    return self;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    self.glyphWidth = measure(self.glyph, self.size);
+    let side = internal.max(self.glyphWidth, int(self.size * 1.4));
+    return [side + self.padding * 2, side + self.padding * 2];
+  }
+
+  fn place(x: int, y: int, w: int, h: int, measure: function) {
+    let side = w < h ? w : h;
+    super.place(x, y, side, side, measure);
+    return self;
+  }
+
+  fn collect(out: array) {
+    var fill = self.background;
+    if (self.disabled) {
+      fill = self.disabledBackground;
+    } else if (self.pressed) {
+      fill = self.pressedBackground;
+    } else if (self.hover) {
+      fill = self.hoverBackground;
+    }
+    let textColor = self.disabled ? self.disabledColor : self.color;
+    internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, fill, "", 0,
+          self.radius);
+    let textX = self.x + int((self.w - self.glyphWidth) / 2);
+    internal.push(out, "text", textX,
+          self.y + int((self.h + self.size) / 2),
+          self.w - self.padding * 2, self.size, textColor, self.glyph,
+          self.size);
+    if (self.focus && !self.disabled) {
+      internal.push(out, "focus", self.x, self.y, self.w, self.h,
+            self.focusColor, "", self.focusWidth);
+    }
+  }
+}

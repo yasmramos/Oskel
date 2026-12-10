@@ -378,6 +378,15 @@ int main(int argc, char** argv) {
       completion.set("triggerCharacters", std::move(triggers));
       completion.set("resolveProvider", boolean(false));
       capabilities.set("completionProvider", std::move(completion));
+      lsp::Json signatureTriggers = arr();
+      signatureTriggers.array.push_back(str("("));
+      signatureTriggers.array.push_back(str(","));
+      lsp::Json retriggerTriggers = arr();
+      retriggerTriggers.array.push_back(str(","));
+      lsp::Json signature = obj();
+      signature.set("triggerCharacters", std::move(signatureTriggers));
+      signature.set("retriggerCharacters", std::move(retriggerTriggers));
+      capabilities.set("signatureHelpProvider", std::move(signature));
       capabilities.set("hoverProvider", boolean(true));
       capabilities.set("definitionProvider", boolean(true));
       lsp::Json renameProvider = obj();
@@ -517,6 +526,53 @@ int main(int argc, char** argv) {
       result.set("isIncomplete", boolean(false));
       result.set("items", std::move(items));
       sendResult(*id, result);
+      continue;
+    }
+
+    if (name == "textDocument/signatureHelp") {
+      if (id == nullptr) continue;
+      const lsp::Json* document = textDocumentOf(message);
+      const lsp::Json* uri = document != nullptr ? document->find("uri") : nullptr;
+      if (uri == nullptr || !uri->isString()) {
+        sendResult(*id, lsp::Json::nullValue());
+        continue;
+      }
+      auto found = documents.find(uri->string);
+      if (found == documents.end()) {
+        sendResult(*id, lsp::Json::nullValue());
+        continue;
+      }
+      int line = 0;
+      int character = 0;
+      cursorPosition(message, line, character);
+      try {
+        const lsp_completion::SignatureHelp help = lsp_completion::signatureHelp(
+            found->second.text, uriToPath(found->second.uri), line, character);
+        if (!help.valid || help.signatures.empty()) {
+          sendResult(*id, lsp::Json::nullValue());
+          continue;
+        }
+        lsp::Json signatures = arr();
+        for (const lsp_completion::Signature& signature : help.signatures) {
+          lsp::Json parameters = arr();
+          for (const lsp_completion::SignatureParameter& parameter : signature.parameters) {
+            lsp::Json entry = obj();
+            entry.set("label", str(parameter.label));
+            parameters.array.push_back(std::move(entry));
+          }
+          lsp::Json entry = obj();
+          entry.set("label", str(signature.label));
+          entry.set("parameters", std::move(parameters));
+          signatures.array.push_back(std::move(entry));
+        }
+        lsp::Json result = obj();
+        result.set("signatures", std::move(signatures));
+        result.set("activeSignature", num(help.activeSignature));
+        result.set("activeParameter", num(help.activeParameter));
+        sendResult(*id, result);
+      } catch (const std::exception&) {
+        sendResult(*id, lsp::Json::nullValue());
+      }
       continue;
     }
 

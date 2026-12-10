@@ -1,0 +1,202 @@
+// The fluent front end of `std.sql`: a statement reads as it is written.
+import std.sql.*;
+
+fn want(name: string, actual: map, sql: string, params: array): void {
+  if (actual.sql != sql) {
+    print("FAIL " + name + " sql: " + str(actual.sql));
+    print("  expected: " + sql);
+    panic(name);
+  }
+  if (actual.params != params) {
+    print("FAIL " + name + " params: " + str(actual.params));
+    panic(name);
+  }
+}
+
+fn same(name: string, built: map, expected: map): void {
+  if (built.sql != expected.sql || built.params != expected.params) {
+    print("FAIL " + name + ": " + str(built.sql) + " " + str(built.params));
+    print("  expected: " + str(expected.sql) + " " + str(expected.params));
+    panic(name);
+  }
+}
+
+fn failed(name: string, result: map, message: string): void {
+  if (str(result.error) != message) {
+    print("FAIL " + name + ": " + str(result.error));
+    panic(name);
+  }
+}
+
+// The query the module exists for.
+let people = table("people");
+let q = people.select(["id", "name"])
+  .where("active").eq(true)
+  .where("age").ge(18)
+  .or("role").eq("admin")
+  .orderBy("name", "desc")
+  .limit(10)
+  .build();
+want("headline", q,
+  "SELECT \"id\", \"name\" FROM \"people\" WHERE " +
+  "((\"active\" = ?1 AND \"age\" >= ?2) OR \"role\" = ?3) " +
+  "ORDER BY \"name\" DESC LIMIT 10",
+  [true, 18, "admin"]);
+
+// The same statement through the map layer: one SQL text, one parameter list.
+same("equivalence", q, select({table: "people", columns: ["id", "name"],
+  where: {op: "or", parts: [
+    {op: "and", parts: [
+      {op: "eq", column: "active", value: true},
+      {op: "ge", column: "age", value: 18}]},
+    {op: "eq", column: "role", value: "admin"}]},
+  orderBy: [{column: "name", desc: true}], limit: 10}));
+
+// Every comparison terminal in one chain: a run of ANDs stays flat.
+let every = table("t").select(["id"])
+  .where("a").ne(1)
+  .where("b").lt(2)
+  .where("c").le(3)
+  .where("d").gt(4)
+  .where("e").ge(5)
+  .where("f").like("x%")
+  .where("g").notLike("y%")
+  .where("h").between(1, 2)
+  .where("i").inList([1, 2])
+  .where("j").notInList([3])
+  .where("k").isNull()
+  .where("l").notNull()
+  .where("m").eqColumn("n")
+  .build();
+want("terminals", every,
+  "SELECT \"id\" FROM \"t\" WHERE (\"a\" <> ?1 AND \"b\" < ?2 AND " +
+  "\"c\" <= ?3 AND \"d\" > ?4 AND \"e\" >= ?5 AND \"f\" LIKE ?6 AND " +
+  "\"g\" NOT LIKE ?7 AND \"h\" BETWEEN ?8 AND ?9 AND \"i\" IN (?10, ?11) " +
+  "AND \"j\" NOT IN (?12) AND \"k\" IS NULL AND \"l\" IS NOT NULL AND " +
+  "\"m\" = \"n\")",
+  [1, 2, 3, 4, 5, "x%", "y%", 1, 2, 1, 2, 3]);
+
+// A subquery condition renumbers its parameters after the ones already bound.
+let sub = table("t").select(["id"])
+  .where("a").eq(1)
+  .where("b").inQuery(table("u").select(["id"]).where("c").eq(2).build())
+  .build();
+want("inQuery", sub,
+  "SELECT \"id\" FROM \"t\" WHERE (\"a\" = ?1 AND \"b\" IN " +
+  "(SELECT \"id\" FROM \"u\" WHERE \"c\" = ?2))", [1, 2]);
+
+want("notInQuery", table("t").select(["id"])
+  .where("a").notInQuery(table("u").select(["id"]).build()).build(),
+  "SELECT \"id\" FROM \"t\" WHERE \"a\" NOT IN (SELECT \"id\" FROM \"u\")", []);
+want("whereExists", table("t").select(["id"])
+  .whereExists(table("u").select(["id"]).where("a").eq(1).build()).build(),
+  "SELECT \"id\" FROM \"t\" WHERE EXISTS " +
+  "(SELECT \"id\" FROM \"u\" WHERE \"a\" = ?1)", [1]);
+want("whereNotExists", table("t").select(["id"])
+  .whereNotExists(table("u").select(["id"]).build()).build(),
+  "SELECT \"id\" FROM \"t\" WHERE NOT EXISTS (SELECT \"id\" FROM \"u\")", []);
+want("whereRaw", table("t").select(["id"]).whereRaw("a IS NOT NULL").build(),
+  "SELECT \"id\" FROM \"t\" WHERE a IS NOT NULL", []);
+
+// Joins: the kind is a method name, and `on` starts a condition on the join.
+want("innerJoin", table("t").select(["id"])
+  .innerJoin("u", "x").on("x.id").eqColumn("t.id").build(),
+  "SELECT \"id\" FROM \"t\" INNER JOIN \"u\" AS \"x\" ON \"x\".\"id\" = \"t\".\"id\"",
+  []);
+want("leftJoin", table("people").alias("p").select(["p.id", "o.total"])
+  .leftJoin("orders", "o").on("o.person_id").eqColumn("p.id")
+  .where("o.total").gt(100).build(),
+  "SELECT \"p\".\"id\", \"o\".\"total\" FROM \"people\" AS \"p\" " +
+  "LEFT JOIN \"orders\" AS \"o\" ON \"o\".\"person_id\" = \"p\".\"id\" " +
+  "WHERE \"o\".\"total\" > ?1", [100]);
+want("rightJoin", table("t").select(["id"])
+  .rightJoin("u", "x").on("x.id").eqColumn("t.id").build(),
+  "SELECT \"id\" FROM \"t\" RIGHT JOIN \"u\" AS \"x\" ON \"x\".\"id\" = \"t\".\"id\"",
+  []);
+want("fullJoin", table("t").select(["id"])
+  .fullJoin("u", "x").on("x.id").eqColumn("t.id").build(),
+  "SELECT \"id\" FROM \"t\" FULL JOIN \"u\" AS \"x\" ON \"x\".\"id\" = \"t\".\"id\"",
+  []);
+want("crossJoin", table("t").select(["id"]).crossJoin("u", "x").build(),
+  "SELECT \"id\" FROM \"t\" CROSS JOIN \"u\" AS \"x\"", []);
+
+// Two conditions on one join.
+want("joinAnd", table("t").select(["id"])
+  .innerJoin("u", "x").on("x.a").eqColumn("t.a").on("x.b").eq(1).build(),
+  "SELECT \"id\" FROM \"t\" INNER JOIN \"u\" AS \"x\" ON " +
+  "(\"x\".\"a\" = \"t\".\"a\" AND \"x\".\"b\" = ?1)", [1]);
+
+want("distinct", table("t").select(["id"]).distinct().build(),
+  "SELECT DISTINCT \"id\" FROM \"t\"", []);
+want("order", table("t").select(["id"]).orderAsc("a").orderDesc("b").build(),
+  "SELECT \"id\" FROM \"t\" ORDER BY \"a\", \"b\" DESC", []);
+want("groupHaving", table("t").select(["id"]).groupBy(["a", "b"])
+  .having("n").gt(1).havingOr("m").lt(2).build(),
+  "SELECT \"id\" FROM \"t\" GROUP BY \"a\", \"b\" HAVING " +
+  "(\"n\" > ?1 OR \"m\" < ?2)", [1, 2]);
+want("limitOffset", table("t").select(["id"]).limit(5).offset(2).build(),
+  "SELECT \"id\" FROM \"t\" LIMIT 5 OFFSET 2", []);
+
+// The writes.
+want("insert", table("t").insert({a: 1}).returning("id").build(),
+  "INSERT INTO \"t\" (\"a\") VALUES (?1) RETURNING \"id\"", [1]);
+want("insertMany", table("t").insertMany(["a", "b"], [[1, 2], [3, 4]]).build(),
+  "INSERT INTO \"t\" (\"a\", \"b\") VALUES (?1, ?2), (?3, ?4)", [1, 2, 3, 4]);
+want("upsert", table("t").upsert({id: 1, name: "Ada"}, ["id"])
+  .updateColumns(["name"]).build(),
+  "INSERT INTO \"t\" (\"id\", \"name\") VALUES (?1, ?2) " +
+  "ON CONFLICT (\"id\") DO UPDATE SET \"name\" = excluded.\"name\"",
+  [1, "Ada"]);
+want("update", table("t").update({a: 1}).where("id").eq(1)
+  .orderDesc("id").limit(1).build(),
+  "UPDATE \"t\" SET \"a\" = ?1 WHERE \"id\" = ?2 ORDER BY \"id\" DESC LIMIT 1",
+  [1, 1]);
+want("delete", table("t").delete().where("id").eq(1)
+  .orderAsc("id").limit(1).build(),
+  "DELETE FROM \"t\" WHERE \"id\" = ?1 ORDER BY \"id\" LIMIT 1", [1]);
+
+// A CTE on any statement, with its own parameter numbering.
+want("with", table("t").select(["id"])
+  .with("r", table("u").select(["id"]).where("a").gt(10).build(), ["id"])
+  .where("b").eq(1).build(),
+  "WITH \"r\" (\"id\") AS (SELECT \"id\" FROM \"u\" WHERE \"a\" > ?1) " +
+  "SELECT \"id\" FROM \"t\" WHERE \"b\" = ?2", [10, 1]);
+
+// `table()` is a prototype: a verb copies it, so two statements do not share
+// conditions, and `build()` never changes what the caller named.
+let base = table("people");
+let first = base.select(["id"]).where("a").eq(1).build();
+let second = base.select(["name"]).build();
+want("reuseFirst", first, "SELECT \"id\" FROM \"people\" WHERE \"a\" = ?1", [1]);
+want("reuseSecond", second, "SELECT \"name\" FROM \"people\"", []);
+let aliased = table("people").alias("p");
+want("aliasKept", aliased.select(["p.id"]).build(),
+  "SELECT \"p\".\"id\" FROM \"people\" AS \"p\"", []);
+want("builtTwice", aliased.select(["p.id"]).build(),
+  "SELECT \"p\".\"id\" FROM \"people\" AS \"p\"", []);
+
+// Errors: the builder's own, and the map layer's through it.
+failed("unfinished", pcall(() => table("t").select(["id"]).where("x").build()),
+  "std.sql.table: a condition needs a comparison before build " +
+  "(call eq, ne, inList, ...)");
+failed("onWithoutJoin", pcall(() => table("t").select(["id"]).on("x")),
+  "std.sql.table: 'on' needs a join before it");
+failed("badDirection",
+  pcall(() => table("t").select(["id"]).orderBy("x", "sideways")),
+  "std.sql.table: an order direction must be 'asc' or 'desc'");
+failed("emptyTable", pcall(() => table("")),
+  "std.sql.table: the table name is empty");
+failed("noVerb", pcall(() => table("t").build()),
+  "std.sql.table: no statement was started (call select, insert, insertMany, " +
+  "upsert, update or delete)");
+failed("offsetNeedsLimit",
+  pcall(() => table("t").select(["id"]).offset(1).build()),
+  "std.sql.select: an 'offset' needs a 'limit'");
+failed("emptyIn", pcall(() => table("t").select(["id"]).where("a").inList([]).build()),
+  "std.sql.condition: 'in' needs at least one value");
+failed("returningLimit", pcall(() => table("t").update({a: 1}).limit(1)
+  .returning(["id"]).build()),
+  "std.sql.update: 'returning' cannot be combined with 'orderBy', 'limit' " +
+  "or 'offset'");
+
+print("std.sql builder ok");

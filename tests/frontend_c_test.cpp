@@ -111,6 +111,18 @@ void testCompletion() {
   assert(contains(json, "\"label\":\"total\""));
 }
 
+void testSignatureHelp() {
+  const std::string json =
+      resultText(oskel_frontend_signature_help(kNavigationSource.c_str(), "test.oskl", 6, 15));
+  assert(contains(json, "\"signatures\":["));
+  assert(contains(json, "fn helper(value: int): int"));
+  assert(contains(json, "\"label\":\"value: int\""));
+  assert(contains(json, "\"activeParameter\":0"));
+  const std::string declaration =
+      resultText(oskel_frontend_signature_help(kNavigationSource.c_str(), "test.oskl", 0, 10));
+  assert(contains(declaration, "\"signatures\":[]"));
+}
+
 void testHover() {
   const std::string json =
       resultText(oskel_frontend_hover(kNavigationSource.c_str(), "test.oskl", 6, 9));
@@ -169,6 +181,7 @@ int main() {
   testCheckReportsAWarning();
   testCheckResolvesTheStandardLibrary();
   testCompletion();
+  testSignatureHelp();
   testHover();
   testDefinition();
   testPrepareRename();

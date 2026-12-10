@@ -56,3 +56,38 @@ print(len(xs));
 // A chain whose parts come from an index and a field read.
 var box = { a: "k", b: "v" };
 print(box.a + box.b + str(len(xs)));
+
+// An `int` part is rendered straight into the result: the `str` call that would
+// have built a temporary is left out, and the digits are formatted by the
+// concatenation itself. The edges are the ones a digit writer gets wrong.
+print("min=" + str(-9223372036854775807 - 1) + ".");
+print("zero=" + str(0) + " neg=" + str(-7) + ".");
+var big = 9223372036854775807;
+print("max=" + str(big) + ".");
+
+// Two integer parts in one chain, with the operand slots reused between them.
+var j = 0;
+var pair = "";
+while (j < 3) {
+  pair = pair + "(" + str(j) + "," + str(j + 1) + ")";
+  j = j + 1;
+}
+print(pair);
+
+// The `str` result is read again after the chain, so the call must stay: the
+// fused path leaves the slot unwritten only when the chain is its only reader.
+fn keep(n: int): string {
+  var text = str(n);
+  var joined = "[" + text + "]";
+  return joined + text;
+}
+print(keep(7));
+
+// An operand that is not an `int` takes the string path at run time, so a
+// `str` over a string, a float or a bool still renders.
+var any: any = "text";
+print("<" + str(any) + ">");
+any = 2.5;
+print("<" + str(any) + ">");
+any = true;
+print("<" + str(any) + ">");

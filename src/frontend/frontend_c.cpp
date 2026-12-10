@@ -139,6 +139,36 @@ std::string completionJson(const std::vector<lsp_completion::Item>& items) {
   return out;
 }
 
+std::string signatureHelpJson(const lsp_completion::SignatureHelp& help) {
+  std::string out = "{\"signatures\":[";
+  bool first = true;
+  for (const lsp_completion::Signature& signature : help.signatures) {
+    if (!first) out += ',';
+    first = false;
+    out += "{\"label\":\"";
+    out += jsonEscape(signature.label);
+    out += "\",\"parameters\":[";
+    bool firstParameter = true;
+    for (const lsp_completion::SignatureParameter& parameter : signature.parameters) {
+      if (!firstParameter) out += ',';
+      firstParameter = false;
+      out += "{\"label\":\"";
+      out += jsonEscape(parameter.label);
+      out += "\"}";
+    }
+    out += "]}";
+  }
+  out += "]";
+  if (!help.signatures.empty()) {
+    out += ",\"activeSignature\":";
+    out += std::to_string(help.activeSignature);
+    out += ",\"activeParameter\":";
+    out += std::to_string(help.activeParameter);
+  }
+  out += "}";
+  return out;
+}
+
 std::string hoverJson(const lsp_completion::Hover& info) {
   if (!info.found) return "{\"found\":false}";
   return "{\"found\":true,\"contents\":\"" + jsonEscape(info.contents) +
@@ -253,6 +283,17 @@ extern "C" oskel_frontend_result* oskel_frontend_complete(const char* source, co
         lsp_completion::complete(sourceText(source), sourceName(name), line, character)));
   } catch (const std::exception&) {
     return makeResult("{\"items\":[]}");
+  }
+}
+
+extern "C" oskel_frontend_result* oskel_frontend_signature_help(const char* source,
+                                                                const char* name, int line,
+                                                                int character) {
+  try {
+    return makeResult(signatureHelpJson(
+        lsp_completion::signatureHelp(sourceText(source), sourceName(name), line, character)));
+  } catch (const std::exception&) {
+    return makeResult("{\"signatures\":[]}");
   }
 }
 
