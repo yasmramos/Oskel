@@ -213,6 +213,47 @@ void testProjectNavigation() {
   std::filesystem::remove_all(root);
 }
 
+void testProjectConfiguration() {
+  const std::filesystem::path root =
+      std::filesystem::temp_directory_path() / "oskel-frontend-c-config";
+  std::filesystem::remove_all(root);
+  const std::filesystem::path modules = root / "modules";
+  std::filesystem::create_directories(modules);
+  {
+    std::ofstream helper(modules / "helper.oskl", std::ios::binary);
+    helper << "fn configured(): int {\n"
+              "  return 1;\n"
+              "}\n";
+  }
+  const std::filesystem::path main = root / "main.oskl";
+  const std::string source =
+      "import helper;\n"
+      "\n"
+      "fn main(): void {\n"
+      "  print(helper.configured());\n"
+      "}\n";
+  const std::string name = main.string();
+  const std::string helperFile = (modules / "helper.oskl").string();
+
+  oskel_frontend_set_project_config(nullptr, nullptr);
+  const std::string before = resultText(
+      oskel_frontend_definition_project(source.c_str(), name.c_str(), "oskel-lsp", 3, 16));
+  assert(contains(before, "\"valid\":false"));
+
+  oskel_frontend_set_project_config(modules.string().c_str(), nullptr);
+  const std::string configured = resultText(
+      oskel_frontend_definition_project(source.c_str(), name.c_str(), "oskel-lsp", 3, 16));
+  assert(contains(configured, "\"valid\":true"));
+  assert(contains(configured, helperFile));
+
+  oskel_frontend_set_project_config("", "");
+  const std::string cleared = resultText(
+      oskel_frontend_definition_project(source.c_str(), name.c_str(), "oskel-lsp", 3, 16));
+  assert(contains(cleared, "\"valid\":false"));
+
+  std::filesystem::remove_all(root);
+}
+
 void testNullHandle() {
   assert(oskel_frontend_result_json(nullptr) == nullptr);
   oskel_frontend_result_free(nullptr);
@@ -235,6 +276,7 @@ int main() {
   testRename();
   testRenameRefusal();
   testProjectNavigation();
+  testProjectConfiguration();
   testFormatReturnsCanonicalText();
   testFormatEscapesJson();
   testFormatReportsALexError();
