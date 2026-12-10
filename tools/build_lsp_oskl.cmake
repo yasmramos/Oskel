@@ -24,10 +24,7 @@ if(NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
   set(wrapper "${CMAKE_CURRENT_BINARY_DIR}/oskel-lsp-cc-${wrapper_suffix}.sh")
   file(WRITE "${wrapper}"
     "#!/bin/sh\nexec \"${OSKEL_CC}\" \"$@\" -Wl,-rpath,'${rpath}'\n")
-  file(CHMOD "${wrapper}" PERMISSIONS
-    OWNER_READ OWNER_WRITE OWNER_EXECUTE
-    GROUP_READ GROUP_EXECUTE
-    WORLD_READ WORLD_EXECUTE)
+  execute_process(COMMAND chmod 755 "${wrapper}")
   set(ENV{CC} "${wrapper}")
 endif()
 
