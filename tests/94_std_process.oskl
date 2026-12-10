@@ -23,6 +23,13 @@ assert(envOr("PATH", "fallback") != "fallback");
 assertEq(proc.env(unset), "");
 assertEq(std.os.process.envOr(unset, "x"), "x");
 
+// --- home, temporary directory and user -------------------------------------
+
+assertEq(type(std.os.process.homeDir()), "string");
+assertEq(type(std.os.process.tmpDir()), "string");
+assertEq(type(std.os.process.userName()), "string");
+assert(std.os.process.tmpDir() != "");
+
 // --- quoting ----------------------------------------------------------------
 
 if (platform() == "windows") {

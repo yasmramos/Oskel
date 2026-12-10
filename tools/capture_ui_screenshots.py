@@ -76,6 +76,8 @@ EXAMPLES = [
     ("carousel", ROOT / "examples/ui/carousel.oskl",
      "Oskel carousel",
      ROOT / "examples/ui/screenshots/carousel.png"),
+    ("dialog", ROOT / "examples/ui/dialog.oskl", "Oskel dialog",
+     ROOT / "examples/ui/screenshots/dialog.png"),
     ("time_picker", ROOT / "examples/ui/time_picker.oskl",
      "Oskel time picker",
      ROOT / "examples/ui/screenshots/time_picker.png"),
