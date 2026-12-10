@@ -134,8 +134,18 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
   (never with `returning`).
   `minify` collapses a statement to one line without comments and `format`
   lays it out clause per line, both on the token stream. It opens no database
-  and imports no driver; `std.sqlite` remains the driver, and the two compose.
-  See [SQL text](docs/sql.md).
+  and imports no driver; `std.database` is the driver layer, and the two
+  compose. See [SQL text](docs/sql.md).
+- **Database API (`std.database`)**: the JDBC-style standard layer. A
+  `Driver` registers itself for a URL scheme; a program uses `Connection`,
+  `Statement` (always prepared) and a forward-only `ResultSet`, with
+  `try*` forms, `DbError` (driver code + SQLSTATE), transactions,
+  savepoints, autocommit, batching, generated keys and column metadata.
+  `import std.database.sqlite;` is the first driver: `connect("sqlite:...")`
+  with `?` parameters, a full SQLite-to-SQLSTATE error map and no change to
+  the rest of the API. `std.database` itself is portable (VM, `oskel build`
+  and WebAssembly); only the SQLite driver is hosted. See
+  [Database](docs/database.md).
 - **SQLite3 (`std.sqlite`)**: a `Database`/`Statement` wrapper over
   `bindgen`-generated C declarations, with positional parameters,
   transactions and TEXT/BLOB round trips. It is a host binding: the VM links
@@ -660,6 +670,11 @@ needs the bundled SDL3 and Skia libraries.
   image has no command line. `memSize()` is bare-metal only.
 - `std.ui` is pure Oskel and portable. `std.ui.window` needs the bundled SDL3
   and Skia bridge and therefore a hosted build.
+- `std.database` is pure Oskel and portable; its SQLite driver
+  (`std.database.sqlite`) is a host binding over SQLite3: the VM links the
+  library when CMake finds it, a native binary needs `--mode hosted
+  --link-lib sqlite3`, and a freestanding image rejects the used symbols with
+  exit 65. WASM has no binding for the driver, but the core module runs there.
 - `std.sqlite` is a host binding over SQLite3: the VM links the library when
   CMake finds it, a native binary needs `--mode hosted --link-lib sqlite3`, and
   a freestanding image rejects the used symbols with exit 65. WASM has no
@@ -802,8 +817,9 @@ slicing, variadic functions, control flow, the portable builtins and the
 array/map/string *methods* (`.push`, `.map`, `.split`, ...) work;
 `std/json`, `std/datetime`, `std/collections`, `std/path`, `std/csv`,
 `std/hash`, `std/glob`, `std/uuid`, `std/url`, `std/cli`, `std/log`,
-`std/semver`, `std/toml`, `std/terminal`, `std/mem`, `std/math`, `std/sql` and
-`std/regex` build and agree with the VM byte for byte (`std/thread` is VM-only
+`std/semver`, `std/toml`, `std/terminal`, `std/mem`, `std/math`, `std/sql`,
+`std/database` and `std/regex` build and agree with the VM byte for byte
+(`std/thread` is VM-only
 under WASM), and `double` printing is the same shortest round-trip form. A
 builtin with no WASM body is seeded as a closure that raises a clear runtime
 error when called. The remaining gaps are listed in

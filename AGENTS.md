@@ -2079,6 +2079,71 @@ corpus are clean.
   `tests/build_error.cmake` (freestanding rejection). The grammar check requires every new builtin in
   `editors/vscode/syntaxes/oskel.tmLanguage.json`.
 
+## The standard database layer (`std/database.oskl`)
+
+- `std.database` is the **contract**, not a driver: `Driver`, `Connection`,
+  `Statement` and `ResultSet` are abstract classes, and a driver module extends
+  the first three. `std.database.sqlite` is the first driver. The core module
+  must stay portable -- it imports only `std.url` -- so never add a driver
+  import or a host builtin to it. A driver is a separate module and registers
+  itself at load; `import std.database.sqlite;` is the discovery step, because
+  Oskel has no reflection.
+- A driver implements **total primitives** returning `{ok, value, error}` and
+  never raises: `Connection._prepare/_begin/_commit/_rollback/_close/_meta` and
+  `Statement._bindOne/_clearBindings/_parameterCount/_columns/_meta/_step/_row/
+  _reset/_finalize/_changes/_lastInsertId` (plus optional `_value`). The base
+  classes own the raising form, the `try*` form, `lastError`, the `ResultSet`
+  wrapper, transactions, batching, savepoints and metadata. Do not fork a second
+  argument/cursor/error path into a driver; a primitive that raises breaks the
+  contract and the `try*` forms.
+- `type()` of a class instance is the **class name**, not `"map"`, so
+  `_tryConnect` recognises a driver's `DbError` with `type(err) == "DbError"`;
+  field access works, but a `type(...) == "map"` test does not. A literal
+  `{sql, params}` is a map and `_sqlText`/`_sqlValues` use that test.
+- `panic(error(message, code))` loses the code: the caught value keeps the
+  message only. That is why the structured error lives on `lastError()` and on
+  the `try*` result, and why the docs say the raising form carries the message.
+  Do not promise a code through `try`/`catch`.
+- `ResultSet` tracks `_done` and returns `false` without stepping again after
+  the cursor is exhausted. Re-stepping a finished SQLite statement is
+  `SQLITE_MISUSE`, and JDBC callers legitimately call `next()` repeatedly.
+  `get(index)` goes through `Statement._value` so a duplicate column name keeps
+  both positions exact; the default `_value` reads the row map (last duplicate
+  wins), which is why the SQLite driver overrides it with
+  `std.sqlite.Statement.value`.
+- `std.database.sqlite` enables SQLite's extended result codes on connect and
+  maps them onto the ANSI/PostgreSQL SQLSTATE names (`2067`/`1555` -> `23505`,
+  `787` -> `23503`, `1299` -> `23502`, `275` -> `23514`, `5`/`6` -> `40001`,
+  `8` -> `25006`, and so on). A prepare failure is `SQLITE_ERROR` for both a
+  syntax error and a missing table, so `_prepareState` reads the message and
+  reports `42601`/`42P01`/`42703`. The driver is hosted-only: a freestanding or
+  WebAssembly destination refuses the used symbols with exit 65 and names
+  `memcpy` or a `sqlite3_*` symbol.
+- `_SqliteConnection._close` finalises every statement it created before
+  `sqlite3_close`, because SQLite reports BUSY for an open statement and the
+  base class cannot know the driver's handles. The list is append-only and
+  `close()` is idempotent, so a closed statement is harmless.
+- `std.sqlite` gained two additive helpers the driver uses: `Statement.set(
+  index, value)` (1-based, binds one position) and `Statement.declType(index)`
+  (the declared type, `nil` for an expression). `bindings/sqlite/
+  sqlite3_subset.h` gained `sqlite3_column_decltype` and the extended
+  constraint defines as **literal** values, because `bindgen` reads only
+  `#define NAME literal`; regenerate with `./build/bindgen ... >
+  std/internal/sqlite_bindings.oskl` and keep `sqlite.bindgen` green.
+- Tests: `tests/107_std_database.oskl` (VM, SQLite, every API path),
+  `oskel.build_hosted_database` (the same file through `oskel build --mode
+  hosted --link-lib sqlite3`, output identical to the VM),
+  `tests/native_build_database.oskl` (the core over a fake driver; registered
+  for AOT and WebAssembly through the `std_module` foreach),
+  `oskel.build_database_freestanding` and `oskel.build_database_rejects_wasm`
+  (exit 65, `memcpy|sqlite3_`). `107_std_database` is skipped when
+  `OSKEL_SQLITE_FOUND` is false and `native_build_database_freestanding` is
+  skipped by the VM glob, like the SQLite fixtures.
+- A PostgreSQL driver is **not** in the tree. It is a new module (libpq
+  bindings from `bindgen`, hosted `--link-lib pq`, a CI service), not a change
+  to the core: the SQLSTATE vocabulary is already PostgreSQL's. The backlog
+  entry names what unblocks it.
+
 ## SQLite3 (`std/sqlite.oskl`)
 
 - `std/sqlite.oskl` is the hand-written `Database`/`Statement` layer; the C
@@ -2562,6 +2627,16 @@ corpus are clean.
   writes the loader, `Editors/text/x-oskel` and the node actions;
   `GrammarRegistration` writes the grammar entry; the three annotations plus
   `resources/layer.xml` (actions, options, kit) are the whole registration.
+- **The options category and its panel are two registrations.**
+  `@OptionsPanelController.ContainerRegistration` (on the package, in
+  `package-info.java`) creates the "Oskel" category and nothing else;
+  `@OptionsPanelController.SubRegistration(location = "Oskel")` on
+  `OskelOptionsPanelController` is what puts the panel inside it. The container
+  shipped without the sub-registration, so the category opened on an empty
+  panel while every check stayed green — the annotations are only processed by
+  the module build, and a `--nogui` run cannot see an empty panel. A GUI
+  session found it. `check_netbeans_module.cmake` now compares the container's
+  `id` with the controller's `location`, so the pair cannot drift apart again.
 - The classes that import nothing from NetBeans (`OskelCompiler`,
   `OskelDiagnostics`, `OskelPairing`, `OskelIndentation`) carry the logic, so
   they can be compiled and driven without an IDE. The NetBeans harness cannot
