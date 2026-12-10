@@ -158,6 +158,14 @@ oskel_frontend_result* oskel_frontend_references_project(const char* source, con
 oskel_frontend_result* oskel_frontend_document_symbols(const char* source, const char* name);
 
 /*
+ * Every occurrence of the symbol under the cursor in the open document, as
+ * `{"highlights":[{"range":...,"kind":...}]}`. `kind` is the LSP
+ * DocumentHighlightKind (1 Text, 2 Read, 3 Write).
+ */
+oskel_frontend_result* oskel_frontend_document_highlights(const char* source, const char* name,
+                                                          int line, int character);
+
+/*
  * Foldable regions: `{"ranges":[{"startLine":...,"endLine":...,"kind":...}]}`.
  * Lines are zero-based.
  */
