@@ -501,6 +501,7 @@ int main(int argc, char** argv) {
       capabilities.set("signatureHelpProvider", std::move(signature));
       capabilities.set("hoverProvider", boolean(true));
       capabilities.set("definitionProvider", boolean(true));
+      capabilities.set("referencesProvider", boolean(true));
       capabilities.set("workspaceSymbolProvider", boolean(true));
       lsp::Json renameProvider = obj();
       renameProvider.set("prepareProvider", boolean(true));
@@ -784,6 +785,52 @@ int main(int argc, char** argv) {
         target.set("range", rangeJson(location.range));
         lsp::Json result = arr();
         result.array.push_back(std::move(target));
+        sendResult(*id, result);
+      } catch (const std::exception&) {
+        sendResult(*id, lsp::Json::nullValue());
+      }
+      continue;
+    }
+
+    if (name == "textDocument/references") {
+      if (id == nullptr) continue;
+      const lsp::Json* document = textDocumentOf(message);
+      const lsp::Json* uri = document != nullptr ? document->find("uri") : nullptr;
+      if (uri == nullptr || !uri->isString()) {
+        sendResult(*id, lsp::Json::nullValue());
+        continue;
+      }
+      auto found = documents.find(uri->string);
+      if (found == documents.end()) {
+        sendResult(*id, lsp::Json::nullValue());
+        continue;
+      }
+      int line = 0;
+      int character = 0;
+      cursorPosition(message, line, character);
+      bool includeDeclaration = true;
+      const lsp::Json* params = paramsOf(message);
+      const lsp::Json* context = params != nullptr ? params->find("context") : nullptr;
+      if (context != nullptr) {
+        const lsp::Json* include = context->find("includeDeclaration");
+        if (include != nullptr && include->type == lsp::Json::Type::Bool)
+          includeDeclaration = include->boolean;
+      }
+      try {
+        const lsp_project::ReferencesResult locations =
+            lsp_project::references(found->second.text, uriToPath(found->second.uri), argv[0], line,
+                                    character, includeDeclaration);
+        if (!locations.valid) {
+          sendResult(*id, lsp::Json::nullValue());
+          continue;
+        }
+        lsp::Json result = arr();
+        for (const lsp_project::RenameEdit& edit : locations.edits) {
+          lsp::Json location = obj();
+          location.set("uri", str(pathToUri(edit.file)));
+          location.set("range", rangeJson(edit.range));
+          result.array.push_back(std::move(location));
+        }
         sendResult(*id, result);
       } catch (const std::exception&) {
         sendResult(*id, lsp::Json::nullValue());

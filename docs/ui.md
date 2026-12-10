@@ -39,6 +39,12 @@ files, a line-numbered `CodeEditor` and an open `Combobox`.
 
 ![Oskel widget batch 2](../examples/ui/screenshots/widgets_batch2.png)
 
+`examples/ui/widgets_batch3.oskl` shows the third batch: a multi-section
+`Accordion`, a status `Timeline`, a right-side `Drawer` and a searchable
+`CommandPalette`, each on the dark theme.
+
+![Oskel widget batch 3](../examples/ui/screenshots/widgets_batch3.png)
+
 The gallery uses the dark palette and shows the application widgets together:
 `Select`, `Spinner`, `Badge`, `TabView`, `Breadcrumb` and a resizable `Table`
 in a rounded panel, with a progress bar, switch and checkbox footer and a
@@ -470,6 +476,7 @@ they are not part of the public API and are not documented for users.
 | `TabView(labels, contents, selected, onChange)` | `Tabs` header plus the body of the selected tab; `contents` holds one widget per label, and changing the tab swaps the body and runs `onChange(index)`. `withGap` and `withStyle` adjust it |
 | `Spinner()` | three-dot indeterminate loading indicator; `withSize`, `withGap`, `withStyle`, `withFrame` and `tick()` adjust it. Display-only; `ui.tickAnimations(root)` advances it from the window loop |
 | `Modal(title, child, width, height, onClose)` | full-viewport scrim with a centered card; place it as `Window.withOverlay(modal, 0, 0)`. `withSize`, `withPadding`, `withDismissible`, `withStyle`, `withScrim`, `show`, `hide` and `close` adjust it. While visible, focus traversal is trapped in the modal; the close button, a scrim click when dismissible, and Escape run `onClose` |
+| `Popover(content, anchor)` | floating surface anchored to a widget or `[x, y, w, h]` rectangle. Place it as `Window.withOverlay(popover, 0, 0)`; `show`, `hide` and `toggle` control it. `withPlacement("bottom-start")` (also `bottom-end`, `top-start`, `top-end`) flips to the other side and clamps to the viewport when needed; `withGap(px)`, `withOffset(x, y)`, `withPadding(px)`, `withStyle(background, borderColor, shadowColor)` and `withDismissOnOutside(bool)` adjust it. A click outside closes it and runs `onClose` when `withOnClose` installed one |
 | `Toast(message, kind, onClose)` | notification banner with `Alert` colours and an optional close button; `show(message)`, `showFor(message, ms)`, `hide`, `withVisible`, `withTimeout(ms)`, `withKind` and the `Alert` styling methods adjust it. Place it with `Window.withOverlay(toast, x, y)`; `withTimeout` expires it through `ui.tickAnimations(root)` and runs `onClose`, while a zero timeout leaves expiry to the owner |
 | `Tooltip(message)` | floating label primitive; `show`, `showFor(ms)`, `hide`, `withVisible`, `withTimeout(ms)`, `withStyle` and `withSize` adjust it. It never takes focus or pointer events. Place it with `Window.withOverlay(tooltip, x, y)` and toggle it from the owner's hover state; a timeout hides it through `ui.tickAnimations(root)` |
 | `Button(label, onClick)` | blue button with white text, distinct hover/pressed shades and a focus ring |
@@ -843,6 +850,19 @@ calendar form with the ISO value in a caption. `ColorPicker` and `FilePicker`
 are grids over caller data, so they stay portable: a file listing comes from
 `std.fs.dir` only when the application chooses to read one. `CodeEditor` adds a
 line-number gutter to `Input`; it deliberately does not parse a language.
+
+`Accordion` takes `{title, child, disabled?}` sections and reports the open
+indexes through `onChange`; `withMultiple(true)` keeps several sections open,
+while the arrow keys move the active header and Return/Space toggles it.
+`Timeline` is display-only and takes `{title, description?, time?, status?}`
+events; `status` is `done`, `active`, `error` or `pending`. `Drawer` is a side
+sheet for `Window.withOverlay`: `show`/`hide` drive it, the scrim closes it when
+`dismissible`, and its child receives the panel's inner box. `CommandPalette`
+is a searchable overlay over `{label, hint?, disabled?}` commands: text input
+filters it, the arrow keys move the highlight, Return or a row click runs
+`onRun(command)`, and `withOnClose` observes Escape, a scrim click and
+`close()`. All four stay on the portable surface, so the VM, AOT and WebAssembly
+share the same layout and interaction.
 
 ## Display list
 

@@ -693,4 +693,83 @@ RenameResult rename(const std::string& source, const std::string& name, const st
   return result;
 }
 
+ReferencesResult references(const std::string& source, const std::string& name,
+                            const std::string& argv0, int line, int character,
+                            bool includeDeclaration) {
+  ReferencesResult result;
+  const Project project = buildProject(source, name, argv0);
+  const std::string text = lineTextAt(source, line);
+  const int byteColumn = utf16ColumnToByte(text, character);
+  const Token* token = tokenAt(project.root.tokens, line + 1, byteColumn + 1);
+  if (token == nullptr) {
+    result.error = "there is no symbol at the cursor";
+    return result;
+  }
+  const int index = tokenIndex(project.root.tokens, token);
+  const Target target = resolveTarget(project, *token, index, line, character);
+  if (!target.found) {
+    result.error = "this symbol cannot be referenced";
+    return result;
+  }
+
+  if (!target.imported) {
+    const lsp_completion::RenameResult local =
+        lsp_completion::references(source, name, line, character);
+    if (!local.valid) {
+      result.error = local.error.empty() ? "this symbol cannot be referenced" : local.error;
+      return result;
+    }
+    for (const lsp_completion::Location& location : local.locations) {
+      result.edits.push_back(RenameEdit{project.rootFile, location});
+    }
+  } else {
+    auto module = project.modules.find(target.module);
+    if (module == project.modules.end() || !module->second.parsed.ok) {
+      result.error = "this symbol cannot be referenced";
+      return result;
+    }
+    const lsp_completion::RenameResult defining = lsp_completion::references(
+        module->second.source, module->second.file, target.declLine - 1, target.declCol - 1);
+    if (!defining.valid) {
+      result.error = defining.error.empty() ? "this symbol cannot be referenced" : defining.error;
+      return result;
+    }
+    for (const lsp_completion::Location& location : defining.locations) {
+      result.edits.push_back(RenameEdit{module->second.file, location});
+    }
+
+    const std::string exportName = token->lexeme;
+    for (size_t candidate = 0; candidate < project.root.tokens.size(); ++candidate) {
+      const Token& current = project.root.tokens[candidate];
+      if (current.type != Tok::Ident || current.lexeme != exportName) continue;
+      const Target resolved = resolveTarget(project, current, static_cast<int>(candidate),
+                                            current.line - 1, current.col - 1);
+      if (!resolved.found || !resolved.imported || resolved.module != target.module ||
+          resolved.declLine != target.declLine || resolved.declCol != target.declCol) {
+        continue;
+      }
+      const lsp_completion::Location location = tokenLocation(current);
+      bool duplicate = false;
+      for (const RenameEdit& existing : result.edits) {
+        if (existing.file == project.rootFile && sameLocation(existing.range, location)) {
+          duplicate = true;
+          break;
+        }
+      }
+      if (!duplicate) result.edits.push_back(RenameEdit{project.rootFile, location});
+    }
+  }
+
+  if (!includeDeclaration) {
+    result.edits.erase(std::remove_if(result.edits.begin(), result.edits.end(),
+                                      [&](const RenameEdit& edit) {
+                                        return edit.file == target.file &&
+                                               sameLocation(edit.range, target.range);
+                                      }),
+                       result.edits.end());
+  }
+  result.valid = true;
+  return result;
+}
+
 }  // namespace lsp_project

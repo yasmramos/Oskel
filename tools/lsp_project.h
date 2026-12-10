@@ -70,6 +70,12 @@ struct RenameResult {
   std::vector<RenameEdit> edits;
 };
 
+struct ReferencesResult {
+  bool valid = false;
+  std::string error;
+  std::vector<RenameEdit> edits;
+};
+
 // Renames a declaration in the open document or an imported export. An
 // imported rename edits the defining module and every reference in the open
 // document; it refuses when another loaded module imports the same module,
@@ -79,5 +85,9 @@ RenameTarget prepareRename(const std::string& source, const std::string& name,
 
 RenameResult rename(const std::string& source, const std::string& name, const std::string& argv0,
                     int line, int character, const std::string& newName);
+
+ReferencesResult references(const std::string& source, const std::string& name,
+                            const std::string& argv0, int line, int character,
+                            bool includeDeclaration);
 
 }  // namespace lsp_project

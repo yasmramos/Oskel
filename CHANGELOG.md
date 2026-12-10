@@ -18,6 +18,28 @@ may change between minor versions.
   The compiler resolves the label to a jump, so the VM, `oskel build` and
   WebAssembly agree by construction.
 
+- **Popovers.** `std.ui.Popover` anchors a content surface to a widget or
+  rectangle, flips to the opposite side when the preferred placement does not
+  fit, clamps to the viewport and dismisses on an outside click. It is plain
+  Oskel over the portable surface, so the VM, `oskel build` and WebAssembly
+  share the placement, hit testing and focus paths. `examples/ui/popover.oskl`
+  and its screenshot show a filter panel.
+- **The third application-widget batch.** `std.ui` now exports `Accordion`,
+  `Timeline`, `Drawer` and `CommandPalette`. `Accordion` reports its open
+  sections and supports multiple expansion; `Timeline` renders status events;
+  `Drawer` is a dismissible side sheet over the window; `CommandPalette`
+  filters commands with text input and runs the highlighted one. They are plain
+  Oskel over the portable surface, so the VM, `oskel build` and WebAssembly
+  agree on layout, display list, focus and interaction.
+  `examples/ui/widgets_batch3.oskl` and its screenshot show the batch.
+- **References in the language server.** `textDocument/references` finds every
+  reference to a function, type, local, parameter, field, method or enum member
+  in the open document and, for an imported export, in its defining module.
+  `context.includeDeclaration` controls whether the declaration is listed. It
+  shares the resolver and the conservative refusals of rename, and is the ABI
+  endpoint `oskel_frontend_references_project`, shared by the C++ server and
+  the Oskel image.
+
 - **Workspace symbols in the language server.** `workspace/symbol` returns the
   public top-level declarations of every `.oskl` file under the workspace root,
   filtered by a case-insensitive substring, so a declaration is findable before

@@ -8,7 +8,7 @@
 fn isTextInput(node: any): bool {
   let kind = type(node);
   return kind == "TextField" || kind == "Input" || kind == "Combobox" ||
-         kind == "CodeEditor";
+         kind == "CodeEditor" || kind == "CommandPalette";
 }
 
 fn max(a: any, b: any): any {
@@ -117,7 +117,8 @@ fn isColumnLike(kind: string): bool {
 fn isSingleChild(kind: string): bool {
   return kind == "Padding" || kind == "Panel" || kind == "Scroll" ||
          kind == "Card" || kind == "Expander" || kind == "CenterLayout" ||
-         kind == "Modal" || kind == "Animated";
+         kind == "Modal" || kind == "Animated" || kind == "Drawer" ||
+         kind == "Popover";
 }
 
 fn visibleChild(node: any): any {
@@ -126,6 +127,12 @@ fn visibleChild(node: any): any {
   }
   if (type(node) == "Modal" && !node.visible) {
     return nil;
+  }
+  if (type(node) == "Drawer" && !node.open) {
+    return nil;
+  }
+  if (type(node) == "Popover") {
+    return node.open ? node.content : nil;
   }
   return node.child;
 }
@@ -161,6 +168,16 @@ fn walk(node: any, visit: function): void {
     }
     return;
   }
+  if (kind == "Accordion") {
+    for item in node.items {
+      walk(item.child, visit);
+    }
+    return;
+  }
+  if (kind == "Popover") {
+    walk(node.content, visit);
+    return;
+  }
   if (isSingleChild(kind)) {
     // `visibleChild` hides a collapsed Expander's content from layout, but a
     // theme must reach it before the user expands the section.
@@ -180,6 +197,9 @@ fn visibleModal(node: any): any {
   let kind = type(node);
   if (kind == "Modal") {
     return node.visible ? node : nil;
+  }
+  if (kind == "CommandPalette") {
+    return node.open ? node : nil;
   }
   if (isSingleChild(kind)) {
     let child = visibleChild(node);
@@ -229,6 +249,9 @@ fn collectFocusable(node: any, out: array): void {
     }
     return;
   }
+  if (kind == "CommandPalette" && !node.open) {
+    return;
+  }
   if (kind == "Button" || kind == "Checkbox" || kind == "TextField" ||
       kind == "Input" || kind == "Slider" || kind == "DoubleSlider" ||
       kind == "List" || kind == "TreeView" || kind == "Breadcrumb" ||
@@ -239,7 +262,8 @@ fn collectFocusable(node: any, out: array): void {
       kind == "SegmentedControl" || kind == "Combobox" ||
       kind == "Calendar" || kind == "DatePicker" ||
       kind == "ColorPicker" || kind == "FilePicker" ||
-      kind == "CodeEditor") {
+      kind == "CodeEditor" || kind == "CommandPalette" ||
+      kind == "Accordion") {
     if (!node.disabled) {
       out[len(out)] = node;
     }
@@ -250,6 +274,20 @@ fn collectFocusable(node: any, out: array): void {
       out[len(out)] = node;
       if (node.expanded) {
         collectFocusable(node.child, out);
+      }
+    }
+    return;
+  }
+  if (kind == "Accordion") {
+    if (!node.disabled) {
+      out[len(out)] = node;
+      var i = 0;
+      while (i < len(node.items)) {
+        let child = node.items[i].child;
+        if (node.isOpen(i) && child != nil) {
+          collectFocusable(child, out);
+        }
+        i = i + 1;
       }
     }
     return;
@@ -331,7 +369,8 @@ fn focusHit(root: any, x: int, y: int): bool {
       kind != "SegmentedControl" && kind != "Combobox" &&
       kind != "Calendar" && kind != "DatePicker" &&
       kind != "ColorPicker" && kind != "FilePicker" &&
-      kind != "CodeEditor") {
+      kind != "CodeEditor" && kind != "CommandPalette" &&
+      kind != "Accordion") {
     return clearFocus(root);
   }
   let list = [];
@@ -581,6 +620,33 @@ fn dismissPopups(node: any): bool {
   }
   if (kind == "Breadcrumb") {
     return node.closeOverflow();
+  }
+  if (kind == "CommandPalette") {
+    if (!node.open) {
+      return false;
+    }
+    if (node.dismissible) {
+      _ = node.close();
+    }
+    return true;
+  }
+  if (kind == "Drawer") {
+    if (!node.open) {
+      return false;
+    }
+    if (node.dismissible) {
+      _ = node.dismiss();
+    }
+    return true;
+  }
+  if (kind == "Popover") {
+    if (!node.open) {
+      return false;
+    }
+    if (node.dismissOnOutside) {
+      _ = node.close();
+    }
+    return true;
   }
   if (kind == "Window") {
     var changed = dismissPopups(node.child);

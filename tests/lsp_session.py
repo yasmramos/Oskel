@@ -125,6 +125,7 @@ def main():
         check(completion.get("resolveProvider") is False, "completion resolve provider")
         check(capabilities.get("hoverProvider") is True, "hover provider")
         check(capabilities.get("definitionProvider") is True, "definition provider")
+        check(capabilities.get("referencesProvider") is True, "references provider")
         check(capabilities.get("workspaceSymbolProvider") is True, "workspace symbol provider")
         check(
             capabilities.get("renameProvider", {}).get("prepareProvider") is True,
@@ -471,6 +472,22 @@ def main():
                 return None
             return result[0]
 
+        def references_at(request_id, document_uri, line, character, include=True):
+            client.send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "method": "textDocument/references",
+                    "params": {
+                        "textDocument": {"uri": document_uri},
+                        "position": {"line": line, "character": character},
+                        "context": {"includeDeclaration": include},
+                    },
+                }
+            )
+            response = client.wait_for(lambda m: m.get("id") == request_id, "references")
+            return response.get("result")
+
         def rename_at(request_id, document_uri, line, character, new_name):
             client.send(
                 {
@@ -553,6 +570,13 @@ def main():
         check(
             sorted(edit["range"]["start"]["line"] for edit in helper_edits) == [6, 13],
             "rename a function",
+        )
+        local_references = references_at(94, uri, 13, 9)
+        check(
+            isinstance(local_references, list)
+            and sorted(reference["range"]["start"]["line"] for reference in local_references)
+            == [6, 13],
+            "references in one document",
         )
         field_edits = rename_edits(33, 14, 10, "xx")
         check(
@@ -869,6 +893,21 @@ def main():
         check(location is not None, "definition of a module name")
         if location is not None:
             check(location["uri"] == helper_uri, "module name names the module file")
+        references = references_at(92, cross_uri, 4, 16)
+        check(isinstance(references, list) and len(references) == 2, "cross-file references")
+        if isinstance(references, list):
+            check(
+                {reference["uri"] for reference in references} == {cross_uri, helper_uri},
+                "cross-file references name both files",
+            )
+        references = references_at(93, cross_uri, 4, 16, include=False)
+        check(
+            isinstance(references, list)
+            and len(references) == 1
+            and references[0]["uri"] == cross_uri,
+            "references can exclude the declaration",
+        )
+
         hover = request_in(80, "textDocument/hover", cross_uri, 4, 16).get("result")
         check(
             isinstance(hover, dict)
