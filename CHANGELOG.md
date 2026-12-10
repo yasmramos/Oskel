@@ -217,6 +217,10 @@ may change between minor versions.
   `tests/native_build_sql.oskl`, `oskel.build_binary_101_std_sql` and
   `oskel.build_wasm_sql`.
 
+- **OS separators in `std.os`.** `pathSeparator()`, `lineSeparator()` and
+  `envSeparator()` answer the platform's separators from `platform()`, so they
+  are identical on the VM and in a binary and need no host.
+
 - **JSON Pointer in `std.json`.** `pointer(document, path)`,
   `tryPointer(document, path)` and `hasPointer(document, path)` resolve RFC 6901
   pointers over a parsed document, with `~0`/`~1` escaping and the array-index

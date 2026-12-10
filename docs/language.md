@@ -4421,6 +4421,11 @@ so it also builds for bare metal:
 | `cwd()` / `chdir(path)` | Reads / changes the current working directory. |
 | `isWindows()`, `isLinux()`, `isMacOs()` | Platform predicates. |
 | `platform()`, `arch()`, `exit(code)` | Re-exported from the same builtins. |
+| `pathSeparator()` / `lineSeparator()` | `"/"` or `"\\"` / `"\n"` or `"\r\n"`, by platform. |
+| `envSeparator()` | `":"` or `";"`, the separator of a `PATH`-style list. |
+
+The separators are pure `platform()` checks, so they answer the same value on
+the VM and in a compiled binary and need no host.
 
 ```oskl
 import std.os;
