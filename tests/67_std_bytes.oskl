@@ -197,6 +197,12 @@ assertEq(pcall(() => writeU32LE(0x100000000)).ok, false);
 assertEq(pcall(() => slice([0, 1], 1, 0)).ok, false);
 assertEq(pcall(() => repeat([0], -1)).ok, false);
 
+assertEq(zero(3), [0, 0, 0]);
+assertEq(zero(0), []);
+let badZero = pcall(() => zero(-1));
+assert(!badZero.ok);
+assert(badZero.error.message.contains("must not be negative"));
+
 // --- import forms -----------------------------------------------------------
 
 assertEq(std.bytes.hexEncode([255]), "ff");

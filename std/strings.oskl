@@ -31,6 +31,16 @@ fn _isSpace(c: string): bool {
     || c == "\u000B" || c == "\u000C";
 }
 
+// True when `c` is one of the characters of `chars`.
+fn _charIn(c: string, chars: string): bool {
+  for ch in chars {
+    if (ch == c) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // True when `needle` occurs in `haystack`. The empty needle occurs everywhere.
 fn _contains(haystack: string, needle: string): bool {
   let n = len(needle);
@@ -220,4 +230,122 @@ fn truncate(s: string, width: int, ellipsis: string): string {
     return ellipsis[0:width];
   }
   return s[0:width - len(ellipsis)] + ellipsis;
+}
+
+// --- prefix, suffix and case ------------------------------------------------
+
+// `s` without `prefix` when it starts with it; `s` unchanged otherwise. An
+// empty prefix matches everywhere, so it is a no-op.
+//
+//   stripPrefix("out/main.oskl", "out/") -> "main.oskl"
+@MustUse
+fn stripPrefix(s: string, prefix: string): string {
+  if (prefix == "") {
+    return s;
+  }
+  if (len(s) >= len(prefix) && s[0:len(prefix)] == prefix) {
+    return s[len(prefix):len(s)];
+  }
+  return s;
+}
+
+// `s` without `suffix` when it ends with it; `s` unchanged otherwise.
+//
+//   stripSuffix("main.oskl", ".oskl") -> "main"
+@MustUse
+fn stripSuffix(s: string, suffix: string): string {
+  if (suffix == "") {
+    return s;
+  }
+  let start = len(s) - len(suffix);
+  if (start >= 0 && s[start:len(s)] == suffix) {
+    return s[0:start];
+  }
+  return s;
+}
+
+// The first code point uppercased, the rest unchanged.
+//
+//   capitalize("hello") -> "Hello"
+@MustUse
+fn capitalize(s: string): string {
+  if (s == "") {
+    return s;
+  }
+  return s[0:1].upper() + s[1:len(s)];
+}
+
+// Every whitespace-separated word with its first code point uppercased and the
+// rest lowercased, preserving the separators.
+//
+//   title("hello wORLD") -> "Hello World"
+@MustUse
+fn title(s: string): string {
+  var out = "";
+  var atWordStart = true;
+  for c in s {
+    if (_isSpace(c)) {
+      out = out + c;
+      atWordStart = true;
+    } else if (atWordStart) {
+      out = out + c.upper();
+      atWordStart = false;
+    } else {
+      out = out + c.lower();
+    }
+  }
+  return out;
+}
+
+// The longest common prefix of two strings, in code points.
+//
+//   commonPrefix("prefix", "prelude") -> "pre"
+@MustUse
+fn commonPrefix(a: string, b: string): string {
+  let limit = len(a) < len(b) ? len(a) : len(b);
+  var i = 0;
+  while (i < limit && a[i] == b[i]) {
+    i = i + 1;
+  }
+  return a[0:i];
+}
+
+// The longest common suffix of two strings, in code points.
+//
+//   commonSuffix("running", "walking") -> "ing"
+@MustUse
+fn commonSuffix(a: string, b: string): string {
+  let limit = len(a) < len(b) ? len(a) : len(b);
+  var i = 0;
+  while (i < limit && a[len(a) - 1 - i] == b[len(b) - 1 - i]) {
+    i = i + 1;
+  }
+  return a[len(a) - i:len(a)];
+}
+
+// `s` without the leading and trailing characters of the cutset `chars`.
+// `chars` is a set, not a substring: `trimChars("a.b.", ".a")` is `"b"`.
+@MustUse
+fn trimChars(s: string, chars: string): string {
+  return trimEndChars(trimStartChars(s, chars), chars);
+}
+
+// `s` without the leading characters of the cutset `chars`.
+@MustUse
+fn trimStartChars(s: string, chars: string): string {
+  var start = 0;
+  while (start < len(s) && _charIn(s[start], chars)) {
+    start = start + 1;
+  }
+  return s[start:len(s)];
+}
+
+// `s` without the trailing characters of the cutset `chars`.
+@MustUse
+fn trimEndChars(s: string, chars: string): string {
+  var end = len(s);
+  while (end > 0 && _charIn(s[end - 1], chars)) {
+    end = end - 1;
+  }
+  return s[0:end];
 }

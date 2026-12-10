@@ -293,7 +293,7 @@ table("people").alias("p").select(["p.id", "o.total"])
 | `.havingRaw(sql)` | `HAVING <sql>`, for an aggregate no column names. |
 | `.orderBy(entry, "asc" or "desc")`, `.orderAsc(entry)`, `.orderDesc(entry)` | `ORDER BY ...`; an entry is a column name, a `{sql}` expression or a `case_()` column. |
 | `.limit(n)`, `.offset(n)` | `LIMIT n`, `OFFSET n` |
-| `.with(name, query, columns)` | A CTE; `query` is another statement's `{sql, params}`. |
+| `.with(name, query, columns)` | A CTE; `query` is another statement, built or not. |
 | `.returning(names)` | `RETURNING ...`; a name or an array of names. |
 | `.build()` | `{sql, params}`. |
 
@@ -311,11 +311,18 @@ A CTE is another statement's result, and its parameters are renumbered to
 follow the ones already bound:
 
 ```oskl
-let recent = table("orders").select(["id"]).where("at").gt(10).build();
-table("orders").select(["id"]).with("recent", recent, []).where("total").gt(5);
+table("orders").select(["id"])
+  .with("recent", table("orders").select(["id"]).where("at").gt(10), [])
+  .where("total").gt(5);
 // WITH "recent" AS (SELECT "id" FROM "orders" WHERE "at" > ?1)
 //   SELECT "id" FROM "orders" WHERE "total" > ?2      → [10, 5]
 ```
+
+Every argument that holds a statement -- `with`, `inQuery`/`notInQuery`,
+`whereExists`/`whereNotExists`, `whenExists`/`whenNotExists`, `union`/
+`unionAll` and `insertFrom` -- takes a builder or a built `{sql, params}` map,
+so an inner statement never needs its own `build()`. Its parameters are
+renumbered into the outer statement in clause order.
 
 `update` and `delete` take `.orderBy()` and `.limit()` as well; SQLite's grammar
 rejects `RETURNING` on that form, so the pair is reported instead of emitted.
