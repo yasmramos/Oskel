@@ -2462,7 +2462,26 @@ for n in 0..10 {
 }
 ```
 
-They only affect the innermost loop. They cannot cross a function boundary: a `break` inside a function that is not in a loop is an error, even if the function is called from inside a loop.
+They only affect the innermost loop by default. A loop may be named with a
+label before it, and `break`/`continue` may name that label to leave or
+re-test an outer loop instead:
+
+```oskel
+search: for row in 0..9 {
+  for col in 0..9 {
+    if (row * 9 + col == target) {
+      found = row * 9 + col;
+      break search;
+    }
+  }
+}
+```
+
+A label may precede only a `for`, `while` or `do` loop. The name is visible
+only inside that loop's body, the innermost loop with the name wins when a
+nested loop reuses it, and a name that no enclosing loop declares is an error.
+Like the unlabeled form, a labeled jump cannot cross a function boundary, and
+`break`/`continue` inside a `defer` block cannot leave it.
 
 ### 6.8 `return`
 
