@@ -15,6 +15,13 @@ may change between minor versions.
   in both directions, `current()`, `count()` and `index` read it, and
   `onChange(index)` runs after every move. It is plain Oskel over the portable
   surface; `examples/ui/carousel.oskl` and its screenshot show a small gallery.
+- **One-time-code input.** `std.ui.OtpInput` draws a fixed-length numeric
+  code as one box per digit. It stays a `TextField`, so focus, paste and undo
+  keep working; `insert` drops non-digits and stops at the length,
+  `withComplete(onComplete)` runs once the last box fills, and `code()`,
+  `setCode()` and `clear()` read or replace it. It is plain Oskel over the
+  portable surface; `examples/ui/otp_input.oskl` and its screenshot show a
+  verification screen.
 - **Search field.** `std.ui.SearchField` extends `TextField` with an `x`
   clear control and a `withSearch(onSearch)` callback that runs on Return and
   on clear. It is plain Oskel over the portable surface;
