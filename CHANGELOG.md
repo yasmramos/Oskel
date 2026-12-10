@@ -110,6 +110,26 @@ may change between minor versions.
   `tests/native_build_sql.oskl`, `oskel.build_binary_101_std_sql` and
   `oskel.build_wasm_sql`.
 
+### Changed
+
+- **A lambda no longer needs a type annotation.** The strict signature rule
+  (BACKLOG item 43) rejected any `fn` or lambda that left a parameter or return
+  type out. A lambda is an expression whose parameter types come from context,
+  so it is now exempt: `xs.filter(n => n % 2 == 0)`, `let f = n => n * 2`,
+  `[n => n]` and `(n => n)(5)` compile, with the parameter dynamic when no
+  context supplies it (an explicit `(n: int)` is still checked against its
+  type). A named `fn` keeps the rule. The annotation is erased before the
+  bytecode, so the VM, AOT and WebAssembly stay identical;
+  `tests/103_lambda_inference.oskl` covers the shapes on all three engines.
+
+- **The standard library exercises `switch` and `??` where they read better.**
+  `std.http.status.statusText`, `std.log.levelOf`/`levelName` and
+  `std.terminal.code` dispatch one subject through a `switch` instead of an
+  `if`/`else if` chain, and `std.url`, `std.cli`, `std.log`, `std.semver` and
+  `std.http.Response` use `??` for a nil fallback instead of a ternary that
+  repeats its left side. Behaviour is unchanged, the modules stay on the
+  portable surface, and the VM, AOT and WebAssembly fixtures still agree.
+
 ### Fixed
 
 - **Asynchronous socket reads decode a multibyte character split across two

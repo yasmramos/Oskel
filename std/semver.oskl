@@ -223,8 +223,8 @@ fn _version(value: any): map {
       patch: value.patch,
       specified: 3,
       wildcard: false,
-      prerelease: value.prerelease != nil ? value.prerelease : [],
-      build: value.build != nil ? value.build : [],
+      prerelease: value.prerelease ?? [],
+      build: value.build ?? [],
     };
   }
   panic("std.semver: expected a version string or map");
