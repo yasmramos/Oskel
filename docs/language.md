@@ -4483,9 +4483,23 @@ freestanding-safe):
 | `env(name)` | The variable's value, or `""` when it is not set. |
 | `hasEnv(name)` | True when it is set, even to the empty string. |
 | `envOr(name, fallback)` | The value, or `fallback` when it is not set. |
+| `homeDir()` | The user's home directory (`HOME`; `USERPROFILE` on Windows). |
+| `tmpDir()` | The temporary directory (`TMPDIR`, `TMP`, `TEMP`; `/tmp` or `.`). |
+| `userName()` | The current user (`USER`; `USERNAME` on Windows). |
+| `homeDir()` | The user's home directory (`HOME`; `USERPROFILE` on Windows). |
+| `tmpDir()` | The temporary directory (`TMPDIR`, `TMP`, `TEMP`; `/tmp` or `.`). |
+| `userName()` | The current user (`USER`; `USERNAME` on Windows). |
 | `exec(command)` | Runs `command` through the host shell, inheriting stdio, and answers its exit code. |
 | `execArgs(program, args)` | `exec` with each argument quoted, so a value with a space stays one argument. |
 | `shellQuote(text)` | `text` as one shell word. |
+
+`homeDir`, `tmpDir` and `userName` are `getenv` wrappers: they answer `""`
+(and `tmpDir` its platform fallback) when the variable is unset, and they
+inherit the module's hosted requirement.
+
+`homeDir`, `tmpDir` and `userName` are `getenv` wrappers: they answer `""`
+(and `tmpDir` its platform fallback) when the variable is unset, and they
+inherit the module's hosted requirement.
 
 `exec` goes through the shell -- `/bin/sh -c` on Linux and macOS, `cmd /c` on
 Windows -- so its argument is a shell command line: a path with a space is two
