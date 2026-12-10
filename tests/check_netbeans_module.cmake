@@ -111,6 +111,35 @@ if(mime)
   endif()
 endif()
 
+# The two editor features that hang off the MIME type: the fold manager is a
+# MIME-registered factory and the kit answers its own toggle-comment action.
+# Both are invisible to a static read of the layer, so a missing registration
+# only shows up as an editor that does nothing.
+set(fold_factory "${module}/src/org/netbeans/modules/oskel/OskelFoldManagerFactory.java")
+set(kit "${module}/src/org/netbeans/modules/oskel/OskelEditorKit.java")
+if(NOT EXISTS "${fold_factory}")
+  list(APPEND problems "  the fold manager factory is missing")
+else()
+  file(READ "${fold_factory}" fold_factory_text)
+  if(NOT fold_factory_text MATCHES "@MimeRegistration\\(mimeType = OskelDataObject\\.MIME_TYPE, service = FoldManagerFactory\\.class\\)")
+    list(APPEND problems "  OskelFoldManagerFactory is not registered for the module's MIME type")
+  endif()
+endif()
+if(NOT EXISTS "${kit}")
+  list(APPEND problems "  the editor kit is missing")
+else()
+  file(READ "${kit}" kit_text)
+  if(NOT kit_text MATCHES "getCustomActions" OR NOT kit_text MATCHES "OskelToggleCommentAction")
+    list(APPEND problems
+      "  the editor kit does not answer OskelToggleCommentAction from getCustomActions,"
+      "  so Ctrl-/ stays disabled")
+  endif()
+endif()
+file(READ "${module}/nbproject/project.xml" project_text)
+if(NOT project_text MATCHES "<code-name-base>org\\.netbeans\\.modules\\.editor\\.fold</code-name-base>")
+  list(APPEND problems "  the module does not declare the editor.fold dependency")
+endif()
+
 # --- 4. The code templates compile -----------------------------------------
 # A `;` is CMake's list separator and every template has one, so semicolons are
 # swapped for a placeholder before any list operation and restored afterwards.
@@ -250,6 +279,8 @@ else()
             "${module}/src/org/netbeans/modules/oskel/OskelDiagnostics.java"
             "${module}/src/org/netbeans/modules/oskel/OskelPairing.java"
             "${module}/src/org/netbeans/modules/oskel/OskelIndentation.java"
+            "${module}/src/org/netbeans/modules/oskel/OskelComments.java"
+            "${module}/src/org/netbeans/modules/oskel/OskelFolding.java"
             "${module}/test/OskelSelfTest.java"
     RESULT_VARIABLE javac_exit
     OUTPUT_VARIABLE javac_out

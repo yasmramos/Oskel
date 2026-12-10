@@ -8,6 +8,7 @@ OpenIDE-Module-Short-Description: Oskel language support: highlighting,
 OpenIDE-Module-Long-Description: Oskel (.oskl) support for the NetBeans
  IDE. The syntax highlighting reuses the TextMate grammar the VS Code
  extension ships, the editor gets the language's indentation, code
- templates and auto-closing pairs, and saving a file runs `oskel -c` and
- shows what the compiler reports as editor annotations.
+ templates, auto-closing pairs, toggle comment and folding, and saving a
+ file runs `oskel -c` and shows what the compiler reports as editor
+ annotations.
 AutoUpdate-Show-In-Client: true
