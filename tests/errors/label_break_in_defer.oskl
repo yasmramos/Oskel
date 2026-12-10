@@ -1,0 +1,10 @@
+// expect-exit: 65
+// A labeled break that leaves a `defer` body is rejected like the unlabeled
+// form: the deferred block is inlined at the scope exit.
+fn f(): void {
+  outer: for (i in 0..2) {
+    defer {
+      break outer;
+    }
+  }
+}

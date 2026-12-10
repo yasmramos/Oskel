@@ -1,0 +1,89 @@
+// A floating surface anchored to a widget, with flip and outside dismissal.
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn assert(ok: bool): void {
+  if (!ok) {
+    panic("assertion failed");
+  }
+}
+
+var closed = 0;
+var inside = 0;
+
+fn onClose(): void {
+  closed = closed + 1;
+}
+
+fn onInside(): void {
+  inside = inside + 1;
+}
+
+fn main(): void {
+  let anchor = ui.Button("Open filters", () => nil);
+  let body = ui.Column(8, [
+    ui.Text("Filter by status", 14),
+    ui.Button("Inside", onInside),
+  ]);
+  let popover = ui.Popover(ui.Panel(0xFFFFFFFF, 10, body), anchor)
+    .withPlacement("bottom-start").withOnClose(onClose);
+  _ = popover.show();
+  let root = ui.Window("Popover", 640, 480,
+    ui.Padding(20, ui.Column(8, [anchor])));
+  _ = root.withOverlay(popover, 0, 0);
+  ui.layout(root, 640, 480);
+
+  assertEq(type(popover), "Popover");
+  assertEq(popover.open, true);
+  assertEq(popover.panelX, anchor.x);
+  assertEq(popover.panelY, anchor.y + anchor.h + popover.gap);
+  assert(popover.panelW > 0);
+  assert(popover.panelH > 0);
+  assertEq(popover.content.x, popover.panelX);
+  assertEq(popover.content.y, popover.panelY);
+
+  _ = ui.focusNext(root);
+  assert(anchor.focus);
+  _ = ui.focusNext(root);
+  assert(body.children[1].focus);
+  assertEq(ui.click(root, body.children[1].x + 5, body.children[1].y + 5),
+            true);
+  assertEq(inside, 1);
+  assert(popover.open);
+
+  assertEq(ui.click(root, 600, 420), true);
+  assertEq(closed, 1);
+  assert(!popover.open);
+  assertEq(ui.dismissPopups(root), false);
+
+  _ = popover.show();
+  ui.layout(root, 640, 480);
+  assertEq(ui.dismissPopups(root), true);
+  assertEq(closed, 2);
+  assert(!popover.open);
+
+  let bottomAnchor = ui.Button("Bottom", () => nil);
+  let bottomPopover = ui.Popover(ui.Panel(0xFFFFFFFF, 10,
+    ui.Text("Above the anchor", 14)), bottomAnchor).withPlacement("bottom-start");
+  _ = bottomPopover.show();
+  let bottomRoot = ui.Window("Bottom", 640, 480,
+    ui.Padding(20, ui.Column(8, [ui.Spacer(380), bottomAnchor])));
+  _ = bottomRoot.withOverlay(bottomPopover, 0, 0);
+  ui.layout(bottomRoot, 640, 480);
+  assertEq(bottomPopover.panelY + bottomPopover.panelH <= bottomAnchor.y, true);
+  assertEq(bottomPopover.panelY >= 0, true);
+
+  let theme = ui.darkTheme();
+  ui.applyTheme(root, theme);
+  assertEq(popover.background, theme.surface);
+  assertEq(popover.borderColor, theme.border);
+
+  print("ui popover ok");
+}
+
+main();

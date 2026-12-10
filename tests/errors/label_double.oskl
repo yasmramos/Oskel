@@ -1,0 +1,5 @@
+// expect-exit: 65
+// A loop carries at most one label; a second one has nowhere to attach.
+a: b: for (i in 0..2) {
+  break a;
+}
