@@ -65,6 +65,8 @@ const KEY_A = 65;
 const KEY_C = 67;
 const KEY_V = 86;
 const KEY_X = 88;
+const KEY_Y = 89;
+const KEY_Z = 90;
 
 // A multi-code-point text transfer arrives as BEGIN, one CHAR per code point,
 // then END. The composition events use the same shape but keep the text in the
@@ -163,6 +165,15 @@ fn dispatch(root: any, kind: int, a: int, b: int, c: int): bool {
   let key = a;
   let mods = b;
   if ((mods & MOD_CTRL) != 0) {
+    if (key == KEY_Z) {
+      if ((mods & MOD_SHIFT) != 0) {
+        return ui.redoFocused(root);
+      }
+      return ui.undoFocused(root);
+    }
+    if (key == KEY_Y) {
+      return ui.redoFocused(root);
+    }
     if (key == KEY_A) {
       return ui.selectAllFocused(root);
     }
