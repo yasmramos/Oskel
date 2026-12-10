@@ -766,17 +766,17 @@ void dumpProto(const Bytecode& proto, std::string& out, bool withPlan) {
            "  in=" + registerList(live.liveIn[k]) + " out=" + registerList(live.liveOut[k]) + "\n";
   }
   if (withPlan) {
-    // The allocation the live sets above produce. `calleeSaved` is `rbx` or
-    // `r12`; every other value keeps its slot.
+    // The values of this proto and their live ranges: the unit the allocation
+    // works on (`rbx`/`r12` are the only registers that survive a call).
     const oskel::native::RegisterPlan plan = oskel::native::computeRegisterPlan(proto, live);
     out += "plan calls=" + std::to_string(plan.calls) +
+           " values=" + std::to_string(plan.values.size()) +
+           " crossing=" + std::to_string(plan.crossing) +
            " allocated=" + std::to_string(plan.allocated) + "\n";
-    for (const oskel::native::RegisterInterval& iv : plan.intervals) {
-      if (iv.reads == 0 && iv.writes == 0) continue;
-      out += "  r" + std::to_string(iv.reg) + " [" + std::to_string(iv.first) + "," +
-             std::to_string(iv.last) + "] reads=" + std::to_string(iv.reads) +
-             " writes=" + std::to_string(iv.writes) + " cross=" + (iv.crossesCall ? "yes" : "no") +
-             " -> " + (iv.calleeSaved == 0 ? "rbx" : (iv.calleeSaved == 1 ? "r12" : "slot")) + "\n";
+    for (const oskel::native::ValueInterval& value : plan.values) {
+      out += "  v" + std::to_string(value.reg) + "@" + std::to_string(value.def) + ".." +
+             std::to_string(value.last) + " cross=" + (value.crossesCall ? "yes" : "no") + " -> " +
+             (value.calleeSaved == 0 ? "rbx" : (value.calleeSaved == 1 ? "r12" : "slot")) + "\n";
     }
   }
   for (const std::shared_ptr<Bytecode>& child : proto.children) {
