@@ -491,6 +491,7 @@ they are not part of the public API and are not documented for users.
 | `Tooltip(message)` | floating label primitive; `show`, `showFor(ms)`, `hide`, `withVisible`, `withTimeout(ms)`, `withStyle` and `withSize` adjust it. It never takes focus or pointer events. Place it with `Window.withOverlay(tooltip, x, y)` and toggle it from the owner's hover state; a timeout hides it through `ui.tickAnimations(root)` |
 | `Button(label, onClick)` | blue button with white text, distinct hover/pressed shades and a focus ring |
 | `PasswordField(value, placeholder, onChange)` | a `TextField` that renders one `mask` per character. `reveal` (or `withReveal(true)`) shows the value, and the right-edge `show`/`hide` control toggles it; `text()` always returns the real value |
+| `NumberField(value, min, max, step, onChange)` | an integer `TextField` with minus/plus steppers. Typing stays free-form and commits only a whole number; `number()`, `setNumber(n)`, `adjust(delta)` and `withStepper(background, color)` complete it |
 | `TagInput(tags, placeholder, onTags)` | a row of removable `Chip`s over a `TextField`. A comma or Return commits the current word, a chip click removes it, duplicates and blanks are ignored; `addTag`, `removeTag`, `setTags`, `values()` and `text()` edit or read the list |
 | `Button(...).withStyle(background, color)` | explicit colours; hover and pressed reuse the background |
 | `Button(...).withStates(background, hoverBackground, pressedBackground, color)` | explicit colours for each pointer state |
