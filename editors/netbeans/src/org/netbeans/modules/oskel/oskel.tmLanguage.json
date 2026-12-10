@@ -1,0 +1,389 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Oskel",
+  "scopeName": "source.oskl",
+  "fileTypes": ["oskl"],
+  "firstLineMatch": "^#!.*\\boskel\\b",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#attributes" },
+    { "include": "#imports" },
+    { "include": "#declarations" },
+    { "include": "#keywords" },
+    { "include": "#constants" },
+    { "include": "#numbers" },
+    { "include": "#strings" },
+    { "include": "#builtins" },
+    { "include": "#self" },
+    { "include": "#types" },
+    { "include": "#functions" },
+    { "include": "#operators" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.oskl",
+          "match": "//.*$"
+        },
+        {
+          "comment": "Block comments nest, as in the lexer: `/* a /* b */ c */` is one comment.",
+          "name": "comment.block.oskl",
+          "begin": "/\\*",
+          "end": "\\*/",
+          "beginCaptures": { "0": { "name": "punctuation.definition.comment.begin.oskl" } },
+          "endCaptures": { "0": { "name": "punctuation.definition.comment.end.oskl" } },
+          "patterns": [{ "include": "#comments" }]
+        }
+      ]
+    },
+
+    "attributes": {
+      "patterns": [
+        {
+          "comment": "`@MustUse` and `@Test` (PHASE 6.7.5). User annotations (`@interface`) and an unknown attribute are highlighted too, so the compiler's error reads naturally.",
+          "name": "meta.attribute.oskl",
+          "match": "(@)([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "punctuation.definition.attribute.oskl" },
+            "2": { "name": "storage.modifier.attribute.oskl" }
+          }
+        }
+      ]
+    },
+
+    "imports": {
+      "patterns": [
+        {
+          "comment": "Java-style import: `import std.math;`, `import a.b.*;`, `import a.b as m;`, `import { x, y } from a.b;`",
+          "name": "meta.import.oskl",
+          "begin": "\\b(import)\\b",
+          "end": ";",
+          "beginCaptures": { "1": { "name": "keyword.control.import.oskl" } },
+          "endCaptures": { "0": { "name": "punctuation.terminator.oskl" } },
+          "patterns": [
+            {
+              "comment": "Selective import list `{ sqrt, pow }`",
+              "begin": "\\{",
+              "end": "\\}",
+              "beginCaptures": { "0": { "name": "punctuation.section.braces.begin.oskl" } },
+              "endCaptures": { "0": { "name": "punctuation.section.braces.end.oskl" } },
+              "patterns": [
+                { "name": "entity.name.type.import.oskl", "match": "[A-Za-z_][A-Za-z0-9_]*" }
+              ]
+            },
+            { "name": "keyword.control.import.oskl", "match": "\\b(?:as|from)\\b" },
+            { "name": "punctuation.separator.oskl", "match": "\\." },
+            { "name": "punctuation.definition.wildcard.oskl", "match": "\\*" },
+            { "name": "entity.name.namespace.oskl", "match": "[A-Za-z_][A-Za-z0-9_]*" }
+          ]
+        }
+      ]
+    },
+
+    "declarations": {
+      "patterns": [
+        {
+          "comment": "`struct Name`",
+          "name": "meta.struct.oskl",
+          "match": "\\b(struct)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.struct.oskl" },
+            "2": { "name": "entity.name.type.struct.oskl" }
+          }
+        },
+        {
+          "comment": "`enum Name`",
+          "name": "meta.enum.oskl",
+          "match": "\\b(enum)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.enum.oskl" },
+            "2": { "name": "entity.name.type.enum.oskl" }
+          }
+        },
+        {
+          "comment": "`interface Name` / `trait Name`",
+          "name": "meta.interface.oskl",
+          "match": "\\b(interface|trait)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.interface.oskl" },
+            "2": { "name": "entity.name.type.interface.oskl" }
+          }
+        },
+        {
+          "comment": "`class Name`",
+          "name": "meta.class.oskl",
+          "match": "\\b(class)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.class.oskl" },
+            "2": { "name": "entity.name.type.class.oskl" }
+          }
+        },
+        {
+          "comment": "`fn name(...)` - the name only; parameters are matched elsewhere",
+          "name": "meta.function.oskl",
+          "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+          "captures": {
+            "1": { "name": "storage.type.function.oskl" },
+            "2": { "name": "entity.name.function.oskl" }
+          }
+        },
+        {
+          "comment": "`native fn` / `extern fn` / `extern \"C\" { fn ... }` / `asm fn` declarations",
+          "name": "meta.function.extern.oskl",
+          "match": "\\b(native|extern|asm)\\b(?:\\s+(\"(?:[^\"\\\\]|\\\\.)*\"))?\\s+(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.modifier.oskl" },
+            "2": { "name": "string.quoted.double.abi.oskl" },
+            "3": { "name": "storage.type.function.oskl" },
+            "4": { "name": "entity.name.function.oskl" }
+          }
+        }
+      ]
+    },
+
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.oskl",
+          "match": "\\b(?:if|else|while|do|for|in|break|continue|return|switch|case|default|try|catch|defer|await|spawn|yield)\\b"
+        },
+        {
+          "name": "storage.type.oskl",
+"match": "\\b(?:let|var|const|fn|async|struct|enum|class|extends|super|interface|trait|implements|native|export|extern|asm|import)\\b"
+
+        }
+      ]
+    },
+
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.oskl",
+          "match": "\\b(?:true|false|nil)\\b"
+        }
+      ]
+    },
+
+    "numbers": {
+      "patterns": [
+        {
+          "comment": "`0x1F`, `0b1010`, `0o17` with `_` separators, as the lexer accepts them. These come before the decimal rule, which would otherwise split `0x10` into `0` and the name `x10`.",
+          "name": "constant.numeric.integer.hex.oskl",
+          "match": "\\b0[xX][0-9A-Fa-f][0-9A-Fa-f_]*"
+        },
+        {
+          "name": "constant.numeric.integer.binary.oskl",
+          "match": "\\b0[bB][01][01_]*"
+        },
+        {
+          "name": "constant.numeric.integer.octal.oskl",
+          "match": "\\b0[oO][0-7][0-7_]*"
+        },
+        {
+          "comment": "Float/double with optional exponent and `f`/`F` suffix; `_` separators allowed.",
+          "name": "constant.numeric.float.oskl",
+          "match": "\\b[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?[fF]\\b"
+        },
+        {
+          "name": "constant.numeric.float.oskl",
+          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*(?:[eE][+-]?[0-9][0-9_]*)?\\b"
+        },
+        {
+          "name": "constant.numeric.float.oskl",
+          "match": "\\b[0-9][0-9_]*[eE][+-]?[0-9][0-9_]*\\b"
+        },
+        {
+          "name": "constant.numeric.integer.oskl",
+          "match": "\\b[0-9][0-9_]*\\b"
+        }
+      ]
+    },
+
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.oskl",
+          "begin": "\"",
+          "end": "\"",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.oskl" } },
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.oskl" } },
+          "patterns": [
+            { "include": "#interpolation" },
+            { "include": "#string-escape" }
+          ]
+        }
+      ]
+    },
+
+    "interpolation": {
+      "comment": "`${ expression }` inside a string; recurses into the whole grammar.",
+      "name": "meta.embedded.expression.oskl",
+      "begin": "\\$\\{",
+      "end": "\\}",
+      "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.oskl" } },
+      "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.oskl" } },
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#strings" },
+        { "include": "#keywords" },
+        { "include": "#constants" },
+        { "include": "#numbers" },
+        { "include": "#builtins" },
+        { "include": "#self" },
+        { "include": "#types" },
+        { "include": "#functions" },
+        { "include": "#operators" },
+        { "include": "#punctuation" }
+      ]
+    },
+
+    "string-escape": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.oskl",
+          "match": "\\\\(?:[ntr0\\\\\"$]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4})"
+        },
+        {
+          "name": "invalid.illegal.escape.oskl",
+          "match": "\\\\."
+        }
+      ]
+    },
+
+    "self": {
+      "patterns": [
+        {
+          "comment": "`self` is not a keyword: it is an ordinary identifier the compiler resolves inside a class (PHASE 6.8).",
+          "name": "variable.language.self.oskl",
+          "match": "\\bself\\b"
+        }
+      ]
+    },
+
+    "types": {
+      "patterns": [
+        {
+          "comment": "Nullable marker `T?` in a type position (before `=`, `,`, `)`, `]`, `}`, `;` or end).",
+          "name": "keyword.operator.nullable.oskl",
+          "match": "\\?(?=\\s*(?:[=,)\\]};]|$))"
+        },
+        {
+          "comment": "The scalar vocabulary of `isKnownTypeName` (src/ast.h), plus the `fn(...)` callback head, which the parser reads as a type.",
+          "name": "support.type.primitive.oskl",
+          "match": "\\b(?:bool|int|float|double|string|error|array|map|function|range|void|any|Future|ptr|cstring|int8|int16|int32|int64|uint8|uint16|uint32|uint64|uint|size_t)\\b"
+        },
+        {
+          "comment": "A user type used as an annotation: `let p: Point = ...`.",
+          "name": "entity.name.type.oskl",
+          "match": "(?<=:\\s*)[A-Z][A-Za-z0-9_]*\\b"
+        },
+        {
+          "comment": "A struct literal (`Point { x: 1 }`) or a class construction (`Point(3, 4)`): both name a type, and both are capitalised by convention.",
+          "name": "entity.name.type.oskl",
+          "match": "\\b[A-Z][A-Za-z0-9_]*(?=\\s*[{(])"
+        }
+      ]
+    },
+
+    "builtins": {
+      "patterns": [
+        {
+          "comment": "Every `addNative` name in src/builtins.cpp. `tests/check_vscode_grammar.cmake` fails when this list and the compiler drift apart.",
+          "name": "support.function.builtin.oskl",
+          "match": "\\b(?:print|write|eprint|input|len|type|repr|str|int|float|double|bool|error|isError|panic|pcall|assert|assertEq|range|chr|ord|sqrt|pow|exp|log|sin|cos|tan|ceil|floor|round|random|seed|clock|time|platform|arch|memSize|arenaMark|arenaRelease|exit|args|cstring|cstr|cstrAt|ptrToInt|intToPtr|doubleBits|bitsDouble|floatBits|bitsFloat|byteLen|loadByte|storeByte|readFile|writeFile|fileExists|fsOpen|fsRead|fsWrite|fsSeek|fsClose|fsRemove|fsRename|fsMkdir|fsRmdir|fsList|fsStat|fsCwd|fsChdir|free|buffer|bufferPtrAt|cErrno|cSetErrno|threadStart|threadJoin|threadIsAlive|threadYield|threadSleep|threadCurrentId|mutexCreate|mutexLock|mutexUnlock|channelCreate|channelSend|channelReceive|channelClose|dlopen|dlsym|cfn)\\b(?=\\s*\\()"
+        }
+      ]
+    },
+
+    "functions": {
+      "patterns": [
+        {
+          "comment": "A call to a user-defined name: `foo(...)` or `obj.method(...)`.",
+          "name": "entity.name.function.call.oskl",
+          "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()"
+        }
+      ]
+    },
+
+    "operators": {
+      "patterns": [
+        {
+          "comment": "Compound assignment, including the bitwise forms (`x &= 3`).",
+          "name": "keyword.operator.assignment.compound.oskl",
+          "match": "\\*\\*=|<<=|>>=|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=|&&=|\\|\\|=|\\?\\?="
+        },
+        {
+          "comment": "Shifts before comparison so `a << b` is one token, not two `<`. `<<=`/`>>=` are consumed above.",
+          "name": "keyword.operator.bitwise.oskl",
+          "match": "<<(?!=)|>>(?!=)"
+        },
+        {
+          "name": "keyword.operator.comparison.oskl",
+          "match": "==|!=|<=|>=|<|>"
+        },
+        {
+          "name": "keyword.operator.null.oskl",
+          "match": "\\?\\?|\\?\\.|!!"
+        },
+        {
+          "comment": "`&&` and `||` before the single `&`/`|` bitwise rules so the pair wins.",
+          "name": "keyword.operator.logical.oskl",
+          "match": "&&|\\|\\||!(?!=)"
+        },
+        {
+          "name": "keyword.operator.arithmetic.oskl",
+          "match": "\\*\\*|[-+*/%]"
+        },
+        {
+          "name": "keyword.operator.bitwise.oskl",
+          "match": "[&|^~]"
+        },
+        {
+          "name": "keyword.operator.assignment.oskl",
+          "match": "=(?![=>])"
+        },
+        {
+          "comment": "`=>` starts a lambda or an expression body. There is no `->` in Oskel.",
+          "name": "keyword.operator.arrow.oskl",
+          "match": "=>"
+        }
+      ]
+    },
+
+    "punctuation": {
+      "patterns": [
+        { "name": "punctuation.ellipsis.oskl", "match": "\\.\\.\\.|\\.\\.=|\\.\\." },
+        {
+          "name": "punctuation.section.parens.oskl",
+          "match": "[()]"
+        },
+        {
+          "name": "punctuation.section.brackets.oskl",
+          "match": "[\\[\\]]"
+        },
+        {
+          "name": "punctuation.section.braces.oskl",
+          "match": "[{}]"
+        },
+        {
+          "name": "punctuation.separator.oskl",
+          "match": "[,;]"
+        },
+        {
+          "name": "punctuation.terminator.oskl",
+          "match": "\\."
+        },
+        {
+          "name": "punctuation.section.ternary.oskl",
+          "match": "\\?"
+        },
+        {
+          "name": "punctuation.separator.colon.oskl",
+          "match": ":"
+        }
+      ]
+    }
+  }
+}

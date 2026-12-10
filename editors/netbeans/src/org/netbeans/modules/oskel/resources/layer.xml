@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE filesystem PUBLIC "-//NetBeans//DTD Filesystem 1.2//EN" "http://www.netbeans.org/dtds/filesystem-1_2.dtd">
+<filesystem>
+    <folder name="Editors">
+        <folder name="text">
+            <folder name="x-oskel">
+                <attr name="displayName" bundlevalue="org.netbeans.modules.oskel.Bundle#Editors/text/x-oskel"/>
+
+                <!-- Indentation, spaces and tab width: the defaults the language
+                     uses everywhere else (two spaces, no tabs). -->
+                <folder name="Preferences">
+                    <folder name="Defaults">
+                        <file name="org-netbeans-modules-oskel-preferences.xml" url="preferences.xml"/>
+                    </folder>
+                </folder>
+
+                <!-- Code templates: the same abbreviations the VS Code extension
+                     offers as snippets. -->
+                <folder name="CodeTemplates">
+                    <file name="oskel.xml" url="code-templates/oskel.xml"/>
+                </folder>
+
+                <!-- Templates are inserted by this completion provider; without
+                     the registration the CodeTemplates file above is inert. -->
+                <folder name="CompletionProviders">
+                    <file name="org-netbeans-modules-oskel-CodeTemplateCompletionProvider.instance">
+                        <attr name="instanceClass" stringvalue="org.netbeans.lib.editor.codetemplates.CodeTemplateCompletionProvider"/>
+                        <attr name="instanceOf" stringvalue="org.netbeans.spi.editor.completion.CompletionProvider"/>
+                    </file>
+                </folder>
+            </folder>
+        </folder>
+    </folder>
+</filesystem>
