@@ -3234,7 +3234,8 @@ StmtPtr Parser::parseDoWhile() {
   auto condition = parseExpression();
   consume(Tok::RParen, "expected ')' after the condition");
   match(Tok::Semicolon);
-  return makeStmt(DoWhileStmt{std::move(body), std::move(condition), {}}, keyword.line, keyword.col);
+  return makeStmt(DoWhileStmt{std::move(body), std::move(condition), {}}, keyword.line,
+                  keyword.col);
 }
 
 StmtPtr Parser::parseFor() {
