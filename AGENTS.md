@@ -3012,7 +3012,12 @@ corpus are clean.
   returns the outline through `oskel_frontend_document_symbols`: every
   top-level declaration, private names included, with class/struct/enum
   members as children; `symbolKind` in `lsp_completion.cpp` is the single
-  CompletionItemKind -> SymbolKind mapping, shared with `workspace/symbol`. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
+  CompletionItemKind -> SymbolKind mapping, shared with `workspace/symbol`.
+  `textDocument/foldingRange` answers through
+  `oskel_frontend_folding_ranges`: a multi-line brace block folds to the line
+  before its closing brace, and consecutive imports fold as one `imports`
+  region. It lexes instead of parsing, so a syntax error does not disable
+  folding. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
   `oskel.lsp_oskl` runs the same `tests/lsp_session.py` as the C++ server. On
   those platforms CMake installs the image as `oskel-lsp` beside its private
   `oskel-frontend` library; the image carries an `$ORIGIN` rpath (`@loader_path`

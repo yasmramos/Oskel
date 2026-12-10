@@ -1237,6 +1237,68 @@ std::vector<DocumentSymbol> documentSymbols(const std::string& source, const std
   return result;
 }
 
+std::vector<FoldingRange> foldingRanges(const std::string& source, const std::string& name) {
+  (void)name;
+  std::vector<FoldingRange> result;
+  std::vector<Token> tokens;
+  try {
+    tokens = lex(source);
+  } catch (const CompileError&) {
+    return result;
+  }
+
+  std::vector<int> braces;
+  for (const Token& token : tokens) {
+    if (token.is(Tok::LBrace)) {
+      braces.push_back(token.line);
+    } else if (token.is(Tok::RBrace) && !braces.empty()) {
+      const int open = braces.back();
+      braces.pop_back();
+      if (token.line - open >= 2) {
+        result.push_back({open - 1, token.line - 2, "region"});
+      }
+    }
+  }
+
+  size_t index = 0;
+  while (index < tokens.size()) {
+    if (!tokens[index].is(Tok::Import)) {
+      ++index;
+      continue;
+    }
+    const int start = tokens[index].line;
+    int end = start;
+    size_t next = index + 1;
+    while (next < tokens.size()) {
+      if (tokens[next].is(Tok::Semicolon)) {
+        end = tokens[next].line;
+        ++next;
+        break;
+      }
+      if (tokens[next].is(Tok::Eof)) break;
+      ++next;
+    }
+    while (next < tokens.size() && tokens[next].is(Tok::Import) && tokens[next].line <= end + 1) {
+      index = next;
+      ++next;
+      while (next < tokens.size()) {
+        if (tokens[next].is(Tok::Semicolon)) {
+          end = tokens[next].line;
+          ++next;
+          break;
+        }
+        if (tokens[next].is(Tok::Eof)) break;
+        ++next;
+      }
+    }
+    if (end - start >= 1) {
+      result.push_back({start - 1, end - 1, "imports"});
+    }
+    index = next;
+  }
+  return result;
+}
+
 Hover hover(const std::string& source, const std::string& name, int line, int character) {
   const Resolved resolved = resolveAt(source, name, line, character);
   Hover result;

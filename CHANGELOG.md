@@ -74,6 +74,12 @@ may change between minor versions.
   Oskel over the portable surface, so the VM, `oskel build` and WebAssembly
   agree on layout, display list, focus and interaction.
   `examples/ui/widgets_batch3.oskl` and its screenshot show the batch.
+- **Folding ranges in the language server.** `textDocument/foldingRange`
+  folds every multi-line brace block and each run of consecutive imports, with
+  the closing brace left visible. It uses the lexer rather than the parser, so
+  a document with a syntax error still folds. The ABI endpoint is
+  `oskel_frontend_folding_ranges`, shared by the C++ server and the Oskel image.
+
 - **Document symbols in the language server.** `textDocument/documentSymbol`
   returns the file outline: every top-level declaration, private names
   included, with class, struct and enum members as children. Each node carries

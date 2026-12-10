@@ -98,6 +98,18 @@ int symbolKind(int completionKind);
 // included, with class/struct/enum members as children.
 std::vector<DocumentSymbol> documentSymbols(const std::string& source, const std::string& name);
 
+// One `textDocument/foldingRange` result. Lines are zero-based, like LSP.
+struct FoldingRange {
+  int startLine = 0;
+  int endLine = 0;
+  std::string kind;
+};
+
+// Foldable regions: a multi-line brace block and a run of consecutive imports.
+// Uses the lexer rather than the parser, so a document with a syntax error still
+// folds.
+std::vector<FoldingRange> foldingRanges(const std::string& source, const std::string& name);
+
 struct Hover {
   bool found = false;
   std::string contents;
