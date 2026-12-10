@@ -254,6 +254,21 @@ void testProjectNavigation() {
   assert(contains(symbols, "\"name\":\"_hidden\""));
   assert(contains(symbols, "\"selectionRange\":"));
 
+  const std::string highlighted =
+      "fn helper(value: int): int {\n"
+      "  return value;\n"
+      "}\n"
+      "\n"
+      "fn main(): void {\n"
+      "  let total: int = helper(1);\n"
+      "  print(helper(total));\n"
+      "}\n";
+  const std::string highlights =
+      resultText(oskel_frontend_document_highlights(highlighted.c_str(), name.c_str(), 5, 20));
+  assert(contains(highlights, "\"highlights\":"));
+  assert(contains(highlights, "\"kind\":3"));
+  assert(contains(highlights, "\"kind\":2"));
+
   const std::string foldable =
       "import std.math;\n"
       "import std.io;\n"

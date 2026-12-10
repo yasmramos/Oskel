@@ -1,0 +1,152 @@
+// `std.ui.widgets.OtpInput` is a class module: one file, one public class.
+
+import std.ui.widgets.TextField as TextField;
+import std.ui.widgets.internal as internal;
+
+// A fixed-length numeric code drawn as one box per digit. The field is still a
+// `TextField`, so focus, caret, paste and undo keep working; `insert` filters
+// non-digits and stops at `digits`, and `onComplete(code)` runs once when the
+// last box is filled.
+class OtpInput extends TextField {
+  digits: int = 6;
+  onComplete: function = nil;
+  completed: bool = false;
+  boxBackground: int = 0xFFF9FAFB;
+  boxBorder: int = 0xFFE5E7EB;
+  boxColor: int = 0xFF111827;
+  boxFocusColor: int = 0xFF111827;
+  boxRadius: int = 8;
+
+  fn init(digits: int, onChange: function) {
+    super("", "", onChange);
+    self.digits = digits > 0 ? digits : 6;
+    self.size = 18;
+    self.padding = 0;
+  }
+
+  fn measure(maxWidth: int, measure: function): array {
+    var width = self.digits * 46 + (self.digits - 1) * 6;
+    if (width > maxWidth) {
+      width = maxWidth;
+    }
+    return [width, int(self.size * 1.8) + 16];
+  }
+
+  fn withComplete(callback: function) {
+    self.onComplete = callback;
+    return self;
+  }
+
+  fn code(): string {
+    return self.value;
+  }
+
+  fn setCode(code: string): bool {
+    var next = "";
+    var i = 0;
+    while (i < len(code) && len(next) < self.digits) {
+      let c = code[i];
+      if (c >= "0" && c <= "9") {
+        next = next + c;
+      }
+      i = i + 1;
+    }
+    let changed = next != self.value;
+    self.value = next;
+    self.caret = len(next);
+    self.anchor = self.caret;
+    self.completed = len(next) == self.digits;
+    if (changed && self.onChange != nil) {
+      self.onChange(next);
+    }
+    if (self.completed && self.onComplete != nil) {
+      self.onComplete(next);
+    }
+    return changed;
+  }
+
+  fn clear(): bool {
+    if (self.value == "") {
+      return false;
+    }
+    self.value = "";
+    self.caret = 0;
+    self.anchor = 0;
+    self.completed = false;
+    if (self.onChange != nil) {
+      self.onChange("");
+    }
+    return true;
+  }
+
+  fn insert(text: string): bool {
+    var next = "";
+    var i = 0;
+    while (i < len(text)) {
+      let c = text[i];
+      if (c >= "0" && c <= "9") {
+        next = next + c;
+      }
+      i = i + 1;
+    }
+    if (next == "") {
+      return false;
+    }
+    let room = self.digits - len(self.value);
+    if (room <= 0) {
+      return false;
+    }
+    if (len(next) > room) {
+      next = next[0:room];
+    }
+    let changed = super.insert(next);
+    if (!changed) {
+      return false;
+    }
+    if (len(self.value) == self.digits && !self.completed) {
+      self.completed = true;
+      if (self.onComplete != nil) {
+        self.onComplete(self.value);
+      }
+    }
+    return true;
+  }
+
+  fn backspace(): bool {
+    self.completed = false;
+    return super.backspace();
+  }
+
+  fn collect(out: array) {
+    let value = self.value;
+    let gap = 6;
+    var boxWidth = int((self.w - gap * (self.digits - 1)) / self.digits);
+    if (boxWidth > 52) {
+      boxWidth = 52;
+    }
+    let total = boxWidth * self.digits + gap * (self.digits - 1);
+    let startX = self.x + int((self.w - total) / 2);
+    var i = 0;
+    while (i < self.digits) {
+      let x = startX + i * (boxWidth + gap);
+      let fill = self.disabled ? self.disabledBackground : self.boxBackground;
+      let border = self.disabled ? self.disabledColor : self.boxBorder;
+      internal.pushRound(out, "rect", x, self.y, boxWidth, self.h, border, "",
+            0, self.boxRadius);
+      internal.pushRound(out, "rect", x + 1, self.y + 1, boxWidth - 2,
+            self.h - 2, fill, "", 0, self.boxRadius - 1);
+      if (i < len(value)) {
+        let color = self.disabled ? self.disabledColor : self.boxColor;
+        internal.push(out, "text", x + int(boxWidth / 2) - 5,
+              self.y + int((self.h + self.size) / 2), boxWidth - 10, self.size,
+              color, value[i], self.size);
+      }
+      if (self.focus && !self.disabled && i == len(value) &&
+          len(value) < self.digits) {
+        internal.push(out, "focus", x, self.y, boxWidth, self.h,
+              self.boxFocusColor, "", 2);
+      }
+      i = i + 1;
+    }
+  }
+}

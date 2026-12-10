@@ -10,6 +10,27 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Carousel.** `std.ui.Carousel` shows one slide at a time with `<`/`>`
+  controls and an `n / total` label. `next()`, `previous()` and `goTo(i)` wrap
+  in both directions, `current()`, `count()` and `index` read it, and
+  `onChange(index)` runs after every move. It is plain Oskel over the portable
+  surface; `examples/ui/carousel.oskl` and its screenshot show a small gallery.
+- **One-time-code input.** `std.ui.OtpInput` draws a fixed-length numeric
+  code as one box per digit. It stays a `TextField`, so focus, paste and undo
+  keep working; `insert` drops non-digits and stops at the length,
+  `withComplete(onComplete)` runs once the last box fills, and `code()`,
+  `setCode()` and `clear()` read or replace it. It is plain Oskel over the
+  portable surface; `examples/ui/otp_input.oskl` and its screenshot show a
+  verification screen.
+- **Search field.** `std.ui.SearchField` extends `TextField` with an `x`
+  clear control and a `withSearch(onSearch)` callback that runs on Return and
+  on clear. It is plain Oskel over the portable surface;
+  `examples/ui/search_field.oskl` and its screenshot show a package search.
+- **Password field.** `std.ui.PasswordField` is a `TextField` that masks one
+  character per input and offers a `show`/`hide` control at its right edge.
+  `reveal`/`withReveal(true)` toggle it, while `text()` keeps returning the
+  real value. It is plain Oskel over the portable surface;
+  `examples/ui/password_field.oskl` and its screenshot show a sign-in form.
 - **Transfer list.** `std.ui.TransferList` shows two `List`s with move
   buttons between them. `items()` reads the picked column, the single and
   bulk moves keep both columns in sync, and `onChange` runs after every move.
@@ -133,6 +154,12 @@ may change between minor versions.
   Oskel over the portable surface, so the VM, `oskel build` and WebAssembly
   agree on layout, display list, focus and interaction.
   `examples/ui/widgets_batch3.oskl` and its screenshot show the batch.
+- **Document highlights in the language server.** `textDocument/documentHighlight`
+  returns every occurrence of the symbol under the cursor in the open document.
+  It reuses the references resolver and marks the declaration and assignments
+  as writes, other uses as reads. The ABI endpoint is
+  `oskel_frontend_document_highlights`, shared by the C++ server and the Oskel
+  image.
 - **Folding ranges in the language server.** `textDocument/foldingRange`
   folds every multi-line brace block and each run of consecutive imports, with
   the closing brace left visible. It uses the lexer rather than the parser, so
