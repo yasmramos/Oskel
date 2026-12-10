@@ -10,6 +10,11 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Carousel.** `std.ui.Carousel` shows one slide at a time with `<`/`>`
+  controls and an `n / total` label. `next()`, `previous()` and `goTo(i)` wrap
+  in both directions, `current()`, `count()` and `index` read it, and
+  `onChange(index)` runs after every move. It is plain Oskel over the portable
+  surface; `examples/ui/carousel.oskl` and its screenshot show a small gallery.
 - **One-time-code input.** `std.ui.OtpInput` draws a fixed-length numeric
   code as one box per digit. It stays a `TextField`, so focus, paste and undo
   keep working; `insert` drops non-digits and stops at the length,

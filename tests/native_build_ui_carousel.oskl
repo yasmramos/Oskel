@@ -1,0 +1,69 @@
+// One slide at a time with wrapping previous/next controls.
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+var changes = 0;
+var last = -1;
+
+fn onChange(index: int): void {
+  changes = changes + 1;
+  last = index;
+}
+
+fn main(): void {
+  let carousel = ui.Carousel([
+    ui.Text("First", 20),
+    ui.Text("Second", 20),
+    ui.Text("Third", 20),
+  ], onChange);
+  let root = ui.Window("Carousel", 640, 360,
+    ui.Padding(24, ui.Column(12, [
+      ui.Text("Gallery", 18),
+      carousel,
+    ])));
+  ui.layout(root, 640, 360);
+
+  assertEq(type(carousel), "Carousel");
+  assertEq(carousel.count(), 3);
+  assertEq(carousel.index, 0);
+  assertEq(carousel.viewport.child.content, "First");
+  assertEq(carousel.controls.children[1].content, "1 / 3");
+
+  assertEq(carousel.next(), true);
+  assertEq(carousel.index, 1);
+  assertEq(carousel.viewport.child.content, "Second");
+  assertEq(changes, 1);
+  assertEq(last, 1);
+
+  assertEq(carousel.previous(), true);
+  assertEq(carousel.previous(), true);
+  assertEq(carousel.index, 2);
+  assertEq(carousel.viewport.child.content, "Third");
+  assertEq(carousel.controls.children[1].content, "3 / 3");
+
+  assertEq(carousel.next(), true);
+  assertEq(carousel.index, 0);
+  assertEq(carousel.goTo(2), true);
+  assertEq(carousel.goTo(2), false);
+  assertEq(carousel.goTo(-1), false);
+  assertEq(carousel.goTo(-2), true);
+  assertEq(carousel.index, 1);
+
+  let empty = ui.Carousel([], nil);
+  assertEq(empty.count(), 0);
+  assertEq(empty.next(), false);
+  assertEq(empty.viewport.child.content, "No slides");
+
+  let theme = ui.darkTheme();
+  ui.applyTheme(root, theme);
+  assertEq(carousel.controls.children[1].color, theme.text);
+
+  print("ui carousel ok");
+}
+
+main();
