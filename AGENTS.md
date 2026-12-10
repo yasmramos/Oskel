@@ -2933,7 +2933,10 @@ corpus are clean.
   Workspace roots come from `rootUri`/`rootPath`, `initializationOptions` and
   `workspace/didChangeConfiguration` through
   `oskel_frontend_set_project_config`; an empty `moduleRoot`/`packagesDir`
-  falls back to the document directory and `$OSKEL_MODULE_ROOT`/`$OSKEL_PACKAGES`. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
+  falls back to the document directory and `$OSKEL_MODULE_ROOT`/`$OSKEL_PACKAGES`.
+  `workspace/symbol` scans the same root through
+  `oskel_frontend_workspace_symbols`; it parses every `.oskl` file, skips VCS,
+  build and dependency directories and caps the answer at 200. CMake builds it as `oskel-lsp-oskl` (x86-64 only) and
   `oskel.lsp_oskl` runs the same `tests/lsp_session.py` as the C++ server. On
   those platforms CMake installs the image as `oskel-lsp` beside its private
   `oskel-frontend` library; the image carries an `$ORIGIN` rpath (`@loader_path`

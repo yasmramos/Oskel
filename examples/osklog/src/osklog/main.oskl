@@ -71,14 +71,29 @@ fn _validOutput(name: string): bool {
   return ["table", "json", "csv", "raw"].contains(name);
 }
 
+// A count over one JSON-lines line. It answers the same predicate as
+// `handleRow` without building a row map, because a count never reads one.
+fn handleJsonCount(line: string, config: map, ctx: map): bool {
+  if (int(config.limit) > 0 && int(ctx.count) >= int(config.limit)) {
+    return false;
+  }
+  if (config.regex != nil && !std.regex.test(config.regex, line)) {
+    return true;
+  }
+  if (!matchesAllText(line, config.conditions)) {
+    return true;
+  }
+  ctx.count = int(ctx.count) + 1;
+  return true;
+}
+
 // One JSON-lines line. A count query keeps only a scalar in `ctx`, so the row
 // map and the scanner's temporaries can be handed back as soon as the line is
 // done; table and stats output keep what they build and cannot use the scope.
 fn handleJsonLine(line: string, config: map, ctx: map, scoped: bool): bool {
   if (scoped) {
     let mark = arenaMark();
-    let row = {record: nil, raw: line, json: true};
-    let keep = handleRow(row, config, ctx);
+    let keep = handleJsonCount(line, config, ctx);
     arenaRelease(mark);
     return keep;
   }

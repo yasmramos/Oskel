@@ -169,6 +169,48 @@ run_oskelp(run -- --no-color -c -w status>=500 samples/stress.jsonl)
 require_success("VM stress count")
 require_same("VM and native stress count" "${run_out}" "${native_stress}")
 
+# The count path stops at --limit before it scans another line.
+run_native(--no-color -c -n 2 -w status>=500 samples/stress.jsonl)
+require_success("native count limit")
+require_contains("native count limit" "${run_out}" "2")
+set(native_limit "${run_out}")
+run_oskelp(run -- --no-color -c -n 2 -w status>=500 samples/stress.jsonl)
+require_success("VM count limit")
+require_same("VM and native count limit" "${run_out}" "${native_limit}")
+
+# A string equality compares the field bytes in place. The escaped value takes
+# the decoding fallback, so both paths keep the same answer.
+file(WRITE "${project}/samples/strings.jsonl"
+  "{\"level\":\"info\",\"msg\":\"plain\"}\n"
+  "{\"level\":\"error\",\"msg\":\"a\\u0062\"}\n")
+run_native(--no-color -c -w level=info samples/strings.jsonl)
+require_success("native string equality")
+require_contains("native string equality" "${run_out}" "1")
+set(native_string_eq "${run_out}")
+run_oskelp(run -- --no-color -c -w level=info samples/strings.jsonl)
+require_success("VM string equality")
+require_same("VM and native string equality" "${run_out}" "${native_string_eq}")
+
+run_native(--no-color -c -w level!=info samples/strings.jsonl)
+require_success("native string inequality")
+require_contains("native string inequality" "${run_out}" "1")
+
+run_native(--json -s level -w level=info samples/strings.jsonl)
+require_success("native string projection")
+require_contains("native string projection" "${run_out}" "{\"level\":\"info\"}")
+set(native_string_projection "${run_out}")
+run_oskelp(run -- --json -s level -w level=info samples/strings.jsonl)
+require_success("VM string projection")
+require_same("VM and native string projection" "${run_out}" "${native_string_projection}")
+
+run_native(--no-color -c -w msg=ab samples/strings.jsonl)
+require_success("native escaped string equality")
+require_contains("native escaped string equality" "${run_out}" "1")
+set(native_escaped "${run_out}")
+run_oskelp(run -- --no-color -c -w msg=ab samples/strings.jsonl)
+require_success("VM escaped string equality")
+require_same("VM and native escaped string equality" "${run_out}" "${native_escaped}")
+
 run_native(--no-color -c --stats latency_ms samples/access.log)
 require_success("native count with stats")
 require_contains("native count with stats" "${run_out}" "10")

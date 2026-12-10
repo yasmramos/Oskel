@@ -29,6 +29,7 @@ extern "C" {
   fn oskel_frontend_rename_project(source: cstring, name: cstring, argv0: cstring, line: int32,
   character: int32, new_name: cstring): ptr;
   fn oskel_frontend_set_project_config(module_root: cstring, packages_dir: cstring): void;
+  fn oskel_frontend_workspace_symbols(root: cstring, query: cstring): ptr;
   fn oskel_frontend_read_stdin(length: int32): ptr;
   fn oskel_frontend_result_json(result: ptr): cstring;
   fn oskel_frontend_result_free(result: ptr): void;
@@ -37,6 +38,7 @@ extern "C" {
 
 let documents: map = {};
 var workspaceRoot: string = "";
+var firstDocumentPath: string = "";
 
 // --- small string helpers ---------------------------------------------------
 
@@ -162,6 +164,20 @@ fn _pathToUri(path: string): string {
     return "file://" + text;
   }
   return "file:///" + text;
+}
+
+fn _parentDirectory(path: string): string {
+  var end = len(path) - 1;
+  while (end >= 0 && (path[end] == "/" || path[end] == "\\")) {
+    end = end - 1;
+  }
+  while (end >= 0 && path[end] != "/" && path[end] != "\\") {
+    end = end - 1;
+  }
+  if (end < 0) {
+    return "";
+  }
+  return path[0: end];
 }
 
 // --- LSP positions ----------------------------------------------------------
@@ -472,6 +488,9 @@ fn _openDocument(message: map): void {
     return;
   }
   let opened = {uri: str(uri), text: str(text), version: _intOr(document["version"], 0)};
+  if (firstDocumentPath == "") {
+    firstDocumentPath = _uriToPath(str(uri));
+  }
   documents[opened["uri"]] = opened;
   _publishDiagnostics(opened);
 }
@@ -601,6 +620,30 @@ fn _definition(id: any, document: map, position: map): void {
   _sendResult(id, [{uri: _pathToUri(str(result["file"])), range: result["range"]}]);
 }
 
+fn _workspaceSymbols(id: any, message: map): void {
+  var query = "";
+  let params = message["params"];
+  if (type(params) == "map" && type(params["query"]) == "string") {
+    query = str(params["query"]);
+  }
+  var root = workspaceRoot;
+  if (root == "" && firstDocumentPath != "") {
+    root = _parentDirectory(firstDocumentPath);
+  }
+  let result = _query(oskel_frontend_workspace_symbols(root, query));
+  var symbols = [];
+  if (result != nil && type(result["symbols"]) == "array") {
+    for entry in result["symbols"] {
+      symbols[len(symbols)] = {
+        name: entry["name"],
+        kind: entry["kind"],
+        location: {uri: _pathToUri(str(entry["file"])), range: entry["range"]}
+      };
+    }
+  }
+  _sendResult(id, symbols);
+}
+
 fn _prepareRename(id: any, document: map, position: map): void {
   let text = str(document["text"]);
   let result = _query(oskel_frontend_prepare_rename_project(text, _uriToPath(str(document["uri"])),
@@ -686,6 +729,7 @@ fn _initialize(id: any, message: map): void {
     signatureHelpProvider: {triggerCharacters: ["(", ","], retriggerCharacters: [","]},
     hoverProvider: true,
     definitionProvider: true,
+    workspaceSymbolProvider: true,
     renameProvider: {prepareProvider: true}
   };
   let result = {
@@ -760,6 +804,12 @@ fn main(): void {
     if (name == "initialize") {
       if (id != nil) {
         _initialize(id, message);
+      }
+      continue;
+    }
+    if (name == "workspace/symbol") {
+      if (id != nil) {
+        _workspaceSymbols(id, message);
       }
       continue;
     }

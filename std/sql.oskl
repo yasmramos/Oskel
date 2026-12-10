@@ -25,7 +25,9 @@
 // builders (`select`, `insert`, `insertMany`, `upsert`, `update`,
 // `deleteFrom`), which stay public for a condition assembled from data; both
 // bind every value as `?N` and quote every name. `case_(alias)` builds a
-// searched CASE column with the same `when`/`then` grammar. A builder takes `with` (a `{name, query, columns}` CTE
+// searched CASE column with the same `when`/`then` grammar, `union`/`unionAll`
+// compose a statement with another, and `insertFrom` copies the rows a
+// statement selects. A builder takes `with` (a `{name, query, columns}` CTE
 // list), a condition takes a `query` for `IN (SELECT ...)` and `EXISTS`, a
 // select column takes a searched `CASE`, `union` composes statements, and a
 // write takes `returning`. `minify` and `format` normalise the whitespace of a
@@ -1314,62 +1316,74 @@ fn _renderColumns(entries: array, st: map, who: string): string {
 }
 
 @MustUse
-fn _renderOrder(entry: any, who: string): string {
+fn _renderOrder(entry: any, st: map, who: string): string {
   if (type(entry) == "string") {
     return quoteName(entry);
   }
-  if (type(entry) == "map") {
-    var text = "";
-    if ("sql" in entry && entry["sql"] != nil) {
-      text = _sqlField(entry, who);
-    } else {
-      text = quoteName(_textField(entry, "column", who));
-    }
-    if ("desc" in entry && entry["desc"] != nil) {
-      let desc = entry["desc"];
-      if (type(desc) != "bool") {
-        panic(who + ": 'desc' must be a boolean");
-      }
-      if (desc) {
-        text = text + " DESC";
-      }
-    }
-    return text;
+  if (type(entry) != "map") {
+    panic(who + ": an order entry must be a name or {column|sql|cases, desc}");
   }
-  panic(who + ": an order entry must be a name or {column|sql, desc}");
-  return "";
+  var desc = false;
+  if ("desc" in entry && entry["desc"] != nil) {
+    let flag = entry["desc"];
+    if (type(flag) != "bool") {
+      panic(who + ": 'desc' must be a boolean");
+    }
+    desc = flag;
+  }
+  var text = "";
+  if ("column" in entry) {
+    text = _renderExpr(entry["column"], st, who);
+  } else {
+    text = _renderExpr(entry, st, who);
+  }
+  if (desc) {
+    text = text + " DESC";
+  }
+  return text;
 }
 
+// A column-shaped entry rendered without its alias, for ORDER BY and GROUP BY,
+// where an `AS` is not valid SQL.
 @MustUse
-fn _renderOrderBy(entries: array, who: string): string {
+fn _renderExpr(entry: any, st: map, who: string): string {
+  if (type(entry) == "string") {
+    return quoteName(entry);
+  }
+  if (type(entry) != "map") {
+    panic(who + ": expected a column name, a {sql} expression or a CASE");
+  }
+  if ("cases" in entry) {
+    return _renderCase(entry, st, who);
+  }
+  if ("sql" in entry && entry["sql"] != nil) {
+    return _sqlField(entry, who);
+  }
+  return quoteName(_textField(entry, "column", who));
+}
+@MustUse
+fn _renderOrderBy(entries: array, st: map, who: string): string {
   if (len(entries) == 0) {
     panic(who + ": 'orderBy' needs at least one entry");
   }
   let out = [];
   var i = 0;
   while (i < len(entries)) {
-    out[len(out)] = _renderOrder(entries[i], who);
+    out[len(out)] = _renderOrder(entries[i], st, who);
     i = i + 1;
   }
   return out.join(", ");
 }
 
 @MustUse
-fn _renderGroupBy(entries: array, who: string): string {
+fn _renderGroupBy(entries: array, st: map, who: string): string {
   if (len(entries) == 0) {
     panic(who + ": 'groupBy' needs at least one entry");
   }
   let out = [];
   var i = 0;
   while (i < len(entries)) {
-    let entry = entries[i];
-    if (type(entry) == "string") {
-      out[len(out)] = quoteName(entry);
-    } else if (type(entry) == "map") {
-      out[len(out)] = _sqlField(entry, who);
-    } else {
-      panic(who + ": a group entry must be a name or {sql}");
-    }
+    out[len(out)] = _renderExpr(entries[i], st, who);
     i = i + 1;
   }
   return out.join(", ");
@@ -1627,14 +1641,14 @@ fn select(options: map): map {
   }
   if ("groupBy" in options && options["groupBy"] != nil) {
     sql = sql + " GROUP BY " +
-      _renderGroupBy(_optionArray(options, "groupBy", who), who);
+      _renderGroupBy(_optionArray(options, "groupBy", who), st, who);
   }
   if ("having" in options && options["having"] != nil) {
     sql = sql + " HAVING " + _renderCondition(options["having"], st);
   }
   if ("orderBy" in options && options["orderBy"] != nil) {
     sql = sql + " ORDER BY " +
-      _renderOrderBy(_optionArray(options, "orderBy", who), who);
+      _renderOrderBy(_optionArray(options, "orderBy", who), st, who);
   }
   sql = sql + _renderLimitOffset(options, who);
   return _withStatement(options, sql, st.params, who);
@@ -1666,7 +1680,11 @@ fn insert(options: map): map {
     panic(who + ": the row is empty");
   }
   let res = _insertRows(table, columns, [values], who);
-  return _withStatement(options, res.sql + _returningClause(options, who),
+  var sql = res.sql;
+  if (_optionFlag(options, "nothing", who)) {
+    sql = sql + " ON CONFLICT DO NOTHING";
+  }
+  return _withStatement(options, sql + _returningClause(options, who),
     res.params, who);
 }
 
@@ -1706,7 +1724,11 @@ fn insertMany(options: map): map {
     i = i + 1;
   }
   let res = _insertRows(table, columns, rows, who);
-  return _withStatement(options, res.sql + _returningClause(options, who),
+  var sql = res.sql;
+  if (_optionFlag(options, "nothing", who)) {
+    sql = sql + " ON CONFLICT DO NOTHING";
+  }
+  return _withStatement(options, sql + _returningClause(options, who),
     res.params, who);
 }
 
@@ -1743,8 +1765,14 @@ fn upsert(options: map): map {
     conflict = _optionArray(options, "conflict", who);
     _checkNames(conflict, columns, who, "conflict");
   }
+  let nothing = _optionFlag(options, "nothing", who);
+  if (nothing && "update" in options && options["update"] != nil) {
+    panic(who + ": 'nothing' and 'update' are mutually exclusive");
+  }
   var update = [];
-  if ("update" in options && options["update"] != nil) {
+  if (nothing) {
+    update = [];
+  } else if ("update" in options && options["update"] != nil) {
     update = _optionArray(options, "update", who);
     if (len(update) == 0) {
       panic(who + ": 'update' needs at least one column");
@@ -1775,16 +1803,81 @@ fn upsert(options: map): map {
   if (len(conflict) > 0) {
     sql = sql + " (" + _quoteIdentList(conflict) + ")";
   }
-  let assignments = [];
-  i = 0;
-  while (i < len(update)) {
-    assignments[len(assignments)] = quoteIdent(update[i]) + " = excluded." +
-      quoteIdent(update[i]);
-    i = i + 1;
+  if (nothing) {
+    sql = sql + " DO NOTHING";
+  } else {
+    let assignments = [];
+    i = 0;
+    while (i < len(update)) {
+      assignments[len(assignments)] = quoteIdent(update[i]) + " = excluded." +
+        quoteIdent(update[i]);
+      i = i + 1;
+    }
+    sql = sql + " DO UPDATE SET " + assignments.join(", ");
   }
-  sql = sql + " DO UPDATE SET " + assignments.join(", ");
   sql = sql + _returningClause(options, who);
   return _withStatement(options, sql, st.params, who);
+}
+
+@MustUse
+fn _optionFlag(options: map, key: string, who: string): bool {
+  if (!(key in options) || options[key] == nil) {
+    return false;
+  }
+  let flag = options[key];
+  if (type(flag) != "bool") {
+    panic(who + ": '" + key + "' must be a boolean");
+  }
+  return flag;
+}
+
+// Builds `INSERT INTO t [(columns)] SELECT ...` from `{table, query,
+// columns?}`; the query's parameters become the statement's.
+@MustUse
+fn insertSelect(options: map): map {
+  let who = "std.sql.insertSelect";
+  if (type(options) != "map") {
+    panic(who + ": expected an options map");
+  }
+  let table = _optionText(options, "table", who);
+  if (!("query" in options) || options["query"] == nil) {
+    panic(who + ": 'query' is required");
+  }
+  let query = options["query"];
+  if (type(query) != "map") {
+    panic(who + ": 'query' must be a {sql, params} map");
+  }
+  let text = _textField(query, "sql", who);
+  var values = [];
+  if ("params" in query && query["params"] != nil) {
+    let params = query["params"];
+    if (type(params) != "array") {
+      panic(who + ": the 'query' params must be an array");
+    }
+    values = params;
+  }
+  _checkParamCount(text, values, who);
+  var sql = "INSERT INTO " + quoteName(table);
+  if ("columns" in options && options["columns"] != nil) {
+    let columns = _optionArray(options, "columns", who);
+    if (len(columns) == 0) {
+      panic(who + ": 'columns' needs at least one entry");
+    }
+    var i = 0;
+    while (i < len(columns)) {
+      if (type(columns[i]) != "string") {
+        panic(who + ": 'columns' must hold names");
+      }
+      i = i + 1;
+    }
+    sql = sql + " (" + _quoteIdentList(columns) + ")";
+  }
+  sql = sql + " " + _shiftParams(text, 0, who);
+  if (_optionFlag(options, "nothing", who)) {
+    sql = sql + " ON CONFLICT DO NOTHING";
+  }
+  sql = sql + _returningClause(options, who);
+  return _withStatement(options, sql, values, who);
 }
 
 @MustUse
@@ -1860,7 +1953,7 @@ fn update(options: map): map {
   }
   if ("orderBy" in options && options["orderBy"] != nil) {
     sql = sql + " ORDER BY " +
-      _renderOrderBy(_optionArray(options, "orderBy", who), who);
+      _renderOrderBy(_optionArray(options, "orderBy", who), st, who);
   }
   sql = sql + _renderLimitOffset(options, who);
   sql = sql + _returningClause(options, who);
@@ -1883,7 +1976,7 @@ fn deleteFrom(options: map): map {
   }
   if ("orderBy" in options && options["orderBy"] != nil) {
     sql = sql + " ORDER BY " +
-      _renderOrderBy(_optionArray(options, "orderBy", who), who);
+      _renderOrderBy(_optionArray(options, "orderBy", who), st, who);
   }
   sql = sql + _renderLimitOffset(options, who);
   sql = sql + _returningClause(options, who);
@@ -1939,7 +2032,7 @@ fn union(options: map): map {
   var sql = parts.join(joiner);
   if ("orderBy" in options && options["orderBy"] != nil) {
     sql = sql + " ORDER BY " +
-      _renderOrderBy(_optionArray(options, "orderBy", who), who);
+      _renderOrderBy(_optionArray(options, "orderBy", who), st, who);
   }
   sql = sql + _renderLimitOffset(options, who);
   return _withStatement(options, sql, st.params, who);
@@ -2188,6 +2281,8 @@ class _Builder {
   setValues: any;
   conflictCols: array;
   updateCols: array;
+  queryValue: any;
+  nothingFlag: bool;
   pendingCondition: bool;
 
   fn init(tableName: string): void {
@@ -2210,6 +2305,8 @@ class _Builder {
     self.setValues = nil;
     self.conflictCols = [];
     self.updateCols = [];
+    self.queryValue = nil;
+    self.nothingFlag = false;
     self.pendingCondition = false;
   }
 
@@ -2243,6 +2340,14 @@ class _Builder {
     return b;
   }
 
+  // `INSERT INTO t SELECT ...`; the query may be a builder or a built map.
+  fn insertFrom(query: map): any {
+    let b = self._clone();
+    b.verb = "insertSelect";
+    b.queryValue = _asBuilt(query);
+    return b;
+  }
+
   fn update(values: map): any {
     let b = self._clone();
     b.verb = "update";
@@ -2254,6 +2359,17 @@ class _Builder {
     let b = self._clone();
     b.verb = "delete";
     return b;
+  }
+
+  // `INSERT ... ON CONFLICT DO NOTHING`, on an insert, insertMany or upsert.
+  fn doNothing(): any {
+    if (self.verb != "insert" && self.verb != "insertMany" &&
+        self.verb != "upsert") {
+      panic("std.sql.table: 'doNothing' needs an insert, insertMany or " +
+        "upsert");
+    }
+    self.nothingFlag = true;
+    return self;
   }
 
   fn alias(name: string): any {
@@ -2344,9 +2460,22 @@ class _Builder {
     return self;
   }
 
+  fn union(query: map): any {
+    return _Union(self.build(), query);
+  }
+
+  fn unionAll(query: map): any {
+    return _Union(self.build(), query).all();
+  }
+
   fn having(column: string): any {
     self._markPending();
     return _Condition(self, "having", column, "and");
+  }
+
+  fn havingRaw(sql: string): any {
+    self._addHaving("and", {op: "raw", sql: sql});
+    return self;
   }
 
   fn havingOr(column: string): any {
@@ -2354,22 +2483,22 @@ class _Builder {
     return _Condition(self, "having", column, "or");
   }
 
-  fn orderBy(column: string, direction: string): any {
-    var desc = false;
-    if (direction == "desc") {
-      desc = true;
-    } else if (direction != "" && direction != "asc") {
-      panic("std.sql.table: an order direction must be 'asc' or 'desc'");
+  fn orderBy(column: any, direction: string): any {
+    let kind = type(column);
+    if (kind != "string" && kind != "map") {
+      panic("std.sql.table: an order entry must be a column name, " +
+        "a {sql} expression or a CASE");
     }
-    self.orderBys[len(self.orderBys)] = {column: column, desc: desc};
+    self.orderBys[len(self.orderBys)] = {column: column,
+      desc: _orderDesc(direction, "std.sql.table")};
     return self;
   }
 
-  fn orderAsc(column: string): any {
+  fn orderAsc(column: any): any {
     return self.orderBy(column, "asc");
   }
 
-  fn orderDesc(column: string): any {
+  fn orderDesc(column: any): any {
     return self.orderBy(column, "desc");
   }
 
@@ -2414,6 +2543,7 @@ class _Builder {
       return insert({
         table: self.tableName,
         row: self.rowValues,
+        nothing: self.nothingFlag,
         returning: _arrayOrNil(self.returningCols),
         with: _arrayOrNil(self.withEntries),
       });
@@ -2423,6 +2553,18 @@ class _Builder {
         table: self.tableName,
         columns: self.columnsList,
         rows: self.rowsValues,
+        nothing: self.nothingFlag,
+        with: _arrayOrNil(self.withEntries),
+      });
+    }
+
+    if (self.verb == "insertSelect") {
+      return insertSelect({
+        table: self.tableName,
+        columns: _arrayOrNil(self.columnsList),
+        query: self.queryValue,
+        nothing: self.nothingFlag,
+        returning: _arrayOrNil(self.returningCols),
         with: _arrayOrNil(self.withEntries),
       });
     }
@@ -2432,6 +2574,7 @@ class _Builder {
         row: self.rowValues,
         conflict: _arrayOrNil(self.conflictCols),
         update: _arrayOrNil(self.updateCols),
+        nothing: self.nothingFlag,
         returning: _arrayOrNil(self.returningCols),
         with: _arrayOrNil(self.withEntries),
       });
@@ -2460,7 +2603,7 @@ class _Builder {
       });
     }
     panic("std.sql.table: no statement was started (call select, insert, " +
-      "insertMany, upsert, update or delete)");
+      "insertFrom, insertMany, upsert, update or delete)");
     return {};
   }
 
@@ -2485,6 +2628,8 @@ class _Builder {
     b.setValues = self.setValues;
     b.conflictCols = _copyArray(self.conflictCols);
     b.updateCols = _copyArray(self.updateCols);
+    b.queryValue = self.queryValue;
+    b.nothingFlag = self.nothingFlag;
     b.pendingCondition = self.pendingCondition;
     return b;
   }
@@ -2517,6 +2662,93 @@ class _Builder {
     }
     let ons = self.joins[last]["ons"];
     ons[len(ons)] = {joiner: joiner, cond: cond};
+  }
+}
+
+// A compound statement: `q1.union(q2).orderDesc("id").limit(5).build()`.
+// `union`/`unionAll` append a member and the flag applies to the whole
+// compound, which is what the map layer's single `all` expresses.
+class _Union {
+  queries: array;
+  allRows: bool;
+  orderBys: array;
+  limitValue: int;
+  offsetValue: int;
+  withEntries: array;
+
+  fn init(first: map, second: map): void {
+    self.queries = [_asBuilt(first), _asBuilt(second)];
+    self.allRows = false;
+    self.orderBys = [];
+    self.limitValue = -1;
+    self.offsetValue = -1;
+    self.withEntries = [];
+  }
+
+  fn union(query: map): any {
+    self._append(query);
+    return self;
+  }
+
+  fn unionAll(query: map): any {
+    self.allRows = true;
+    self._append(query);
+    return self;
+  }
+
+  fn all(): any {
+    self.allRows = true;
+    return self;
+  }
+
+  fn with(name: string, query: map, columns: array): any {
+    self.withEntries[len(self.withEntries)] = {name: name, query: query,
+      columns: _arrayOrNil(columns)};
+    return self;
+  }
+
+  fn orderBy(column: any, direction: string): any {
+    let kind = type(column);
+    if (kind != "string" && kind != "map") {
+      panic("std.sql.union: an order entry must be a column name, " +
+        "a {sql} expression or a CASE");
+    }
+    self.orderBys[len(self.orderBys)] = {column: column,
+      desc: _orderDesc(direction, "std.sql.union")};
+    return self;
+  }
+
+  fn orderAsc(column: any): any {
+    return self.orderBy(column, "asc");
+  }
+
+  fn orderDesc(column: any): any {
+    return self.orderBy(column, "desc");
+  }
+
+  fn limit(count: int): any {
+    self.limitValue = count;
+    return self;
+  }
+
+  fn offset(count: int): any {
+    self.offsetValue = count;
+    return self;
+  }
+
+  fn build(): map {
+    return union({
+      queries: self.queries,
+      all: self.allRows,
+      with: _arrayOrNil(self.withEntries),
+      orderBy: _arrayOrNil(self.orderBys),
+      limit: _countOrNil(self.limitValue),
+      offset: _countOrNil(self.offsetValue),
+    });
+  }
+
+  fn _append(query: map): void {
+    self.queries[len(self.queries)] = _asBuilt(query);
   }
 }
 
@@ -2581,6 +2813,35 @@ fn _arrayOrNil(values: array): any {
     return nil;
   }
   return values;
+}
+
+// A union member may be a built statement or a builder that was not built yet,
+// so `q1.union(q2)` needs no `build()` on either side.
+@MustUse
+fn _asBuilt(query: any): map {
+  let kind = type(query);
+  if (kind == "map") {
+    if (!("sql" in query)) {
+      panic("std.sql.union: a member must be a statement");
+    }
+    return query;
+  }
+  if (kind == "_Builder" || kind == "_Union") {
+    return query.build();
+  }
+  panic("std.sql.union: a member must be a statement or a builder");
+  return {};
+}
+
+@MustUse
+fn _orderDesc(direction: string, who: string): bool {
+  if (direction == "desc") {
+    return true;
+  }
+  if (direction != "" && direction != "asc") {
+    panic(who + ": an order direction must be 'asc' or 'desc'");
+  }
+  return false;
 }
 
 @MustUse
