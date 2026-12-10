@@ -76,6 +76,9 @@ EXAMPLES = [
     ("carousel", ROOT / "examples/ui/carousel.oskl",
      "Oskel carousel",
      ROOT / "examples/ui/screenshots/carousel.png"),
+    ("context_menu", ROOT / "examples/ui/context_menu.oskl",
+     "Oskel context menu",
+     ROOT / "examples/ui/screenshots/context_menu.png"),
     ("popover", ROOT / "examples/ui/popover.oskl", "Oskel popover",
      ROOT / "examples/ui/screenshots/popover.png"),
 ]
