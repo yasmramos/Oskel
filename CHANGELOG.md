@@ -228,6 +228,20 @@ may change between minor versions.
   `tests/native_build_sql.oskl`, `oskel.build_binary_101_std_sql` and
   `oskel.build_wasm_sql`.
 
+- **`JsonReader` in `std.json`.** A forward-only reader over a string of JSON
+  values (JSON Lines or whitespace-separated): `next()`, `eof()` and
+  `position()`, so a stream is parsed one value at a time without an
+  intermediate array.
+
+- **JSON Patch in `std.json`.** `setPointer`, `addPointer`, `removePointer` and
+  `applyPatch`/`tryApplyPatch` (RFC 6902: `add`, `remove`, `replace`, `test`,
+  `copy`, `move`) work on a deep copy, so the input is never mutated and a
+  failed patch leaves it untouched.
+
+- **OS separators in `std.os`.** `pathSeparator()`, `lineSeparator()` and
+  `envSeparator()` answer the platform's separators from `platform()`, so they
+  are identical on the VM and in a binary and need no host.
+
 - **JSON Pointer in `std.json`.** `pointer(document, path)`,
   `tryPointer(document, path)` and `hasPointer(document, path)` resolve RFC 6901
   pointers over a parsed document, with `~0`/`~1` escaping and the array-index
