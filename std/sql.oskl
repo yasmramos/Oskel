@@ -24,7 +24,8 @@
 // returns `{sql, params}`. The chain is a front end over the options-map
 // builders (`select`, `insert`, `insertMany`, `upsert`, `update`,
 // `deleteFrom`), which stay public for a condition assembled from data; both
-// bind every value as `?N` and quote every name. A builder takes `with` (a `{name, query, columns}` CTE
+// bind every value as `?N` and quote every name. `case_(alias)` builds a
+// searched CASE column with the same `when`/`then` grammar. A builder takes `with` (a `{name, query, columns}` CTE
 // list), a condition takes a `query` for `IN (SELECT ...)` and `EXISTS`, a
 // select column takes a searched `CASE`, `union` composes statements, and a
 // write takes `returning`. `minify` and `format` normalise the whitespace of a
@@ -1963,7 +1964,6 @@ class _Condition {
     self.target = target;
     self.columnName = columnName;
     self.joiner = joiner;
-    parent._markPending();
   }
 
   fn eq(value: any): any {
@@ -2062,13 +2062,109 @@ class _Condition {
   }
 
   fn _append(cond: map): void {
-    if (self.target == "join") {
+    if (self.target == "case") {
+      self.parent._addCaseCondition(cond);
+    } else if (self.target == "join") {
       self.parent._addJoinCondition(self.joiner, cond);
     } else if (self.target == "having") {
       self.parent._addHaving(self.joiner, cond);
     } else {
       self.parent._addWhere(self.joiner, cond);
     }
+  }
+}
+
+// A searched `CASE` used as a select column:
+//
+//   case_("group").when("age").lt(18).then("minor").otherwise("adult").build()
+//
+// `when(column)` starts a condition and `then(value)` closes the branch, so a
+// branch cannot be left half written. `otherwise` is the `ELSE`, and `build()`
+// answers the column map the select accepts.
+class _Case {
+  aliasText: string;
+  branches: array;
+  fallbackValue: any;
+  hasFallback: bool;
+  pending: any;
+  hasPending: bool;
+
+  fn init(alias: string): void {
+    self.aliasText = alias;
+    self.branches = [];
+    self.fallbackValue = nil;
+    self.hasFallback = false;
+    self.pending = nil;
+    self.hasPending = false;
+  }
+
+  fn _requireIdle(): void {
+    if (self.hasPending) {
+      panic("std.sql.case: the previous 'when' needs a 'then' value");
+    }
+  }
+
+  fn when(column: string): any {
+    self._requireIdle();
+    return _Condition(self, "case", column, "and");
+  }
+
+  fn whenRaw(sql: string): any {
+    self._requireIdle();
+    self.pending = {op: "raw", sql: sql};
+    self.hasPending = true;
+    return self;
+  }
+
+  fn whenExists(query: map): any {
+    self._requireIdle();
+    self.pending = {op: "exists", query: query};
+    self.hasPending = true;
+    return self;
+  }
+
+  fn whenNotExists(query: map): any {
+    self._requireIdle();
+    self.pending = {op: "notExists", query: query};
+    self.hasPending = true;
+    return self;
+  }
+
+  fn then(value: any): any {
+    if (!self.hasPending) {
+      panic("std.sql.case: 'then' needs a 'when' condition");
+    }
+    self.branches[len(self.branches)] = {when: self.pending, then: value};
+    self.pending = nil;
+    self.hasPending = false;
+    return self;
+  }
+
+  fn otherwise(value: any): any {
+    self._requireIdle();
+    self.fallbackValue = value;
+    self.hasFallback = true;
+    return self;
+  }
+
+  fn build(): map {
+    self._requireIdle();
+    if (len(self.branches) == 0) {
+      panic("std.sql.case: a CASE needs at least one 'when' branch");
+    }
+    let entry = {cases: self.branches};
+    if (self.hasFallback) {
+      entry["otherwise"] = self.fallbackValue;
+    }
+    if (len(self.aliasText) > 0) {
+      entry["as"] = self.aliasText;
+    }
+    return entry;
+  }
+
+  fn _addCaseCondition(cond: map): void {
+    self.pending = cond;
+    self.hasPending = true;
   }
 }
 
@@ -2209,18 +2305,22 @@ class _Builder {
     if (len(self.joins) == 0) {
       panic("std.sql.table: 'on' needs a join before it");
     }
+    self._markPending();
     return _Condition(self, "join", column, "and");
   }
 
   fn where(column: string): any {
+    self._markPending();
     return _Condition(self, "where", column, "and");
   }
 
   fn and(column: string): any {
+    self._markPending();
     return _Condition(self, "where", column, "and");
   }
 
   fn or(column: string): any {
+    self._markPending();
     return _Condition(self, "where", column, "or");
   }
 
@@ -2245,10 +2345,12 @@ class _Builder {
   }
 
   fn having(column: string): any {
+    self._markPending();
     return _Condition(self, "having", column, "and");
   }
 
   fn havingOr(column: string): any {
+    self._markPending();
     return _Condition(self, "having", column, "or");
   }
 
@@ -2454,6 +2556,15 @@ fn _copyJoins(joins: array): array {
     i = i + 1;
   }
   return out;
+}
+
+// A searched CASE as a select column; an empty alias leaves it unnamed.
+@MustUse
+fn case_(alias: string): any {
+  if (type(alias) != "string") {
+    panic("std.sql.case: expected a column alias");
+  }
+  return _Case(alias);
 }
 
 @MustUse

@@ -5657,6 +5657,7 @@ two.
 | `bindNamed(text, values)` / `tryBindNamed(text, values)` | `{sql, params}` with every parameter rewritten to `?N`. |
 | `splitQualified(name)` / `quoteName(name)` | `["main", "people"]`; `"main"."people"`. |
 | `table(name)` | A fluent builder: `table("t").select([...]).where("x").eq(1).build()` answers `{sql, params}`. |
+| `case_(alias)` | A searched `CASE` column: `case_("g").when("age").lt(18).then("minor").build()`. |
 | `select(options)` | `SELECT` from `{table, alias, join, with, columns, where, groupBy, having, orderBy, limit, offset, distinct}`. |
 | `insert({table, row})` / `insertMany({table, columns, rows})` | `INSERT` for one row or many. |
 | `upsert({table, row, conflict, update})` | `INSERT ... ON CONFLICT ... DO UPDATE`, reading `excluded."column"`. |
@@ -5707,9 +5708,12 @@ let q = table("people").select(["id", "name"])
 `isNull`, `notNull`, `eqColumn`, `neColumn`), `innerJoin`/`leftJoin`/
 `rightJoin`/`fullJoin`/`crossJoin` with `on`, `alias`, `distinct`, `groupBy`,
 `having`/`havingOr`, `orderBy`/`orderAsc`/`orderDesc`, `limit`, `offset`,
-`with`, `returning` and `updateColumns`. `build()` answers `{sql, params}`; a
-table is a prototype, so one `table()` starts several statements. A value is
-always a `?N` parameter, so it never reaches the SQL text.
+`with`, `returning` and `updateColumns`. A select column may be a searched
+`CASE` built by `case_(alias).when(column).lt(18).then(value).otherwise(other)`
+(`whenRaw`/`whenExists`/`whenNotExists` for a branch without a column).
+`build()` answers `{sql, params}`; a table is a prototype, so one `table()`
+starts several statements. A value is always a `?N` parameter, so it never
+reaches the SQL text.
 
 The same statements are available as an options map, which is what the builder
 produces and what a condition assembled from data uses:
