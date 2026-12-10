@@ -444,6 +444,111 @@ fn tryParse(text: any): map {
   return {ok: true, value: value, error: nil};
 }
 
+// --- public: JSON Pointer (RFC 6901) ----------------------------------------
+
+// The unescaped form of one reference token: `~1` is `/` and `~0` is `~`.
+@MustUse
+fn _pointerToken(token: string): string {
+  var out = "";
+  var i = 0;
+  while (i < len(token)) {
+    let c = token[i];
+    if (c == "~") {
+      if (i + 1 >= len(token)) {
+        panic("json.pointer: invalid escape '~'");
+      }
+      let next = token[i + 1];
+      if (next == "0") {
+        out = out + "~";
+      } else if (next == "1") {
+        out = out + "/";
+      } else {
+        panic("json.pointer: invalid escape '~" + next + "'");
+      }
+      i = i + 2;
+    } else {
+      out = out + c;
+      i = i + 1;
+    }
+  }
+  return out;
+}
+
+// The array index a token names. A leading zero, an empty token and `-` are
+// invalid; an index past the end is out of range.
+@MustUse
+fn _pointerIndex(token: string, length: int): int {
+  if (token == "" || (len(token) > 1 && token[0] == "0") || len(token) > 18) {
+    panic("json.pointer: invalid array index '" + token + "'");
+  }
+  var i = 0;
+  while (i < len(token)) {
+    if (token[i] < "0" || token[i] > "9") {
+      panic("json.pointer: invalid array index '" + token + "'");
+    }
+    i = i + 1;
+  }
+  let n = int(token);
+  if (n >= length) {
+    panic("json.pointer: index " + token + " is out of range");
+  }
+  return n;
+}
+
+// One step of a pointer: an array index or an object member.
+@MustUse
+fn _pointerStep(current: any, token: string): any {
+  if (type(current) == "array") {
+    return current[_pointerIndex(token, len(current))];
+  }
+  if (type(current) == "map") {
+    if (token in current) {
+      return current[token];
+    }
+    panic("json.pointer: '" + token + "' is not in the object");
+  }
+  panic("json.pointer: cannot descend into '" + type(current) + "'");
+}
+
+// The value `path` names in `document`, following RFC 6901. An empty pointer is
+// the whole document; every other pointer starts with `/`. `~1` is `/` and
+// `~0` is `~` inside a token. A missing member, an index past the end, a
+// malformed escape and a step into a scalar are runtime errors.
+//
+//   pointer(doc, "/a/b/0") -> 10
+//   pointer(doc, "/")      -> the member whose key is ""
+@MustUse
+fn pointer(document: any, path: string): any {
+  if (path == "") {
+    return document;
+  }
+  if (path[0] != "/") {
+    panic("json.pointer: a pointer must start with '/'");
+  }
+  var current = document;
+  for raw in path[1:len(path)].split("/") {
+    current = _pointerStep(current, _pointerToken(raw));
+  }
+  return current;
+}
+
+// Resolves `path` without aborting: `{ok, value, error}`, mirroring `tryParse`.
+// A present `null` is `{ok: true, value: nil}`, not a failure.
+@MustUse
+fn tryPointer(document: any, path: string): map {
+  let result = pcall(() => pointer(document, path));
+  if (result.ok) {
+    return {ok: true, value: result.value, error: nil};
+  }
+  return {ok: false, value: nil, error: result.error.message};
+}
+
+// True when `path` names a value, including a `null`.
+@MustUse
+fn hasPointer(document: any, path: string): bool {
+  return tryPointer(document, path).ok;
+}
+
 // --- public: stringify ------------------------------------------------------
 
 fn _hex4(n: int): string {

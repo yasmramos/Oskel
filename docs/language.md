@@ -3909,6 +3909,9 @@ onto Oskel's own values, so no new runtime type is introduced:
 | `tryParse(text)` | Parses without aborting: `{ok, value, error}` (see below). |
 | `stringify(value)` | Serializes `value` to compact JSON. |
 | `stringify(value, indent)` | Pretty-prints with `indent` spaces per level (`0` is compact). |
+| `pointer(document, path)` | The value `path` names, per RFC 6901; a missing member or index is a runtime error. |
+| `tryPointer(document, path)` | Resolves without aborting: `{ok, value, error}`. |
+| `hasPointer(document, path)` | `true` when `path` names a value (a `null` counts). |
 
 Details:
 
@@ -3929,8 +3932,26 @@ Details:
   error rather than a stack overflow.
 - `tryParse` mirrors `pcall`'s shape: `{ok, value, error}` where `ok` is a
   `bool`, `value` is the parsed value on success, and `error` is a message on
-  failure (or `nil`). `parse`, `isValid`, `tryParse` and `stringify` are
-  `@MustUse` (see §7.7).
+  failure (or `nil`). `parse`, `isValid`, `tryParse`, `stringify`, `pointer`,
+  `tryPointer` and `hasPointer` are `@MustUse` (see §7.7).
+- A JSON Pointer (RFC 6901) is a string of `/`-separated tokens into a parsed
+  document: `""` is the whole document, `"/a/b/0"` is the first element of the
+  array under `b`, and `"/"` names the member whose key is empty. Inside a token
+  `~1` is `/` and `~0` is `~`; any other `~` escape is an error. An array token
+  is `0` or a non-zero digit sequence without leading zeros (`01` and `-` are
+  errors), and an index past the end is out of range. A present `null` is a
+  value, so `hasPointer` is `true` and `tryPointer` answers
+  `{ok: true, value: nil}`; a missing member is `{ok: false, ...}`. `pointer`
+  raises on a missing member, an out-of-range index, a malformed escape and a
+  step into a scalar.
+
+```oskel
+import std.json.*;
+
+let doc = parse("{\"a\": {\"b\": [10, 20]}}");
+print(pointer(doc, "/a/b/1"));    // 20
+print(hasPointer(doc, "/a/b/2")); // false
+```
 
 ```oskel
 import std.json.*;
