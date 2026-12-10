@@ -1255,12 +1255,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `tools/lsp_completion.cpp`. The Oskel server is
     `tools/lsp/src/oskel_lsp/main.oskl`: it owns the protocol, document store,
     capabilities, diagnostics, formatting and the dispatch of
-    completion/hover/definition/rename, while the language answers come from
+    completion, signature help, hover, definition and rename, while the language answers come from
     the front end C ABI (`docs/tooling-migration.md`). CMake builds it as
     `oskel-lsp-oskl` on x86-64 and `oskel.lsp_oskl` runs the same session; on
     those platforms CMake installs it as `oskel-lsp` beside the private
     `oskel-frontend` and `oskel.lsp_install` drives the staged binary
     without a library path. The C++ server remains the arm64 fallback.
-    Remaining: cross-file navigation and rename, signature help, incremental
-    sync (the server asks for full documents today); and workspace
-    configuration for `OSKEL_MODULE_ROOT`/`OSKEL_PACKAGES`.
+    Remaining: cross-file navigation and rename, incremental sync (the server
+    asks for full documents today); and workspace configuration for
+    `OSKEL_MODULE_ROOT`/`OSKEL_PACKAGES`.

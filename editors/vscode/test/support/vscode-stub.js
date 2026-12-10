@@ -27,6 +27,7 @@ function makeVscode() {
     hoverProviders: [],
     definitionProviders: [],
     renameProviders: [],
+    signatureHelpProviders: [],
   };
 
   class Position {
@@ -79,6 +80,28 @@ function makeVscode() {
     }
   }
 
+  class ParameterInformation {
+    constructor(label) {
+      this.label = label;
+    }
+  }
+
+  class SignatureInformation {
+    constructor(label, documentation) {
+      this.label = label;
+      this.documentation = documentation;
+      this.parameters = [];
+    }
+  }
+
+  class SignatureHelp {
+    constructor() {
+      this.signatures = [];
+      this.activeSignature = 0;
+      this.activeParameter = 0;
+    }
+  }
+
   class WorkspaceEdit {
     constructor() {
       this.edits = [];
@@ -97,6 +120,9 @@ function makeVscode() {
     Hover,
     Location,
     WorkspaceEdit,
+    ParameterInformation,
+    SignatureInformation,
+    SignatureHelp,
     Uri: {
       parse(value) {
         return { toString: () => value, fsPath: value };
@@ -177,6 +203,10 @@ function makeVscode() {
       },
       registerRenameProvider(selector, provider) {
         state.renameProviders.push({ selector, provider });
+        return { dispose() {} };
+      },
+      registerSignatureHelpProvider(selector, provider, ...triggers) {
+        state.signatureHelpProviders.push({ selector, provider, triggers });
         return { dispose() {} };
       },
     },

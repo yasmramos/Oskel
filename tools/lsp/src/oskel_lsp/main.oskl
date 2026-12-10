@@ -12,6 +12,8 @@ extern "C" {
   fn oskel_frontend_check(source: cstring, name: cstring, argv0: cstring): ptr;
   fn oskel_frontend_format(source: cstring): ptr;
   fn oskel_frontend_complete(source: cstring, name: cstring, line: int32, character: int32): ptr;
+  fn oskel_frontend_signature_help(source: cstring, name: cstring, line: int32,
+  character: int32): ptr;
   fn oskel_frontend_hover(source: cstring, name: cstring, line: int32, character: int32): ptr;
   fn oskel_frontend_definition(source: cstring, name: cstring, line: int32, character: int32): ptr;
   fn oskel_frontend_prepare_rename(source: cstring, name: cstring, line: int32,
@@ -474,6 +476,18 @@ fn _completion(id: any, document: map, position: map): void {
   _sendResult(id, {isIncomplete: false, items: items});
 }
 
+fn _signatureHelp(id: any, document: map, position: map): void {
+  let text = str(document["text"]);
+  let result = _query(oskel_frontend_signature_help(text, _uriToPath(str(document["uri"])),
+  int(position["line"]), int(position["character"])));
+  if (result == nil || type(result["signatures"]) != "array" ||
+  len(result["signatures"]) == 0) {
+    _sendResult(id, nil);
+    return;
+  }
+  _sendResult(id, result);
+}
+
 fn _hover(id: any, document: map, position: map): void {
   let text = str(document["text"]);
   let result = _query(oskel_frontend_hover(text, _uriToPath(str(document["uri"])),
@@ -547,6 +561,7 @@ fn _initialize(id: any): void {
     textDocumentSync: {openClose: true, change: 1},
     documentFormattingProvider: true,
     completionProvider: {triggerCharacters: [".", "@"], resolveProvider: false},
+    signatureHelpProvider: {triggerCharacters: ["(", ","], retriggerCharacters: [","]},
     hoverProvider: true,
     definitionProvider: true,
     renameProvider: {prepareProvider: true}
@@ -670,9 +685,9 @@ fn main(): void {
       }
       continue;
     }
-    if (name == "textDocument/completion" || name == "textDocument/hover" ||
-    name == "textDocument/definition" || name == "textDocument/prepareRename" ||
-    name == "textDocument/rename") {
+    if (name == "textDocument/completion" || name == "textDocument/signatureHelp" ||
+    name == "textDocument/hover" || name == "textDocument/definition" ||
+    name == "textDocument/prepareRename" || name == "textDocument/rename") {
       let document = _document(message);
       if (id == nil) {
         continue;
@@ -697,6 +712,8 @@ fn main(): void {
       let position = _positionOf(message);
       if (name == "textDocument/completion") {
         _completion(id, stored, position);
+      } else if (name == "textDocument/signatureHelp") {
+        _signatureHelp(id, stored, position);
       } else if (name == "textDocument/hover") {
         _hover(id, stored, position);
       } else if (name == "textDocument/definition") {

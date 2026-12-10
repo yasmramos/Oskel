@@ -92,6 +92,9 @@ def main():
             capabilities.get("renameProvider", {}).get("prepareProvider") is True,
             "rename provider",
         )
+        signature = capabilities.get("signatureHelpProvider", {})
+        signature_triggers = signature.get("triggerCharacters", [])
+        check("(" in signature_triggers and "," in signature_triggers, "signature triggers")
 
         client.send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
 
@@ -290,6 +293,11 @@ def main():
                 return None
             return result[0]["range"]["start"]
 
+        def signature_result(request_id, line, character):
+            return request(
+                request_id, "textDocument/signatureHelp", line, character
+            ).get("result")
+
         def rename_edits(request_id, line, character, new_name):
             response = request(
                 request_id,
@@ -302,6 +310,22 @@ def main():
             if not isinstance(result, dict):
                 return response.get("error", {})
             return result.get("changes", {}).get(uri, [])
+
+        signature = signature_result(70, 13, 15)
+        check(isinstance(signature, dict), "signature help inside a call")
+        if isinstance(signature, dict):
+            signatures = signature.get("signatures", [])
+            check(len(signatures) == 1, "one signature")
+            if signatures:
+                check("fn helper(value: int): int" in signatures[0]["label"], "signature label")
+                check(
+                    [parameter["label"] for parameter in signatures[0]["parameters"]]
+                    == ["value: int"],
+                    "signature parameters",
+                )
+            check(signature.get("activeParameter") == 0, "first active parameter")
+        check(signature_result(71, 6, 12) is None, "no signature in a declaration")
+        check(signature_result(72, 10, 3) is None, "no signature outside a call")
 
         check("fn helper(value: int): int" in hover_text(20, 13, 9), "hover on a function")
         check(
@@ -559,6 +583,60 @@ def main():
             sorted(edit["range"]["start"]["line"] for edit in enum_type_edits) == [0, 6, 6],
             "rename an enum type",
         )
+
+        signature_source = (
+            "fn sum(left: int, right: int): int {\n"
+            "  return left + right;\n"
+            "}\n"
+            "\n"
+            "class Counter {\n"
+            "  total: int = 0;\n"
+            "  fn bump(amount: int): int {\n"
+            "    return self.total + amount;\n"
+            "  }\n"
+            "}\n"
+            "\n"
+            "fn main(): void {\n"
+            "  let c: Counter = Counter();\n"
+            "  let total: int = sum(1, 2);\n"
+            "  print(c.bump(1));\n"
+            "}\n"
+        )
+        client.send(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {
+                    "textDocument": {"uri": uri, "version": 11},
+                    "contentChanges": [{"text": signature_source}],
+                },
+            }
+        )
+        client.wait_for(
+            lambda m: m.get("method") == "textDocument/publishDiagnostics",
+            "signature diagnostics",
+        )
+        signature = signature_result(73, 13, 26)
+        check(isinstance(signature, dict), "signature help on a second argument")
+        if isinstance(signature, dict):
+            signatures = signature.get("signatures", [])
+            check(len(signatures) == 1, "one function signature")
+            if signatures:
+                check("fn sum(left: int, right: int): int" in signatures[0]["label"], "sum label")
+            check(signature.get("activeParameter") == 1, "second active parameter")
+        signature = signature_result(74, 14, 15)
+        check(isinstance(signature, dict), "signature help on a method")
+        if isinstance(signature, dict):
+            signatures = signature.get("signatures", [])
+            if signatures:
+                check("fn bump(amount: int): int" in signatures[0]["label"], "method label")
+        signature = signature_result(75, 12, 27)
+        check(isinstance(signature, dict), "signature help on a constructor")
+        if isinstance(signature, dict):
+            signatures = signature.get("signatures", [])
+            if signatures:
+                check(signatures[0]["label"] == "Counter()", "constructor label")
+        check(signature_result(76, 6, 12) is None, "no signature in a method declaration")
 
         client.send({"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": None})
         response = client.wait_for(lambda m: m.get("id") == 3, "shutdown")

@@ -50,6 +50,9 @@ struct Item {
   int col = 0;
   std::string role;
   std::string owner;
+  // Parameter labels of a callable member, in declaration order. Empty for a
+  // field, an enum member and a built-in method whose signature is not known.
+  std::vector<std::string> parameters;
 };
 
 // A zero-based LSP range.
@@ -79,6 +82,22 @@ struct RenameResult {
   std::vector<Location> locations;
 };
 
+struct SignatureParameter {
+  std::string label;
+};
+
+struct Signature {
+  std::string label;
+  std::vector<SignatureParameter> parameters;
+};
+
+struct SignatureHelp {
+  bool valid = false;
+  std::vector<Signature> signatures;
+  int activeSignature = 0;
+  int activeParameter = 0;
+};
+
 // Completion candidates at `line`/`character`, both zero-based and `character`
 // in UTF-16 code units. The candidates come from the document itself (top-level
 // declarations, locals, parameters and, after a `.`, the members of a known
@@ -97,5 +116,14 @@ RenameTarget prepareRename(const std::string& source, const std::string& name, i
                            int character);
 RenameResult rename(const std::string& source, const std::string& name, int line, int character,
                     const std::string& newName);
+
+// Signature help for the call whose argument list contains the cursor. The
+// callee is resolved from the token before the innermost unmatched `(`; a
+// member call resolves its receiver through the same type index as completion
+// and hover. The active parameter is the count of top-level commas before the
+// cursor. An unknown callee, a control-flow parenthesis and a function
+// declaration answer an empty result.
+SignatureHelp signatureHelp(const std::string& source, const std::string& name, int line,
+                            int character);
 
 }  // namespace lsp_completion

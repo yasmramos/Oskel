@@ -57,7 +57,12 @@ class LspClient {
         processId: process.pid,
         rootUri,
         capabilities: {
-          textDocument: { synchronization: {}, formatting: {}, completion: {} },
+          textDocument: {
+            synchronization: {},
+            formatting: {},
+            completion: {},
+            signatureHelp: {},
+          },
         },
       })
         .then((result) => {
@@ -83,6 +88,15 @@ class LspClient {
         { provideCompletionItems: (document, position) => this.complete(document, position) },
         '.',
         '@'
+      ),
+      vscode.languages.registerSignatureHelpProvider(
+        { language: LANGUAGE },
+        {
+          provideSignatureHelp: (document, position) =>
+            this.signatureHelp(document, position),
+        },
+        '(',
+        ','
       ),
       vscode.languages.registerHoverProvider(
         { language: LANGUAGE },
@@ -180,6 +194,28 @@ class LspClient {
       if (item.detail) completion.detail = item.detail;
       return completion;
     });
+  }
+
+  async signatureHelp(document, position) {
+    const response = await this.sendRequest('textDocument/signatureHelp', {
+      textDocument: { uri: document.uri.toString() },
+      position: { line: position.line, character: position.character },
+    });
+    if (!response || !Array.isArray(response.signatures) || response.signatures.length === 0) {
+      return null;
+    }
+    const { vscode } = this;
+    const help = new vscode.SignatureHelp();
+    help.signatures = response.signatures.map((signature) => {
+      const information = new vscode.SignatureInformation(signature.label);
+      information.parameters = (signature.parameters || []).map(
+        (parameter) => new vscode.ParameterInformation(parameter.label)
+      );
+      return information;
+    });
+    help.activeSignature = response.activeSignature || 0;
+    help.activeParameter = response.activeParameter || 0;
+    return help;
   }
 
   async hover(document, position) {

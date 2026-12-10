@@ -58,6 +58,47 @@ test('completion tolerates a server without items', async () => {
   assert.deepEqual(await client.complete(document('file:///a.oskl'), { line: 0, character: 0 }), []);
 });
 
+test('signature help maps labels, parameters and the active parameter', async () => {
+  const { vscode } = makeVscode();
+  const client = new LspClient(vscode, 'oskel-lsp', null);
+  client.sendRequest = async (method, params) => {
+    assert.equal(method, 'textDocument/signatureHelp');
+    assert.deepEqual(params.position, { line: 4, character: 6 });
+    return {
+      signatures: [
+        {
+          label: 'fn add(left: int, right: int): int',
+          parameters: [{ label: 'left: int' }, { label: 'right: int' }],
+        },
+      ],
+      activeSignature: 0,
+      activeParameter: 1,
+    };
+  };
+  const help = await client.signatureHelp(document('file:///a.oskl'), {
+    line: 4,
+    character: 6,
+  });
+  assert.ok(help instanceof vscode.SignatureHelp);
+  assert.equal(help.signatures.length, 1);
+  assert.equal(help.signatures[0].label, 'fn add(left: int, right: int): int');
+  assert.deepEqual(
+    help.signatures[0].parameters.map((parameter) => parameter.label),
+    ['left: int', 'right: int']
+  );
+  assert.equal(help.activeParameter, 1);
+});
+
+test('signature help tolerates a server without signatures', async () => {
+  const { vscode } = makeVscode();
+  const client = new LspClient(vscode, 'oskel-lsp', null);
+  client.sendRequest = async () => ({ signatures: [] });
+  assert.equal(
+    await client.signatureHelp(document('file:///a.oskl'), { line: 0, character: 0 }),
+    null
+  );
+});
+
 test('hover maps the server markdown and range', async () => {
   const { vscode } = makeVscode();
   const client = new LspClient(vscode, 'oskel-lsp', null);
@@ -140,6 +181,8 @@ test('navigation providers are registered', () => {
   assert.equal(state.hoverProviders.length, 1);
   assert.equal(state.definitionProviders.length, 1);
   assert.equal(state.renameProviders.length, 1);
+  assert.equal(state.signatureHelpProviders.length, 1);
+  assert.deepEqual(state.signatureHelpProviders[0].triggers, ['(', ',']);
   assert.equal(state.hoverProviders[0].selector.language, 'oskel');
   for (const disposable of client.disposables) disposable.dispose();
 });

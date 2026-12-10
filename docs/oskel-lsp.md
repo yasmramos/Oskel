@@ -15,7 +15,8 @@ the only transport; `--version` prints the version.
 
 The protocol layer is `tools/lsp/src/oskel_lsp/main.oskl`, written in Oskel. It
 owns JSON-RPC framing, the document store, the capabilities, diagnostics,
-formatting and the dispatch of completion/hover/definition/rename. The lexer,
+formatting and the dispatch of completion, signature help, hover, definition and
+rename. The lexer,
 parser, checker, formatter and symbol index remain the C++ front end behind the
 versioned C ABI in `include/oskel_frontend_c.h`; a query the server needs is an
 ABI endpoint, never a second grammar. `oskel_frontend_read_stdin` reads an exact
@@ -40,11 +41,12 @@ migration plan is in [tooling-migration.md](tooling-migration.md).
 | `textDocument/publishDiagnostics` | Parse errors, compile errors and compiler warnings, from the same `checkProgram` the `oskel --check` path uses. |
 | `textDocument/formatting` | One full-document edit from the `oskel-fmt` core, or `[]` when the buffer is already canonical or does not lex. |
 | `textDocument/completion` | Top-level declarations, locals and parameters in scope, members after `.`, keywords, builtins, annotations after `@`. |
+| `textDocument/signatureHelp` | The signature of a function, constructor or method call whose argument list contains the cursor, with the active parameter from the top-level comma count. |
 | `textDocument/hover` | A Markdown signature or type for the name under the cursor: functions, methods, fields, enum members, locals, parameters, types, keywords and builtins. |
 | `textDocument/definition` | The declaration of a top-level name, local, parameter, member or struct-literal field. |
 | `textDocument/prepareRename` / `textDocument/rename` | A same-document rename of a function, type, local, parameter, field, method or enum member. |
 
-Signature help and cross-file navigation are later slices (BACKLOG §20 #22).
+Cross-file navigation is a later slice (BACKLOG §20 #22).
 
 ## Completion
 
@@ -112,6 +114,22 @@ refusals are errors rather than a partial edit, because a rename that misses a
 reference produces a program that no longer compiles. Cross-file renames and
 renames of import aliases are not supported yet.
 
+## Signature help
+
+`textDocument/signatureHelp` finds the innermost unmatched `(` before the
+cursor and resolves the token before it. A direct name answers the function or
+class constructor signature; `obj.method(` answers the method when `obj` has a
+known type, using the same type index as completion and hover. The active
+parameter is the number of top-level commas between the `(` and the cursor, so
+nested calls, arrays and maps inside an argument do not advance it. A
+parenthesis that starts a declaration (`fn f(`) or a control-flow statement
+(`if (`, `while (`, `for (`, `switch (`) answers no signature.
+
+The result is the LSP `SignatureHelp` shape: one signature with its parameter
+labels and `activeSignature`/`activeParameter`. A receiver whose type is
+unknown (including `any`), a builtin without a curated signature and a buffer
+that does not parse answer no help rather than guessing.
+
 ## Diagnostics
 
 A document is compiled with its imports resolved, exactly as `oskel --check`
@@ -162,11 +180,13 @@ as the fallback when the server is not installed.
   `oskel.lsp_install`) drives the real executable:
   `initialize`, a parse error, a clean buffer, a `@MustUse` warning, a
   formatting edit, the four completion shapes (local, member, top-level,
-  annotation), completion on a buffer that does not parse, hover on a function,
-  field, local, parameter, enum member, type, keyword and builtin, definition
-  of each, `self` and class members, prepare/rename of a function, field,
-  parameter, local, enum member, method and class, and the refusals (keyword,
-  builtin, shadowed local, unknown receiver),
+  annotation), completion on a buffer that does not parse, signature help on a
+  function, method and constructor (including the second active parameter and
+  the declaration/outside-call refusals), hover on a function, field, local,
+  parameter, enum member, type, keyword and builtin, definition of each, `self`
+  and class members, prepare/rename of a function, field, parameter, local,
+  enum member, method and class, and the refusals (keyword, builtin, shadowed
+  local, unknown receiver),
   `shutdown` and `exit`. `oskel.lsp_install` repeats the session against
   `cmake --install` output with the library path variables unset, so a missing
   rpath or an unshipped library fails the suite. It is skipped where Python 3

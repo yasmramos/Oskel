@@ -71,6 +71,15 @@ oskel_frontend_result* oskel_frontend_complete(const char* source, const char* n
                                                int character);
 
 /*
+ * Signature help at a zero-based UTF-16 position inside a call:
+ *   {"signatures":[{"label":"...","parameters":[{"label":"..."}]}],
+ *    "activeSignature":0,"activeParameter":0}
+ * or {"signatures":[]} when the cursor is not inside a resolvable call.
+ */
+oskel_frontend_result* oskel_frontend_signature_help(const char* source, const char* name, int line,
+                                                     int character);
+
+/*
  * Hover at a zero-based UTF-16 position:
  *   {"found":true,"contents":"...","range":{"start":...,"end":...}}
  * or {"found":false}.
