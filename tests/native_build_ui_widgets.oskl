@@ -108,6 +108,49 @@ ui.layout(tallRoot, 200, 40);
 assertEq(tallBar.h, 12);
 assert(bar.hitTest(0, 0) == nil);
 
+let loading = ui.ProgressBar(0, 100).withIndeterminate(true);
+let loadingRoot = ui.Window("pi", 200, 40, ui.Column(0, [loading]));
+ui.layout(loadingRoot, 200, 40);
+assert(loading.isIndeterminate());
+assertEq(loading.phase, 0);
+assertEq(findColor(ui.commands(loadingRoot), 0xFFE5E7EB).w, 200);
+assert(findColor(ui.commands(loadingRoot), 0xFF2563EB) == nil);
+assertEq(ui.tickAnimations(loadingRoot), true);
+assertEq(loading.phase, 3);
+ui.layout(loadingRoot, 200, 40);
+let firstSegment = findColor(ui.commands(loadingRoot), 0xFF2563EB);
+assert(firstSegment != nil);
+assert(firstSegment.w > 0);
+assertEq(ui.tickAnimations(loadingRoot), true);
+ui.layout(loadingRoot, 200, 40);
+let secondSegment = findColor(ui.commands(loadingRoot), 0xFF2563EB);
+assert(secondSegment.w > firstSegment.w);
+var phaseSteps = 0;
+while (phaseSteps < 20) {
+  _ = loading.tick();
+  phaseSteps = phaseSteps + 1;
+}
+ui.layout(loadingRoot, 200, 40);
+let movedSegment = findColor(ui.commands(loadingRoot), 0xFF2563EB);
+assert(movedSegment != nil);
+assert(movedSegment.x > 0);
+_ = loading.withIndeterminate(false);
+assert(!loading.isIndeterminate());
+assertEq(ui.tickAnimations(loadingRoot), false);
+ui.layout(loadingRoot, 200, 40);
+assert(findColor(ui.commands(loadingRoot), 0xFF2563EB) == nil);
+assert(loading.setValue(50));
+ui.layout(loadingRoot, 200, 40);
+assertEq(findColor(ui.commands(loadingRoot), 0xFF2563EB).w, 100);
+
+let loadingLabel = ui.ProgressBar(0, 100).withLabel(true)
+  .withIndeterminate(true);
+let loadingLabelRoot = ui.Window("pil", 200, 60,
+                                 ui.Column(0, [loadingLabel]));
+ui.layout(loadingLabelRoot, 200, 60);
+assertEq(loadingLabel.h, 8);
+assert(findText(ui.commands(loadingLabelRoot), "0%") == nil);
+
 // Switch --------------------------------------------------------------------
 
 var switched = false;

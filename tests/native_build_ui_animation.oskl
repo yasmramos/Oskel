@@ -129,6 +129,17 @@ assertEq(spinner.frame, 0);
 assertEq(ui.tickAnimations(spinnerRoot), true);
 assertEq(spinner.frame, 1);
 
+// An indeterminate progress bar is driven by the same per-frame hook.
+let loading = ui.ProgressBar(0, 100).withIndeterminate(true);
+let loadingRoot = ui.Window("loading", 200, 40,
+                            ui.Column(4, [loading]));
+ui.layout(loadingRoot, 200, 40);
+assertEq(loading.phase, 0);
+assertEq(ui.tickAnimations(loadingRoot), true);
+assertEq(loading.phase, 3);
+_ = loading.withIndeterminate(false);
+assertEq(ui.tickAnimations(loadingRoot), false);
+
 // The facade re-exports the primitive and the wrapper classes.
 let facadeTween = ui.Tween(0.0, 1.0, 1000);
 _ = facadeTween.startAt(0.0);
