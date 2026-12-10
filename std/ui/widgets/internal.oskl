@@ -164,6 +164,10 @@ fn walk(node: any, visit: function): void {
     }
     return;
   }
+  if (kind == "SplitButton") {
+    walk(node.menu, visit);
+    return;
+  }
   if (kind == "MenuBar") {
     for menu in node.menus {
       walk(menu, visit);
@@ -226,6 +230,15 @@ fn visibleModal(node: any): any {
 // a method every container has to forward.
 fn collectFocusable(node: any, out: array): void {
   let kind = type(node);
+  if (kind == "SplitButton") {
+    if (!node.disabled) {
+      out[len(out)] = node;
+    }
+    if (node.open) {
+      collectFocusable(node.menu, out);
+    }
+    return;
+  }
   if (kind == "Menu" || kind == "ContextMenu") {
     if (node.open != false && !node.disabled) {
       out[len(out)] = node;
@@ -616,6 +629,9 @@ fn dismissPopups(node: any): bool {
     return true;
   }
   if (kind == "Menu") {
+    return node.dismissPopups();
+  }
+  if (kind == "SplitButton") {
     return node.dismissPopups();
   }
   if (kind == "ContextMenu") {
