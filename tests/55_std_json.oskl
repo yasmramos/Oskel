@@ -228,4 +228,33 @@ let badNext = pcall(() => badReader.next());
 assert(!badNext.ok);
 assert(badNext.error.message.contains("json.parse"));
 
+// --- JsonLines --------------------------------------------------------------
+
+let lines = std.json.JsonLines();
+lines.feed("1\n2\n{\"a\":");
+assert(lines.hasNext());
+assertEq(lines.next(), 1);
+assertEq(lines.next(), 2);
+assert(!lines.hasNext());
+lines.feed("3}\n");
+assertEq(lines.next().a, 3);
+assert(!lines.hasNext());
+lines.feed("4");
+assert(!lines.hasNext());
+lines.close();
+assert(lines.hasNext());
+assertEq(lines.next(), 4);
+assert(!lines.hasNext());
+assert(lines.eof());
+let badLines = std.json.JsonLines();
+badLines.feed("nope\n");
+let badLine = pcall(() => badLines.next());
+assert(!badLine.ok);
+assert(badLine.error.message.contains("json.parse"));
+let emptyLines = std.json.JsonLines();
+emptyLines.feed("\n  \n");
+assert(!emptyLines.hasNext());
+emptyLines.close();
+assert(emptyLines.eof());
+
 print("std.json ok");
