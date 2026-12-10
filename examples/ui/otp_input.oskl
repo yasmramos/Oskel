@@ -1,0 +1,44 @@
+// A six-digit verification code with one box per digit.
+//
+//   oskel examples/ui/otp_input.oskl
+//   oskel examples/ui/otp_input.oskl --dump
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 900;
+const HEIGHT = 600;
+
+let theme = ui.darkTheme();
+let code = ui.OtpInput(6, ((text: string) => nil))
+  .withComplete(((value: string) => nil));
+code.setCode("481");
+code.focus = true;
+
+let root = ui.Window("Oskel verification code", WIDTH, HEIGHT,
+  ui.Padding(24, ui.Column(16, [
+    ui.Text("Verify your email", theme.fontHeading),
+    ui.Text("We sent a six-digit code to ada@example.com.",
+      theme.fontBody).withColor(theme.muted),
+    ui.Panel(theme.surfaceAlt, 20, ui.Column(16, [
+      code,
+      ui.Text("The code expires in 10 minutes.", theme.fontBody)
+        .withColor(theme.muted),
+    ])).withSize(520, 170),
+  ])));
+root.background = theme.background;
+ui.applyTheme(root, theme);
+ui.layout(root, WIDTH, HEIGHT);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  ui_window.run("Oskel verification code", root, WIDTH, HEIGHT, 0);
+}

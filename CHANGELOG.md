@@ -10,6 +10,13 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **One-time-code input.** `std.ui.OtpInput` draws a fixed-length numeric
+  code as one box per digit. It stays a `TextField`, so focus, paste and undo
+  keep working; `insert` drops non-digits and stops at the length,
+  `withComplete(onComplete)` runs once the last box fills, and `code()`,
+  `setCode()` and `clear()` read or replace it. It is plain Oskel over the
+  portable surface; `examples/ui/otp_input.oskl` and its screenshot show a
+  verification screen.
 
 - **The third application-widget batch.** `std.ui` now exports `Accordion`,
   `Timeline`, `Drawer` and `CommandPalette`. `Accordion` reports its open
