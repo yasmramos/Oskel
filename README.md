@@ -105,7 +105,7 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
   imports them like any other (`docs/oskelp.md`).
   A top-level binding whose name starts with `_` is private to its
   module; `@Public` exports it.
-- `@Deprecated` functions: every call or reference warns at its position, and the flag follows the export across modules.
+- `@Deprecated` functions: every call or reference warns at its position, the flag follows the export across modules, and `@Deprecated(forRemoval = true)` says the function will be removed.
 - Modules with Java-style `import`, and C interop via `extern "C"` / `native fn`.
 - Built-in standard library: strings, arrays, maps, math, files, network address text, hosted POSIX TCP sockets (`std.internal.net`) and asynchronous socket reads (`std.internal.net_async`), the hosted C error surface (`std.clib`) and utilities.
 - **Descriptive statistics (`std.stats`)**: `mean`, `median`, `mode`/`modes`,
@@ -138,7 +138,7 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
   number the parameters and rewrite `:name`/`@name`/`$name`/`?N` to positional
   `?N` with the matching array. A statement is built from a fluent chain that
   reads as the SQL it writes --
-  `table("people").select(["id"]).where("active").eq(true).build()` -- with
+  `table("people").select("id").where("active").eq(true).build()` -- with
   `insert`/`insertFrom`/`insertMany`/`upsert`/`update`/`delete` (with
   `doNothing` for `ON CONFLICT DO NOTHING`), the joins
   (`innerJoin`/`leftJoin`/`rightJoin`/`fullJoin`/`crossJoin` with `on`), the

@@ -34,6 +34,7 @@ enum class Tok {
   Return,
   Import,
   Switch,
+  Match,
   Case,
   Default,
   Defer,

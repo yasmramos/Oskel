@@ -25,6 +25,16 @@ may change between minor versions.
   `ReformatTask.Factory` entry; `OskelSelfTest` pins the formatting, the
   idempotence, the error wording and the diff (including a change inside a
   surrogate pair).
+- **`match` pattern matching (PHASE 6.10.1).** `match (value) { case ...: }`
+  dispatches on the shape of a value: literals, `const`/enum values, integer
+  ranges, type names, `error(e)`, struct/class destructuring, array
+  destructuring with `...rest`, `let`/`_`, or-patterns and guards. A type
+  pattern narrows the subject inside its arm, so a union becomes usable at a
+  call site. The match is checked for exhaustiveness at compile time, and a
+  pattern after a catch-all is rejected. It is sugar over existing opcodes, so
+  the VM, a compiled image and WebAssembly agree by construction.
+  `std.glob.match` and `std.regex.match` are renamed to `matches`, because
+  `match` is now a keyword.
 - **arm64 top-level functions and closures (PHASE 10.3f.3d).**
   `arm64::lowerArm64Program` lowers a `CLOSURE` in the root chunk: the closure
   is the 32-byte `AotClosure` header in a reserved area of the root frame, and
@@ -36,6 +46,20 @@ may change between minor versions.
   variadic function are rejected with `LoweringError`, never mis-compiled.
   `arm64_runtime_test` adds a functions fixture (parameters, recursion, a loop,
   a string return, string equality and nil) and a wrong-arity fixture.
+- **`@Deprecated(forRemoval = true)`.** The built-in attribute takes Java's one
+  field: `forRemoval` is a boolean, so a function that will disappear warns
+  `function 'f' is deprecated and will be removed` instead of the plain
+  wording. `forRemoval = false` and the empty argument list `@Deprecated()` are
+  the bare form spelled out. It is still a warning, never an error, and adds no
+  bytecode (the image is byte for byte the same), and the flag travels with a
+  public export across a module boundary like the bare form. The field is
+  validated: an unknown name, a duplicate field and a non-boolean value are
+  compile errors, so a typo cannot silently drop the annotation. `--docs-json`
+  and `--annotations-json` report `deprecatedForRemoval` beside `deprecated`, so
+  a tool can tell the two apart. `36_deprecated` and `111_deprecated_modules`
+  cover the shapes, four `tests/errors/deprecated_*` fixtures the rejections,
+  and `compiler_test`, `docs_test` and `annotations_test` the wording and the
+  model.
 - **arm64 scalar lowering, globals, calls and `print` (PHASE 10.3f.3c).**
   `arm64::lowerArm64Program` emits a complete image: `oskel_fail`, the integer
   arithmetic and comparison helpers, `oskel_call`, a `print` over
@@ -86,7 +110,7 @@ may change between minor versions.
   `@Deprecated` flag all honour the attribute. It applies to a top-level `fn`,
   `async fn`, `native fn`, `let`, `var` or `const`; `Public` is reserved, so it
   cannot be declared as an `@interface`. `docs/language.md` §7.7.2 documents it
-  and `tests/145_module_public.oskl` is the VM/AOT fixture.
+  and `tests/147_module_public.oskl` is the VM/AOT fixture.
 - **`oskelp` annotation processors.** A package declares
   `[annotations] processors = [...]` (and optionally `output`, default
   `src/generated`) in `oskel.toml`; before every command that compiles
@@ -255,12 +279,13 @@ may change between minor versions.
   predicates; `toMap` bridges to the `std.datetime` struct and
   `std.date.today()`/`fromEpoch()` build one.
 
-- **`std.zstd`, the Zstandard frame layer.** `decode` reads a frame,
-  concatenated frames and skippable frames, verifies the XXH64 content
-  checksum and expands raw and RLE blocks; `encode` writes a valid frame of
-  raw/RLE blocks; `checksum` and `isZstd` complete the module. A compressed
-  block is refused with a dedicated message until the Huffman/FSE half lands
-  (BACKLOG §6 item 50), and `tests/check_zstd_interop.py` checks both
+- **`std.zstd`, the Zstandard format.** `decode` reads a frame, concatenated
+  frames and skippable frames, verifies the XXH64 content checksum and expands
+  raw, RLE and compressed blocks: the Huffman literals (direct or
+  FSE-compressed weights, 1 or 4 streams) and the FSE sequences (predefined,
+  RLE, compressed or repeated tables, repeat offsets and match execution).
+  `encode` writes a valid frame of raw/RLE blocks; `checksum` and `isZstd`
+  complete the module, and `tests/check_zstd_interop.py` checks both
   directions against Python's `zstandard`.
 
 - **Carousel.** `std.ui.Carousel` shows one slide at a time with `<`/`>`
@@ -578,7 +603,9 @@ may change between minor versions.
   `groupBy` takes the same expressions as `orderBy`. Every argument that holds
   a statement -- `with`, `inQuery`/`notInQuery`, `whereExists`/`whereNotExists`,
   `whenExists`/`whenNotExists`, `union`/`unionAll`, `insertFrom` -- takes a
-  builder or a built map, so an inner statement never needs `build()`. The options-map functions stay public as the low-level
+  builder or a built map, so an inner statement never needs `build()`. The
+  column methods are variadic -- `select("id")`, `select("id", "name")` --
+  and an array argument is flattened, so `select(["id", "name"])` still works. The options-map functions stay public as the low-level
   layer the builder produces, so an existing program is unchanged.
   `tests/104_std_sql_builder.oskl` and `oskel.build_binary_104_std_sql_builder`
   pin it on the VM and in a compiled binary.

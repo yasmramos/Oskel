@@ -146,7 +146,12 @@ fn shellQuote(text: string): string {
 // `-1` means the shell itself could not be started.
 /** Runs `command` through the shell and returns its exit code. */
 fn exec(command: string): int {
-  let status = system(command);
+  // `cmd.exe` strips the first and last quote of a `/c` command, so a command
+  // that starts with a quoted path would lose the quote around the program and
+  // fail with "The filename, directory name, or volume label syntax is
+  // incorrect". The extra pair keeps the real quoting intact.
+  let line = _isWindows() ? "\"" + command + "\"" : command;
+  let status = system(line);
   // The ABI may hand `-1` back sign-extended or zero-extended.
   if (status == -1 || status == 4294967295) {
     return -1;

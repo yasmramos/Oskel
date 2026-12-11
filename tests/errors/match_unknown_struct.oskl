@@ -1,0 +1,14 @@
+// expect-exit: 65
+// expect-message: unknown type 'Nope'
+// A struct pattern names a declared struct or class; anything else is a typo,
+// not an empty pattern.
+
+fn describe(v: any): string {
+  var out = "";
+  match (v) {
+    case Nope { a }: { out = "nope"; }
+    default: { out = "other"; }
+  }
+  return out;
+}
+print(describe(1));

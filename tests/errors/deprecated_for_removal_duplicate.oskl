@@ -1,0 +1,4 @@
+// expect-exit: 65
+// The field is given once, like the annotation itself.
+@Deprecated(forRemoval = true, forRemoval = false)
+fn f(): int { return 1; }

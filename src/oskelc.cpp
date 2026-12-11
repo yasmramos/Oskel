@@ -55,6 +55,8 @@ const char* kUsage =
     "  --linker <name>           how a hosted build is closed: host (default, $CC)\n"
     "                            or own (the project's linker: Linux, Windows, macOS)\n"
     "  --emit-object             write the hosted relocatable object (input of oskelld)\n"
+    "  --emit-shared             close the hosted object into a shared library\n"
+    "                            ($CC -shared, -dynamiclib or cl /LD; PHASE 10.5)\n"
     "  --deps-file <file>        write the files the build read, one per line\n"
     "\n"
     "`oskel <file.oskl>` is the development engine that runs the same sources\n"

@@ -24,6 +24,25 @@ fn fresh(x: int): int {
   return x * 2;
 }
 
+// `forRemoval = true` (Java's flag) keeps the warning and says the function
+// will go away. An explicit `forRemoval = false` is the bare form spelled out,
+// and an empty argument list is accepted too; all three are the same
+// compile-time metadata.
+@Deprecated(forRemoval = true)
+fn retiring(x: int): int {
+  return x + 10;
+}
+
+@Deprecated(forRemoval = false)
+fn spelledOut(x: int): int {
+  return x + 20;
+}
+
+@Deprecated()
+fn emptyArgs(x: int): int {
+  return x + 30;
+}
+
 // A call and a reference are both uses; the warning goes to stderr and the
 // program keeps running.
 assertEq(old(1), 2);
@@ -43,5 +62,11 @@ fn outer(): int {
   return inner();
 }
 assertEq(outer(), 7);
+
+// The `forRemoval` shapes are ordinary uses: a warning, never an error, so the
+// program still exits 0 and the image prints the same stdout.
+assertEq(retiring(1), 11);
+assertEq(spelledOut(1), 21);
+assertEq(emptyArgs(1), 31);
 
 print("deprecated ok");

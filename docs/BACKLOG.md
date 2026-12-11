@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 3 | 0 | 9 | 4 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 6 | 1 | 45 | 14 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 5 | 1 | 47 | 13 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 11 | 4 |
 | 20 | Tooling and project | 0 | 0 | 9 | 3 | 19 | 12 |
-| | **Total** | **0** | **10** | **41** | **23** | **189** | **74** |
+| | **Total** | **0** | **10** | **40** | **23** | **191** | **73** |
 
 <!-- backlog-dashboard:end -->
 
@@ -759,7 +759,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     process. Closing this needs an ownership distinction on the handle
     (borrowed vs owned) or a `cstrFree` that carries the source address, in the
 
-28. **[P2] The library surface is emitted; a shared library is not.** `oskel
+28. **[P2] The library surface is emitted; a generated header and the arm64
+    block are not.** `oskel
     build --mode hosted --emit-object` now turns a module with `export fn` into a
     library object: one C entry point per export, `oskel_module_init`, and no
     `main` (`tests/hosted/export_fn_caller.c` calls every class, driven by
@@ -776,11 +777,15 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     arena handle instead of its own address
     (`tests/errors/export_fn_return_ptr.oskl`). A freestanding build still
     rejects `export fn` with exit 65.
-    What remains: a generated header (the inverse of `bindgen`), the arm64
-    Mach-O writer's ADRP/PAGEOFF12 pair for the state block, the Mach-O `-r`
-    merge renaming each object's `oskel_data`, and the shared library
-    (`--emit-shared` delegating to `$CC -shared`/`cl /LD`/`-dynamiclib` until
-    the own linker grows `ET_DYN`, a `SONAME` and GOT-based PIC). Nothing here
+    `--emit-shared` closes the same object into a shared library through the
+    host C compiler (`$CC -shared`, `-dynamiclib`, `cl /LD`), because the own
+    linker has no `ET_DYN`, `SONAME` or GOT-based PIC yet; the Windows link
+    names each export (a COFF object marks none) and the Linux link writes the
+    soname. `oskel.build_library_shared{,_macos,_windows}` run the C caller
+    against the library. What remains: a generated header (the inverse of
+    `bindgen`), the arm64 Mach-O writer's ADRP/PAGEOFF12 pair for the state
+    block, and the Mach-O `-r` merge renaming each object's `oskel_data`.
+    Nothing here
     is VM-visible: `export fn` is an AOT build directive, and the VM runs such a
     function as an ordinary one.
 
@@ -1051,20 +1056,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       `_loop_scope` prove the growth and rewind paths on Windows now.
 
     A native JSON scanner would only move the allocation.
-
-50. **[P2] `std.zstd` decodes the frame layer, not compressed blocks.**
-    `std/zstd.oskl` reads the frame header (content size, checksum, window,
-    dictionary id), raw and RLE blocks, skippable frames and concatenated
-    frames, and verifies the XXH64 checksum; `encode` writes raw/RLE blocks.
-    A block of type 2 is refused with `std.zstd.decode: compressed blocks are
-    not supported yet` (exit 70) instead of being guessed. What is missing is
-    the compressed block: the literals section (Huffman weights, the 1- and
-    4-stream backward bitstreams) and the sequences section (FSE table
-    descriptions, the predefined LL/ML/OF distributions, the repeat offsets
-    and the sequence execution). The reference implementation is already
-    wired in `tests/check_zstd_interop.py` (Python's `zstandard`), so the
-    fixture flips from "expect the refusal" to "expect the payload" as the
-    decoder lands.
 
 ---
 

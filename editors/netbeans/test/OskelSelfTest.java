@@ -84,7 +84,8 @@ public final class OskelSelfTest {
         check(new File(dir, "tools/oskel-lsp").equals(OskelLanguageServer.resolve("tools/oskel-lsp", "", dir)),
                 "a relative server path resolves against the source directory");
         File compiler = new File(dir, "oskel").getAbsoluteFile();
-        check(new File(dir, "oskel-lsp").equals(OskelLanguageServer.compilerSibling(compiler.getPath(), dir)),
+        check(new File(dir, OskelLanguageServer.executableName())
+                        .equals(OskelLanguageServer.compilerSibling(compiler.getPath(), dir)),
                 "the server sits beside the configured compiler");
         check(OskelLanguageServer.compilerSibling("oskel", dir) == null,
                 "a bare compiler name has no directory to look beside");
