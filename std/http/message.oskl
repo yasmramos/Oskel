@@ -32,6 +32,7 @@ import std.net as _net;
 import std.url as _url;
 
 // Parses a request message without raising. The value is a `Request`.
+/** Parses a request into `{ok, value, error}`. */
 fn tryParseRequest(text: any): map {
   let split = _splitMessage(text, "std.http.parseRequest");
   if (!split.ok) {
@@ -83,6 +84,7 @@ fn tryParseRequest(text: any): map {
 }
 
 // Parses a request message, raising on a malformed one.
+/** Parses a request, raising on an invalid message. */
 fn parseRequest(text: any): Request {
   let result = tryParseRequest(text);
   if (!result.ok) {
@@ -92,6 +94,7 @@ fn parseRequest(text: any): Request {
 }
 
 // Parses a response message without raising. The value is a `Response`.
+/** Parses a response into `{ok, value, error}`. */
 fn tryParseResponse(text: any): map {
   let split = _splitMessage(text, "std.http.parseResponse");
   if (!split.ok) {
@@ -143,6 +146,7 @@ fn tryParseResponse(text: any): map {
 }
 
 // Parses a response message, raising on a malformed one.
+/** Parses a response, raising on an invalid message. */
 fn parseResponse(text: any): Response {
   let result = tryParseResponse(text);
   if (!result.ok) {

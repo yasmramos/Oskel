@@ -1032,6 +1032,7 @@ fn _parseInt(text: any): int {
 }
 
 // The module exports the factory; importing the module registers the driver.
+/** Returns the PostgreSQL driver. */
 fn driver(): db.Driver {
   return _PostgresDriver();
 }

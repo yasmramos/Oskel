@@ -23,6 +23,7 @@ import std.url as _url;
 // `{ok, scheme, host, port, target, error}`: `scheme`, `host` and `port` are
 // nil for the forms that carry no authority, and `target` is the request-target
 // text a request line needs.
+/** Classifies a request target as origin, absolute, authority or asterisk. */
 fn classify(url: any): map {
   if (type(url) != "string") {
     return {ok: false, scheme: nil, host: nil, port: nil, target: nil,

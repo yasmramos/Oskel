@@ -14,6 +14,7 @@
  * plain Oskel, so the standard library is mostly Oskel.
  */
 
+/** Returns the square root of `x`. */
 native fn sqrt(x: double): double;
 /** Raises `base` to `exponent`. */
 native fn pow(base: double, exponent: double): double;

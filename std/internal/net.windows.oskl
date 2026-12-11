@@ -59,18 +59,21 @@ if (_wsa != 0) {
 }
 
 // A new IPv4 TCP socket, or `SOCKET_ERROR`.
+/** Creates a TCP socket. */
 fn tcpSocket(): int {
   return socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 }
 
 // The `sockaddr_in` bytes for `host:port`. The caller passes the pointer to
 // `bind` or `connect` and does not need to keep it afterwards.
+/** Packs `host:port` into a `sockaddr_in` buffer. */
 fn ipv4Address(host: string, port: int): ptr {
   return ipv4AddressValue(address.parseIPv4(host), port);
 }
 
 // The `sockaddr_in` bytes for an address already parsed by `std.net` (or
 // returned by `resolveIPv4`).
+/** Packs an address and port into a `sockaddr_in` value. */
 fn ipv4AddressValue(value: int, port: int): ptr {
   if (port < 0 || port > 65535) {
     panic("std.internal.net.ipv4Address: port must be in 0..65535, got " + str(port));
@@ -88,11 +91,13 @@ fn ipv4AddressValue(value: int, port: int): ptr {
 }
 
 // The port in a `sockaddr_in`, in host order.
+/** Returns the port of a packed `sockaddr_in`. */
 fn addressPort(addr: ptr): int {
   return loadByte(addr, 2) * 256 + loadByte(addr, 3);
 }
 
 // The port `fd` is bound to, or `SOCKET_ERROR` when the query fails.
+/** Returns the local port bound to `fd`. */
 fn localPort(fd: int): int {
   let addr = buffer(SOCKADDR_IN_BYTES);
   let length = buffer(SOCKLEN_BYTES);
@@ -104,22 +109,26 @@ fn localPort(fd: int): int {
 }
 
 // Bind `fd` to `host:port` (port 0 asks the kernel for an ephemeral port).
+/** Binds `fd` to `host:port`. */
 fn bindIPv4(fd: int, host: string, port: int): int {
   return bind(fd, ipv4Address(host, port), SOCKADDR_IN_BYTES);
 }
 
 // Connect `fd` to `host:port`, which must be a dotted quad.
+/** Connects `fd` to `host:port`. */
 fn connectIPv4(fd: int, host: string, port: int): int {
   return connect(fd, ipv4Address(host, port), SOCKADDR_IN_BYTES);
 }
 
 // Connect `fd` to an address already parsed by `std.net` or `resolveIPv4`.
+/** Connects `fd` to a packed address. */
 fn connectAddress(fd: int, value: int, port: int): int {
   return connect(fd, ipv4AddressValue(value, port), SOCKADDR_IN_BYTES);
 }
 
 // Resolve `host` (a name or a dotted quad) and connect `fd` to it. A host that
 // does not resolve is `SOCKET_ERROR`, before any connect is attempted.
+/** Resolves `host` and connects `fd`. */
 fn connectHost(fd: int, host: string, port: int): int {
   let value = resolveIPv4(host);
   if (value < 0) {
@@ -153,6 +162,7 @@ fn _readPtr(p: ptr, at: int): int {
 // walked until an `AF_INET` entry is found. The `addrinfo` layout is read with
 // the pointer builtins: `ai_family` at 4, `ai_next` at 40 and `ai_addr` at 32
 // (Winsock orders `ai_canonname` before `ai_addr`).
+/** Resolves `host` to an IPv4 address string. */
 fn resolveIPv4(host: string): int {
   let res = buffer(8);
   for i in 0..8 {
@@ -184,6 +194,7 @@ fn resolveIPv4(host: string): int {
 
 // A listening TCP socket on `host:port`, as `{fd, port}`. On failure both
 // fields are `SOCKET_ERROR` and the descriptor is already closed.
+/** Binds and listens on `host:port`. */
 fn listenIPv4(host: string, port: int, backlog: int): map {
   let fd = tcpSocket();
   if (fd == SOCKET_ERROR) {
@@ -203,6 +214,7 @@ fn listenIPv4(host: string, port: int, backlog: int): map {
 // Send all of `text`, or `SOCKET_ERROR` when the peer closes or a call fails.
 // The length and the offset are byte counts, so a multibyte string goes out
 // whole instead of being cut at its code-point count.
+/** Writes all of `text` to `fd`. */
 fn sendAll(fd: int, text: string): int {
   let data = mem.fromString(text);
   defer { data.close(); }
@@ -220,6 +232,7 @@ fn sendAll(fd: int, text: string): int {
 
 // Send every byte in `values`, or `SOCKET_ERROR` when the peer closes or a call
 // fails. A binary frame goes out whole, without a text encoding in between.
+/** Writes all of `bytes` to `fd`. */
 fn sendAllBytes(fd: int, values: array): int {
   let data = mem.fromBytes(values);
   defer { data.close(); }
@@ -238,6 +251,7 @@ fn sendAllBytes(fd: int, values: array): int {
 // Read exactly `count` bytes and decode them as UTF-8. A peer that closes
 // early returns the bytes that arrived, decoded; `count` is a byte count, so
 // `len` of the result may be smaller.
+/** Reads exactly `count` bytes. */
 fn recvExact(fd: int, count: int): string {
   if (count <= 0) {
     return "";
@@ -259,6 +273,7 @@ fn recvExact(fd: int, count: int): string {
 // failed read; a stream may return fewer bytes than asked for, so a caller that
 // needs an exact count loops. Decoding is left to the caller, so a multibyte
 // sequence split across two reads is not decoded half at a time.
+/** Reads whatever is available, as bytes. */
 fn recvSomeBytes(fd: int, maxBytes: int): array {
   if (maxBytes <= 0) {
     return [];
@@ -280,6 +295,7 @@ fn recvSomeBytes(fd: int, maxBytes: int): array {
 // Read up to `maxBytes` once and decode the bytes as UTF-8. An empty result
 // means EOF or a failed read; a stream may return fewer bytes than asked for,
 // so a caller that needs an exact count loops.
+/** Reads whatever is available, as text. */
 fn recvSome(fd: int, maxBytes: int): string {
   return _decodeBytes(recvSomeBytes(fd, maxBytes), "std.internal.net.recvSome");
 }
@@ -288,6 +304,7 @@ fn recvSome(fd: int, maxBytes: int): string {
 // the whole stream as UTF-8. `who` is the caller's name and prefixes every
 // diagnostic, so a failure names the module that asked rather than this
 // binding.
+/** Reads text until the peer closes, up to `limit`. */
 fn recvUntilClose(fd: int, limit: int, who: string): string {
   return _decodeBytes(recvUntilCloseBytes(fd, limit, who), who);
 }
@@ -295,6 +312,7 @@ fn recvUntilClose(fd: int, limit: int, who: string): string {
 // The raw bytes of a reply read until the peer closes. `recvUntilClose`
 // decodes them as UTF-8; a caller that has to look at a compressed body needs
 // the bytes as they arrived.
+/** Reads bytes until the peer closes, up to `limit`. */
 fn recvUntilCloseBytes(fd: int, limit: int, who: string): array {
   if (limit <= 0) {
     return [];
@@ -335,6 +353,7 @@ fn _decodeBytes(values: array, who: string): string {
 }
 
 // Close a socket. Named `closeSocket` because `close` is the CRT's file call.
+/** Closes `fd`. */
 fn closeSocket(fd: int): int {
   return closesocket(fd);
 }

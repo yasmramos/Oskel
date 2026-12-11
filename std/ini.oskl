@@ -282,8 +282,8 @@ fn _parseDocument(s: map, root: map): bool {
 
 // Parses `text` without aborting: the result is `{ok, value, error}`, where
 // `error` is `std.ini: line:column: reason` when `ok` is false.
-@MustUse
 /** Returns `{ok, value, error}` instead of raising on malformed text. */
+@MustUse
 fn tryParse(text: string): map {
   let state = {src: text, pos: 0, line: 1, col: 1, error: "", current: nil};
   // A UTF-8 BOM is what a Windows editor writes; it is not part of the first
@@ -299,8 +299,8 @@ fn tryParse(text: string): map {
 }
 
 // Parses `text`, raising a runtime error when it is malformed.
-@MustUse
 /** Parses INI text into a map of sections. */
+@MustUse
 fn parse(text: string): map {
   let result = tryParse(text);
   if (!result.ok) {
@@ -324,8 +324,8 @@ fn _section(document: any, name: string): any {
 }
 
 // The value of `key` in `section`, or `nil` when either is missing.
-@MustUse
 /** Returns the raw value, or `nil` when the key is absent. */
+@MustUse
 fn get(document: any, section: string, key: string): any {
   let table = _section(document, section);
   if (table == nil || !table.has(key)) {
@@ -335,8 +335,8 @@ fn get(document: any, section: string, key: string): any {
 }
 
 // The value of `key`, or `fallback` when it is missing or not a string.
-@MustUse
 /** Returns the value, or `fallback` when the key is absent. */
+@MustUse
 fn getOr(document: any, section: string, key: string, fallback: string): string {
   let value = get(document, section, key);
   return type(value) == "string" ? value : fallback;
@@ -464,8 +464,8 @@ fn _tryBool(text: string): map {
 
 // The value of `key` as an `int`. A missing key and a value that is not an
 // integer are runtime errors that name the section and the key.
-@MustUse
 /** Returns the value as an `int`; a missing or invalid value raises. */
+@MustUse
 fn getInt(document: any, section: string, key: string): int {
   let text = _require(document, section, key);
   if (_isIntText(text)) {
@@ -475,8 +475,8 @@ fn getInt(document: any, section: string, key: string): int {
   return 0;
 }
 
-@MustUse
 /** Returns the value as an `int`, or `fallback`. */
+@MustUse
 fn getIntOr(document: any, section: string, key: string, fallback: int): int {
   let value = get(document, section, key);
   if (type(value) == "string" && _isIntText(value)) {
@@ -485,8 +485,8 @@ fn getIntOr(document: any, section: string, key: string, fallback: int): int {
   return fallback;
 }
 
-@MustUse
 /** Returns the value as a `double`; a missing or invalid value raises. */
+@MustUse
 fn getDouble(document: any, section: string, key: string): double {
   let text = _require(document, section, key);
   if (_isDoubleText(text)) {
@@ -496,8 +496,8 @@ fn getDouble(document: any, section: string, key: string): double {
   return 0.0;
 }
 
-@MustUse
 /** Returns the value as a `double`, or `fallback`. */
+@MustUse
 fn getDoubleOr(document: any, section: string, key: string, fallback: double): double {
   let value = get(document, section, key);
   if (type(value) == "string" && _isDoubleText(value)) {
@@ -506,8 +506,8 @@ fn getDoubleOr(document: any, section: string, key: string, fallback: double): d
   return fallback;
 }
 
-@MustUse
 /** Returns the value as a `bool`; a missing or invalid value raises. */
+@MustUse
 fn getBool(document: any, section: string, key: string): bool {
   let text = _require(document, section, key);
   let parsed = _tryBool(text);
@@ -518,8 +518,8 @@ fn getBool(document: any, section: string, key: string): bool {
   return false;
 }
 
-@MustUse
 /** Returns the value as a `bool`, or `fallback`. */
+@MustUse
 fn getBoolOr(document: any, section: string, key: string, fallback: bool): bool {
   let value = get(document, section, key);
   if (type(value) == "string") {
@@ -650,8 +650,8 @@ fn _renderKeys(table: map): string {
 // sections and their keys sorted, with one blank line between blocks. Two runs
 // produce the same text, and `parse(render(d))` is `d` when every value is
 // already a string.
-@MustUse
 /** Renders a document as INI text. */
+@MustUse
 fn render(document: map): string {
   var out = "";
   if (document.has(GLOBAL_SECTION)) {
@@ -910,8 +910,8 @@ fn _setValueText(text: string, section: string, key: string, value: any): string
 // line keeps its indentation and its trailing comment, a new key goes after the
 // last non-blank line of its section, and a missing section is appended. A
 // leading BOM survives.
-@MustUse
 /** Sets a key in the **text**, preserving comments and layout. */
+@MustUse
 fn setValue(text: string, section: string, key: string, value: any): string {
   let bom = len(text) > 0 && text[0] == "\uFEFF";
   let body = bom ? text[1:len(text)] : text;
@@ -921,8 +921,8 @@ fn setValue(text: string, section: string, key: string, value: any): string {
 
 // Removes the line declaring `section`/`key`. The caller gets the reason when
 // the section or the key is not there.
-@MustUse
 /** Removes a key from the **text**, returning `{ok, value, error}`. */
+@MustUse
 fn removeKey(text: string, section: string, key: string): map {
   let bom = len(text) > 0 && text[0] == "\uFEFF";
   let body = bom ? text[1:len(text)] : text;

@@ -627,8 +627,8 @@ fn _parseDocument(s: map, root: map): bool {
 
 // Parses `text` without aborting: the result is `{ok, value, error}`, where
 // `error` is `std.toml: line:column: reason` when `ok` is false.
-@MustUse
 /** Returns `{ok, value, error}` instead of raising on malformed text. */
+@MustUse
 fn tryParse(text: string): map {
   let state = {src: text, pos: 0, line: 1, col: 1, error: "", current: nil};
   let root = {};
@@ -640,8 +640,8 @@ fn tryParse(text: string): map {
 }
 
 // Parses `text`, raising a runtime error when it is malformed.
-@MustUse
 /** Parses TOML text into a map (tables are maps, table arrays are arrays). */
+@MustUse
 fn parse(text: string): map {
   let result = tryParse(text);
   if (!result.ok) {
@@ -652,8 +652,8 @@ fn parse(text: string): map {
 
 // The value at `path` (`["dependencies", "utils", "path"]`), or `nil` when any
 // segment is missing.
-@MustUse
 /** Reads the value at a key path, or `nil` when it is absent. */
+@MustUse
 fn get(document: any, path: array): any {
   var current = document;
   for segment in path {
@@ -866,8 +866,8 @@ fn _renderTable(table: map, path: array, root: bool): string {
 // text. An inline table and a sub-section parse to the same table, so the
 // rendering is the section form; a table inside an array becomes a table array
 // (`[[name]]`), which is the same document.
-@MustUse
 /** Renders a document as TOML text (keys sorted, scalars before sub-tables). */
+@MustUse
 fn render(document: map): string {
   return _renderTable(document, [], true);
 }
@@ -1019,8 +1019,8 @@ fn _splitTrailingComment(body: string): map {
 // Writes `value` at `path`, editing the text in place: an existing line keeps
 // its indentation and its trailing comment, a new key goes after the last
 // non-blank line of its section, and a missing section is appended.
-@MustUse
 /** Sets a value in the **text**, preserving comments, blank lines and CRLF. */
+@MustUse
 fn setValue(text: string, path: array, value: any): string {
   if (len(path) == 0) {
     return text;
@@ -1078,8 +1078,8 @@ fn setValue(text: string, path: array, value: any): string {
 
 // Removes the line declaring `path`. A value that spans several lines is
 // refused rather than half-deleted, and the caller gets the reason.
-@MustUse
 /** Removes a key from the **text**, returning `{ok, value, error}`. */
+@MustUse
 fn removeKey(text: string, path: array): map {
   if (len(path) == 0) {
     return {ok: false, text: text, error: "std.toml: an empty path names no key"};
@@ -1118,18 +1118,24 @@ fn removeKey(text: string, path: array): map {
 // first header) or one `[table]` / `[[array]]` header plus its keys. Headers
 // must start at column 0, and multi-line strings and arrays are out of scope,
 // as in the rest of this module.
+  /** An incremental TOML reader fed with text chunks. */
 class TomlReader {
+  /** The text not yet parsed. */
   buffer: string;
+  /** True once `close()` was called. */
   closed: bool;
+  /** Creates a reader. */
 
   fn init(): void {
     self.buffer = "";
     self.closed = false;
   }
+  /** Appends `text` to the buffer. */
 
   fn feed(text: string): void {
     self.buffer = self.buffer + text;
   }
+  /** Closes the reader. */
 
   fn close(): void {
     self.closed = true;
@@ -1187,6 +1193,7 @@ class TomlReader {
     }
     return self.closed ? len(self.buffer) : -1;
   }
+  /** True when a complete document is buffered. */
 
   fn hasNext(): bool {
     let start = self._skipBlank();
@@ -1195,6 +1202,7 @@ class TomlReader {
     }
     return self._blockEnd(start) >= 0;
   }
+  /** Returns the next document. */
 
   fn next(): map {
     let start = self._skipBlank();

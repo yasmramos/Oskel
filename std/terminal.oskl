@@ -28,8 +28,8 @@ const _ESC = "\u001b";
 const _BEL = "\u0007";
 
 // The SGR number of a style or color name. An unknown name is a runtime error.
-@MustUse
 /** Returns the ANSI escape for a named style or colour. */
+@MustUse
 fn code(name: any): string {
   if (type(name) == "int") {
     return str(name);
@@ -83,16 +83,16 @@ fn code(name: any): string {
 }
 
 // The escape sequence that starts `name` (a style or foreground color).
-@MustUse
 /** Returns the ANSI foreground colour escape for `name`. */
+@MustUse
 fn fg(name: any): string {
   return _ESC + "[" + code(name) + "m";
 }
 
 // The escape sequence that starts a background color. `bg("red")` is the
 // background red, not the foreground red.
-@MustUse
 /** Returns the ANSI background colour escape for `name`. */
+@MustUse
 fn bg(name: any): string {
   if (type(name) == "string" && !name.lower().startsWith("bg")) {
     return _ESC + "[" + code("bg" + name) + "m";
@@ -101,8 +101,8 @@ fn bg(name: any): string {
 }
 
 // A 24-bit foreground color.
-@MustUse
 /** Returns a 24-bit foreground colour escape. */
+@MustUse
 fn rgb(red: int, green: int, blue: int): string {
   _checkChannel(red);
   _checkChannel(green);
@@ -111,8 +111,8 @@ fn rgb(red: int, green: int, blue: int): string {
 }
 
 // A 24-bit background color.
-@MustUse
 /** Returns a 24-bit background colour escape. */
+@MustUse
 fn bgRgb(red: int, green: int, blue: int): string {
   _checkChannel(red);
   _checkChannel(green);
@@ -127,16 +127,16 @@ fn _checkChannel(value: any): void {
 }
 
 // The reset sequence.
-@MustUse
 /** Returns the escape that resets every attribute. */
+@MustUse
 fn reset(): string {
   return _ESC + "[0m";
 }
 
 // Wraps `text` in the given styles and a reset. The styles are names or SGR
 // numbers, applied in order: `style("x", "red", "bold")` is `\e[31;1mx\e[0m`.
-@MustUse
 /** Wraps `text` in the given ANSI styles and a reset. */
+@MustUse
 fn style(text: any, rest: any...): string {
   if (len(rest) == 0) {
     return str(text);
@@ -149,57 +149,57 @@ fn style(text: any, rest: any...): string {
 }
 
 // A red foreground convenience.
-@MustUse
 /** Wraps `text` in red. */
+@MustUse
 fn red(text: any): string {
   return style(text, "red");
 }
 
 // A green foreground convenience.
-@MustUse
 /** Wraps `text` in green. */
+@MustUse
 fn green(text: any): string {
   return style(text, "green");
 }
 
 // A yellow foreground convenience.
-@MustUse
 /** Wraps `text` in yellow. */
+@MustUse
 fn yellow(text: any): string {
   return style(text, "yellow");
 }
 
 // A blue foreground convenience.
-@MustUse
 /** Wraps `text` in blue. */
+@MustUse
 fn blue(text: any): string {
   return style(text, "blue");
 }
 
 // A bold convenience.
-@MustUse
 /** Wraps `text` in bold. */
+@MustUse
 fn bold(text: any): string {
   return style(text, "bold");
 }
 
 // An underline convenience.
-@MustUse
 /** Wraps `text` in underline. */
+@MustUse
 fn underline(text: any): string {
   return style(text, "underline");
 }
 
 // An OSC 8 hyperlink. Terminals that do not support OSC 8 show only `text`.
-@MustUse
 /** Wraps `text` in an OSC 8 hyperlink to `url`. */
+@MustUse
 fn hyperlink(text: any, url: any): string {
   return _ESC + "]8;;" + str(url) + _ESC + "\\" + str(text) + _ESC + "]8;;" + _ESC + "\\";
 }
 
 // Removes CSI and OSC escape sequences from `text`.
-@MustUse
 /** Removes every ANSI escape from `text`. */
+@MustUse
 fn strip(text: any): string {
   if (type(text) != "string") {
     panic("std.terminal.strip: expected a string");
@@ -248,8 +248,8 @@ fn strip(text: any): string {
 // The number of code points in `text` without the escape sequences. This is
 // the visible length for ASCII and for text whose characters are one column
 // wide; a wide CJK glyph or a combining mark still counts as one.
-@MustUse
 /** Returns the length of `text` after removing ANSI escapes. */
+@MustUse
 fn visibleLength(text: any): int {
   return len(strip(text));
 }

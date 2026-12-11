@@ -17,6 +17,8 @@
  * Modes are `"r"` (read), `"w"` (create or truncate) and `"a"` (create or
  * append). Everything else is a runtime error.
  */
+
+/** A file handle opened with `std.fs.open`. */
 class File {
   /** The native handle. */
   handle: ptr;

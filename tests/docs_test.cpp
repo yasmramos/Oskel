@@ -212,6 +212,27 @@ void testDocsJsonEscapesText() {
   assert(json.find("A \\\"quoted\\\" line.") != std::string::npos);
 }
 
+void testClassInheritsInterfaceMethodDocs() {
+  const std::string source =
+      "/** A shape. */\n"
+      "interface Shape {\n"
+      "  /** Returns the area. */\n"
+      "  fn area(): double;\n"
+      "}\n"
+      "class Square implements Shape {\n"
+      "  side: double;\n"
+      "  fn init(side: double): void { self.side = side; }\n"
+      "  fn area(): double { return self.side * self.side; }\n"
+      "}\n";
+  Parser parser(lex(source), "docs_test.oskl");
+  const StmtPtr program = parser.parseProgram();
+  const std::string json =
+      docsJson("docs_test.oskl", *program, parser.declaredInterfaces(), parser.moduleDoc());
+  // The interface method is the only source of the text, so a match proves the
+  // implementing class inherited it.
+  assert(json.find("\"doc\": \"Returns the area.\"") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -225,6 +246,7 @@ int main() {
   testDocsAttachToDeclarations();
   testDocsJsonCarriesTheModel();
   testDocsJsonEscapesText();
+  testClassInheritsInterfaceMethodDocs();
   std::puts("docs tests passed");
   return 0;
 }

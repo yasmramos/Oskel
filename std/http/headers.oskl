@@ -45,6 +45,7 @@ fn _isTokenChar(c: string): bool {
 }
 
 // True when `name` is a non-empty field name.
+/** True when `name` is a valid field name (an RFC 9110 token). */
 fn isValidName(name: any): bool {
   if (type(name) != "string" || len(name) == 0) {
     return false;
@@ -58,6 +59,7 @@ fn isValidName(name: any): bool {
 }
 
 // The index of the first entry named `name`, or -1.
+/** Returns the position of the first `name` field, or `-1`. */
 fn indexOf(headers: array, name: string): int {
   var i = 0;
   while (i < len(headers)) {
@@ -70,6 +72,7 @@ fn indexOf(headers: array, name: string): int {
 }
 
 // The value of the first entry named `name`, or nil.
+/** Returns the first value of `name`, or `nil`. */
 fn get(headers: array, name: string): string? {
   let i = indexOf(headers, name);
   if (i < 0) {
@@ -79,6 +82,7 @@ fn get(headers: array, name: string): string? {
 }
 
 // Every value named `name`, in wire order; an empty array when there is none.
+/** Returns every value of `name` in order. */
 fn getAll(headers: array, name: string): array {
   let out = [];
   for h in headers {
@@ -90,11 +94,13 @@ fn getAll(headers: array, name: string): array {
 }
 
 // True when at least one entry is named `name`.
+/** True when a `name` field is present. */
 fn has(headers: array, name: string): bool {
   return indexOf(headers, name) >= 0;
 }
 
 // The entry names in wire order, duplicates included.
+/** Returns the field names in order, duplicates included. */
 fn names(headers: array): array {
   let out = [];
   for h in headers {
@@ -106,6 +112,7 @@ fn names(headers: array): array {
 // Sets `name` to `value`: the first matching entry is replaced in place, so the
 // order is kept, and any further duplicate is left alone. A name that is not
 // there is appended. Returns the list.
+/** Returns a copy of `headers` with `name` replaced by `value`. */
 fn set(headers: array, name: string, value: string): array {
   let i = indexOf(headers, name);
   if (i < 0) {
@@ -118,12 +125,14 @@ fn set(headers: array, name: string, value: string): array {
 
 // Appends `name: value` even when the name is already there, which is how a
 // repeatable field (`Set-Cookie`) is built. Returns the list.
+/** Returns a copy of `headers` with `name: value` appended. */
 fn append(headers: array, name: string, value: string): array {
   headers.push({name: name, value: value});
   return headers;
 }
 
 // Removes every entry named `name` and returns how many were removed.
+/** Returns a copy of `headers` without the `name` fields. */
 fn remove(headers: array, name: string): int {
   var removed = 0;
   var i = len(headers) - 1;
@@ -153,6 +162,7 @@ fn _trimOws(text: string): string {
 // The field lines of a header block, without panicking. `who` names the caller
 // in the error text. A line with no colon, an invalid field name and an
 // obsolete line fold (`obs-fold`) are each reported.
+/** Parses `name: value` lines into `{ok, value, error}`. */
 fn tryParseLines(lines: array, who: string): map {
   let out = [];
   for line in lines {
@@ -177,6 +187,7 @@ fn tryParseLines(lines: array, who: string): map {
 }
 
 // The field lines of a header block, raising on a malformed one.
+/** Parses `name: value` lines, raising on an invalid one. */
 fn parseLines(lines: array, who: string): array {
   let result = tryParseLines(lines, who);
   if (!result.ok) {
@@ -188,6 +199,7 @@ fn parseLines(lines: array, who: string): array {
 // The wire text of a header list: one `Name: value\r\n` per entry. The blank
 // line that ends the block is the caller's, because a request and a response
 // both add it themselves.
+/** Renders the fields as `name: value` lines. */
 fn text(headers: array): string {
   var out = "";
   for h in headers {

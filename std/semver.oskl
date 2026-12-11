@@ -181,15 +181,15 @@ fn _tryPartial(text: any, requireFull: bool): map {
 }
 
 // Parses a full version without aborting: `{ok, value, error}`.
-@MustUse
 /** Returns `{ok, value, error}` instead of raising on a malformed version. */
+@MustUse
 fn tryParse(text: any): map {
   return _tryPartial(text, true);
 }
 
 // Parses a full version. A malformed value is a runtime error.
-@MustUse
 /** Parses a SemVer 2.0.0 version (an optional `v` prefix is accepted). */
+@MustUse
 fn parse(text: any): map {
   let result = tryParse(text);
   if (!result.ok) {
@@ -199,16 +199,16 @@ fn parse(text: any): map {
 }
 
 // True when `text` is a full semantic version.
-@MustUse
 /** True when `text` is a version. */
+@MustUse
 fn isValid(text: any): bool {
   return tryParse(text).ok;
 }
 
 // True when `text` is a version or a partial one: `1`, `1.2`, `1.2.3`,
 // `1.x`, `*`, with an optional prerelease and build metadata.
-@MustUse
 /** True when `text` is a version or a partial one (`1`, `1.2`, `1.x`). */
+@MustUse
 fn isValidPartial(text: any): bool {
   return _tryPartial(text, false).ok;
 }
@@ -237,8 +237,8 @@ fn _version(value: any): map {
 }
 
 // The canonical text of a version (a map or a string).
-@MustUse
 /** Renders a version in canonical text. */
+@MustUse
 fn format(version: any): string {
   let v = _version(version);
   var out = str(v.major) + "." + str(v.minor) + "." + str(v.patch);
@@ -296,8 +296,8 @@ fn _comparePrerelease(left: array, right: array): int {
 
 // The SemVer precedence of two versions: -1, 0 or 1. Build metadata is not
 // part of the precedence.
-@MustUse
 /** Returns `-1`, `0` or `1` by SemVer precedence (build metadata is ignored). */
+@MustUse
 fn compare(left: any, right: any): int {
   let a = _version(left);
   let b = _version(right);
@@ -314,23 +314,23 @@ fn compare(left: any, right: any): int {
 }
 
 // True when the version has a prerelease part.
-@MustUse
 /** True when the version has a prerelease part. */
+@MustUse
 fn isPrerelease(version: any): bool {
   return len(_version(version).prerelease) > 0;
 }
 
 // True when the version has no prerelease part.
-@MustUse
 /** True when the version has no prerelease part. */
+@MustUse
 fn isStable(version: any): bool {
   return !isPrerelease(version);
 }
 
 // The next major, minor or patch version, with the prerelease and build
 // metadata cleared.
-@MustUse
 /** Returns the next version for `major`, `minor` or `patch`. */
+@MustUse
 fn bump(version: any, part: string): string {
   let v = _version(version);
   if (part == "major") {
@@ -528,8 +528,8 @@ fn _parseGroup(text: string): array {
 
 // The parsed form of a requirement: `{groups: [[{op, version}, ...], ...]}`,
 // where a group is a conjunction and the outer array is a disjunction.
-@MustUse
 /** Parses a requirement (`^1.2.3`, `~1.2`, `>=1 <2`, `1.x`, ...) into a range. */
+@MustUse
 fn parseRequirement(text: any): map {
   if (type(text) != "string") {
     panic("std.semver: the requirement must be a string");
@@ -542,8 +542,8 @@ fn parseRequirement(text: any): map {
 }
 
 // True when `version` satisfies `requirement`.
-@MustUse
 /** True when `version` satisfies `requirement`. */
+@MustUse
 fn satisfies(version: any, requirement: any): bool {
   let v = _version(version);
   let range = parseRequirement(requirement);

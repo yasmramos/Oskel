@@ -151,7 +151,22 @@ std::string fieldsJson(const std::vector<StructField>& fields) {
   return out;
 }
 
-std::string methodsJson(const std::vector<ClassMethodInfo>& methods) {
+std::string inheritedDoc(const ClassMethodInfo& method, const ClassInfo& info,
+                         const std::unordered_map<std::string, Parser::InterfaceInfo>& interfaces) {
+  if (!method.doc.text.empty()) return method.doc.text;
+  for (const std::string& name : info.interfaces) {
+    auto it = interfaces.find(name);
+    if (it == interfaces.end()) continue;
+    auto methodIt = it->second.methods.find(method.name);
+    if (methodIt != it->second.methods.end() && !methodIt->second.doc.text.empty()) {
+      return methodIt->second.doc.text;
+    }
+  }
+  return {};
+}
+
+std::string methodsJson(const std::vector<ClassMethodInfo>& methods, const ClassInfo& info,
+                        const std::unordered_map<std::string, Parser::InterfaceInfo>& interfaces) {
   std::string out = "[";
   for (std::size_t i = 0; i < methods.size(); ++i) {
     if (i != 0) out += ',';
@@ -159,7 +174,7 @@ std::string methodsJson(const std::vector<ClassMethodInfo>& methods) {
     out += '{';
     addString(out, "name", method.name);
     out += ',';
-    addString(out, "doc", method.doc.text);
+    addString(out, "doc", inheritedDoc(method, info, interfaces));
     out += ',';
     out += "\"params\": ";
     out += paramsJson(method.params);
@@ -207,7 +222,8 @@ std::string functionJson(const FnDeclStmt& fn, int line, int col) {
   return out;
 }
 
-std::string classJson(const FnDeclStmt& ctor, int line, int col) {
+std::string classJson(const FnDeclStmt& ctor, int line, int col,
+                      const std::unordered_map<std::string, Parser::InterfaceInfo>& interfaces) {
   const ClassInfo& info = *ctor.classInfo;
   std::string out = "{";
   addString(out, "kind", "class");
@@ -224,7 +240,7 @@ std::string classJson(const FnDeclStmt& ctor, int line, int col) {
   out += fieldsJson(info.fields);
   out += ',';
   out += "\"methods\": ";
-  out += methodsJson(info.methods);
+  out += methodsJson(info.methods, info, interfaces);
   out += ',';
   addNumber(out, "line", line);
   out += ',';
@@ -451,7 +467,8 @@ std::string docsJson(const std::string& path, const Stmt& program,
         // the builders are not declarations a user wrote.
         if (fn->name.rfind("$class$", 0) == 0) continue;
         if (fn->isClassConstructor && fn->classInfo) {
-          entries.push_back({child->line, child->col, classJson(*fn, child->line, child->col)});
+          entries.push_back(
+              {child->line, child->col, classJson(*fn, child->line, child->col, interfaces)});
         } else {
           entries.push_back({child->line, child->col, functionJson(*fn, child->line, child->col)});
         }

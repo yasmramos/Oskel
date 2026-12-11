@@ -194,8 +194,8 @@ fn _parseAll(state: map): array {
 
 // Parses `text` with a one-character `delimiter`. Malformed input is a runtime
 // error naming the line and column; use `tryParse` to test without aborting.
-@MustUse
 /** Parses CSV text that uses `delimiter`. */
+@MustUse
 fn parseWith(text: string, delimiter: string): array {
   _checkDelimiter(delimiter);
   if (type(text) != "string") {
@@ -210,8 +210,8 @@ fn parseWith(text: string, delimiter: string): array {
 }
 
 // Parses comma-separated text.
-@MustUse
 /** Parses comma-separated text into rows of fields. */
+@MustUse
 fn parse(text: string): array {
   return parseWith(text, ",");
 }
@@ -219,8 +219,8 @@ fn parse(text: string): array {
 // Parses `text` with a custom delimiter without aborting: the result is
 // `{ok, value, error}`, where `value` is the array of records on success and
 // `error` is a message (or nil) on failure. Mirrors `std.json.tryParse`.
-@MustUse
 /** Returns `{ok, value, error}` instead of raising on malformed text. */
+@MustUse
 fn tryParseWith(text: string, delimiter: string): map {
   _checkDelimiter(delimiter);
   if (type(text) != "string") {
@@ -235,15 +235,15 @@ fn tryParseWith(text: string, delimiter: string): map {
 }
 
 // Parses comma-separated text without aborting.
-@MustUse
 /** Returns `{ok, value, error}` instead of raising on malformed text. */
+@MustUse
 fn tryParse(text: string): map {
   return tryParseWith(text, ",");
 }
 
 // True when `text` is well-formed comma-separated input.
-@MustUse
 /** True when `text` is well-formed CSV. */
+@MustUse
 fn isValid(text: string): bool {
   return tryParse(text).ok;
 }
@@ -292,8 +292,8 @@ fn _escapeField(value: any, delimiter: string): string {
 // `eol` is one of the three separators the reader recognizes (`\n`, `\r\n`,
 // `\r`), so the output always parses back. Records are written without a
 // trailing `eol`; an empty array is the empty string.
-@MustUse
 /** Renders rows with `delimiter` and `eol`, quoting when needed. */
+@MustUse
 fn stringifyWith(rows: array, delimiter: string, eol: string): string {
   _checkDelimiter(delimiter);
   if (type(eol) != "string") {
@@ -332,8 +332,8 @@ fn stringifyWith(rows: array, delimiter: string, eol: string): string {
 }
 
 // Serializes `rows` with commas and `\n` between records.
-@MustUse
 /** Renders rows as comma-separated text with `\n` line endings. */
+@MustUse
 fn stringify(rows: array): string {
   return stringifyWith(rows, ",", "\n");
 }
@@ -344,8 +344,8 @@ fn stringify(rows: array): string {
 // record, keyed by the header names in order. A short record is padded with
 // empty fields and fields beyond the header are ignored. A duplicate header
 // name is a runtime error, because a map cannot hold it.
-@MustUse
 /** Treats the first row as a header and returns one map per data row. */
+@MustUse
 fn toMaps(rows: array): array {
   if (type(rows) != "array") {
     panic("std.csv.toMaps: expected an array of records");
@@ -392,8 +392,8 @@ fn toMaps(rows: array): array {
 // The inverse of `toMaps`: `columns` is the header and each record is looked up
 // by column name. A missing key is the empty field; every other value uses its
 // `str` form. Duplicate column names are a runtime error.
-@MustUse
 /** Renders records as rows using `columns` as the header. */
+@MustUse
 fn fromMaps(records: array, columns: array): array {
   if (type(records) != "array") {
     panic("std.csv.fromMaps: expected an array of maps");
@@ -445,10 +445,15 @@ fn fromMaps(records: array, columns: array): array {
 //   r.feed("a,\"b");
 //   r.feed(" c\"\n");
 //   r.next() // ["a", "b c"]
+  /** An incremental CSV reader fed with text chunks. */
 class CsvReader {
+  /** The text not yet parsed. */
   buffer: string;
+  /** The field delimiter. */
   delimiter: string;
+  /** True once `close()` was called. */
   closed: bool;
+  /** Creates a reader with `delimiter`. */
 
   fn init(delimiter: string): void {
     _checkDelimiter(delimiter);
@@ -456,10 +461,12 @@ class CsvReader {
     self.delimiter = delimiter;
     self.closed = false;
   }
+  /** Appends `text` to the buffer. */
 
   fn feed(text: string): void {
     self.buffer = self.buffer + text;
   }
+  /** Closes the reader. */
 
   fn close(): void {
     self.closed = true;
@@ -485,10 +492,12 @@ class CsvReader {
     }
     return -1;
   }
+  /** True when a complete record is buffered. */
 
   fn hasNext(): bool {
     return self._recordEnd() >= 0 || (self.closed && self.buffer != "");
   }
+  /** Returns the next record. */
 
   fn next(): array {
     let end = self._recordEnd();
