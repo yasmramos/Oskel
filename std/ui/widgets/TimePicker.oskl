@@ -15,6 +15,7 @@ class TimePicker extends TextField {
   step: int = 5;
   onTime: any = nil;
 
+  /** Creates the widget. */
   fn init(value: any, onChange: function) {
     let parsed = _timeParse(value == nil ? "12:00" : str(value));
     super(_timeFormat(parsed[0], parsed[1]), "HH:MM", nil);
@@ -42,15 +43,18 @@ class TimePicker extends TextField {
     return true;
   }
 
+  /** Returns the text. */
   fn text(): string {
     return _timeFormat(self.hour, self.minute);
   }
 
+  /** Returns the widget with its step set. */
   fn withStep(minutes: int) {
     self.step = minutes > 0 ? minutes : 1;
     return self;
   }
 
+  /** Sets the time. */
   fn setTime(hour: int, minute: int): bool {
     let parsed = _timeParse(_timeFormat(hour, minute));
     if (parsed[0] < 0) {
@@ -70,6 +74,7 @@ class TimePicker extends TextField {
     return true;
   }
 
+  /** Steps the value by `delta`; true when it changed. */
   fn stepBy(delta: int): bool {
     if (delta == 0) {
       return false;
@@ -79,6 +84,7 @@ class TimePicker extends TextField {
     return self.setTime(total / 60, total % 60);
   }
 
+  /** Adjusts the value by `delta`; true when it changed. */
   fn adjust(delta: int): bool {
     if (self.disabled) {
       return false;
@@ -86,6 +92,7 @@ class TimePicker extends TextField {
     return self.stepBy(delta);
   }
 
+  /** Submits the current value; true when handled. */
   fn submit(): bool {
     let parsed = _timeParse(self.value);
     if (parsed[0] >= 0) {

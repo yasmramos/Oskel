@@ -31,25 +31,30 @@ class Timeline extends Component {
   disabledColor: int = 0xFF9CA3AF;
   rows: array = [];
 
+  /** Creates the widget. */
   fn init(events: array) {
     self.events = events;
   }
 
+  /** Returns the widget with `gap` pixels between children. */
   fn withGap(gap: int) {
     self.gap = gap > 0 ? gap : 0;
     return self;
   }
 
+  /** Returns the widget with `padding` pixels of inner space. */
   fn withPadding(padding: int) {
     self.padding = padding > 0 ? padding : 0;
     return self;
   }
 
+  /** Returns the widget with `size` dot size. */
   fn withDotSize(size: int) {
     self.dotSize = size > 2 ? size : 10;
     return self;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(titleColor: int, descriptionColor: int, timeColor: int,
                lineColor: int) {
     self.titleColor = titleColor;
@@ -86,6 +91,7 @@ class Timeline extends Component {
     return event.time;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     self.rows = [];
     var width = 0;
@@ -124,12 +130,14 @@ class Timeline extends Component {
     return [width, y];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     _ = self.measure(w, measure);
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     if (len(self.rows) == 0) {
       return;
@@ -180,6 +188,7 @@ class Timeline extends Component {
     }
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     return nil;
   }

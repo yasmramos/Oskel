@@ -23,15 +23,18 @@ class Button extends Component implements contracts.Interactive {
   focusColor: int = 0xFF111827;
   focusWidth: int = 2;
 
+  /** Creates the widget. */
   fn init(label: string, onClick: function) {
     self.label = label;
     self.onClick = onClick;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(background: int, color: int) {
     return self.withStates(background, background, background, color);
   }
 
+  /** Returns the widget with its state colours set. */
   fn withStates(background: int, hoverBackground: int, pressedBackground: int,
                 color: int) {
     self.background = background;
@@ -41,10 +44,12 @@ class Button extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     return [measure(self.label, self.size) + 24, int(self.size * 1.4) + 16];
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     var fill = self.background;
     if (self.disabled) {
@@ -65,6 +70,7 @@ class Button extends Component implements contracts.Interactive {
     }
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     if (self.disabled) {
       return false;

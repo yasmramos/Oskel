@@ -20,6 +20,7 @@ class Image extends Component {
   placeholderColor: int = 0;
   placeholderTextColor: int = 0xFF6B7280;
 
+  /** Creates the widget. */
   fn init(source: string, width: int, height: int) {
     self.source = source;
     self.width = width;
@@ -29,6 +30,7 @@ class Image extends Component {
   // `"fill"` (the default) stretches into the box; `"contain"` preserves the
   // source aspect ratio and centers it; `"cover"` fills the box and clips the
   // overflow. An unknown mode behaves like `"fill"`.
+  /** Returns the image fitted with `fit`. */
   fn withFit(fit: string) {
     self.fit = fit;
     return self;
@@ -36,6 +38,7 @@ class Image extends Component {
 
   // Draw a background and an optional label under the image, so a file the
   // renderer cannot decode leaves a visible box instead of nothing.
+  /** Returns the field with its placeholder text and colours. */
   fn withPlaceholder(text: string, background: int, color: int) {
     self.placeholder = text;
     self.placeholderColor = background;
@@ -43,15 +46,18 @@ class Image extends Component {
     return self;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     return [self.width, self.height];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, self.width, self.height, measure);
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     if (self.placeholderColor != 0) {
       internal.push(out, "rect", self.x, self.y, self.w, self.h,
@@ -70,6 +76,7 @@ class Image extends Component {
           _imageFitCode(self.fit));
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     return nil;
   }

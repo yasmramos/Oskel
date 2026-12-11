@@ -52,6 +52,7 @@ class TextField extends Component {
   dragMode: int = 0;
   shiftSelect: bool = false;
 
+  /** Creates the widget. */
   fn init(value: string, placeholder: string, onChange: function) {
     self.value = value;
     self.placeholder = placeholder;
@@ -64,11 +65,13 @@ class TextField extends Component {
     self.charX = [];
   }
 
+  /** Registers the submit callback. */
   fn withSubmit(callback: function) {
     self.onSubmit = callback;
     return self;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(background: int, focusBackground: int, color: int,
                placeholderColor: int) {
     self.background = background;
@@ -78,6 +81,7 @@ class TextField extends Component {
     return self;
   }
 
+  /** Returns the widget with its `disabled` flag set from `enabled`. */
   fn withDisabled(enabled: bool) {
     super.withDisabled(enabled);
     if (enabled) {
@@ -86,10 +90,12 @@ class TextField extends Component {
     return self;
   }
 
+  /** True while IME text is being composed. */
   fn composing(): bool {
     return self.composition != "";
   }
 
+  /** Returns the text shown in the field (the placeholder when empty). */
   fn displayText(): string {
     if (!self.composing()) {
       return self.value;
@@ -99,6 +105,7 @@ class TextField extends Component {
     return self.value[0:start] + self.composition + self.value[end:len(self.value)];
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     var shown = self.displayText();
     if (shown == "") {
@@ -108,6 +115,7 @@ class TextField extends Component {
             int(self.size * 1.4) + 16];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     self.charX = [];
@@ -196,6 +204,7 @@ class TextField extends Component {
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     var fill = self.background;
     if (self.disabled) {
@@ -254,10 +263,12 @@ class TextField extends Component {
 
   // A TextField does not activate on Space; the text input event inserts the
   // space. Return is routed through `submit`.
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     return false;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     if (self.disabled) {
       return false;
@@ -294,6 +305,7 @@ class TextField extends Component {
     return changed;
   }
 
+  /** Drags to `x, y`; true when the drag continued. */
   fn dragTo(x: int, y: int): bool {
     if (self.disabled || !self.dragging) {
       return false;
@@ -301,6 +313,7 @@ class TextField extends Component {
     return self.selectTo(self._dragIndex(self._indexAt(x)));
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     var changed = false;
     if (self.pressed) {
@@ -403,6 +416,7 @@ class TextField extends Component {
     return best;
   }
 
+  /** Returns the selection start index. */
   fn selectionStart(): int {
     if (self.anchor < self.caret) {
       return self.anchor;
@@ -410,6 +424,7 @@ class TextField extends Component {
     return self.caret;
   }
 
+  /** Returns the selection end index. */
   fn selectionEnd(): int {
     if (self.anchor > self.caret) {
       return self.anchor;
@@ -417,6 +432,7 @@ class TextField extends Component {
     return self.caret;
   }
 
+  /** True when a selection is active. */
   fn hasSelection(): bool {
     return self.anchor != self.caret;
   }
@@ -424,6 +440,7 @@ class TextField extends Component {
   // `text` is SDL's composing string; `start`/`length` select the part the IME
   // will replace. SDL uses -1 for "not set", so both map to a caret at the end
   // of the composition.
+  /** Sets the IME composition over `length` characters at `start`. */
   fn setComposition(text: string, start: int, length: int): bool {
     if (self.disabled) {
       return false;
@@ -455,6 +472,7 @@ class TextField extends Component {
     return true;
   }
 
+  /** Clears the IME composition; true when one was active. */
   fn clearComposition(): bool {
     if (!self.composing() && self.compositionStart == 0 &&
         self.compositionLength == 0) {
@@ -467,6 +485,7 @@ class TextField extends Component {
     return true;
   }
 
+  /** Returns the selected text. */
   fn selectedText(): string {
     if (!self.hasSelection()) {
       return "";
@@ -501,14 +520,17 @@ class TextField extends Component {
     }
   }
 
+  /** True when an edit can be undone. */
   fn canUndo(): bool {
     return len(self.history) > 0;
   }
 
+  /** True when an edit can be redone. */
   fn canRedo(): bool {
     return len(self.future) > 0;
   }
 
+  /** Undoes the last edit; true when it undid. */
   fn undo(): bool {
     if (self.disabled || len(self.history) == 0) {
       return false;
@@ -520,6 +542,7 @@ class TextField extends Component {
     return true;
   }
 
+  /** Redoes the last undone edit; true when it redid. */
   fn redo(): bool {
     if (self.disabled || len(self.future) == 0) {
       return false;
@@ -550,6 +573,7 @@ class TextField extends Component {
     return true;
   }
 
+  /** Inserts `text` at the caret; true when handled. */
   fn insert(text: string): bool {
     if (self.disabled) {
       return false;
@@ -560,6 +584,7 @@ class TextField extends Component {
     return self._replaceRange(self.selectionStart(), self.selectionEnd(), text);
   }
 
+  /** Deletes the character before the caret; true when handled. */
   fn backspace(): bool {
     if (self.disabled || self.composing()) {
       return false;
@@ -573,6 +598,7 @@ class TextField extends Component {
     return self._replaceRange(self.caret - 1, self.caret, "");
   }
 
+  /** Deletes the character after the caret; true when handled. */
   fn deleteForward(): bool {
     if (self.disabled || self.composing()) {
       return false;
@@ -681,32 +707,39 @@ class TextField extends Component {
     return true;
   }
 
+  /** Selects the word at `index`; true when it changed. */
   fn selectWordAt(index: int): bool {
     let range = self._wordRange(index);
     return self._selectRange(range[0], range[1]);
   }
 
+  /** Selects the line at `index`; true when it changed. */
   fn selectLineAt(index: int): bool {
     let range = self._lineRange(index);
     return self._selectRange(range[0], range[1]);
   }
 
+  /** Moves the caret one word left; true when it moved. */
   fn wordLeft(): bool {
     return self.setCaret(self._wordLeft(self.caret), false);
   }
 
+  /** Moves the caret one word right; true when it moved. */
   fn wordRight(): bool {
     return self.setCaret(self._wordRight(self.caret), false);
   }
 
+  /** Extends the selection one word left; true when it moved. */
   fn selectWordLeft(): bool {
     return self.setCaret(self._wordLeft(self.caret), true);
   }
 
+  /** Extends the selection one word right; true when it moved. */
   fn selectWordRight(): bool {
     return self.setCaret(self._wordRight(self.caret), true);
   }
 
+  /** Deletes the word before the caret; true when handled. */
   fn deleteWordBackward(): bool {
     if (self.disabled || self.composing()) {
       return false;
@@ -721,6 +754,7 @@ class TextField extends Component {
     return self._replaceRange(start, self.caret, "");
   }
 
+  /** Deletes the word after the caret; true when handled. */
   fn deleteWordForward(): bool {
     if (self.disabled || self.composing()) {
       return false;
@@ -735,6 +769,7 @@ class TextField extends Component {
     return self._replaceRange(self.caret, end, "");
   }
 
+  /** Moves the caret to `index`, extending the selection when `extend`. */
   fn setCaret(index: int, extend: bool): bool {
     if (self.disabled) {
       return false;
@@ -762,22 +797,27 @@ class TextField extends Component {
     return true;
   }
 
+  /** Moves the caret to `index`; true when it moved. */
   fn caretTo(index: int): bool {
     return self.setCaret(index, false);
   }
 
+  /** Extends the selection to `index`; true when it moved. */
   fn selectTo(index: int): bool {
     return self.setCaret(index, true);
   }
 
+  /** Moves the caret by `delta` characters; true when it moved. */
   fn moveCaret(delta: int): bool {
     return self.setCaret(self.caret + delta, false);
   }
 
+  /** Extends the selection by `delta` characters; true when it moved. */
   fn extendCaret(delta: int): bool {
     return self.setCaret(self.caret + delta, true);
   }
 
+  /** Selects every item; true when it changed. */
   fn selectAll(): bool {
     if (self.disabled) {
       return false;
@@ -794,10 +834,12 @@ class TextField extends Component {
     return true;
   }
 
+  /** Returns the selected text. */
   fn copy(): string {
     return self.selectedText();
   }
 
+  /** Removes and returns the selected text. */
   fn cut(): string {
     if (self.disabled) {
       return "";
@@ -811,42 +853,52 @@ class TextField extends Component {
     return text;
   }
 
+  /** Inserts `text` at the caret, replacing the selection; true when handled. */
   fn paste(text: string): bool {
     return self.insert(text);
   }
 
+  /** Moves the caret to the start of the line; true when it moved. */
   fn home(): bool {
     return self.caretTo(0);
   }
 
+  /** Moves the caret to the end of the line; true when it moved. */
   fn end(): bool {
     return self.caretTo(len(self.value));
   }
 
+  /** Extends the selection to the start of the line; true when it moved. */
   fn selectHome(): bool {
     return self.selectTo(0);
   }
 
+  /** Extends the selection to the end of the line; true when it moved. */
   fn selectEnd(): bool {
     return self.selectTo(len(self.value));
   }
 
+  /** Moves the caret to the start of the document; true when it moved. */
   fn documentStart(): bool {
     return self.caretTo(0);
   }
 
+  /** Moves the caret to the end of the document; true when it moved. */
   fn documentEnd(): bool {
     return self.caretTo(len(self.value));
   }
 
+  /** Extends the selection to the start of the document; true when it moved. */
   fn selectDocumentStart(): bool {
     return self.selectTo(0);
   }
 
+  /** Extends the selection to the end of the document; true when it moved. */
   fn selectDocumentEnd(): bool {
     return self.selectTo(len(self.value));
   }
 
+  /** Submits the current value; true when handled. */
   fn submit(): bool {
     if (self.disabled || self.onSubmit == nil) {
       return false;

@@ -32,6 +32,7 @@ class Combobox extends TextField {
   rowActiveColor: int = 0xFF1D4ED8;
   mutedColor: int = 0xFF6B7280;
 
+  /** Creates the widget. */
   fn init(value: string, options: array, placeholder: string,
           onChange: function) {
     self.options = options;
@@ -39,17 +40,20 @@ class Combobox extends TextField {
     self._filter();
   }
 
+  /** Returns the widget with `options`. */
   fn withOptions(options: array) {
     self.options = options;
     self._filter();
     return self;
   }
 
+  /** Returns the widget with `rows` rows. */
   fn withRows(rows: int) {
     self.maxRows = rows > 0 ? rows : 1;
     return self;
   }
 
+  /** Returns the list with its colours set. */
   fn withListStyle(background: int, borderColor: int, rowColor: int,
                    activeColor: int) {
     self.listBackground = background;
@@ -94,6 +98,7 @@ class Combobox extends TextField {
     return rows * self.rowHeight + self.listPadding * 2;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     let header = super.measure(maxWidth, measure);
     var width = header[0];
@@ -110,6 +115,7 @@ class Combobox extends TextField {
     return [width, height];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     let header = super.measure(w, measure);
     self.headerHeight = header[1];
@@ -133,6 +139,7 @@ class Combobox extends TextField {
     return self.scrollRow + row;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     let fullHeight = self.h;
     self.h = self.headerHeight;
@@ -172,6 +179,7 @@ class Combobox extends TextField {
     }
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     var changed = super.setHover(x, y);
     let next = self.disabled ? -1 : self._rowAt(y);
@@ -182,6 +190,7 @@ class Combobox extends TextField {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     var changed = super.setPressed(x, y);
     let next = self.disabled ? -1 : self._rowAt(y);
@@ -192,6 +201,7 @@ class Combobox extends TextField {
     return changed;
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     var changed = super.clearPressed();
     if (self.pressedRow != -1) {
@@ -215,6 +225,7 @@ class Combobox extends TextField {
     return true;
   }
 
+  /** Selects option `row`; true when it changed. */
   fn selectOption(row: int): bool {
     if (self.disabled) {
       return false;
@@ -222,6 +233,7 @@ class Combobox extends TextField {
     return self._chooseRow(row);
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     if (self.disabled) {
       return false;
@@ -240,6 +252,7 @@ class Combobox extends TextField {
     return true;
   }
 
+  /** Submits the current value; true when handled. */
   fn submit(): bool {
     if (self.disabled) {
       return false;
@@ -255,6 +268,7 @@ class Combobox extends TextField {
     return super.submit();
   }
 
+  /** Inserts `text` at the caret; true when handled. */
   fn insert(text: string): bool {
     let changed = super.insert(text);
     if (changed) {
@@ -264,6 +278,7 @@ class Combobox extends TextField {
     return changed;
   }
 
+  /** Deletes the character before the caret; true when handled. */
   fn backspace(): bool {
     let changed = super.backspace();
     if (changed) {
@@ -273,6 +288,7 @@ class Combobox extends TextField {
     return changed;
   }
 
+  /** Deletes the character after the caret; true when handled. */
   fn deleteForward(): bool {
     let changed = super.deleteForward();
     if (changed) {
@@ -282,6 +298,7 @@ class Combobox extends TextField {
     return changed;
   }
 
+  /** Adjusts the value by `delta`; true when it changed. */
   fn adjust(delta: int): bool {
     if (self.disabled || !self.expanded || delta == 0 ||
         self._rowCount() == 0) {

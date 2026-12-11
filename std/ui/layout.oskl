@@ -286,15 +286,18 @@ class Layout extends Component {
   children: array;
   padding: int = 0;
 
+  /** Creates the widget. */
   fn init(children: array) {
     self.children = children;
   }
 
+  /** Returns the widget with `padding` pixels of inner space. */
   fn withPadding(padding: int) {
     self.padding = padding > 0 ? padding : 0;
     return self;
   }
 
+  /** Returns the widget with its `disabled` flag set from `enabled`. */
   fn withDisabled(enabled: bool) {
     _ = super.withDisabled(enabled);
     for child in self.children {
@@ -303,12 +306,14 @@ class Layout extends Component {
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     for child in self.children {
       child.collect(out);
     }
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (!internal.contains(self, x, y)) {
       return nil;
@@ -322,6 +327,7 @@ class Layout extends Component {
     return nil;
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     var changed = false;
     for child in self.children {
@@ -332,6 +338,7 @@ class Layout extends Component {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     var changed = false;
     for child in self.children {
@@ -342,6 +349,7 @@ class Layout extends Component {
     return changed;
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     var changed = false;
     for child in self.children {
@@ -361,36 +369,43 @@ class FlexLayout extends Layout {
   wrap: bool = false;
   alignContent: AlignContent = AlignContent.START;
 
+  /** Creates the widget. */
   fn init(direction: Direction, children: array) {
     self.direction = direction;
     super(children);
   }
 
+  /** Returns the widget with `direction`. */
   fn withDirection(direction: Direction) {
     self.direction = direction;
     return self;
   }
 
+  /** Returns the widget with `gap` pixels between children. */
   fn withGap(gap: int) {
     self.gap = gap > 0 ? gap : 0;
     return self;
   }
 
+  /** Returns the widget with `justify`. */
   fn withJustify(justify: Justify) {
     self.justify = justify;
     return self;
   }
 
+  /** Returns the widget aligned along the main axis. */
   fn withAlign(align: Align) {
     self.align = align;
     return self;
   }
 
+  /** Returns the widget with line wrapping on or off. */
   fn withWrap(enabled: bool) {
     self.wrap = enabled;
     return self;
   }
 
+  /** Returns the widget with its lines aligned. */
   fn withAlignContent(alignContent: AlignContent) {
     self.alignContent = alignContent;
     return self;
@@ -548,16 +563,19 @@ class GridLayout extends Layout {
   columns: int;
   gap: int = 0;
 
+  /** Creates the widget. */
   fn init(columns: int, children: array) {
     self.columns = columns > 0 ? columns : 1;
     super(children);
   }
 
+  /** Returns the widget with `columns` columns. */
   fn withColumns(columns: int) {
     self.columns = columns > 0 ? columns : 1;
     return self;
   }
 
+  /** Returns the widget with `gap` pixels between children. */
   fn withGap(gap: int) {
     self.gap = gap > 0 ? gap : 0;
     return self;
@@ -686,10 +704,12 @@ class GridLayout extends Layout {
 class StackLayout extends Layout {
   align: Align = Align.STRETCH;
 
+  /** Creates the widget. */
   fn init(children: array) {
     super(children);
   }
 
+  /** Returns the widget aligned along the main axis. */
   fn withAlign(align: Align) {
     self.align = align;
     return self;
@@ -756,6 +776,7 @@ class StackLayout extends Layout {
     return nil;
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (!internal.contains(self, x, y)) {
       return nil;
@@ -771,6 +792,7 @@ class StackLayout extends Layout {
     return nil;
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     let target = self.hitTest(x, y);
     let top = target == nil ? nil : self._childFor(target);
@@ -789,6 +811,7 @@ class StackLayout extends Layout {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     let target = self.hitTest(x, y);
     let top = target == nil ? nil : self._childFor(target);
@@ -821,6 +844,7 @@ class StackLayout extends Layout {
 class Overlay extends Layout {
   positions: array = [];
 
+  /** Creates the widget. */
   fn init(children: array) {
     super(children);
     var i = 0;
@@ -832,6 +856,7 @@ class Overlay extends Layout {
 
   // Place a child at a fixed offset inside the overlay instead of filling the
   // viewport. The offset is relative to the overlay's padding box.
+  /** Adds `child` at `x, y`. */
   fn add(child, x: int, y: int) {
     self.children[len(self.children)] = child;
     self.positions[len(self.positions)] = [x, y];
@@ -908,6 +933,7 @@ class Overlay extends Layout {
     return nil;
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (!internal.contains(self, x, y)) {
       return nil;
@@ -923,6 +949,7 @@ class Overlay extends Layout {
     return nil;
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     let target = self.hitTest(x, y);
     let top = target == nil ? nil : self._childFor(target);
@@ -941,6 +968,7 @@ class Overlay extends Layout {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     let target = self.hitTest(x, y);
     let top = target == nil ? nil : self._childFor(target);
@@ -959,6 +987,7 @@ class Overlay extends Layout {
     return changed;
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     var changed = false;
     for child in self.children {
@@ -975,11 +1004,13 @@ class CenterLayout extends Layout {
   horizontal: Align = Align.CENTER;
   vertical: Align = Align.CENTER;
 
+  /** Creates the widget. */
   fn init(child) {
     self.child = child;
     super([child]);
   }
 
+  /** Returns the widget aligned horizontally and vertically. */
   fn withAlignment(horizontal: Align, vertical: Align) {
     self.horizontal = horizontal;
     self.vertical = vertical;
@@ -1037,16 +1068,19 @@ class SplitLayout extends Layout {
   dividerColor: int = 0xFFE5E7EB;
   _firstMain: int = 0;
 
+  /** Creates the widget. */
   fn init(direction: Direction, first: any, second: any) {
     self.direction = direction;
     super([first, second]);
   }
 
+  /** Returns the widget with `direction`. */
   fn withDirection(direction: Direction) {
     self.direction = direction;
     return self;
   }
 
+  /** Returns the widget with `percent` progress. */
   fn withRatio(percent: int) {
     var next = percent;
     if (next < 1) {
@@ -1059,16 +1093,19 @@ class SplitLayout extends Layout {
     return self;
   }
 
+  /** Returns the widget with `gap` pixels between children. */
   fn withGap(gap: int) {
     self.gap = gap > 0 ? gap : 0;
     return self;
   }
 
+  /** Returns the list with dividers on or off. */
   fn withDivider(enabled: bool) {
     self.divider = enabled;
     return self;
   }
 
+  /** Returns the widget with `color` divider colour. */
   fn withDividerColor(color: int) {
     self.dividerColor = color;
     return self;
@@ -1131,6 +1168,7 @@ class SplitLayout extends Layout {
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     super.collect(out);
     if (!self.divider) {
@@ -1163,41 +1201,48 @@ class BorderLayout extends Layout {
   center;
   gap: int = 0;
 
+  /** Creates the widget. */
   fn init(center: any) {
     self.center = center;
     super([]);
     self._refresh();
   }
 
+  /** Returns the widget with `gap` pixels between children. */
   fn withGap(gap: int) {
     self.gap = gap > 0 ? gap : 0;
     return self;
   }
 
+  /** Returns the border layout with `child` in the centre slot. */
   fn withCenter(child) {
     self.center = child;
     self._refresh();
     return self;
   }
 
+  /** Returns the border layout with `child` in the north slot. */
   fn withNorth(child) {
     self.north = child;
     self._refresh();
     return self;
   }
 
+  /** Returns the border layout with `child` in the south slot. */
   fn withSouth(child) {
     self.south = child;
     self._refresh();
     return self;
   }
 
+  /** Returns the border layout with `child` in the west slot. */
   fn withWest(child) {
     self.west = child;
     self._refresh();
     return self;
   }
 
+  /** Returns the border layout with `child` in the east slot. */
   fn withEast(child) {
     self.east = child;
     self._refresh();
@@ -1365,15 +1410,18 @@ class DockLayout extends Layout {
   edges: array = [];
   gap: int = 0;
 
+  /** Creates the widget. */
   fn init() {
     super([]);
   }
 
+  /** Returns the widget with `gap` pixels between children. */
   fn withGap(gap: int) {
     self.gap = gap > 0 ? gap : 0;
     return self;
   }
 
+  /** Adds `child` at `x, y`. */
   fn add(child, edge: Edge) {
     self.children[len(self.children)] = child;
     self.edges[len(self.edges)] = edge;
@@ -1509,25 +1557,30 @@ class FlowLayout extends Layout {
   justify: Justify = Justify.START;
   align: Align = Align.START;
 
+  /** Creates the widget. */
   fn init(children: array) {
     super(children);
   }
 
+  /** Returns the widget with `gap` pixels between children. */
   fn withGap(gap: int) {
     self.gap = gap > 0 ? gap : 0;
     return self;
   }
 
+  /** Returns the widget with `gap` line gap. */
   fn withLineGap(gap: int) {
     self.lineGap = gap > 0 ? gap : 0;
     return self;
   }
 
+  /** Returns the widget with `justify`. */
   fn withJustify(justify: Justify) {
     self.justify = justify;
     return self;
   }
 
+  /** Returns the widget aligned along the main axis. */
   fn withAlign(align: Align) {
     self.align = align;
     return self;
@@ -1614,17 +1667,20 @@ class AspectRatioLayout extends Layout {
   horizontal: Align = Align.CENTER;
   vertical: Align = Align.CENTER;
 
+  /** Creates the widget. */
   fn init(ratio: double, child: any) {
     self.ratio = ratio > 0.0 ? ratio : 1.0;
     self.child = child;
     super([child]);
   }
 
+  /** Returns the widget with `percent` progress. */
   fn withRatio(ratio: double) {
     self.ratio = ratio > 0.0 ? ratio : 1.0;
     return self;
   }
 
+  /** Returns the widget aligned horizontally and vertically. */
   fn withAlignment(horizontal: Align, vertical: Align) {
     self.horizontal = horizontal;
     self.vertical = vertical;

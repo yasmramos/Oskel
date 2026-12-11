@@ -23,11 +23,13 @@ class Tooltip extends Component {
   color: int = 0xFFFFFFFF;
   borderColor: int = 0xFF374151;
 
+  /** Creates the widget. */
   fn init(message: string) {
     self.message = message;
     self.shownAt = clock();
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(background: int, color: int, borderColor: int) {
     self.background = background;
     self.color = color;
@@ -35,6 +37,7 @@ class Tooltip extends Component {
     return self;
   }
 
+  /** Returns the widget with its padding and font size set. */
   fn withSize(size: int, paddingX: int, paddingY: int) {
     self.size = size > 0 ? size : 12;
     self.paddingX = paddingX > 0 ? paddingX : 0;
@@ -42,6 +45,7 @@ class Tooltip extends Component {
     return self;
   }
 
+  /** Returns the widget shown or hidden. */
   fn withVisible(visible: bool) {
     if (visible && !self.visible) {
       self.shownAt = clock();
@@ -50,6 +54,7 @@ class Tooltip extends Component {
     return self;
   }
 
+  /** Returns the widget with `timeout` set. */
   fn withTimeout(ms: int) {
     self.timeoutMs = ms > 0 ? ms : 0;
     if (self.visible) {
@@ -58,22 +63,26 @@ class Tooltip extends Component {
     return self;
   }
 
+  /** Shows the widget. */
   fn show() {
     self.visible = true;
     self.shownAt = clock();
     return self;
   }
 
+  /** Shows `message` for `ms` milliseconds. */
   fn showFor(ms: int) {
     _ = self.withTimeout(ms);
     return self.show();
   }
 
+  /** Hides the widget. */
   fn hide() {
     self.visible = false;
     return self;
   }
 
+  /** Advances the animation to `now`; true when another frame is needed. */
   fn tickAt(now: double): bool {
     if (!self.visible || self.timeoutMs <= 0) {
       return false;
@@ -85,10 +94,12 @@ class Tooltip extends Component {
     return false;
   }
 
+  /** Advances the widget's animation; true when another frame is needed. */
   fn tick(): bool {
     return self.tickAt(clock());
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     if (!self.visible) {
       return [0, 0];
@@ -100,11 +111,13 @@ class Tooltip extends Component {
     return [width, int(self.size * 1.4) + self.paddingY * 2];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     if (!self.visible) {
       return;
@@ -120,6 +133,7 @@ class Tooltip extends Component {
           self.size);
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     return nil;
   }

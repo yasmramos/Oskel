@@ -16,30 +16,36 @@ class Icon extends Component {
   size: int = 16;
   color: int = 0xFF111827;
 
+  /** Creates the widget. */
   fn init(glyph: string) {
     self.glyph = glyph;
   }
 
+  /** Returns the widget with its padding and font size set. */
   fn withSize(size: int) {
     self.size = size > 0 ? size : 16;
     return self;
   }
 
+  /** Returns the widget with `color`. */
   fn withColor(color: int) {
     self.color = color;
     return self;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     return [measure(self.glyph, self.size), int(self.size * 1.4)];
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     internal.push(out, "text", self.x,
           self.y + int((self.h + self.size) / 2), self.w, self.size,
           self.color, self.glyph, self.size);
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     return nil;
   }

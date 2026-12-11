@@ -15,23 +15,28 @@ class Divider extends Component {
   thickness: int = 1;
   color: int = 0xFFE5E7EB;
 
+  /** Creates the widget. */
   fn init() {}
 
+  /** Returns the widget vertical. */
   fn withVertical(enabled: bool) {
     self.vertical = enabled;
     return self;
   }
 
+  /** Returns the widget with `thickness`. */
   fn withThickness(thickness: int) {
     self.thickness = thickness > 0 ? thickness : 1;
     return self;
   }
 
+  /** Returns the widget with `color`. */
   fn withColor(color: int) {
     self.color = color;
     return self;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     if (self.vertical) {
       return [self.thickness, 0];
@@ -39,6 +44,7 @@ class Divider extends Component {
     return [0, self.thickness];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     if (self.vertical) {
       super.place(x, y, self.thickness, h, measure);
@@ -48,10 +54,12 @@ class Divider extends Component {
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     internal.push(out, "rect", self.x, self.y, self.w, self.h, self.color, "", 0);
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     return nil;
   }
