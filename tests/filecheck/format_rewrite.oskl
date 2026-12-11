@@ -1,6 +1,5 @@
-let  x=1+2;
-
-// RUN: cp %s %t && %oskel fmt %t && grep -v '^//' %t
+// RUN: %oskel fmt -
 // EXIT: 0
 // CHECK: let x = 1 + 2;
 // CHECK-NOT: let  x=1+2;
+let  x=1+2;
