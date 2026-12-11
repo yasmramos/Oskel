@@ -58,6 +58,12 @@ constexpr X64Reg kJitRegPool[kJitRegPoolCount] = {
     X64Reg::Rax, X64Reg::Rcx, X64Reg::Rdx, X64Reg::Rsi,
     X64Reg::Rdi, X64Reg::R8, X64Reg::R9};
 
+// A slot in the frame is one `Value` (see `core/value.h`): a tag word then a
+// payload word. The emitted body addresses them as memory, so both offsets are
+// named here rather than written into every load and store.
+constexpr std::int64_t kSlotBytes = static_cast<std::int64_t>(kValueSize);
+constexpr std::int64_t kSlotPayload = static_cast<std::int64_t>(kValuePayloadOffset);
+
 // Scratch XMM registers for scalar floating-point arithmetic. A supported proto
 // is a leaf, so no call can clobber them, and the allocator never places a slot
 // in an XMM register.
@@ -1972,11 +1978,11 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
   const int numLocals = analysis.numLocals;
   const int n = static_cast<int>(proto.code.size());
   const int total = numRegs + numLocals;
-  const std::int64_t frameSize = 16 * (static_cast<std::int64_t>(total) + 1);
+  const std::int64_t frameSize = kSlotBytes * (static_cast<std::int64_t>(total) + 1);
 
   // A slot is numbered 0..numRegs-1 for registers and numRegs..total-1 for
   // locals, so one formula places every slot in the frame.
-  auto slotDisp = [](int s) { return -16 * (static_cast<std::int64_t>(s) + 1); };
+  auto slotDisp = [](int s) { return -kSlotBytes * (static_cast<std::int64_t>(s) + 1); };
   auto outDisp = [&]() { return slotDisp(total); };
 
   // Register allocation lookup. `curI` is the instruction being emitted, set at
@@ -2013,14 +2019,14 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
   // Writes a full tagged stack slot (payload qword + tag byte).
   auto storeSlot = [&](std::int64_t disp, std::uint8_t tag, std::int64_t payload) {
     cg.movImm(X64Reg::R11, payload);
-    cg.movToMem(X64Reg::Rbp, disp + 8, X64Reg::R11);
+    cg.movToMem(X64Reg::Rbp, disp + kSlotPayload, X64Reg::R11);
     cg.movImmByteToMem(X64Reg::Rbp, disp, tag);
   };
   // Copies a tagged stack slot (payload qword + tag byte) without touching
   // refcounts: only scalars reach here, and none of them owns a reference.
   auto copySlot = [&](std::int64_t dstDisp, std::int64_t srcDisp) {
-    cg.movFromMem(X64Reg::R10, X64Reg::Rbp, srcDisp + 8);
-    cg.movToMem(X64Reg::Rbp, dstDisp + 8, X64Reg::R10);
+    cg.movFromMem(X64Reg::R10, X64Reg::Rbp, srcDisp + kSlotPayload);
+    cg.movToMem(X64Reg::Rbp, dstDisp + kSlotPayload, X64Reg::R10);
     cg.movzxFromMem(X64Reg::R11, X64Reg::Rbp, srcDisp);
     cg.movByteToMem(X64Reg::Rbp, dstDisp, X64Reg::R11);
   };
@@ -2033,7 +2039,7 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
     if (r >= 0) {
       if (poolReg(r) != dst) cg.movReg(dst, poolReg(r));
     } else {
-      cg.movFromMem(dst, X64Reg::Rbp, slotDisp(slot) + 8);
+      cg.movFromMem(dst, X64Reg::Rbp, slotDisp(slot) + kSlotPayload);
     }
   };
   // Writes a canonical scalar payload (`src`: a full int64, or 0/1 for a bool)
@@ -2044,7 +2050,7 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
     if (r >= 0) {
       if (poolReg(r) != src) cg.movReg(poolReg(r), src);
     } else {
-      cg.movToMem(X64Reg::Rbp, slotDisp(slot) + 8, src);
+      cg.movToMem(X64Reg::Rbp, slotDisp(slot) + kSlotPayload, src);
       cg.movImmByteToMem(X64Reg::Rbp, slotDisp(slot), tagOf(kind));
     }
   };
@@ -2081,7 +2087,7 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
       cg.movToMem(X64Reg::R11, 8, poolReg(r));
       cg.movImmByteToMem(X64Reg::R11, 0, tagOf(kind));
     } else {
-      cg.movFromMem(X64Reg::R10, X64Reg::Rbp, slotDisp(slot) + 8);  // payload
+      cg.movFromMem(X64Reg::R10, X64Reg::Rbp, slotDisp(slot) + kSlotPayload);  // payload
       cg.movToMem(X64Reg::R11, 8, X64Reg::R10);
       cg.movzxFromMem(X64Reg::R10, X64Reg::Rbp, slotDisp(slot));  // tag
       cg.movByteToMem(X64Reg::R11, 0, X64Reg::R10);
@@ -2105,13 +2111,14 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
   cg.subRegImm32(X64Reg::Rsp, static_cast<std::int32_t>(frameSize));
   cg.movToMem(X64Reg::Rbp, outDisp(), X64Reg::Rdx);
   for (int i = 0; i < proto.numParams && i < numRegs; ++i) {
-    cg.movFromMem(X64Reg::R10, X64Reg::Rdi, 16 * i + 8);
-    cg.movToMem(X64Reg::Rbp, slotDisp(i) + 8, X64Reg::R10);
-    cg.movzxFromMem(X64Reg::R10, X64Reg::Rdi, 16 * i);
+    cg.movFromMem(X64Reg::R10, X64Reg::Rdi, kSlotBytes * i + kSlotPayload);
+    cg.movToMem(X64Reg::Rbp, slotDisp(i) + kSlotPayload, X64Reg::R10);
+    cg.movzxFromMem(X64Reg::R10, X64Reg::Rdi, kSlotBytes * i);
     cg.movByteToMem(X64Reg::Rbp, slotDisp(i), X64Reg::R10);
   }
   for (int i = 0; i < proto.numParams && i < numRegs; ++i) {
-    if (entryRegOf(i) >= 0) cg.movFromMem(poolReg(entryRegOf(i)), X64Reg::Rbp, slotDisp(i) + 8);
+    if (entryRegOf(i) >= 0)
+      cg.movFromMem(poolReg(entryRegOf(i)), X64Reg::Rbp, slotDisp(i) + kSlotPayload);
   }
 
   // The compile-time constant of `slot` on entry to instruction `i`, if the
@@ -2635,7 +2642,7 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
           if (ar >= 0) {
             cg.testReg(poolReg(ar));
           } else {
-            cg.movFromMem(X64Reg::R10, X64Reg::Rbp, slotDisp(in.a) + 8);
+            cg.movFromMem(X64Reg::R10, X64Reg::Rbp, slotDisp(in.a) + kSlotPayload);
             cg.testReg(X64Reg::R10);
           }
           cg.jcc(jumpWhenTrue ? Jcc::Ne : Jcc::Eq, labels[static_cast<std::size_t>(in.jump)]);
