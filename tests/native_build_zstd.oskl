@@ -1,0 +1,30 @@
+// `std.zstd` under `oskel build` and WebAssembly: the frame parser, the RLE
+// blocks and XXH64 must agree with the VM.
+import std.zstd.*;
+import std.bytes.*;
+
+var text = "";
+var i = 0;
+while (i < 60) {
+  text = text + "The quick brown fox jumps over the lazy dog. ";
+  i = i + 1;
+}
+let frame = encode(fromString(text));
+print("frame =", len(frame), toString(decode(frame)) == text);
+let zeros = [];
+var j = 0;
+while (j < 1000) {
+  zeros.push(0);
+  j = j + 1;
+}
+let zf = encode(zeros);
+print("rle =", len(zf), decode(zf) == zeros);
+print("empty =", len(decode(encode([]))));
+print("check =", checksum(fromString("abc")));
+let allBytes = [];
+var b = 0;
+while (b < 256) {
+  allBytes.push(b);
+  b = b + 1;
+}
+print("bytes =", decode(encode(allBytes)) == allBytes);

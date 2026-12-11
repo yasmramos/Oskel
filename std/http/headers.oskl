@@ -1,19 +1,21 @@
-// Standard library: HTTP field lines (RFC 9110 §5).
-//
-// Imported as `import std.http.headers;` (qualified: `std.http.headers.get`),
-// `import std.http.headers.*;` or with an alias.
-//
-// A header list is an array of `{name, value}` maps in wire order, duplicates
-// allowed (`Set-Cookie` repeats, and order is meaningful for it). Names compare
-// case-insensitively -- `get(headers, "host")` finds `Host` -- and values keep
-// their text, trailing/leading spaces and tabs trimmed.
-//
-// The list is the storage `std.http.Request` and `std.http.Response` use, and
-// the functions are the ones their methods call. `parseLines` and `text` own
-// the wire form, so a message header block has one reader and one writer.
-//
-// This is plain Oskel over arrays, strings and `len`, so the VM, `oskel build`
-// and WebAssembly agree.
+/**
+ * Standard library: HTTP field lines (RFC 9110 §5).
+ *
+ * Imported as `import std.http.headers;` (qualified: `std.http.headers.get`),
+ * `import std.http.headers.*;` or with an alias.
+ *
+ * A header list is an array of `{name, value}` maps in wire order, duplicates
+ * allowed (`Set-Cookie` repeats, and order is meaningful for it). Names compare
+ * case-insensitively -- `get(headers, "host")` finds `Host` -- and values keep
+ * their text, trailing/leading spaces and tabs trimmed.
+ *
+ * The list is the storage `std.http.Request` and `std.http.Response` use, and
+ * the functions are the ones their methods call. `parseLines` and `text` own
+ * the wire form, so a message header block has one reader and one writer.
+ *
+ * This is plain Oskel over arrays, strings and `len`, so the VM, `oskel build`
+ * and WebAssembly agree.
+ */
 
 // `c` lowercased when it is ASCII A-Z, unchanged otherwise.
 fn _lowerChar(c: string): string {

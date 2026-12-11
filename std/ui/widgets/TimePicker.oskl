@@ -1,10 +1,14 @@
-// `std.ui.widgets.TimePicker` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.TimePicker` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.TextField as TextField;
 
-// A `HH:MM` field with arrow-key stepping. Typing stays free-form: the value
-// and the callback update only when the text is a valid time, so a partial
-// edit never raises. Up/Down step by `step` minutes and wrap at midnight.
+/**
+ * A `HH:MM` field with arrow-key stepping. Typing stays free-form: the value
+ * and the callback update only when the text is a valid time, so a partial
+ * edit never raises. Up/Down step by `step` minutes and wrap at midnight.
+ */
 class TimePicker extends TextField {
   hour: int = 0;
   minute: int = 0;

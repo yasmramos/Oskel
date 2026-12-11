@@ -1,78 +1,80 @@
-// Standard library: the database API (JDBC-style).
-//
-// Imported as `import std.database;` (qualified: `database.connect`),
-// `import std.database.*;` (unqualified: `connect`), `import std.database as
-// db;` or `import { connect, DbError } from std.database;`.
-//
-// The module is the *contract* between a program and a database driver, not a
-// driver itself: `Driver`, `Connection`, `Statement` and `ResultSet` are
-// abstract classes, and a driver module extends the first three. `std.database`
-// owns the whole public surface -- URLs, the driver registry, transactions,
-// batching, errors, `ResultSet` -- so a driver implements only a small set of
-// primitives:
-//
-//   Connection: _prepare, _begin, _commit, _rollback, _close, _meta
-//   Statement:  _bindOne, _clearBindings, _parameterCount, _columns, _meta,
-//               _step, _row, _reset, _finalize, _changes, _lastInsertId
-//   Driver:     name, version, schemes, open
-//
-// A primitive is **total**: it never raises, it returns `{ok, value, error}`.
-// That is what lets the base classes offer both forms of every operation -- the
-// raising one (`query`, `run`, `prepare`) and the structured one (`tryQuery`,
-// `tryRun`, `tryPrepare`). The raising form panics with the message; the code,
-// the SQLSTATE and the driver are available through `lastError()` and through
-// the `try*` result.
-//
-//   import std.database;
-//   import std.database.sqlite;      // registers the driver at import
-//
-//   fn main(): void {
-//     let conn = database.connect("sqlite::memory:");
-//     defer { conn.close(); }
-//
-//     conn.exec("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL)");
-//     conn.run("INSERT INTO people (name) VALUES (?)", "Ada");
-//
-//     for row in conn.all("SELECT id, name FROM people") {
-//       print(row.id, row.name);
-//     }
-//
-//     let rs = conn.query("SELECT id, name FROM people WHERE id > ?", 0);
-//     defer { rs.close(); }
-//     while (rs.next()) {
-//       print(rs.get("id"), rs.get(0), rs.row());
-//     }
-//
-//     let outcome = conn.tryRun("INSERT INTO people (name) VALUES (?)", nil);
-//     if (!outcome.ok && outcome.error.isUniqueViolation()) {
-//       print(outcome.error.sqlState);   // "23505"
-//     }
-//   }
-//
-// A statement is positional: `?` (or `?1`, `?2`) for SQLite, translated to
-// `$1`, `$2` by a driver whose engine uses that spelling. `bind(array)` fills
-// every parameter in order and `set(index, value)` changes one; the index is
-// **0-based**, like every other Oskel index. `std.sql.bindNamed` turns named
-// parameters into positional ones, and its `{sql, params}` result can be passed
-// straight to `query`/`run`/`exec`:
-//
-//   let q = sql.bindNamed("SELECT * FROM people WHERE id = :id", {":id": 1});
-//   let rows = conn.all(q);
-//
-// The types a driver binds are the portable ones: `nil` is NULL, `bool` a
-// boolean, `int` an integer, `float`/`double` a real, `string` text and an
-// array of bytes (`0..255`) a blob. A column comes back as one of those; a
-// driver may return a string for a date, a decimal or a UUID and document it.
-//
-// The module is pure Oskel over the portable primitive surface (classes,
-// maps, arrays, closures, `pcall`, `panic`, `error` and `std.url`), so it runs
-// identically on the development VM, under `oskel build` and on WebAssembly.
-// Only a driver is hosted: `std.database.sqlite` needs SQLite3 and fails with
-// exit 65 on a freestanding or WebAssembly target.
-//
-// A `Connection` is not thread-safe, like a JDBC connection. Use one per
-// worker and synchronise the registry (`register` is meant for module load,
-// not for concurrent calls).
+/**
+ * Standard library: the database API (JDBC-style).
+ *
+ * Imported as `import std.database;` (qualified: `database.connect`),
+ * `import std.database.*;` (unqualified: `connect`), `import std.database as
+ * db;` or `import { connect, DbError } from std.database;`.
+ *
+ * The module is the *contract* between a program and a database driver, not a
+ * driver itself: `Driver`, `Connection`, `Statement` and `ResultSet` are
+ * abstract classes, and a driver module extends the first three. `std.database`
+ * owns the whole public surface -- URLs, the driver registry, transactions,
+ * batching, errors, `ResultSet` -- so a driver implements only a small set of
+ * primitives:
+ *
+ *   Connection: _prepare, _begin, _commit, _rollback, _close, _meta
+ *   Statement:  _bindOne, _clearBindings, _parameterCount, _columns, _meta,
+ *               _step, _row, _reset, _finalize, _changes, _lastInsertId
+ *   Driver:     name, version, schemes, open
+ *
+ * A primitive is **total**: it never raises, it returns `{ok, value, error}`.
+ * That is what lets the base classes offer both forms of every operation -- the
+ * raising one (`query`, `run`, `prepare`) and the structured one (`tryQuery`,
+ * `tryRun`, `tryPrepare`). The raising form panics with the message; the code,
+ * the SQLSTATE and the driver are available through `lastError()` and through
+ * the `try*` result.
+ *
+ *   import std.database;
+ *   import std.database.sqlite;      // registers the driver at import
+ *
+ *   fn main(): void {
+ *     let conn = database.connect("sqlite::memory:");
+ *     defer { conn.close(); }
+ *
+ *     conn.exec("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT NOT NULL)");
+ *     conn.run("INSERT INTO people (name) VALUES (?)", "Ada");
+ *
+ *     for row in conn.all("SELECT id, name FROM people") {
+ *       print(row.id, row.name);
+ *     }
+ *
+ *     let rs = conn.query("SELECT id, name FROM people WHERE id > ?", 0);
+ *     defer { rs.close(); }
+ *     while (rs.next()) {
+ *       print(rs.get("id"), rs.get(0), rs.row());
+ *     }
+ *
+ *     let outcome = conn.tryRun("INSERT INTO people (name) VALUES (?)", nil);
+ *     if (!outcome.ok && outcome.error.isUniqueViolation()) {
+ *       print(outcome.error.sqlState);   // "23505"
+ *     }
+ *   }
+ *
+ * A statement is positional: `?` (or `?1`, `?2`) for SQLite, translated to
+ * `$1`, `$2` by a driver whose engine uses that spelling. `bind(array)` fills
+ * every parameter in order and `set(index, value)` changes one; the index is
+ * **0-based**, like every other Oskel index. `std.sql.bindNamed` turns named
+ * parameters into positional ones, and its `{sql, params}` result can be passed
+ * straight to `query`/`run`/`exec`:
+ *
+ *   let q = sql.bindNamed("SELECT * FROM people WHERE id = :id", {":id": 1});
+ *   let rows = conn.all(q);
+ *
+ * The types a driver binds are the portable ones: `nil` is NULL, `bool` a
+ * boolean, `int` an integer, `float`/`double` a real, `string` text and an
+ * array of bytes (`0..255`) a blob. A column comes back as one of those; a
+ * driver may return a string for a date, a decimal or a UUID and document it.
+ *
+ * The module is pure Oskel over the portable primitive surface (classes,
+ * maps, arrays, closures, `pcall`, `panic`, `error` and `std.url`), so it runs
+ * identically on the development VM, under `oskel build` and on WebAssembly.
+ * Only a driver is hosted: `std.database.sqlite` needs SQLite3 and fails with
+ * exit 65 on a freestanding or WebAssembly target.
+ *
+ * A `Connection` is not thread-safe, like a JDBC connection. Use one per
+ * worker and synchronise the registry (`register` is meant for module load,
+ * not for concurrent calls).
+ */
 
 import std.url as _url;
 
@@ -254,6 +256,7 @@ class DbError {
 
   // `DbError("text")` or `DbError({message, code, sqlState, driver,
   // operation, retryable, cause})`.
+  /** Builds an error from an options map (`message`, `sqlState`, `code`). */
   fn init(options: any) {
     var source = options;
     if (type(options) == "string") {
@@ -275,27 +278,33 @@ class DbError {
     self.cause = source.cause;
   }
 
+  /** True for a constraint violation (`23xxx`). */
   fn isConstraint(): bool {
     return _startsWith(self.sqlState, "23");
   }
 
+  /** True for a unique violation (`23505`). */
   fn isUniqueViolation(): bool {
     return self.sqlState == SQLSTATE_UNIQUE_VIOLATION;
   }
 
+  /** True for a connection error (`08xxx`). */
   fn isConnectionError(): bool {
     return _startsWith(self.sqlState, "08");
   }
 
+  /** True for a serialization failure or a deadlock. */
   fn isRetryable(): bool {
     return self.retryable || self.sqlState == SQLSTATE_SERIALIZATION_FAILURE
       || self.sqlState == SQLSTATE_DEADLOCK;
   }
 
+  /** True when the driver does not support the operation. */
   fn isUnsupported(): bool {
     return self.sqlState == SQLSTATE_FEATURE_NOT_SUPPORTED;
   }
 
+  /** Renders the message, with the SQLSTATE when present. */
   fn toString(): string {
     var out = self.message;
     if (self.driver != "") {
@@ -328,6 +337,7 @@ class ResultSet {
   _columns: array;
   _closed: bool;
 
+  /** Wraps a statement (the runtime calls this). */
   fn init(stmt: any, owns: bool, prefetched: any) {
     self._stmt = stmt;
     self._owns = owns;
@@ -354,6 +364,7 @@ class ResultSet {
     return self._columns;
   }
 
+  /** Advances to the next row; false at the end. */
   fn next(): bool {
     if (self._closed) {
       panic(error("std.database: the result set is closed", 0));
@@ -384,6 +395,7 @@ class ResultSet {
     return true;
   }
 
+  /** Returns the current row as a map. */
   fn row(): map {
     if (self._closed) {
       panic(error("std.database: the result set is closed", 0));
@@ -394,6 +406,7 @@ class ResultSet {
     return self._row;
   }
 
+  /** Returns the column at `key` (a name or a 1-based index) in the current row. */
   fn get(key: any): any {
     if (self._closed) {
       panic(error("std.database: the result set is closed", 0));
@@ -417,6 +430,7 @@ class ResultSet {
     return current[key];
   }
 
+  /** Reads every remaining row into an array. */
   fn rows(): array {
     let out = [];
     while (self.next()) {
@@ -425,29 +439,35 @@ class ResultSet {
     return out;
   }
 
+  /** Returns the column names. */
   fn columns(): array {
     let columns = self._refreshColumns();
     return columns[0:len(columns)];
   }
 
+  /** Returns the column metadata. */
   fn meta(): array {
     return self._stmt.meta();
   }
 
+  /** Runs `body` on every remaining row. */
   fn each(body: function): void {
     while (self.next()) {
       body(self.row());
     }
   }
 
+  /** Returns the last structured error, or `nil`. */
   fn lastError(): any {
     return self._stmt.lastError();
   }
 
+  /** True after `close`. */
   fn isClosed(): bool {
     return self._closed;
   }
 
+  /** Closes the cursor. */
   fn close(): void {
     if (self._closed) {
       return;
@@ -479,6 +499,7 @@ class Statement {
   _resultSet: any;
   _updateCount: int;
 
+  /** Prepares `sql` on `conn`. */
   fn init(conn: any, sql: string) {
     self._conn = conn;
     self._sql = sql;
@@ -489,14 +510,17 @@ class Statement {
     self._updateCount = -1;
   }
 
+  /** Returns the SQL text. */
   fn sql(): string {
     return self._sql;
   }
 
+  /** True after `close`. */
   fn isClosed(): bool {
     return self._closed;
   }
 
+  /** Returns the last structured error, or `nil`. */
   fn lastError(): any {
     return self._lastError;
   }
@@ -523,6 +547,7 @@ class Statement {
     panic(error(err.message));
   }
 
+  /** Returns how many parameters the statement takes. */
   fn parameterCount(): int {
     if (self._closed) {
       self._raise(self._closedFailure("parameterCount").error);
@@ -530,6 +555,7 @@ class Statement {
     return self._parameterCount();
   }
 
+  /** Returns how many columns the result has. */
   fn columnCount(): int {
     if (self._closed) {
       self._raise(self._closedFailure("columnCount").error);
@@ -537,6 +563,7 @@ class Statement {
     return len(self._columns());
   }
 
+  /** Returns the column names. */
   fn columns(): array {
     if (self._closed) {
       self._raise(self._closedFailure("columns").error);
@@ -544,6 +571,7 @@ class Statement {
     return self._columns();
   }
 
+  /** Returns the column metadata. */
   fn meta(): array {
     if (self._closed) {
       self._raise(self._closedFailure("meta").error);
@@ -551,6 +579,7 @@ class Statement {
     return self._meta();
   }
 
+  /** Binds every parameter from `values`. */
   fn bind(values: array): void {
     let r = self.tryBind(values);
     if (!r.ok) {
@@ -558,6 +587,7 @@ class Statement {
     }
   }
 
+  /** Returns `{ok, value, error}` instead of raising. */
   fn tryBind(values: array): map {
     if (self._closed) {
       return self._closedFailure("bind");
@@ -587,6 +617,7 @@ class Statement {
     return _result(nil);
   }
 
+  /** Binds one 1-based parameter. */
   fn set(index: int, value: any): void {
     let r = self.trySet(index, value);
     if (!r.ok) {
@@ -594,6 +625,7 @@ class Statement {
     }
   }
 
+  /** Returns `{ok, value, error}` for one binding. */
   fn trySet(index: int, value: any): map {
     if (self._closed) {
       return self._closedFailure("set");
@@ -613,6 +645,7 @@ class Statement {
     return bound;
   }
 
+  /** Clears every binding. */
   fn clearBindings(): void {
     let r = self.tryClearBindings();
     if (!r.ok) {
@@ -620,6 +653,7 @@ class Statement {
     }
   }
 
+  /** Returns `{ok, value, error}` for the clear. */
   fn tryClearBindings(): map {
     if (self._closed) {
       return self._closedFailure("clearBindings");
@@ -631,6 +665,7 @@ class Statement {
     return r;
   }
 
+  /** Resets the statement so it can run again. */
   fn reset(): void {
     let r = self.tryReset();
     if (!r.ok) {
@@ -638,6 +673,7 @@ class Statement {
     }
   }
 
+  /** Returns `{ok, value, error}` for the reset. */
   fn tryReset(): map {
     if (self._closed) {
       return self._closedFailure("reset");
@@ -649,6 +685,7 @@ class Statement {
     return r;
   }
 
+  /** Runs the statement one step; true when a row is available. */
   fn step(): bool {
     let r = self.tryStep();
     if (!r.ok) {
@@ -657,6 +694,7 @@ class Statement {
     return r.value;
   }
 
+  /** Returns `{ok, value, error}` for one step. */
   fn tryStep(): map {
     if (self._closed) {
       return self._closedFailure("step");
@@ -668,6 +706,7 @@ class Statement {
     return r;
   }
 
+  /** Returns the current row as a map. */
   fn row(): map {
     let r = self.tryRow();
     if (!r.ok) {
@@ -676,6 +715,7 @@ class Statement {
     return r.value;
   }
 
+  /** Returns `{ok, value, error}` for the current row. */
   fn tryRow(): map {
     if (self._closed) {
       return self._closedFailure("row");
@@ -687,6 +727,7 @@ class Statement {
     return r;
   }
 
+  /** Runs the statement and returns its `ResultSet`. */
   fn query(): ResultSet {
     if (self._closed) {
       self._raise(self._closedFailure("query").error);
@@ -702,6 +743,7 @@ class Statement {
   // Runs the statement and says whether it produced a result set. When it did,
   // `getResultSet()` returns a cursor whose first `next()` yields the first
   // row; otherwise `getUpdateCount()` is the number of changed rows.
+  /** Runs a statement that returns no rows. */
   fn execute(): bool {
     let stepped = self.tryStep();
     if (!stepped.ok) {
@@ -725,14 +767,17 @@ class Statement {
     return false;
   }
 
+  /** Returns the current `ResultSet`, or `nil`. */
   fn getResultSet(): any {
     return self._resultSet;
   }
 
+  /** Returns the rows changed by the last execution. */
   fn getUpdateCount(): int {
     return self._updateCount;
   }
 
+  /** Runs the statement and returns `{changes, lastInsertId}`. */
   fn update(): map {
     let r = self.tryUpdate();
     if (!r.ok) {
@@ -741,6 +786,7 @@ class Statement {
     return r.value;
   }
 
+  /** Returns `{ok, value, error}` for the update. */
   fn tryUpdate(): map {
     if (self._closed) {
       return self._closedFailure("update");
@@ -763,6 +809,7 @@ class Statement {
     return _result({changes: self._changes(), lastInsertId: self._lastInsertId()});
   }
 
+  /** Returns the generated keys, when the driver provides them. */
   fn generatedKeys(): array {
     if (self._closed) {
       return [];
@@ -774,6 +821,7 @@ class Statement {
     return [id];
   }
 
+  /** Adds one parameter set to the batch. */
   fn addBatch(values: array): void {
     if (type(values) != "array") {
       self._raise(DbError({
@@ -786,10 +834,12 @@ class Statement {
     self._batch.push(values[0:len(values)]);
   }
 
+  /** Drops every batched parameter set. */
   fn clearBatch(): void {
     self._batch = [];
   }
 
+  /** Runs the batch and returns one result per set. */
   fn executeBatch(): array {
     let out = [];
     var i = 0;
@@ -802,6 +852,7 @@ class Statement {
     return out;
   }
 
+  /** Closes the statement. */
   fn close(): void {
     if (self._closed) {
       return;
@@ -886,6 +937,7 @@ class Connection {
   _isolation: string;
   _lastError: any;
 
+  /** Opens `url` through the named driver (the runtime calls this). */
   fn init(driver: string, url: map, options: map) {
     self.driver = driver;
     self._url = url;
@@ -896,18 +948,22 @@ class Connection {
     self._lastError = nil;
   }
 
+  /** Returns the URL text, with the password redacted. */
   fn url(): string {
     return redact(self._url.raw);
   }
 
+  /** True after `close`. */
   fn isClosed(): bool {
     return self._closed;
   }
 
+  /** Returns the last structured error, or `nil`. */
   fn lastError(): any {
     return self._lastError;
   }
 
+  /** True while a transaction is open. */
   fn inTransaction(): bool {
     return self._inTransaction;
   }
@@ -934,6 +990,7 @@ class Connection {
     }
   }
 
+  /** Prepares `sql`; a failure raises. */
   fn prepare(sql: string): Statement {
     let r = self.tryPrepare(sql);
     if (!r.ok) {
@@ -942,6 +999,7 @@ class Connection {
     return r.value;
   }
 
+  /** Returns `{ok, value, error}` instead of raising. */
   fn tryPrepare(sql: string): map {
     if (self._closed) {
       return self._closedFailure("prepare");
@@ -971,6 +1029,7 @@ class Connection {
     return r;
   }
 
+  /** Runs a query and returns its `ResultSet`. */
   fn query(sql: any, params: any...): ResultSet {
     let r = self._tryQuery(sql, params);
     if (!r.ok) {
@@ -979,6 +1038,7 @@ class Connection {
     return r.value;
   }
 
+  /** Returns `{ok, value, error}` for the query. */
   fn tryQuery(sql: any, params: any...): map {
     return self._tryQuery(sql, params);
   }
@@ -1002,6 +1062,7 @@ class Connection {
     return _result(result);
   }
 
+  /** Runs a query and returns every row as an array of maps. */
   fn all(sql: any, params: any...): array {
     let r = self._tryQuery(sql, params);
     if (!r.ok) {
@@ -1012,6 +1073,7 @@ class Connection {
     return result.rows();
   }
 
+  /** Runs a statement and returns `{changes, lastInsertId}`. */
   fn run(sql: any, params: any...): map {
     let r = self._tryRun(sql, params);
     if (!r.ok) {
@@ -1020,6 +1082,7 @@ class Connection {
     return r.value;
   }
 
+  /** Returns `{ok, value, error}` for the run. */
   fn tryRun(sql: any, params: any...): map {
     return self._tryRun(sql, params);
   }
@@ -1053,6 +1116,7 @@ class Connection {
     return _result({changes: stmt._changes(), lastInsertId: stmt._lastInsertId()});
   }
 
+  /** Runs a statement and returns the number of changed rows. */
   fn exec(sql: any, params: any...): int {
     let r = self._tryRun(sql, params);
     if (!r.ok) {
@@ -1061,6 +1125,7 @@ class Connection {
     return r.value.changes;
   }
 
+  /** Opens a transaction. */
   fn begin(): void {
     self._ensureOpen("begin");
     if (self._inTransaction) {
@@ -1078,6 +1143,7 @@ class Connection {
     self._inTransaction = true;
   }
 
+  /** Commits the open transaction. */
   fn commit(): void {
     self._ensureOpen("commit");
     if (!self._inTransaction) {
@@ -1095,6 +1161,7 @@ class Connection {
     self._inTransaction = false;
   }
 
+  /** Rolls the open transaction back. */
   fn rollback(): void {
     self._ensureOpen("rollback");
     if (!self._inTransaction) {
@@ -1112,6 +1179,7 @@ class Connection {
     self._inTransaction = false;
   }
 
+  /** Runs `body` in a transaction, committing or rolling back. */
   fn transaction(body: function): any {
     self.begin();
     let outcome = pcall(body);
@@ -1123,10 +1191,12 @@ class Connection {
     panic(outcome.error);
   }
 
+  /** True when every statement commits on its own. */
   fn autocommit(): bool {
     return !self._inTransaction;
   }
 
+  /** Turns autocommit on or off. */
   fn setAutocommit(on: bool): void {
     self._ensureOpen("setAutocommit");
     if (on) {
@@ -1140,10 +1210,12 @@ class Connection {
     }
   }
 
+  /** Returns the isolation level name. */
   fn isolation(): string {
     return self._isolation;
   }
 
+  /** Sets the isolation level. */
   fn setIsolation(level: string): void {
     self._ensureOpen("setIsolation");
     if (!_isIsolation(level)) {
@@ -1165,6 +1237,7 @@ class Connection {
     self._isolation = level;
   }
 
+  /** Creates a savepoint. */
   fn savepoint(name: string): void {
     self._ensureOpen("savepoint");
     if (!self._inTransaction) {
@@ -1178,6 +1251,7 @@ class Connection {
     self.exec("SAVEPOINT " + _quoteIdent(name));
   }
 
+  /** Rolls back to a savepoint. */
   fn rollbackTo(name: string): void {
     self._ensureOpen("rollbackTo");
     if (!self._inTransaction) {
@@ -1191,6 +1265,7 @@ class Connection {
     self.exec("ROLLBACK TO SAVEPOINT " + _quoteIdent(name));
   }
 
+  /** Releases a savepoint. */
   fn releaseSavepoint(name: string): void {
     self._ensureOpen("releaseSavepoint");
     if (!self._inTransaction) {
@@ -1204,6 +1279,7 @@ class Connection {
     self.exec("RELEASE SAVEPOINT " + _quoteIdent(name));
   }
 
+  /** Returns the driver and server metadata. */
   fn meta(): map {
     let out = {
       driver: self.driver,
@@ -1222,6 +1298,7 @@ class Connection {
     return out;
   }
 
+  /** Closes the connection. */
   fn close(): void {
     if (self._closed) {
       return;
@@ -1266,18 +1343,22 @@ class Connection {
 // --- driver ----------------------------------------------------------------
 
 class Driver {
+  /** Returns the driver name. */
   fn name(): string {
     panic("std.database: the driver does not implement Driver.name");
   }
 
+  /** Returns the driver version. */
   fn version(): string {
     return "1.0";
   }
 
+  /** Returns the URL schemes the driver accepts. */
   fn schemes(): array {
     return [];
   }
 
+  /** True when the driver accepts `url`. */
   fn accepts(url: map): bool {
     let scheme = url.scheme;
     for candidate in self.schemes() {
@@ -1288,6 +1369,7 @@ class Driver {
     return false;
   }
 
+  /** Opens a connection for `url` (the driver implements this). */
   fn open(url: map, options: map): map {
     panic("std.database: the driver does not implement Driver.open");
   }
@@ -1301,6 +1383,7 @@ class Driver {
 
 var _drivers = [];
 
+/** Registers a driver. */
 fn register(driver: Driver): void {
   let name = driver.name();
   if (name == "") {
@@ -1321,6 +1404,7 @@ fn register(driver: Driver): void {
   _drivers.push(driver);
 }
 
+/** Removes a driver by name. */
 fn unregister(name: string): void {
   let kept = [];
   var i = 0;
@@ -1333,10 +1417,12 @@ fn unregister(name: string): void {
   _drivers = kept;
 }
 
+/** Returns the registered drivers. */
 fn drivers(): array {
   return _drivers[0:len(_drivers)];
 }
 
+/** Returns the driver that accepts `url`, or `nil`. */
 fn find(url: map): any {
   var i = 0;
   while (i < len(_drivers)) {
@@ -1363,6 +1449,7 @@ fn _driverNames(): string {
 
 // --- URLs ------------------------------------------------------------------
 
+/** Returns `{ok, value, error}` instead of raising on a malformed URL. */
 fn tryParseUrl(text: string): map {
   if (type(text) != "string") {
     return _failure(DbError({
@@ -1406,6 +1493,7 @@ fn tryParseUrl(text: string): map {
   });
 }
 
+/** Parses a connection URL into a map. */
 fn parseUrl(text: string): map {
   let r = tryParseUrl(text);
   if (!r.ok) {
@@ -1416,6 +1504,7 @@ fn parseUrl(text: string): map {
 
 // A URL with the password replaced, for `meta()` and logs. An invalid URL
 // becomes `<invalid url>` so a malformed credential is never echoed.
+/** Replaces the password in a URL with `***`. */
 fn redact(text: string): string {
   let parsed = _url.tryParse(text);
   if (!parsed.ok) {
@@ -1504,6 +1593,7 @@ fn _tryConnect(text: string, options: array): map {
   return opened;
 }
 
+/** Opens a connection to `text` through the matching driver. */
 fn connect(text: string, options: any...): Connection {
   let r = _tryConnect(text, options);
   if (!r.ok) {
@@ -1512,12 +1602,14 @@ fn connect(text: string, options: any...): Connection {
   return r.value;
 }
 
+/** Returns `{ok, value, error}` instead of raising. */
 fn tryConnect(text: string, options: any...): map {
   return _tryConnect(text, options);
 }
 
 // Opens a connection, runs `body(conn)` and closes the connection on the way
 // out, including when the body raises.
+/** Opens a connection, runs `body` and closes it. */
 fn withConnection(text: string, body: function): any {
   let conn = connect(text);
   defer { conn.close(); }
@@ -1525,6 +1617,7 @@ fn withConnection(text: string, body: function): any {
 }
 
 // The version of this API surface, not of a driver or a server.
+/** Returns the database module version. */
 fn version(): string {
   return "1.0";
 }

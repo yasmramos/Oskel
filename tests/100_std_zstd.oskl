@@ -1,0 +1,82 @@
+// std.zstd: the frame layer (raw and RLE blocks, XXH64 checksum, skippable
+// frames, concatenated frames) and the encoder.
+import std.zstd.*;
+import std.bytes.*;
+
+var text = "";
+var i = 0;
+while (i < 60) {
+  text = text + "The quick brown fox jumps over the lazy dog. ";
+  i = i + 1;
+}
+let frame = encode(fromString(text));
+assertEq(toString(decode(frame)), text);
+assert(isZstd(frame));
+assert(!isZstd([]));
+assert(!isZstd([0x28, 0xB5, 0x2F]));
+assertEq(len(decode(encode([]))), 0);
+assertEq(toString(decode(encode(fromString("")))), "");
+
+// A run-length block compresses a single repeated byte.
+let zeros = [];
+var j = 0;
+while (j < 1000) {
+  zeros.push(0);
+  j = j + 1;
+}
+let zeroFrame = encode(zeros);
+assert(len(zeroFrame) < 30);
+assertEq(decode(zeroFrame), zeros);
+
+let allBytes = [];
+var b = 0;
+while (b < 256) {
+  allBytes.push(b);
+  b = b + 1;
+}
+assertEq(decode(encode(allBytes)), allBytes);
+
+// Concatenated frames decode as one payload.
+let alpha = fromString("alpha");
+let beta = fromString("beta");
+let cat = encode(alpha);
+for value in encode(beta) {
+  cat.push(value);
+}
+let expected = [];
+for value in alpha {
+  expected.push(value);
+}
+for value in beta {
+  expected.push(value);
+}
+assertEq(decode(cat), expected);
+
+// A skippable frame is ignored and the frame after it is decoded.
+let skip = [0x50, 0x2A, 0x4D, 0x18, 3, 0, 0, 0, 9, 8, 7];
+for value in encode(alpha) {
+  skip.push(value);
+}
+assertEq(decode(skip), expected[0:5]);
+
+// The checksum is verified.
+let bad = encode(alpha);
+bad[len(bad) - 1] = (bad[len(bad) - 1] + 1) % 256;
+let badResult = pcall(() => decode(bad));
+assert(!badResult.ok);
+assert(badResult.error.message.contains("checksum"));
+
+// A compressed block is refused with a dedicated message, never mis-decoded.
+let compressed = [0x28, 0xB5, 0x2F, 0xFD, 0x20, 0, 0x0D, 0, 0];
+let compressedResult = pcall(() => decode(compressed));
+assert(!compressedResult.ok);
+assert(compressedResult.error.message.contains("compressed blocks"));
+
+// Truncation and a wrong magic are errors.
+let truncated = pcall(() => decode([0x28, 0xB5, 0x2F, 0xFD]));
+assert(!truncated.ok);
+let wrong = pcall(() => decode([1, 2, 3, 4]));
+assert(!wrong.ok);
+assert(wrong.error.message.contains("not a zstd frame"));
+
+print("std.zstd ok");

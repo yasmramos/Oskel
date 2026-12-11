@@ -1,23 +1,25 @@
-// Design tokens for `std.ui`.
-//
-// A `Theme` is a plain value object: a palette, a radius scale, a spacing
-// scale and a type scale. `ui.applyTheme(root, theme)` copies the palette onto
-// a widget tree, and the radii give every surface the same corner treatment.
-// It is deliberately not a new runtime type: the widgets keep their own
-// fields, so a program that never calls `applyTheme` paints exactly what it
-// painted before.
-//
-//   import std.ui as ui;
-//   import std.ui.theme as theme;
-//
-//   let t = theme.dark();
-//   let root = ui.Window("Demo", 320, 200,
-//     ui.Column(8, [ui.Text("Hello", 24), ui.Button("OK", () => nil)]));
-//   ui.applyTheme(root, t);
-//
-// A widget's explicit style wins: `applyTheme` replaces a field only while it
-// still holds the widget's built-in default, so `.withColor()` and
-// `.withStyle()` survive a theme.
+/**
+ * Design tokens for `std.ui`.
+ *
+ * A `Theme` is a plain value object: a palette, a radius scale, a spacing
+ * scale and a type scale. `ui.applyTheme(root, theme)` copies the palette onto
+ * a widget tree, and the radii give every surface the same corner treatment.
+ * It is deliberately not a new runtime type: the widgets keep their own
+ * fields, so a program that never calls `applyTheme` paints exactly what it
+ * painted before.
+ *
+ *   import std.ui as ui;
+ *   import std.ui.theme as theme;
+ *
+ *   let t = theme.dark();
+ *   let root = ui.Window("Demo", 320, 200,
+ *     ui.Column(8, [ui.Text("Hello", 24), ui.Button("OK", () => nil)]));
+ *   ui.applyTheme(root, t);
+ *
+ * A widget's explicit style wins: `applyTheme` replaces a field only while it
+ * still holds the widget's built-in default, so `.withColor()` and
+ * `.withStyle()` survive a theme.
+ */
 
 class Theme {
   dark: bool = false;

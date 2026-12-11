@@ -1,25 +1,27 @@
-// Animation primitives for `std.ui`.
-//
-// `Tween` maps a time interval to a value with an easing curve. It is pure
-// state: `tickAt(now)` advances it from a caller-supplied clock, so a headless
-// test is deterministic and the native window loop and the browser bridge can
-// share the same code. `Animated` is the widget wrapper that applies a tween's
-// current value to a callback and forwards layout, painting and pointer state
-// to its child.
-//
-//   import std.ui as ui;
-//   import std.ui.animation as animation;
-//
-//   let bar = ui.ProgressBar(0, 100);
-//   let tween = animation.Tween(0.0, 100.0, 600)
-//     .withEasing(animation.Easing.EASE_OUT);
-//   let animated = animation.Animated(bar, tween,
-//     (value: double) => { _ = bar.setValue(int(value + 0.5)); });
-//   animated.start();
-//
-// The window loop calls `ui.tickAnimations(root)`, which advances an
-// `Animated` wrapper and then its child. A tween does not allocate per frame;
-// its fields are the whole state.
+/**
+ * Animation primitives for `std.ui`.
+ *
+ * `Tween` maps a time interval to a value with an easing curve. It is pure
+ * state: `tickAt(now)` advances it from a caller-supplied clock, so a headless
+ * test is deterministic and the native window loop and the browser bridge can
+ * share the same code. `Animated` is the widget wrapper that applies a tween's
+ * current value to a callback and forwards layout, painting and pointer state
+ * to its child.
+ *
+ *   import std.ui as ui;
+ *   import std.ui.animation as animation;
+ *
+ *   let bar = ui.ProgressBar(0, 100);
+ *   let tween = animation.Tween(0.0, 100.0, 600)
+ *     .withEasing(animation.Easing.EASE_OUT);
+ *   let animated = animation.Animated(bar, tween,
+ *     (value: double) => { _ = bar.setValue(int(value + 0.5)); });
+ *   animated.start();
+ *
+ * The window loop calls `ui.tickAnimations(root)`, which advances an
+ * `Animated` wrapper and then its child. A tween does not allocate per frame;
+ * its fields are the whole state.
+ */
 
 import std.ui.widgets.Component as Component;
 
@@ -91,10 +93,12 @@ fn ease(kind: Easing, progress: double): double {
   return t;
 }
 
-// A value that moves from `fromValue` to `toValue` over `durationMs`.
-// `startAt`/`start` begin the clock, `tickAt`/`tick` advance it, and `value`
-// reports the current eased value. A delay postpones the first movement; a
-// loop repeats the interval; `alternate` reverses every other loop.
+/**
+ * A value that moves from `fromValue` to `toValue` over `durationMs`.
+ * `startAt`/`start` begin the clock, `tickAt`/`tick` advance it, and `value`
+ * reports the current eased value. A delay postpones the first movement; a
+ * loop repeats the interval; `alternate` reverses every other loop.
+ */
 class Tween {
   fromValue: double;
   toValue: double;
@@ -240,9 +244,11 @@ class Tween {
   }
 }
 
-// A transparent widget wrapper that advances a tween and applies its value to
-// `onValue`. Layout, painting, hit testing and pointer state belong to the
-// child, so wrapping a widget does not change how it measures or paints.
+/**
+ * A transparent widget wrapper that advances a tween and applies its value to
+ * `onValue`. Layout, painting, hit testing and pointer state belong to the
+ * child, so wrapping a widget does not change how it measures or paints.
+ */
 class Animated extends Component {
   child: any;
   tween: Tween;

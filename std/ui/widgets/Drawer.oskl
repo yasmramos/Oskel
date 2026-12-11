@@ -1,12 +1,16 @@
-// `std.ui.widgets.Drawer` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Drawer` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// A side sheet over the viewport. Place it in `Window.withOverlay(drawer, 0,
-// 0)`; `show()` and `hide()` drive it, and a scrim click or `dismiss()` closes
-// it when `dismissible` is true. The child fills the panel below the padding.
+/**
+ * A side sheet over the viewport. Place it in `Window.withOverlay(drawer, 0,
+ * 0)`; `show()` and `hide()` drive it, and a scrim click or `dismiss()` closes
+ * it when `dismissible` is true. The child fills the panel below the padding.
+ */
 class Drawer extends Component implements contracts.Interactive {
   child;
   side: string = "left";

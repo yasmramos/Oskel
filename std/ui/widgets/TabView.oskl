@@ -1,14 +1,18 @@
-// `std.ui.widgets.TabView` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.TabView` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.Tabs as Tabs;
 import std.ui.widgets.Text as Text;
 import std.ui.widgets.internal as internal;
 
-// A tab header plus the body of the selected tab. `Tabs` owns the header
-// interaction and `onChange`; this widget swaps the body, measures both and
-// forwards pointer, hover and disabled state. The caller supplies one content
-// widget per label.
+/**
+ * A tab header plus the body of the selected tab. `Tabs` owns the header
+ * interaction and `onChange`; this widget swaps the body, measures both and
+ * forwards pointer, hover and disabled state. The caller supplies one content
+ * widget per label.
+ */
 class TabView extends Component {
   labels: array;
   contents: array;

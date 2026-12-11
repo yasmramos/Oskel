@@ -1,25 +1,27 @@
-// Standard library: hashes and message authentication.
-//
-// Imported as `import std.hash;` (qualified: `std.hash.sha256`),
-// `import std.hash.*;` (unqualified: `sha256`), `import std.hash as h;` or
-// `import { sha256Hex, hmacSha256Hex } from std.hash;`.
-//
-// Every function accepts either a string (hashed as its UTF-8 bytes) or an
-// array of bytes in `0..255`, and returns the digest as an array of bytes.
-// The `...Hex` forms return lowercase hexadecimal text, and `crc32` returns an
-// unsigned 32-bit integer.
-//
-// SHA-256, SHA-1 and HMAC-SHA256 are implemented over 32-bit arithmetic
-// (`&`, `|`, `^`, `<<`, `>>`, `~`), so the module is plain Oskel and behaves
-// identically on the development VM, under `oskel build` and on WebAssembly.
-// SHA-1 is provided for legacy protocols and UUID v5; use SHA-256 for new
-// designs. The hashes are not constant-time, and `constantTimeEqual` is the
-// comparison helper for a tag or a digest that an attacker can time.
-//
-// The module is not a replacement for a vetted crypto library when the
-// threat model needs one: it has no SHA-512, no key derivation and no
-// streaming API. A digest of a few kilobytes is fast enough; hashing a large
-// file in one call copies the whole input into the padding buffer.
+/**
+ * Standard library: hashes and message authentication.
+ *
+ * Imported as `import std.hash;` (qualified: `std.hash.sha256`),
+ * `import std.hash.*;` (unqualified: `sha256`), `import std.hash as h;` or
+ * `import { sha256Hex, hmacSha256Hex } from std.hash;`.
+ *
+ * Every function accepts either a string (hashed as its UTF-8 bytes) or an
+ * array of bytes in `0..255`, and returns the digest as an array of bytes.
+ * The `...Hex` forms return lowercase hexadecimal text, and `crc32` returns an
+ * unsigned 32-bit integer.
+ *
+ * SHA-256, SHA-1 and HMAC-SHA256 are implemented over 32-bit arithmetic
+ * (`&`, `|`, `^`, `<<`, `>>`, `~`), so the module is plain Oskel and behaves
+ * identically on the development VM, under `oskel build` and on WebAssembly.
+ * SHA-1 is provided for legacy protocols and UUID v5; use SHA-256 for new
+ * designs. The hashes are not constant-time, and `constantTimeEqual` is the
+ * comparison helper for a tag or a digest that an attacker can time.
+ *
+ * The module is not a replacement for a vetted crypto library when the
+ * threat model needs one: it has no SHA-512, no key derivation and no
+ * streaming API. A digest of a few kilobytes is fast enough; hashing a large
+ * file in one call copies the whole input into the padding buffer.
+ */
 
 import std.bytes as _bytes;
 
@@ -295,24 +297,28 @@ fn _hmacSha256(key: any, message: any): array {
 
 // The SHA-256 digest of a string (UTF-8) or a byte array, as 32 bytes.
 @MustUse
+/** Returns the SHA-256 digest of `input` (a string or a byte array). */
 fn sha256(input: any): array {
   return _sha256(_inputBytes(input, "sha256"));
 }
 
 // The SHA-256 digest as 64 lowercase hexadecimal characters.
 @MustUse
+/** Returns the SHA-256 digest as lower-case hexadecimal. */
 fn sha256Hex(input: any): string {
   return _bytes.hexEncode(sha256(input));
 }
 
 // The SHA-1 digest of a string (UTF-8) or a byte array, as 20 bytes.
 @MustUse
+/** Returns the SHA-1 digest of `input`. */
 fn sha1(input: any): array {
   return _sha1(_inputBytes(input, "sha1"));
 }
 
 // The SHA-1 digest as 40 lowercase hexadecimal characters.
 @MustUse
+/** Returns the SHA-1 digest as lower-case hexadecimal. */
 fn sha1Hex(input: any): string {
   return _bytes.hexEncode(sha1(input));
 }
@@ -320,12 +326,14 @@ fn sha1Hex(input: any): string {
 // The HMAC-SHA256 tag of `message` under `key`, as 32 bytes. Both arguments
 // accept a string (UTF-8) or a byte array.
 @MustUse
+/** Returns the HMAC-SHA-256 of `message` under `key`. */
 fn hmacSha256(key: any, message: any): array {
   return _hmacSha256(key, message);
 }
 
 // The HMAC-SHA256 tag as 64 lowercase hexadecimal characters.
 @MustUse
+/** Returns the HMAC-SHA-256 as lower-case hexadecimal. */
 fn hmacSha256Hex(key: any, message: any): string {
   return _bytes.hexEncode(hmacSha256(key, message));
 }
@@ -333,6 +341,7 @@ fn hmacSha256Hex(key: any, message: any): string {
 // The CRC-32 (IEEE 802.3) checksum of a string or byte array, as an unsigned
 // 32-bit integer. Not a cryptographic hash.
 @MustUse
+/** Returns the CRC-32 of `input` as an unsigned `int`. */
 fn crc32(input: any): int {
   let data = _inputBytes(input, "crc32");
   var crc = 0xFFFFFFFF;
@@ -355,6 +364,7 @@ fn crc32(input: any): int {
 // The loop does not stop at the first difference, so the running time does not
 // depend on where the inputs differ; use it to compare a MAC or a digest.
 @MustUse
+/** Compares two byte arrays without an early exit. */
 fn constantTimeEqual(left: any, right: any): bool {
   let a = _inputBytes(left, "constantTimeEqual");
   let b = _inputBytes(right, "constantTimeEqual");

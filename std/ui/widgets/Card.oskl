@@ -1,13 +1,17 @@
-// `std.ui.widgets.Card` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Card` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Column as Column;
 import std.ui.widgets.Panel as Panel;
 import std.ui.widgets.internal as internal;
 
-// A bordered panel with a title strip above its child. The title is a 16 px
-// heading inset by `titleInset`; the content starts below `titleHeight` and is
-// inset by `padding`. `withPadding` and `withSize` are the Panel methods, and
-// `withStyle` replaces the surface, the border, the title colour and the strip.
+/**
+ * A bordered panel with a title strip above its child. The title is a 16 px
+ * heading inset by `titleInset`; the content starts below `titleHeight` and is
+ * inset by `padding`. `withPadding` and `withSize` are the Panel methods, and
+ * `withStyle` replaces the surface, the border, the title colour and the strip.
+ */
 class Card extends Panel {
   title: string;
   content;

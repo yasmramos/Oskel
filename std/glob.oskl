@@ -1,39 +1,41 @@
-// Standard library: glob patterns.
-//
-// Imported as `import std.glob;` (qualified: `std.glob.match`),
-// `import std.glob.*;` (unqualified: `match`), `import std.glob as g;` or
-// `import { match, filter } from std.glob;`.
-//
-// A pattern is compiled to an ordinary map, so the engine needs no runtime
-// type, opcode or builtin and the VM, `oskel build` and WebAssembly agree by
-// construction. `compile` builds it once; `match`, `filter` and `hasMatch`
-// accept either a compiled glob or a pattern string, so a loop that tests many
-// paths compiles once. `tryCompile` and `isValid` report a malformed pattern as
-// a value instead of aborting.
-//
-// The syntax is the shell's, with one rule that belongs to paths: a pattern is
-// matched against the whole path, segment by segment.
-//
-//   literal   a  é  \*  \\
-//   *         any run of characters inside one segment (never '/')
-//   ?         exactly one character inside one segment
-//   [abc]     a character class; [!abc] or [^abc] negates it, [a-z] ranges
-//   {a,b}     alternation, nestable, with empty alternatives
-//   **        as a whole segment: zero or more segments
-//
-// `**` is a whole segment, never part of one: `a/**/b` matches `a/b` and
-// `a/x/y/b`, while `a**b` is the same pattern as `a*b`. A trailing slash
-// matters (`a/` requires the path to end with one) and a pattern that starts
-// with `/` matches only an absolute path.
-//
-// The matcher is a text matcher, not a directory walker: it touches no file
-// system, so it is portable everywhere and `*` also matches a leading dot,
-// unlike a shell's hidden-file rule. `/` is the only separator and also the
-// one character a class cannot contain; normalize a Windows path with
-// `path.replace("\\", "/")` before matching it.
-//
-// A malformed pattern raises `std.glob: <reason>`. The module is plain Oskel
-// over strings, arrays, maps and integer arithmetic.
+/**
+ * Standard library: glob patterns.
+ *
+ * Imported as `import std.glob;` (qualified: `std.glob.match`),
+ * `import std.glob.*;` (unqualified: `match`), `import std.glob as g;` or
+ * `import { match, filter } from std.glob;`.
+ *
+ * A pattern is compiled to an ordinary map, so the engine needs no runtime
+ * type, opcode or builtin and the VM, `oskel build` and WebAssembly agree by
+ * construction. `compile` builds it once; `match`, `filter` and `hasMatch`
+ * accept either a compiled glob or a pattern string, so a loop that tests many
+ * paths compiles once. `tryCompile` and `isValid` report a malformed pattern as
+ * a value instead of aborting.
+ *
+ * The syntax is the shell's, with one rule that belongs to paths: a pattern is
+ * matched against the whole path, segment by segment.
+ *
+ *   literal   a  é  \*  \\
+ *   *         any run of characters inside one segment (never '/')
+ *   ?         exactly one character inside one segment
+ *   [abc]     a character class; [!abc] or [^abc] negates it, [a-z] ranges
+ *   {a,b}     alternation, nestable, with empty alternatives
+ *   **        as a whole segment: zero or more segments
+ *
+ * `**` is a whole segment, never part of one: `a/**/b` matches `a/b` and
+ * `a/x/y/b`, while `a**b` is the same pattern as `a*b`. A trailing slash
+ * matters (`a/` requires the path to end with one) and a pattern that starts
+ * with `/` matches only an absolute path.
+ *
+ * The matcher is a text matcher, not a directory walker: it touches no file
+ * system, so it is portable everywhere and `*` also matches a leading dot,
+ * unlike a shell's hidden-file rule. `/` is the only separator and also the
+ * one character a class cannot contain; normalize a Windows path with
+ * `path.replace("\\", "/")` before matching it.
+ *
+ * A malformed pattern raises `std.glob: <reason>`. The module is plain Oskel
+ * over strings, arrays, maps and integer arithmetic.
+ */
 
 // The path separator the matcher splits patterns and paths on. It is the only
 // separator, and the one character a character class cannot contain.
@@ -435,6 +437,7 @@ fn _matchesCompiled(compiled: map, path: string): bool {
 // --- compilation ------------------------------------------------------------
 
 @MustUse
+/** Compiles a shell glob (`*`, `?`, `[abc]`, `**`) into a matcher. */
 fn compile(pattern: any): map {
   if (type(pattern) != "string") {
     panic("std.glob: expected a pattern string");
@@ -447,6 +450,7 @@ fn compile(pattern: any): map {
 }
 
 @MustUse
+/** Returns `{ok, value, error}` instead of raising on a malformed glob. */
 fn tryCompile(pattern: any): map {
   let attempt = pcall(() => compile(pattern));
   if (attempt.ok) {
@@ -456,6 +460,7 @@ fn tryCompile(pattern: any): map {
 }
 
 @MustUse
+/** True when `pattern` is a well-formed glob. */
 fn isValid(pattern: any): bool {
   return tryCompile(pattern).ok;
 }
@@ -478,6 +483,7 @@ fn _glob(value: any): map {
 // Whether `path` matches `pattern` in full. Both a compiled glob and a pattern
 // string are accepted.
 @MustUse
+/** True when `path` matches `pattern`. */
 fn match(pattern: any, path: any): bool {
   if (type(path) != "string") {
     panic("std.glob: expected a string, got '" + type(path) + "'");
@@ -487,6 +493,7 @@ fn match(pattern: any, path: any): bool {
 
 // The entries of `paths` that match `pattern`, in the order they were given.
 @MustUse
+/** Returns the paths that match `pattern`. */
 fn filter(pattern: any, paths: any): array {
   if (type(paths) != "array") {
     panic("std.glob: expected an array of paths, got '" + type(paths) + "'");
@@ -506,6 +513,7 @@ fn filter(pattern: any, paths: any): array {
 
 // Whether any entry of `paths` matches `pattern`. Stops at the first match.
 @MustUse
+/** True when at least one path matches `pattern`. */
 fn hasMatch(pattern: any, paths: any): bool {
   if (type(paths) != "array") {
     panic("std.glob: expected an array of paths, got '" + type(paths) + "'");
@@ -527,6 +535,7 @@ fn hasMatch(pattern: any, paths: any): bool {
 // Whether `text` contains a metacharacter the matcher would interpret, so a
 // caller can compare literally when it does not.
 @MustUse
+/** True when `text` contains a glob metacharacter. */
 fn isPattern(text: any): bool {
   if (type(text) != "string") {
     panic("std.glob: expected a string, got '" + type(text) + "'");
@@ -548,6 +557,7 @@ fn isPattern(text: any): bool {
 
 // Quotes the metacharacters of `text` so the result matches it literally.
 @MustUse
+/** Escapes the glob metacharacters in `text`. */
 fn escape(text: any): string {
   if (type(text) != "string") {
     panic("std.glob: expected a string, got '" + type(text) + "'");

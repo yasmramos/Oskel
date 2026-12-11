@@ -1,13 +1,17 @@
-// `std.ui.widgets.Radio` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Radio` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// One radio option. A click or Space selects it and calls `onChange(true)`;
-// clicking an already selected radio does nothing. A `RadioGroup` sets the
-// `group` field and routes Left/Right through it, so the arrows move inside
-// the group. `withStyle` replaces the colours.
+/**
+ * One radio option. A click or Space selects it and calls `onChange(true)`;
+ * clicking an already selected radio does nothing. A `RadioGroup` sets the
+ * `group` field and routes Left/Right through it, so the arrows move inside
+ * the group. `withStyle` replaces the colours.
+ */
 class Radio extends Component implements contracts.Interactive {
   label: string;
   selected: bool;

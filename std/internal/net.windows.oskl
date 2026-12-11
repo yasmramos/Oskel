@@ -1,22 +1,24 @@
-// Internal standard library: TCP sockets, Windows/Winsock variant.
-//
-// The resolver picks this file for `import std.internal.net` when the
-// destination is Windows (`ModuleResolver`'s platform variant), so the POSIX
-// binding in `net.oskl` stays the one Linux and macOS load. The public surface
-// is the same: a caller owns the descriptor and closes it with `closeSocket`.
-//
-// Winsock differs from the POSIX surface in three ways the declarations below
-// encode:
-//   - `SOCKET` is `UINT_PTR` (64-bit on x64), so every handle is an `int64`;
-//     the Oskel `int` that carries it is 64 bits too.
-//   - `send`/`recv` return a C `int`, not `ssize_t`, and their length is a C
-//     `int`; `bind`/`connect` take an `int` length.
-//   - `closesocket` replaces `close`, and the library must be started with
-//     `WSAStartup` before the first socket call.
-//
-// `sockaddr_in` uses the Linux layout on Windows: `sin_family` at 0 (host
-// order), `sin_port` at 2 (network order), `sin_addr` at 4 and eight zero
-// bytes. There is no `sin_len`.
+/**
+ * Internal standard library: TCP sockets, Windows/Winsock variant.
+ *
+ * The resolver picks this file for `import std.internal.net` when the
+ * destination is Windows (`ModuleResolver`'s platform variant), so the POSIX
+ * binding in `net.oskl` stays the one Linux and macOS load. The public surface
+ * is the same: a caller owns the descriptor and closes it with `closeSocket`.
+ *
+ * Winsock differs from the POSIX surface in three ways the declarations below
+ * encode:
+ *   - `SOCKET` is `UINT_PTR` (64-bit on x64), so every handle is an `int64`;
+ *     the Oskel `int` that carries it is 64 bits too.
+ *   - `send`/`recv` return a C `int`, not `ssize_t`, and their length is a C
+ *     `int`; `bind`/`connect` take an `int` length.
+ *   - `closesocket` replaces `close`, and the library must be started with
+ *     `WSAStartup` before the first socket call.
+ *
+ * `sockaddr_in` uses the Linux layout on Windows: `sin_family` at 0 (host
+ * order), `sin_port` at 2 (network order), `sin_addr` at 4 and eight zero
+ * bytes. There is no `sin_len`.
+ */
 
 import std.bytes as bytes;
 import std.mem as mem;

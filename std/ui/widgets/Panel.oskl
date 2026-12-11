@@ -1,11 +1,15 @@
-// `std.ui.widgets.Panel` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Panel` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// A filled surface around one child. `padding` insets the child on every
-// side; `withSize(width, height)` pins either dimension (0 leaves it measured)
-// so a row of cards can share one width.
+/**
+ * A filled surface around one child. `padding` insets the child on every
+ * side; `withSize(width, height)` pins either dimension (0 leaves it measured)
+ * so a row of cards can share one width.
+ */
 class Panel extends Component {
   background: int;
   padding: int;

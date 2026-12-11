@@ -1,4 +1,6 @@
-// `std.ui.widgets.DateRangePicker` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.DateRangePicker` is a class module: one file, one public class.
+ */
 
 import std.datetime as dt;
 import std.ui.widgets.Column as Column;
@@ -6,9 +8,11 @@ import std.ui.widgets.DatePicker as DatePicker;
 import std.ui.widgets.Row as Row;
 import std.ui.widgets.Text as Text;
 
-// Two inline calendars for a `[start, end]` range. Choosing a start after the
-// end moves the end with it, and the reverse for an end before the start, so
-// the range is never inverted. `onRange(start, end)` runs on every change.
+/**
+ * Two inline calendars for a `[start, end]` range. Choosing a start after the
+ * end moves the end with it, and the reverse for an end before the start, so
+ * the range is never inverted. `onRange(start, end)` runs on every change.
+ */
 class DateRangePicker extends Row {
   start: any;
   end: any;

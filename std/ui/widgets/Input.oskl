@@ -1,13 +1,17 @@
-// `std.ui.widgets.Input` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Input` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.TextField as TextField;
 import std.ui.widgets.internal as internal;
 
-// A multi-line text input. It shares TextField's value, selection, clipboard
-// and IME model; newlines start rows and a long row soft-wraps at its last
-// space, or at a character boundary for one long word. The field scrolls
-// vertically to keep the caret visible. Return inserts a newline unless
-// `withSubmit` installed an `onSubmit`, in which case it submits.
+/**
+ * A multi-line text input. It shares TextField's value, selection, clipboard
+ * and IME model; newlines start rows and a long row soft-wraps at its last
+ * space, or at a character boundary for one long word. The field scrolls
+ * vertically to keep the caret visible. Return inserts a newline unless
+ * `withSubmit` installed an `onSubmit`, in which case it submits.
+ */
 class Input extends TextField {
   rows: int = 4;
   lineHeight: int;

@@ -1,0 +1,62 @@
+// A window-level font family and font file travel in every display-list
+// command, so the VM, the native backend and the browser host agree without a
+// new opcode or builtin.
+
+import std.ui as ui;
+
+fn assertEqStr(actual: string, expected: string): void {
+  if (actual != expected) {
+    panic("expected '" + expected + "', got '" + actual + "'");
+  }
+}
+
+fn assertEqInt(actual: int, expected: int): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+let familyRoot = ui.Window("Family", 240, 120,
+  ui.Column(8, [
+    ui.Text("Custom family", 18),
+    ui.Button("OK", () => nil),
+  ])).withFontFamily("DejaVu Sans");
+ui.layout(familyRoot, 240, 120);
+let familyCommands = ui.commands(familyRoot);
+assert(len(familyCommands) > 0);
+for command in familyCommands {
+  assertEqStr(command.family, "DejaVu Sans");
+  assertEqStr(command.fontFile, "");
+}
+
+// A file wins over the family, and the field is carried unchanged.
+let fileRoot = ui.Window("File", 240, 120,
+  ui.Text("Custom file", 18))
+  .withFontFamily("DejaVu Sans")
+  .withFontFile("assets/Inter.ttf");
+ui.layout(fileRoot, 240, 120);
+let fileCommands = ui.commands(fileRoot);
+assertEqStr(fileCommands[1].fontFile, "assets/Inter.ttf");
+
+// A non-window root resets the selection instead of leaking the previous
+// window's font into a headless subtree.
+let plain = ui.Column(4, [ui.Text("Plain", 14)]);
+ui.layout(plain, 120, 40);
+let plainCommands = ui.commands(plain);
+assertEqStr(plainCommands[0].family, "");
+assertEqStr(plainCommands[0].fontFile, "");
+
+// A font change is damage: the renderer must repaint the text even when its
+// geometry did not move.
+let before = ui.commands(familyRoot);
+let changed = ui.Window("Family", 240, 120,
+  ui.Column(8, [
+    ui.Text("Custom family", 18),
+    ui.Button("OK", () => nil),
+  ])).withFontFamily("DejaVu Serif");
+ui.layout(changed, 240, 120);
+let after = ui.commands(changed);
+let damage = ui.damage(before, after, 240, 120);
+assertEqInt(len(damage), 4);
+
+print("ui font ok");

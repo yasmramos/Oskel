@@ -1,20 +1,22 @@
-// Standard library: arbitrary-precision decimal arithmetic.
-//
-// `std.decimal.BigDecimal` is a class module: its PascalCase file name is the
-// class, so `import std.decimal.BigDecimal;` binds the constructor.
-//
-// The API follows Java's `java.math.BigDecimal`: the value is an arbitrary
-// precision signed integer (the *unscaled* value) plus a 32-bit scale, and the
-// represented number is `unscaled * 10^-scale`. Addition, subtraction and
-// multiplication are exact. Division is exact when it terminates; otherwise
-// call `divide(divisor, scale, roundingMode)` with one of the Java rounding
-// modes (`UP`, `DOWN`, `CEILING`, `FLOOR`, `HALF_UP`, `HALF_DOWN`,
-// `HALF_EVEN`, `UNNECESSARY`).
-//
-// The implementation is pure Oskel over arrays, strings, loops and closures.
-// The big integer uses base-10 limbs in little-endian order, so parsing and
-// formatting are exact and the same code runs on the VM, under `oskel build`
-// and on WebAssembly. There is no `double` in the representation.
+/**
+ * Standard library: arbitrary-precision decimal arithmetic.
+ *
+ * `std.decimal.BigDecimal` is a class module: its PascalCase file name is the
+ * class, so `import std.decimal.BigDecimal;` binds the constructor.
+ *
+ * The API follows Java's `java.math.BigDecimal`: the value is an arbitrary
+ * precision signed integer (the *unscaled* value) plus a 32-bit scale, and the
+ * represented number is `unscaled * 10^-scale`. Addition, subtraction and
+ * multiplication are exact. Division is exact when it terminates; otherwise
+ * call `divide(divisor, scale, roundingMode)` with one of the Java rounding
+ * modes (`UP`, `DOWN`, `CEILING`, `FLOOR`, `HALF_UP`, `HALF_DOWN`,
+ * `HALF_EVEN`, `UNNECESSARY`).
+ *
+ * The implementation is pure Oskel over arrays, strings, loops and closures.
+ * The big integer uses base-10 limbs in little-endian order, so parsing and
+ * formatting are exact and the same code runs on the VM, under `oskel build`
+ * and on WebAssembly. There is no `double` in the representation.
+ */
 
 class BigDecimal {
   // Sign is -1, 0 or 1. `digits` is the little-endian magnitude in base 10,
@@ -27,6 +29,7 @@ class BigDecimal {
   // Java-style constructor. A string is the exact form; an int is exact; a
   // float/double uses the shortest round-tripping decimal text (the same idea
   // as `BigDecimal.valueOf(double)`), and another BigDecimal is copied.
+  /** Parses `value` (a string, an int or a double) into a decimal. */
   fn init(value: any): void {
     if (type(value) == "string") {
       let parsed = _parseDecimal(value);
@@ -54,24 +57,29 @@ class BigDecimal {
 
   // The number of digits to the right of the decimal point. A negative scale
   // means the value is an integer with trailing zeros.
+  /** Returns the number of digits after the decimal point. */
   fn scale(): int {
     return self._scale;
   }
 
   // The number of significant digits in the unscaled value; zero has one.
+  /** Returns the number of significant digits. */
   fn precision(): int {
     return _precision(self._big());
   }
 
   // -1, 0 or 1.
+  /** Returns `-1`, `0` or `1`. */
   fn signum(): int {
     return self._sign;
   }
 
+  /** Returns the value with the opposite sign. */
   fn negate(): BigDecimal {
     return _make(_neg(self._big()), self._scale);
   }
 
+  /** Returns the absolute value. */
   fn abs(): BigDecimal {
     if (self._sign < 0) {
       return self.negate();
@@ -80,6 +88,7 @@ class BigDecimal {
   }
 
   // Exact sum, with the larger of the two scales.
+  /** Returns `self + other` exactly. */
   fn add(other: any): BigDecimal {
     let rhs = _coerce(other);
     let scale = self._scale > rhs._scale ? self._scale : rhs._scale;
@@ -89,12 +98,14 @@ class BigDecimal {
   }
 
   // Exact difference, with the larger of the two scales.
+  /** Returns `self - other` exactly. */
   fn subtract(other: any): BigDecimal {
     let rhs = _coerce(other);
     return self.add(rhs.negate());
   }
 
   // Exact product; the resulting scale is the sum of the operand scales.
+  /** Returns `self * other` exactly. */
   fn multiply(other: any): BigDecimal {
     let rhs = _coerce(other);
     return _make(_mul(self._big(), rhs._big()), self._scale + rhs._scale);
@@ -104,6 +115,7 @@ class BigDecimal {
   // must be exact. With one extra argument, it is a rounding mode and the
   // result uses this value's scale. With two, they are the target scale and
   // the rounding mode.
+  /** Returns `self / divisor`, rounding to the requested scale. */
   fn divide(divisor: any, rest: any...): BigDecimal {
     let rhs = _coerce(divisor);
     if (_isZero(rhs._big())) {
@@ -122,6 +134,7 @@ class BigDecimal {
   }
 
   // Truncates toward zero to an integer-valued BigDecimal with scale 0.
+  /** Returns the integer part of the division. */
   fn divideToIntegralValue(divisor: any): BigDecimal {
     let rhs = _coerce(divisor);
     if (_isZero(rhs._big())) {
@@ -154,6 +167,7 @@ class BigDecimal {
   }
 
   // The exact remainder `self - divideToIntegralValue(divisor) * divisor`.
+  /** Returns the remainder of the division. */
   fn remainder(divisor: any): BigDecimal {
     let rhs = _coerce(divisor);
     let quotient = self.divideToIntegralValue(rhs);
@@ -162,6 +176,7 @@ class BigDecimal {
 
   // Java's `setScale(int)` when no rounding mode is supplied: it raises when
   // digits would be discarded. `setScale(scale, mode)` rounds instead.
+  /** Returns the value at `targetScale`, rounding when it must drop digits. */
   fn setScale(targetScale: int, rest: any...): BigDecimal {
     if (len(rest) > 1) {
       panic("BigDecimal.setScale: expected scale, optionally followed by a rounding mode");
@@ -185,11 +200,13 @@ class BigDecimal {
   }
 
   // Alias for `setScale(scale, mode)`, matching the common Java call shape.
+  /** Rounds to `targetScale` with the given mode. */
   fn round(targetScale: int, mode: any): BigDecimal {
     return self.setScale(targetScale, mode);
   }
 
   // Removes trailing zeros from the unscaled value and lowers the scale.
+  /** Returns the value without trailing fractional zeros. */
   fn stripTrailingZeros(): BigDecimal {
     if (self._sign == 0) {
       return _make(_zero(), 0);
@@ -204,6 +221,7 @@ class BigDecimal {
   }
 
   // Java's `compareTo`: numeric comparison, ignoring the scale.
+  /** Returns `-1`, `0` or `1` by numeric order. */
   fn compareTo(other: any): int {
     let rhs = _coerce(other);
     let scale = self._scale > rhs._scale ? self._scale : rhs._scale;
@@ -213,6 +231,7 @@ class BigDecimal {
   }
 
   // Java's `equals`: both the numeric value and the scale must match.
+  /** True when the two values are numerically equal. */
   fn equals(other: any): bool {
     if (type(other) != "BigDecimal" || other._digits == nil || other._scale == nil) {
       return false;
@@ -221,6 +240,7 @@ class BigDecimal {
   }
 
   // A non-negative exponent; the scale is multiplied by the exponent.
+  /** Returns `self` raised to a non-negative integer power. */
   fn pow(exponent: any): BigDecimal {
     if (type(exponent) != "int" || exponent < 0) {
       panic("BigDecimal.pow: exponent must be a non-negative int");
@@ -240,12 +260,14 @@ class BigDecimal {
     return result;
   }
 
+  /** Returns the nearest `double`. */
   fn doubleValue(): double {
     return double(self.toPlainString());
   }
 
   // Java's `intValue` truncates toward zero; an out-of-range result is a
   // runtime error from the `int` conversion.
+  /** Returns the truncated `int`. */
   fn intValue(): int {
     let text = self.toPlainString();
     var start = 0;
@@ -264,12 +286,14 @@ class BigDecimal {
   }
 
   // The exact plain decimal text; no exponent is used.
+  /** Renders the value without an exponent. */
   fn toPlainString(): string {
     return _plain(self._sign, self._digits, self._scale);
   }
 
   // Java's `toString`: plain notation when the adjusted exponent is at least
   // -6, scientific notation otherwise (and for a negative scale).
+  /** Renders the value in canonical form. */
   fn toString(): string {
     if (self._sign == 0) {
       if (self._scale == 0) {

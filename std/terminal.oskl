@@ -1,32 +1,35 @@
-// Standard library: ANSI terminal styling.
-//
-// Imported as `import std.terminal;` (qualified: `std.terminal.style`),
-// `import std.terminal.*;` (unqualified: `style`), `import std.terminal as t;`
-// or `import { style, red } from std.terminal;`.
-//
-//   print(style("ok", "green", "bold"));
-//   print(red("error") + " " + underline("detail"));
-//   print(hyperlink("docs", "https://example.com"));
-//
-// The module emits SGR (Select Graphic Rendition) and OSC 8 sequences; it does
-// not decide whether the output is a terminal, because the engine has no
-// `isatty`. The caller can disable styling by not calling it, or strip the
-// sequences with `strip` before writing to a file. `visibleLength` measures
-// the text without the sequences.
-//
-// Color names are `black`, `red`, `green`, `yellow`, `blue`, `magenta`,
-// `cyan`, `white`, `gray`, the `bright*` forms, and `bg*`/`bgBright*` for the
-// background. Style names are `bold`, `dim`, `italic`, `underline`, `blink`,
-// `reverse`, `hidden` and `strike`. `rgb`/`bgRgb` take three 0..255 channels.
-//
-// The module is plain Oskel over strings and integer arithmetic, so it behaves
-// identically on the development VM, under `oskel build` and on WebAssembly.
+/**
+ * Standard library: ANSI terminal styling.
+ *
+ * Imported as `import std.terminal;` (qualified: `std.terminal.style`),
+ * `import std.terminal.*;` (unqualified: `style`), `import std.terminal as t;`
+ * or `import { style, red } from std.terminal;`.
+ *
+ *   print(style("ok", "green", "bold"));
+ *   print(red("error") + " " + underline("detail"));
+ *   print(hyperlink("docs", "https://example.com"));
+ *
+ * The module emits SGR (Select Graphic Rendition) and OSC 8 sequences; it does
+ * not decide whether the output is a terminal, because the engine has no
+ * `isatty`. The caller can disable styling by not calling it, or strip the
+ * sequences with `strip` before writing to a file. `visibleLength` measures
+ * the text without the sequences.
+ *
+ * Color names are `black`, `red`, `green`, `yellow`, `blue`, `magenta`,
+ * `cyan`, `white`, `gray`, the `bright*` forms, and `bg*`/`bgBright*` for the
+ * background. Style names are `bold`, `dim`, `italic`, `underline`, `blink`,
+ * `reverse`, `hidden` and `strike`. `rgb`/`bgRgb` take three 0..255 channels.
+ *
+ * The module is plain Oskel over strings and integer arithmetic, so it behaves
+ * identically on the development VM, under `oskel build` and on WebAssembly.
+ */
 
 const _ESC = "\u001b";
 const _BEL = "\u0007";
 
 // The SGR number of a style or color name. An unknown name is a runtime error.
 @MustUse
+/** Returns the ANSI escape for a named style or colour. */
 fn code(name: any): string {
   if (type(name) == "int") {
     return str(name);
@@ -81,6 +84,7 @@ fn code(name: any): string {
 
 // The escape sequence that starts `name` (a style or foreground color).
 @MustUse
+/** Returns the ANSI foreground colour escape for `name`. */
 fn fg(name: any): string {
   return _ESC + "[" + code(name) + "m";
 }
@@ -88,6 +92,7 @@ fn fg(name: any): string {
 // The escape sequence that starts a background color. `bg("red")` is the
 // background red, not the foreground red.
 @MustUse
+/** Returns the ANSI background colour escape for `name`. */
 fn bg(name: any): string {
   if (type(name) == "string" && !name.lower().startsWith("bg")) {
     return _ESC + "[" + code("bg" + name) + "m";
@@ -97,6 +102,7 @@ fn bg(name: any): string {
 
 // A 24-bit foreground color.
 @MustUse
+/** Returns a 24-bit foreground colour escape. */
 fn rgb(red: int, green: int, blue: int): string {
   _checkChannel(red);
   _checkChannel(green);
@@ -106,6 +112,7 @@ fn rgb(red: int, green: int, blue: int): string {
 
 // A 24-bit background color.
 @MustUse
+/** Returns a 24-bit background colour escape. */
 fn bgRgb(red: int, green: int, blue: int): string {
   _checkChannel(red);
   _checkChannel(green);
@@ -121,6 +128,7 @@ fn _checkChannel(value: any): void {
 
 // The reset sequence.
 @MustUse
+/** Returns the escape that resets every attribute. */
 fn reset(): string {
   return _ESC + "[0m";
 }
@@ -128,6 +136,7 @@ fn reset(): string {
 // Wraps `text` in the given styles and a reset. The styles are names or SGR
 // numbers, applied in order: `style("x", "red", "bold")` is `\e[31;1mx\e[0m`.
 @MustUse
+/** Wraps `text` in the given ANSI styles and a reset. */
 fn style(text: any, rest: any...): string {
   if (len(rest) == 0) {
     return str(text);
@@ -141,48 +150,56 @@ fn style(text: any, rest: any...): string {
 
 // A red foreground convenience.
 @MustUse
+/** Wraps `text` in red. */
 fn red(text: any): string {
   return style(text, "red");
 }
 
 // A green foreground convenience.
 @MustUse
+/** Wraps `text` in green. */
 fn green(text: any): string {
   return style(text, "green");
 }
 
 // A yellow foreground convenience.
 @MustUse
+/** Wraps `text` in yellow. */
 fn yellow(text: any): string {
   return style(text, "yellow");
 }
 
 // A blue foreground convenience.
 @MustUse
+/** Wraps `text` in blue. */
 fn blue(text: any): string {
   return style(text, "blue");
 }
 
 // A bold convenience.
 @MustUse
+/** Wraps `text` in bold. */
 fn bold(text: any): string {
   return style(text, "bold");
 }
 
 // An underline convenience.
 @MustUse
+/** Wraps `text` in underline. */
 fn underline(text: any): string {
   return style(text, "underline");
 }
 
 // An OSC 8 hyperlink. Terminals that do not support OSC 8 show only `text`.
 @MustUse
+/** Wraps `text` in an OSC 8 hyperlink to `url`. */
 fn hyperlink(text: any, url: any): string {
   return _ESC + "]8;;" + str(url) + _ESC + "\\" + str(text) + _ESC + "]8;;" + _ESC + "\\";
 }
 
 // Removes CSI and OSC escape sequences from `text`.
 @MustUse
+/** Removes every ANSI escape from `text`. */
 fn strip(text: any): string {
   if (type(text) != "string") {
     panic("std.terminal.strip: expected a string");
@@ -232,6 +249,7 @@ fn strip(text: any): string {
 // the visible length for ASCII and for text whose characters are one column
 // wide; a wide CJK glyph or a combining mark still counts as one.
 @MustUse
+/** Returns the length of `text` after removing ANSI escapes. */
 fn visibleLength(text: any): int {
   return len(strip(text));
 }

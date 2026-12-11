@@ -1,13 +1,17 @@
-// `std.ui.widgets.Link` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Link` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// A text link with an optional underline. A click, Space or Return runs
-// `onClick`; the widget is focusable and honours `withDisabled`. The default
-// colour follows the theme accent, while `withStyle` sets both normal and
-// hover colours explicitly.
+/**
+ * A text link with an optional underline. A click, Space or Return runs
+ * `onClick`; the widget is focusable and honours `withDisabled`. The default
+ * colour follows the theme accent, while `withStyle` sets both normal and
+ * hover colours explicitly.
+ */
 class Link extends Component implements contracts.Interactive {
   label: string;
   onClick: function;

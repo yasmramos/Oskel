@@ -1,42 +1,44 @@
-// Standard library: descriptive statistics.
-//
-// Imported as `import std.stats;` (qualified: `std.stats.mean`),
-// `import std.stats.*;` (unqualified: `mean`), `import std.stats as st;` or
-// `import { mean, median } from std.stats;`.
-//
-// The module answers the questions one asks of a sample: where its centre is
-// (`mean`, `median`, `mode`), how far it spreads (`variance`, `stddev`,
-// `span`, `iqr`), where a value sits in it (`quantile`, `percentile`,
-// `quartiles`) and how the values are distributed (`frequency`, `histogram`).
-// `covariance` and `correlation` describe two paired samples.
-//
-// The width of a sample is spelled `span` rather than `range`, because `range`
-// is a language builtin (`range(5)`) and an exported name would shadow it for
-// every program that imports this module unqualified.
-//
-// Two conventions are worth stating up front, because the same names mean
-// different things in different libraries:
-//
-//   - `variance` and `stddev` are the **population** formulas (divide by `n`).
-//     `varianceSample` and `stddevSample` are the **sample** formulas (divide
-//     by `n - 1`). Both are provided instead of a flag so a call site reads
-//     which one it meant.
-//   - A quantile uses **linear interpolation between the closest ranks**, the
-//     method NumPy selects by default and Excel spells `PERCENTILE.INC`.
-//     `quantile(xs, 0.5)` is the median, so an even-sized sample averages its
-//     two middle values and the result is a `double` even when the elements
-//     are `int`.
-//
-// Every numeric entry point validates its input and raises a runtime error
-// naming the function (`stats.mean: the array is empty`) instead of failing
-// later inside an operator, and an empty sample is an error everywhere except
-// `frequency`, whose answer is simply `[]` (there are no values to count).
-//
-// The module is written over the portable primitive surface (indexing,
-// `len`, `type`, `floor`, `sqrt`, `push`, `sorted`, `panic`, `for ... in` and
-// the operators), so the development VM, `oskel build` and WebAssembly produce
-// the same numbers. Arithmetic is `double`, like Java's statistics libraries,
-// so a very large `int` (above 2^53) loses precision in the accumulator.
+/**
+ * Standard library: descriptive statistics.
+ *
+ * Imported as `import std.stats;` (qualified: `std.stats.mean`),
+ * `import std.stats.*;` (unqualified: `mean`), `import std.stats as st;` or
+ * `import { mean, median } from std.stats;`.
+ *
+ * The module answers the questions one asks of a sample: where its centre is
+ * (`mean`, `median`, `mode`), how far it spreads (`variance`, `stddev`,
+ * `span`, `iqr`), where a value sits in it (`quantile`, `percentile`,
+ * `quartiles`) and how the values are distributed (`frequency`, `histogram`).
+ * `covariance` and `correlation` describe two paired samples.
+ *
+ * The width of a sample is spelled `span` rather than `range`, because `range`
+ * is a language builtin (`range(5)`) and an exported name would shadow it for
+ * every program that imports this module unqualified.
+ *
+ * Two conventions are worth stating up front, because the same names mean
+ * different things in different libraries:
+ *
+ *   - `variance` and `stddev` are the **population** formulas (divide by `n`).
+ *     `varianceSample` and `stddevSample` are the **sample** formulas (divide
+ *     by `n - 1`). Both are provided instead of a flag so a call site reads
+ *     which one it meant.
+ *   - A quantile uses **linear interpolation between the closest ranks**, the
+ *     method NumPy selects by default and Excel spells `PERCENTILE.INC`.
+ *     `quantile(xs, 0.5)` is the median, so an even-sized sample averages its
+ *     two middle values and the result is a `double` even when the elements
+ *     are `int`.
+ *
+ * Every numeric entry point validates its input and raises a runtime error
+ * naming the function (`stats.mean: the array is empty`) instead of failing
+ * later inside an operator, and an empty sample is an error everywhere except
+ * `frequency`, whose answer is simply `[]` (there are no values to count).
+ *
+ * The module is written over the portable primitive surface (indexing,
+ * `len`, `type`, `floor`, `sqrt`, `push`, `sorted`, `panic`, `for ... in` and
+ * the operators), so the development VM, `oskel build` and WebAssembly produce
+ * the same numbers. Arithmetic is `double`, like Java's statistics libraries,
+ * so a very large `int` (above 2^53) loses precision in the accumulator.
+ */
 
 // --- helpers ----------------------------------------------------------------
 
@@ -173,6 +175,7 @@ fn _frequencyOf(xs: array): array {
 //
 // An empty array is an error.
 @MustUse
+/** Returns the arithmetic mean. */
 fn mean(xs: array): double {
   _requireNumbers(xs, "stats.mean");
   _requireNotEmpty(xs, "stats.mean");
@@ -187,6 +190,7 @@ fn mean(xs: array): double {
 //
 // An empty array is an error.
 @MustUse
+/** Returns the middle value (the average of the two middle values for an even count). */
 fn median(xs: array): double {
   _requireNumbers(xs, "stats.median");
   _requireNotEmpty(xs, "stats.median");
@@ -203,6 +207,7 @@ fn median(xs: array): double {
 //
 // An empty array is an error.
 @MustUse
+/** Returns the most frequent value, or `nil` for an empty array. */
 fn mode(xs: array): any {
   _requireNotEmpty(xs, "stats.mode");
   return _modesOf(xs)[0];
@@ -214,6 +219,7 @@ fn mode(xs: array): any {
 //
 // An empty array is an error.
 @MustUse
+/** Returns every value tied for the highest frequency. */
 fn modes(xs: array): array {
   _requireNotEmpty(xs, "stats.modes");
   return _modesOf(xs);
@@ -229,6 +235,7 @@ fn modes(xs: array): array {
 //
 // An empty array is an error.
 @MustUse
+/** Returns the population variance. */
 fn variance(xs: array): double {
   _requireNumbers(xs, "stats.variance");
   _requireNotEmpty(xs, "stats.variance");
@@ -240,6 +247,7 @@ fn variance(xs: array): double {
 //
 //   varianceSample([1, 2, 3, 4, 5]) -> 2.5
 @MustUse
+/** Returns the sample variance (divides by `n - 1`). */
 fn varianceSample(xs: array): double {
   _requireNumbers(xs, "stats.varianceSample");
   if (len(xs) < 2) {
@@ -252,12 +260,14 @@ fn varianceSample(xs: array): double {
 //
 //   stddev([2, 4, 4, 4, 5, 5, 7, 9]) -> 2
 @MustUse
+/** Returns the population standard deviation. */
 fn stddev(xs: array): double {
   return sqrt(variance(xs));
 }
 
 // The sample standard deviation: the square root of `varianceSample`.
 @MustUse
+/** Returns the sample standard deviation. */
 fn stddevSample(xs: array): double {
   return sqrt(varianceSample(xs));
 }
@@ -270,6 +280,7 @@ fn stddevSample(xs: array): double {
 //
 // An empty array is an error.
 @MustUse
+/** Returns `max - min`. */
 fn span(xs: array): double {
   _requireNumbers(xs, "stats.span");
   _requireNotEmpty(xs, "stats.span");
@@ -298,6 +309,7 @@ fn span(xs: array): double {
 //
 // An empty array or a `q` outside `0..1` is an error.
 @MustUse
+/** Returns the `q` quantile (`0..1`), interpolating between neighbours. */
 fn quantile(xs: array, q: double): double {
   _requireNumbers(xs, "stats.quantile");
   _requireNotEmpty(xs, "stats.quantile");
@@ -310,6 +322,7 @@ fn quantile(xs: array, q: double): double {
 //
 // An empty array or a `p` outside `0..100` is an error.
 @MustUse
+/** Returns the `p` percentile (`0..100`). */
 fn percentile(xs: array, p: double): double {
   _requireNumbers(xs, "stats.percentile");
   _requireNotEmpty(xs, "stats.percentile");
@@ -325,6 +338,7 @@ fn percentile(xs: array, p: double): double {
 //
 // The sample is sorted once.
 @MustUse
+/** Returns `[q1, q2, q3]`. */
 fn quartiles(xs: array): array {
   _requireNumbers(xs, "stats.quartiles");
   _requireNotEmpty(xs, "stats.quartiles");
@@ -340,6 +354,7 @@ fn quartiles(xs: array): array {
 //
 //   iqr([1, 2, 3, 4, 5]) -> 2
 @MustUse
+/** Returns the interquartile range (`q3 - q1`). */
 fn iqr(xs: array): double {
   let qs = quartiles(xs);
   return qs[2] - qs[0];
@@ -354,6 +369,7 @@ fn iqr(xs: array): double {
 //
 // An empty array returns an empty array.
 @MustUse
+/** Returns `{value, count}` pairs, most frequent first. */
 fn frequency(xs: array): array {
   return _frequencyOf(xs);
 }
@@ -371,6 +387,7 @@ fn frequency(xs: array): array {
 //
 // An empty array or `bins < 1` is an error.
 @MustUse
+/** Returns `bins` equal-width buckets over the range. */
 fn histogram(xs: array, bins: int): array {
   _requireNumbers(xs, "stats.histogram");
   _requireNotEmpty(xs, "stats.histogram");
@@ -428,6 +445,7 @@ fn histogram(xs: array, bins: int): array {
 //
 // Empty arrays or different lengths are an error.
 @MustUse
+/** Returns the population covariance of two equal-length arrays. */
 fn covariance(xs: array, ys: array): double {
   _requireNumbers(xs, "stats.covariance");
   _requireNumbers(ys, "stats.covariance");
@@ -453,6 +471,7 @@ fn covariance(xs: array, ys: array): double {
 // Empty arrays, different lengths and a constant sample (zero variance) are
 // errors.
 @MustUse
+/** Returns the Pearson correlation coefficient of two equal-length arrays. */
 fn correlation(xs: array, ys: array): double {
   _requireNumbers(xs, "stats.correlation");
   _requireNumbers(ys, "stats.correlation");

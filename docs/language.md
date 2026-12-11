@@ -146,6 +146,7 @@ The language surface this reference documents is implemented on the development 
    - [12.38 SQL text](#1238-sql-text)
    - [12.39 Database API](#1239-database-api)
    - [12.40 Compression](#1240-compression)
+   - [12.41 Zstandard](#1241-zstandard)
 13. [Errors and diagnostics](#13-errors-and-diagnostics)
    - [13.1 Recovering from an error: `pcall`](#131-recovering-from-an-error-pcall)
    - [13.2 Errors as values](#132-errors-as-values)
@@ -6209,9 +6210,10 @@ driver-writing guide.
 
 `std.compress` reads and writes the DEFLATE formats: `inflate` is the raw
 RFC 1951 payload, `zlibDecode`/`gzipDecode` add the RFC 1950 / RFC 1952
-framing and verify the checksum, and `zlibEncode`/`gzipEncode` write a stream
-of stored (uncompressed) blocks — valid and deterministic, with no match
-finder. `adler32` is the zlib checksum; the gzip CRC-32 is `std.hash.crc32`.
+framing and verify the checksum, and `zlibEncode`/`gzipEncode` compress with
+greedy LZ77 matches over the fixed Huffman tree, falling back to stored blocks
+when that is smaller, so the output is never larger than the plain encoding.
+`adler32` is the zlib checksum; the gzip CRC-32 is `std.hash.crc32`.
 
 | Function | Description |
 | --- | --- |
@@ -6235,6 +6237,29 @@ text, the field becomes `identity` and `Content-Length` is rewritten. A
 compressed reply that also used `Transfer-Encoding: chunked` loses its
 trailers, which the text path of `std.http.message` keeps for an uncompressed
 one.
+
+### 12.41 Zstandard
+
+`std.zstd` reads and writes the Zstandard frame format (RFC 8878): `decode`
+walks a frame, concatenated frames and skippable frames, verifies the XXH64
+content checksum and expands raw and RLE blocks; `encode` writes a valid frame
+of raw/RLE blocks; `checksum` is the XXH64 value and `isZstd` recognises the
+magic. Compressed blocks are the remaining piece: `decode` refuses one with a
+dedicated message instead of guessing (BACKLOG §6 item 50).
+
+| Function | Description |
+| --- | --- |
+| `decode(bytes)` | The payload of a frame, of concatenated frames, skipping skippable ones. |
+| `encode(bytes)` | A valid frame of raw/RLE blocks with the content checksum. |
+| `checksum(bytes)` | The XXH64 checksum (seed 0). |
+| `isZstd(bytes)` | Whether the data starts with the zstd magic. |
+
+```oskl
+import std.zstd.*;
+
+let packed = encode(std.bytes.fromString("hello"));
+print(std.bytes.toString(decode(packed))); // "hello"
+```
 
 ## 13. Errors and diagnostics
 

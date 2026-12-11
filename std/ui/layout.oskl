@@ -1,29 +1,31 @@
-// Standard library: layout containers.
-//
-// A layout is a `Component` that positions its children; it paints nothing
-// itself. `Layout` holds the shared children/padding/walk behavior.
-// `FlexLayout` is a row or a column with optional wrapping, main-axis
-// distribution and cross-axis alignment; `GridLayout` is a fixed-column grid;
-// `StackLayout` overlays its children in one box; `CenterLayout` centers one
-// child; `SplitLayout` divides a box into two panes; `BorderLayout` names five
-// regions; `DockLayout` docks children to the edges in insertion order;
-// `FlowLayout` wraps a left-to-right line; `AspectRatioLayout` locks one child
-// to a width-to-height ratio. The enums below keep the configuration typed; a
-// string cannot be passed by mistake.
-//
-//   import std.ui as ui;
-//   import std.ui.layout as layout;
-//
-//   let row = layout.FlexLayout(layout.Direction.ROW, [
-//     ui.Text("A", 14).withFlex(1, 1, -1),
-//     ui.Text("B", 14).withFlex(2, 1, -1),
-//   ])
-//     .withGap(8)
-//     .withJustify(layout.Justify.SPACE_BETWEEN)
-//     .withAlign(layout.Align.CENTER);
-//
-// The module is pure Oskel over the portable primitive surface, so the VM,
-// `oskel build` and WebAssembly agree by construction.
+/**
+ * Standard library: layout containers.
+ *
+ * A layout is a `Component` that positions its children; it paints nothing
+ * itself. `Layout` holds the shared children/padding/walk behavior.
+ * `FlexLayout` is a row or a column with optional wrapping, main-axis
+ * distribution and cross-axis alignment; `GridLayout` is a fixed-column grid;
+ * `StackLayout` overlays its children in one box; `CenterLayout` centers one
+ * child; `SplitLayout` divides a box into two panes; `BorderLayout` names five
+ * regions; `DockLayout` docks children to the edges in insertion order;
+ * `FlowLayout` wraps a left-to-right line; `AspectRatioLayout` locks one child
+ * to a width-to-height ratio. The enums below keep the configuration typed; a
+ * string cannot be passed by mistake.
+ *
+ *   import std.ui as ui;
+ *   import std.ui.layout as layout;
+ *
+ *   let row = layout.FlexLayout(layout.Direction.ROW, [
+ *     ui.Text("A", 14).withFlex(1, 1, -1),
+ *     ui.Text("B", 14).withFlex(2, 1, -1),
+ *   ])
+ *     .withGap(8)
+ *     .withJustify(layout.Justify.SPACE_BETWEEN)
+ *     .withAlign(layout.Align.CENTER);
+ *
+ * The module is pure Oskel over the portable primitive surface, so the VM,
+ * `oskel build` and WebAssembly agree by construction.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
@@ -537,9 +539,11 @@ class FlexLayout extends Layout {
   }
 }
 
-// A fixed-column grid. Cells share the inner width equally; each row is as tall
-// as its tallest measured child. A grid wraps its children left to right and
-// top to bottom, so `columns` is the only structural parameter.
+/**
+ * A fixed-column grid. Cells share the inner width equally; each row is as tall
+ * as its tallest measured child. A grid wraps its children left to right and
+ * top to bottom, so `columns` is the only structural parameter.
+ */
 class GridLayout extends Layout {
   columns: int;
   gap: int = 0;
@@ -673,10 +677,12 @@ class GridLayout extends Layout {
   }
 }
 
-// A stack places every child in the same box, so later children paint over
-// earlier ones. `STRETCH` fills the box; the other alignments use the child's
-// measured size. Hit testing walks the children in reverse paint order, so the
-// topmost widget wins.
+/**
+ * A stack places every child in the same box, so later children paint over
+ * earlier ones. `STRETCH` fills the box; the other alignments use the child's
+ * measured size. Hit testing walks the children in reverse paint order, so the
+ * topmost widget wins.
+ */
 class StackLayout extends Layout {
   align: Align = Align.STRETCH;
 
@@ -802,14 +808,16 @@ class StackLayout extends Layout {
   }
 }
 
-// A single child centered in the available box. `withAlignment` chooses how
-// each axis distributes the leftover space; `STRETCH` keeps the old fill
-// behaviour on that axis. It is a plain container and takes no focus.
-// A viewport-filling layer container. Every child receives the whole inner
-// box, later children paint on top and hit testing walks in reverse paint
-// order. Use it as a `Window` overlay when several layers (a modal, a toast, a
-// tooltip) must share the one overlay slot; unlike `StackLayout` it fills the
-// viewport instead of shrink-wrapping its children.
+/**
+ * A single child centered in the available box. `withAlignment` chooses how
+ * each axis distributes the leftover space; `STRETCH` keeps the old fill
+ * behaviour on that axis. It is a plain container and takes no focus.
+ * A viewport-filling layer container. Every child receives the whole inner
+ * box, later children paint on top and hit testing walks in reverse paint
+ * order. Use it as a `Window` overlay when several layers (a modal, a toast, a
+ * tooltip) must share the one overlay slot; unlike `StackLayout` it fills the
+ * viewport instead of shrink-wrapping its children.
+ */
 class Overlay extends Layout {
   positions: array = [];
 
@@ -1015,10 +1023,12 @@ class CenterLayout extends Layout {
   }
 }
 
-// Two panes split by `ratio` percent along `direction`. The first pane gets
-// `ratio` percent of the space left after `gap`; the second takes the rest.
-// `withDivider(true)` paints a one-pixel rule inside the gap. It is a plain
-// container and takes no focus.
+/**
+ * Two panes split by `ratio` percent along `direction`. The first pane gets
+ * `ratio` percent of the space left after `gap`; the second takes the rest.
+ * `withDivider(true)` paints a one-pixel rule inside the gap. It is a plain
+ * container and takes no focus.
+ */
 class SplitLayout extends Layout {
   direction: Direction;
   ratio: int = 50;

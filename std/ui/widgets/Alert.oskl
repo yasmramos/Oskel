@@ -1,12 +1,16 @@
-// `std.ui.widgets.Alert` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Alert` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// A coloured message banner. `withTitle` adds a heading and `withKind` picks
-// info, success, warning or error colours. When `onClose` is not nil, the
-// widget paints a close button and a click on it runs the callback; without
-// one it is display-only and takes no pointer events.
+/**
+ * A coloured message banner. `withTitle` adds a heading and `withKind` picks
+ * info, success, warning or error colours. When `onClose` is not nil, the
+ * widget paints a close button and a click on it runs the callback; without
+ * one it is display-only and takes no pointer events.
+ */
 class Alert extends Component {
   title: string = "";
   message: string;

@@ -1,12 +1,16 @@
-// `std.ui.widgets.ContextMenu` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.ContextMenu` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Menu as Menu;
 import std.ui.widgets.internal as internal;
 
-// A menu opened at a pointer position. Place it as
-// `Window.withOverlay(contextMenu, 0, 0)`, call `openAt(x, y)` and the panel
-// clamps itself to the viewport. Selecting a row closes it; a click outside
-// also closes it when `dismissible` is true.
+/**
+ * A menu opened at a pointer position. Place it as
+ * `Window.withOverlay(contextMenu, 0, 0)`, call `openAt(x, y)` and the panel
+ * clamps itself to the viewport. Selecting a row closes it; a click outside
+ * also closes it when `dismissible` is true.
+ */
 class ContextMenu extends Menu {
   open: bool = false;
   anchorX: int = 0;

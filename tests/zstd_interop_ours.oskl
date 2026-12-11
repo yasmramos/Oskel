@@ -1,0 +1,27 @@
+// Frames produced by `std.zstd.encode`, printed as hex so Python's `zstandard`
+// can decode them.
+import std.zstd.*;
+import std.bytes.*;
+
+var text = "";
+var i = 0;
+while (i < 60) {
+  text = text + "The quick brown fox jumps over the lazy dog. ";
+  i = i + 1;
+}
+print("text:" + hexEncode(encode(fromString(text))));
+print("empty:" + hexEncode(encode([])));
+let zeros = [];
+var j = 0;
+while (j < 5000) {
+  zeros.push(7);
+  j = j + 1;
+}
+print("zeros:" + hexEncode(encode(zeros)));
+let all = [];
+var b = 0;
+while (b < 256) {
+  all.push(b);
+  b = b + 1;
+}
+print("bytes:" + hexEncode(encode(all)));

@@ -1,18 +1,22 @@
-// `std.ui.widgets.TreeView` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.TreeView` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// A hierarchical list. Each node is a map with a `label` string, an optional
-// `children` array and an optional `expanded` flag; a node with children shows
-// a `+`/`-` arrow that toggles its branch. A click selects a row and the arrow
-// keys move the selection while the tree has focus; Right expands the selected
-// branch and Left collapses it. `onSelect` receives the selected node map.
-// Selected and hovered rows paint a background rectangle, and the rows are text
-// commands, so a tree works inside a `Scroll` without a backend change.
-// `withDraggable` moves a node onto a branch or after a leaf; `withRenamable`
-// edits the selected label in place.
+/**
+ * A hierarchical list. Each node is a map with a `label` string, an optional
+ * `children` array and an optional `expanded` flag; a node with children shows
+ * a `+`/`-` arrow that toggles its branch. A click selects a row and the arrow
+ * keys move the selection while the tree has focus; Right expands the selected
+ * branch and Left collapses it. `onSelect` receives the selected node map.
+ * Selected and hovered rows paint a background rectangle, and the rows are text
+ * commands, so a tree works inside a `Scroll` without a backend change.
+ * `withDraggable` moves a node onto a branch or after a leaf; `withRenamable`
+ * edits the selected label in place.
+ */
 class TreeView extends Component implements contracts.Interactive {
   nodes: array;
   selected: int = -1;

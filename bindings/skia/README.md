@@ -42,31 +42,36 @@ generated thunks use the same C++ ABI as that library.
 
 The subset covers `SkSurface`, `SkCanvas`, `SkPaint`, `SkFont`, `SkRect` and
 `SkImage`: raster surface creation, clearing, drawing a rectangle/circle,
-drawing text, measuring a text advance, and an image snapshot with pixel
-readback. `SkCanvas` is borrowed
+drawing text, measuring a text advance with the default face or a selected
+family/file, and an image snapshot with pixel readback. `SkCanvas` is borrowed
 from its `SkSurface`; `SkSurface` and `SkImage` are refcounted (`unref`).
 `SkRect` is a value type allocated once by the bridge so it can cross as an
 opaque handle; `SkPaint` and `SkFont` have public constructors. A
 default-constructed `SkFont` has no typeface on modern Skia, so the facade's
 `Font` wrapper installs the platform default family once and shares it with
-`measureText`; without it a text command draws nothing.
+`measureText`; without it a text command draws nothing. `Font.setFamily` asks
+the platform font manager for an installed face and `Font.setFile` decodes a
+font file; either falls back to the default when the host cannot resolve it.
 
 `std/internal/skia_ui.oskl` renders the `std.ui` commands (`rect`, `text`,
 `focus`, `image`, `clip`, `clipEnd`) and exposes `measure`, the same
 `SkFont::measureText` advance the renderer uses. It creates a `Paint` per
 command and a `Font` per text command, and closes both. `renderDamage` repaints
 one rectangle: it clears the region, clips to it and draws only the commands
-that touch it. Decoded images are cached by path across frames and released by
-`clearCache` when the window loop exits. The bundled Skia is built with the
-`png` codec; an external Skia must provide one for `ui.Image` to decode its
-source.
+that touch it; `renderDamageScaled` does the same under a canvas scale for a
+high-density window. Decoded images are cached by path across frames and
+released by `clearCache` when the window loop exits. The bundled Skia is built
+with the `png` codec; an external Skia must provide one for `ui.Image` to
+decode its source.
 `std/internal/skia_window.oskl` owns the SDL window, the streaming texture and
 the raster surface, and passes `skia_ui.measure` to `ui.layoutWith` so layout
 and drawing share one font metric. It keeps the previous display list, asks
 `ui.damage` for the changed rectangle, reads that rectangle back with
 `readPixelsRect` and uploads it with `SDL_UpdateTexture`'s rectangle overload;
 a frame with no damage is not presented, and `run` returns the number of frames
-it actually presented. `std.ui.window` is its public wrapper.
+it actually presented. The window asks SDL3 for its high-density pixel size,
+lays out in logical coordinates and keeps the surface, texture and buffer at
+the physical size. `std.ui.window` is its public wrapper.
 
 ## Tests
 
@@ -77,7 +82,8 @@ builds a small `std.ui` tree, renders it, checks the window and button pixels,
 decodes `tests/cxxbind/pixel.png`, proves a `Scroll` clips its child, and
 repaints one checkbox's damage while the other keeps its pixels.
 `tests/cxxbind/skia_window_test.oskl` drives the full `std.ui.window` loop
-through SDL3's dummy video driver. All three run on the VM and the hosted AOT
+through SDL3's dummy video driver, including a `resizePixels` high-density
+target. All three run on the VM and the hosted AOT
 binary when CMake finds Skia, either from the bundled vcpkg target or from a
 hand-built root:
 

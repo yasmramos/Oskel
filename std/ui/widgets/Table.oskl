@@ -1,18 +1,22 @@
-// `std.ui.widgets.Table` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Table` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.List as List;
 import std.ui.widgets.internal as internal;
 
-// A data table. `columns` holds the header labels and `rows` holds one array
-// of cell strings per row. Columns share the available width equally by
-// default; `withColumnWeights` sets relative widths and `withAlignments` sets
-// left, right or center per column. A cell is clipped to its column and is
-// never wrapped. The table is display-only until `withSelectable` installs a
-// callback; then a click and the keyboard select a row, and without it a click
-// falls through to the widget behind it. `withEditable` adds cell editing;
-// `withSortable` makes a header click sort the rows by that column, and the
-// header shows `^` or `v` for the active column. Wrap it in a `Scroll` when
-// the rows overflow.
+/**
+ * A data table. `columns` holds the header labels and `rows` holds one array
+ * of cell strings per row. Columns share the available width equally by
+ * default; `withColumnWeights` sets relative widths and `withAlignments` sets
+ * left, right or center per column. A cell is clipped to its column and is
+ * never wrapped. The table is display-only until `withSelectable` installs a
+ * callback; then a click and the keyboard select a row, and without it a click
+ * falls through to the widget behind it. `withEditable` adds cell editing;
+ * `withSortable` makes a header click sort the rows by that column, and the
+ * header shows `^` or `v` for the active column. Wrap it in a `Scroll` when
+ * the rows overflow.
+ */
 class Table extends List {
   columns: array;
   rows: array;

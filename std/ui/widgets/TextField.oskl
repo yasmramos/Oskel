@@ -1,12 +1,16 @@
-// `std.ui.widgets.TextField` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.TextField` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// A single-line text input. The value is edited at `caret`; `onChange` sees the
-// new value after every edit and `onSubmit` runs on Return. A TextField takes
-// focus from Tab or a click, and the window loop feeds it SDL text input.
-// `Input` extends it with multiple hard lines and vertical scrolling.
+/**
+ * A single-line text input. The value is edited at `caret`; `onChange` sees the
+ * new value after every edit and `onSubmit` runs on Return. A TextField takes
+ * focus from Tab or a click, and the window loop feeds it SDL text input.
+ * `Input` extends it with multiple hard lines and vertical scrolling.
+ */
 class TextField extends Component {
   value: string;
   placeholder: string;

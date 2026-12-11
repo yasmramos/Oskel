@@ -1,11 +1,15 @@
-// `std.ui.widgets.IconButton` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.IconButton` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Button as Button;
 import std.ui.widgets.internal as internal;
 
-// A square button with a single glyph and no label. It inherits the Button
-// colours, disabled state, focus ring and `activate`; `withSize` changes the
-// glyph and `withPadding` the square's inset.
+/**
+ * A square button with a single glyph and no label. It inherits the Button
+ * colours, disabled state, focus ring and `activate`; `withSize` changes the
+ * glyph and `withPadding` the square's inset.
+ */
 class IconButton extends Button {
   glyph: string;
   glyphWidth: int = 0;

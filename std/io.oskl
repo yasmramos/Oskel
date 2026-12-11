@@ -1,13 +1,15 @@
-// In-memory text streams.
-//
-// `std.io` is the facade over the focused submodules: `reader`, `writer` and
-// `text`. The classes live in their PascalCase modules, so
-// `import std.io.StringReader;` binds the class itself; this file keeps the
-// grouped `import std.io.*` surface working.
-//
-// File access lives in `std.fs`; this module is in-memory only. Everything
-// here is plain Oskel over strings, so it runs on the VM, in a native binary
-// and on WebAssembly.
+/**
+ * In-memory text streams.
+ *
+ * `std.io` is the facade over the focused submodules: `reader`, `writer` and
+ * `text`. The classes live in their PascalCase modules, so
+ * `import std.io.StringReader;` binds the class itself; this file keeps the
+ * grouped `import std.io.*` surface working.
+ *
+ * File access lives in `std.fs`; this module is in-memory only. Everything
+ * here is plain Oskel over strings, so it runs on the VM, in a native binary
+ * and on WebAssembly.
+ */
 import std.io.reader as reader;
 import std.io.writer as writer;
 import std.io.text as text;
@@ -15,11 +17,13 @@ import std.io.text as text;
 let StringReader = reader.StringReader;
 let StringWriter = writer.StringWriter;
 
+/** Splits `s` into lines on `\n`, dropping a trailing `\r` from each. */
 @MustUse
 fn splitLines(s: string): array {
   return text.splitLines(s);
 }
 
+/** Joins `lines` with `\n`, appending one final newline. */
 @MustUse
 fn joinLines(lines: array): string {
   return text.joinLines(lines);

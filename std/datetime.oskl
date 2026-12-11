@@ -1,25 +1,28 @@
-// Standard library: dates and time.
-//
-// Imported as `import std.datetime;` (qualified: `std.datetime.now`),
-// `import std.datetime.*;` (unqualified: `now`), `import std.datetime as dt;`
-// or `import { now, Date } from std.datetime;`.
-//
-// A `Date` is a civil calendar day (year, month, day) and a `DateTime` adds a
-// wall-clock time (hour, minute, second) plus a UTC offset in minutes. Both are
-// plain structs, so a value is an ordinary map: it prints, compares and nests
-// in a collection like any other. The module is pure Oskel over the portable
-// primitive surface (integer arithmetic, `str`, `int`, `len`, indexing,
-// `panic`), so it behaves identically on the development VM and under
-// `oskel build` on every AOT target.
-//
-// All arithmetic is done on the proleptic Gregorian calendar through the
-// "days from civil" algorithm (Howard Hinnant), which is exact for every year
-// this library can represent. The clock is read from the `time()` builtin
-// (whole seconds since the Unix epoch, UTC); a `DateTime` carries the UTC
-// offset as data, so `local`/`utc` never consult a timezone database.
+/**
+ * Standard library: dates and time.
+ *
+ * Imported as `import std.datetime;` (qualified: `std.datetime.now`),
+ * `import std.datetime.*;` (unqualified: `now`), `import std.datetime as dt;`
+ * or `import { now, Date } from std.datetime;`.
+ *
+ * A `Date` is a civil calendar day (year, month, day) and a `DateTime` adds a
+ * wall-clock time (hour, minute, second) plus a UTC offset in minutes. Both are
+ * plain structs, so a value is an ordinary map: it prints, compares and nests
+ * in a collection like any other. The module is pure Oskel over the portable
+ * primitive surface (integer arithmetic, `str`, `int`, `len`, indexing,
+ * `panic`), so it behaves identically on the development VM and under
+ * `oskel build` on every AOT target.
+ *
+ * All arithmetic is done on the proleptic Gregorian calendar through the
+ * "days from civil" algorithm (Howard Hinnant), which is exact for every year
+ * this library can represent. The clock is read from the `time()` builtin
+ * (whole seconds since the Unix epoch, UTC); a `DateTime` carries the UTC
+ * offset as data, so `local`/`utc` never consult a timezone database.
+ */
 
 // --- civil dates -----------------------------------------------------------
 
+/** A calendar date: `year`, `month` and `day`. */
 struct Date {
   year: int;
   month: int;
@@ -30,6 +33,7 @@ struct Date {
 // UTC, -300 for UTC-5). The offset is data, not a rule: the same instant prints
 // differently at two offsets, and the seconds-since-epoch is
 // `toSeconds(dt) - offset * 60`.
+/** A calendar date and a time of day: `year`, `month`, `day`, `hour`, `minute`, `second`. */
 struct DateTime {
   year: int;
   month: int;
@@ -53,6 +57,7 @@ let _WEEKDAY_NAMES = [
 
 // The number of days in `month` of `year`, honouring the Gregorian leap rule
 // (divisible by 4, except centuries, except every 400 years).
+/** Returns the number of days in `month` of `year`. */
 fn daysInMonth(year: int, month: int): int {
   if (month == 2) {
     return isLeapYear(year) ? 29 : 28;
@@ -63,6 +68,7 @@ fn daysInMonth(year: int, month: int): int {
   return 31;
 }
 
+/** True when `year` is a leap year. */
 fn isLeapYear(year: int): bool {
   if (year % 4 != 0) {
     return false;
@@ -158,12 +164,14 @@ fn _checkTime(hour: int, minute: int, second: int): void {
 
 // --- constructors ----------------------------------------------------------
 
+/** Builds a `Date`; out-of-range fields raise. */
 @MustUse
 fn date(year: int, month: int, day: int): Date {
   _checkDate(year, month, day);
   return Date { year: year, month: month, day: day };
 }
 
+/** Builds a `DateTime`; the time components follow the date. */
 @MustUse
 fn datetime(year: int, month: int, day: int, rest: int...): DateTime {
   var hour = 0;
@@ -184,11 +192,13 @@ fn datetime(year: int, month: int, day: int, rest: int...): DateTime {
 
 // --- conversion between dates and day counts ------------------------------
 
+/** Returns the day number since 1970-01-01. */
 @MustUse
 fn toDays(d: any): int {
   return _daysFromCivil(d.year, d.month, d.day);
 }
 
+/** Builds a `Date` from a day number since 1970-01-01. */
 @MustUse
 fn fromDays(days: int): Date {
   return _civilFromDays(days);
@@ -198,6 +208,7 @@ fn fromDays(days: int): Date {
 
 // The seconds between 1970-01-01T00:00:00Z and this wall-clock time, *without*
 // applying the offset: the same `DateTime` in two zones has one `toSeconds`.
+/** Returns the seconds since 1970-01-01 00:00:00. */
 @MustUse
 fn toSeconds(dt: any): int {
   return toDays(dt) * _SECONDS_PER_DAY + dt.hour * _SECONDS_PER_HOUR +
@@ -206,6 +217,7 @@ fn toSeconds(dt: any): int {
 
 // The seconds since the epoch for the *instant* `dt` names, applying its UTC
 // offset (a UTC+1 wall clock is an hour ahead of the instant).
+/** Returns the Unix epoch seconds of a date or date-time. */
 @MustUse
 fn toEpoch(dt: any): int {
   return toSeconds(dt) - dt.offset * _SECONDS_PER_MINUTE;
@@ -214,6 +226,7 @@ fn toEpoch(dt: any): int {
 // A `DateTime` at `offset` minutes from UTC for `seconds` since the epoch. The
 // offset is applied by shifting the instant, so the fields are the local wall
 // clock at that zone.
+/** Builds a `DateTime` from Unix epoch seconds (an optional offset follows). */
 @MustUse
 fn fromEpoch(seconds: int, rest: int...): DateTime {
   var offset = 0;
@@ -235,6 +248,7 @@ fn fromEpoch(seconds: int, rest: int...): DateTime {
 // --- the clock -------------------------------------------------------------
 
 // The current instant, at `offset` minutes from UTC (0 by default).
+/** Returns the current local date and time (an optional offset follows). */
 @MustUse
 fn now(rest: int...): DateTime {
   var offset = 0;
@@ -243,6 +257,7 @@ fn now(rest: int...): DateTime {
 }
 
 // The current civil day at `offset` minutes from UTC (0 by default).
+/** Returns the current local date. */
 @MustUse
 fn today(rest: int...): Date {
   var offset = 0;
@@ -255,11 +270,13 @@ fn today(rest: int...): Date {
 
 // The same instant seen at a different offset. The wall clock shifts by the
 // difference, so the underlying seconds-since-epoch is unchanged.
+/** Returns `dt` in the fixed UTC offset `offset`, in minutes. */
 @MustUse
 fn toOffset(dt: any, offset: int): DateTime {
   return fromEpoch(toEpoch(dt), offset);
 }
 
+/** Returns `dt` in UTC. */
 @MustUse
 fn toUtc(dt: any): DateTime {
   return toOffset(dt, 0);
@@ -270,6 +287,7 @@ fn toUtc(dt: any): DateTime {
 // Add (or subtract, with a negative count) whole days. The time of day and the
 // offset are kept; the calendar is normalized through the day count, so a month
 // or year boundary needs no special case.
+/** Returns `d` shifted by `count` days. */
 @MustUse
 fn addDays(d: any, count: int): any {
   let shifted = _civilFromDays(toDays(d) + count);
@@ -286,6 +304,7 @@ fn _withDate(dt: any, date: Date): DateTime {
   };
 }
 
+/** Returns `d` shifted by `count` months, clamping the day to the target month. */
 @MustUse
 fn addMonths(d: any, count: int): any {
   let total = d.year * 12 + (d.month - 1) + count;
@@ -303,12 +322,13 @@ fn addMonths(d: any, count: int): any {
   return _withDate(d, moved);
 }
 
-// Adds whole years, clamping the day to the target month (Feb 29 -> Feb 28).
+/** Returns `d` shifted by `count` years, clamping the day to the target month. */
 @MustUse
 fn addYears(d: any, count: int): any {
   return addMonths(d, count * 12);
 }
 
+/** Returns `dt` shifted by `count` seconds. */
 @MustUse
 fn addSeconds(dt: any, count: int): DateTime {
   return fromEpoch(toEpoch(dt) + count, dt.offset);
@@ -328,11 +348,13 @@ fn addHours(dt: any, count: int): DateTime {
 
 // The whole days between two dates (`b - a`), which is negative when `a` is the
 // later one.
+/** Returns the signed number of days from `a` to `b`. */
 @MustUse
 fn daysBetween(a: any, b: any): int {
   return toDays(b) - toDays(a);
 }
 
+/** Returns the signed number of seconds from `a` to `b`. */
 @MustUse
 fn secondsBetween(a: any, b: any): int {
   return toEpoch(b) - toEpoch(a);
@@ -371,32 +393,35 @@ fn isSameDay(a: any, b: any): bool {
 // --- components ------------------------------------------------------------
 
 // 1 (Monday) through 7 (Sunday). 1970-01-01 was a Thursday.
+/** Returns the ISO weekday of `d` (1 is Monday, 7 is Sunday). */
 fn weekday(d: any): int {
   return _floorMod(toDays(d) + 3, 7) + 1;
 }
 
+/** Returns the English name of the weekday of `d`. */
 fn weekdayName(d: any): string {
   return _WEEKDAY_NAMES[weekday(d) - 1];
 }
 
+/** Returns the English name of the month of `d`. */
 fn monthName(d: any): string {
   return _MONTH_NAMES[d.month - 1];
 }
 
 // The day of the year, 1 through 366.
-// Midnight at the start of the day, at the same offset.
+/** Returns `dt` at midnight at the same offset. */
 @MustUse
 fn startOfDay(dt: any): DateTime {
   return datetime(dt.year, dt.month, dt.day, 0, 0, 0, dt.offset);
 }
 
-// 23:59:59 on the same day, at the same offset.
+/** Returns `dt` at 23:59:59 on the same day, at the same offset. */
 @MustUse
 fn endOfDay(dt: any): DateTime {
   return datetime(dt.year, dt.month, dt.day, 23, 59, 59, dt.offset);
 }
 
-// The first day of the month, keeping the time when given a `DateTime`.
+/** Returns the first day of the month, keeping the time for a `DateTime`. */
 @MustUse
 fn startOfMonth(d: any): any {
   let first = Date { year: d.year, month: d.month, day: 1 };
@@ -406,7 +431,7 @@ fn startOfMonth(d: any): any {
   return _withDate(d, first);
 }
 
-// The last day of the month, keeping the time when given a `DateTime`.
+/** Returns the last day of the month, keeping the time for a `DateTime`. */
 @MustUse
 fn endOfMonth(d: any): any {
   let last = Date { year: d.year, month: d.month, day: daysInMonth(d.year, d.month) };
@@ -416,12 +441,14 @@ fn endOfMonth(d: any): any {
   return _withDate(d, last);
 }
 
+/** Returns the 1-based day of the year of `d`. */
 fn dayOfYear(d: any): int {
   return toDays(d) - _daysFromCivil(d.year, 1, 1) + 1;
 }
 
 // The ISO-8601 week number, 1 through 53. A week belongs to the year that holds
 // its Thursday, so the week of a late-December day may be 1 of the next year.
+/** Returns the ISO-8601 week number of `d`. */
 fn isoWeek(d: any): int {
   let wd = weekday(d);
   let thursday = toDays(d) + (4 - wd);
@@ -432,6 +459,7 @@ fn isoWeek(d: any): int {
 
 // The ISO-8601 week-numbering year, which differs from `d.year` around New
 // Year.
+/** Returns the ISO-8601 week-numbering year of `d`. */
 fn isoWeekYear(d: any): int {
   let wd = weekday(d);
   let thursday = toDays(d) + (4 - wd);
@@ -463,6 +491,7 @@ fn _formatTime(dt: any, withOffset: bool): string {
 
 // ISO-8601. A `Date` is `YYYY-MM-DD`; a `DateTime` is
 // `YYYY-MM-DDTHH:MM:SS` plus `Z` or `+HH:MM`/`-HH:MM` for its offset.
+/** Returns the ISO-8601 text of a date or date-time. */
 @MustUse
 fn iso(value: any): string {
   if (value.hour == nil) {
@@ -472,6 +501,7 @@ fn iso(value: any): string {
 }
 
 // `iso` without the offset suffix, for the wall clock alone.
+/** Returns the ISO-8601 text of `dt` without a zone suffix. */
 @MustUse
 fn isoLocal(dt: any): string {
   return _formatDate(dt) + "T" + _formatTime(dt, false);
@@ -481,6 +511,7 @@ fn isoLocal(dt: any): string {
 // `%d`, `%H`, `%M`, `%S`, `%j` (day of year), `%a` (short weekday), `%A`
 // (weekday), `%b` (short month), `%B` (month), `%z` (offset), `%%` (a literal
 // `%`). Anything else is copied through.
+/** Formats `value` with the `pattern` tokens (`yyyy`, `MM`, `dd`, `HH`, `mm`, `ss`). */
 @MustUse
 fn format(value: any, pattern: string): string {
   var out = "";
@@ -667,6 +698,7 @@ fn _scan(text: string): map {
 // Parses an ISO-8601 date or date-time. A malformed string is a runtime error
 // naming the position; use `isValid` or `tryParse` to test a string without
 // aborting.
+/** Parses an ISO-8601 date or date-time; invalid text raises. */
 @MustUse
 fn parse(text: string): any {
   let state = _scan(text);
@@ -677,6 +709,7 @@ fn parse(text: string): any {
 }
 
 // True when `text` is a complete, well-formed ISO-8601 date or date-time.
+/** True when `text` is an accepted ISO-8601 date or date-time. */
 @MustUse
 fn isValid(text: string): bool {
   let state = _scan(text);
@@ -686,6 +719,7 @@ fn isValid(text: string): bool {
 // Parses without aborting: `{ok, value, error}` where `ok` is a bool, `value`
 // is the parsed value on success, and `error` is a message on failure (or nil).
 // Mirrors `std.json.tryParse`.
+/** Returns `{ok, value, error}` instead of raising on invalid text. */
 @MustUse
 fn tryParse(text: string): map {
   let state = _scan(text);

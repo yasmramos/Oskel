@@ -1,12 +1,16 @@
-// `std.ui.widgets.Image` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Image` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// A bitmap loaded from `source` by the renderer and drawn into a `width` by
-// `height` box. The widget itself only carries the path, the box and the fit
-// mode, so it stays on the portable surface and a headless test can inspect the
-// command.
+/**
+ * A bitmap loaded from `source` by the renderer and drawn into a `width` by
+ * `height` box. The widget itself only carries the path, the box and the fit
+ * mode, so it stays on the portable surface and a headless test can inspect the
+ * command.
+ */
 class Image extends Component {
   source: string;
   width: int;

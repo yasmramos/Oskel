@@ -1,11 +1,15 @@
-// `std.ui.widgets.Avatar` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Avatar` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// A circular identity chip. Without a source it centers a short label such as
-// initials; `withSource` draws a bitmap instead. It is display-only, so a
-// caller that needs a clickable avatar wraps it in a Button or Link.
+/**
+ * A circular identity chip. Without a source it centers a short label such as
+ * initials; `withSource` draws a bitmap instead. It is display-only, so a
+ * caller that needs a clickable avatar wraps it in a Button or Link.
+ */
 class Avatar extends Component {
   label: string;
   source: string = "";

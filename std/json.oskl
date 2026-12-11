@@ -1,31 +1,33 @@
-// Standard library: JSON.
-//
-// Imported as `import std.json;` (qualified: `std.json.parse`),
-// `import std.json.*;` (unqualified: `parse`), or
-// `import { parse, stringify } from std.json;` (selective).
-//
-// JSON maps onto Oskel's own values, so no new runtime type is added:
-//
-//   JSON null    -> nil          Oskel nil     -> null
-//   JSON boolean -> bool         Oskel bool    -> boolean
-//   JSON number  -> int|double   Oskel int     -> integer
-//   JSON string  -> string       Oskel double  -> number
-//   JSON array   -> array        Oskel array   -> array
-//   JSON object  -> map          Oskel map     -> object
-//
-// A JSON number becomes an `int` when it is an integer literal that fits the
-// 64-bit range, and a `double` otherwise (a fraction, an exponent, or a value
-// outside the range). `stringify` refuses the values JSON cannot spell: a
-// non-finite number (inf/nan) and a value that is not one of the six above (a
-// function, a range, an error).
-//
-// The module is written in plain Oskel over the portable primitive surface
-// (indexing, slicing, `len`, `ord`/`chr`, `int`/`double`/`str`/`type`, `panic`,
-// `for ... in`, closures), so it behaves identically on the development VM and
-// under `oskel build` (the AOT backend). It deliberately avoids the collection
-// and string methods (`.split`, `.map`, `.join`, ...) and the `pcall`
-// builtin, which the AOT backend does not implement yet (DEVELOPMENT.md PHASE
-// 7f and the backlog), so importing it never breaks a native build.
+/**
+ * Standard library: JSON.
+ *
+ * Imported as `import std.json;` (qualified: `std.json.parse`),
+ * `import std.json.*;` (unqualified: `parse`), or
+ * `import { parse, stringify } from std.json;` (selective).
+ *
+ * JSON maps onto Oskel's own values, so no new runtime type is added:
+ *
+ *   JSON null    -> nil          Oskel nil     -> null
+ *   JSON boolean -> bool         Oskel bool    -> boolean
+ *   JSON number  -> int|double   Oskel int     -> integer
+ *   JSON string  -> string       Oskel double  -> number
+ *   JSON array   -> array        Oskel array   -> array
+ *   JSON object  -> map          Oskel map     -> object
+ *
+ * A JSON number becomes an `int` when it is an integer literal that fits the
+ * 64-bit range, and a `double` otherwise (a fraction, an exponent, or a value
+ * outside the range). `stringify` refuses the values JSON cannot spell: a
+ * non-finite number (inf/nan) and a value that is not one of the six above (a
+ * function, a range, an error).
+ *
+ * The module is written in plain Oskel over the portable primitive surface
+ * (indexing, slicing, `len`, `ord`/`chr`, `int`/`double`/`str`/`type`, `panic`,
+ * `for ... in`, closures), so it behaves identically on the development VM and
+ * under `oskel build` (the AOT backend). It deliberately avoids the collection
+ * and string methods (`.split`, `.map`, `.join`, ...) and the `pcall`
+ * builtin, which the AOT backend does not implement yet (DEVELOPMENT.md PHASE
+ * 7f and the backlog), so importing it never breaks a native build.
+ */
 
 // --- scanning state ---------------------------------------------------------
 //
@@ -399,6 +401,7 @@ fn _parseObject(state: map, depth: int): any {
 // Parses `text` and returns the Oskel value it describes. Malformed input is a
 // runtime error naming the position; use `isValid` or `tryParse` to test a
 // string without aborting.
+/** Parses `text` as JSON and returns the value; an invalid document raises. */
 @MustUse
 fn parse(text: any): any {
   let state = {text: text, pos: 0, error: nil};
@@ -414,6 +417,7 @@ fn parse(text: any): any {
 }
 
 // True when `text` is a complete, well-formed JSON document.
+/** True when `text` is a valid JSON document. */
 @MustUse
 fn isValid(text: any): bool {
   let state = {text: text, pos: 0, error: nil};
@@ -428,6 +432,7 @@ fn isValid(text: any): bool {
 // Parses `text` without aborting: the result is `{ok, value, error}` where
 // `ok` is a bool, `value` is the parsed value on success, and `error` is a
 // message on failure (or nil). Mirrors `pcall`'s shape, but for a parse.
+/** Returns `{ok, value, error}` instead of raising on invalid input. */
 @MustUse
 fn tryParse(text: any): map {
   let state = {text: text, pos: 0, error: nil};
@@ -517,6 +522,7 @@ fn _pointerStep(current: any, token: string): any {
 //
 //   pointer(doc, "/a/b/0") -> 10
 //   pointer(doc, "/")      -> the member whose key is ""
+/** Reads the RFC 6901 JSON Pointer `path` from `document`; a missing path raises. */
 @MustUse
 fn pointer(document: any, path: string): any {
   if (path == "") {
@@ -534,6 +540,7 @@ fn pointer(document: any, path: string): any {
 
 // Resolves `path` without aborting: `{ok, value, error}`, mirroring `tryParse`.
 // A present `null` is `{ok: true, value: nil}`, not a failure.
+/** Returns `{ok, value, error}` for a pointer read. */
 @MustUse
 fn tryPointer(document: any, path: string): map {
   let result = pcall(() => pointer(document, path));
@@ -544,6 +551,7 @@ fn tryPointer(document: any, path: string): map {
 }
 
 // True when `path` names a value, including a `null`.
+/** True when `path` resolves in `document`. */
 @MustUse
 fn hasPointer(document: any, path: string): bool {
   return tryPointer(document, path).ok;
@@ -680,6 +688,7 @@ fn _removeAt(document: any, path: string): any {
 
 // The document with the value at `path` replaced. The input is not mutated: a
 // deep copy is changed and returned. `path` must name an existing value.
+/** Sets `value` at `path`, creating intermediate containers. */
 @MustUse
 fn setPointer(document: any, path: string, value: any): any {
   if (path == "") {
@@ -693,6 +702,7 @@ fn setPointer(document: any, path: string, value: any): any {
 // The document with `value` added at `path`: an object member is added or
 // replaced, an array element is inserted and `-` appends. The input is not
 // mutated.
+/** Adds `value` at `path` (an array insert, or a new map entry). */
 @MustUse
 fn addPointer(document: any, path: string, value: any): any {
   if (path == "") {
@@ -705,6 +715,7 @@ fn addPointer(document: any, path: string, value: any): any {
 
 // The document without the value at `path`: an array element is removed and an
 // object member is deleted. The input is not mutated.
+/** Removes the value at `path`. */
 @MustUse
 fn removePointer(document: any, path: string): any {
   if (path == "") {
@@ -718,6 +729,7 @@ fn removePointer(document: any, path: string): any {
 // Applies an RFC 6902 patch -- an array of `{op, path, value?, from?}` maps --
 // and returns the patched document. The input is not mutated and a failed
 // operation leaves it untouched: the patch runs on a deep copy.
+/** Applies an RFC 6902 JSON Patch array to `document`. */
 @MustUse
 fn applyPatch(document: any, patch: array): any {
   var current = _deepCopy(document);
@@ -787,6 +799,7 @@ fn applyPatch(document: any, patch: array): any {
 }
 
 // Applies `patch` without aborting: `{ok, value, error}`, mirroring `tryParse`.
+/** Returns `{ok, value, error}` for a patch. */
 @MustUse
 fn tryApplyPatch(document: any, patch: array): map {
   let result = pcall(() => applyPatch(document, patch));
@@ -918,6 +931,7 @@ fn _encode(value: any, indent: int, depth: int): string {
 // Serializes `value` to JSON. With one argument the output is compact; with a
 // second argument `indent` (spaces per level, `0` for compact) it is pretty
 // printed. The order of an object's keys is the map's insertion order.
+/** Renders `value` as JSON; the first extra argument is the indent (0 is compact). */
 @MustUse
 fn stringify(value: any, rest: int...): string {
   var indent = 0;
@@ -935,23 +949,27 @@ fn stringify(value: any, rest: int...): string {
 
 // --- public: JsonReader -----------------------------------------------------
 
-// Reads a sequence of JSON values from one string -- JSON Lines, or any text
-// with several whitespace-separated values. `next()` parses one value and
-// advances; `eof()` tells the end of the input apart from a `null` value.
-//
-//   let r = JsonReader("1 2 {\"a\": 3}");
-//   r.next()   // 1
-//   r.next()   // 2
-//   r.next().a // 3
-//   r.eof()    // true
+/**
+ * Reads a sequence of JSON values from one string -- JSON Lines, or any text
+ * with several whitespace-separated values. `next()` parses one value and
+ * advances; `eof()` tells the end of the input apart from a `null` value.
+ *
+ * let r = JsonReader("1 2 {\"a\": 3}");
+ * r.next()   // 1
+ * r.next()   // 2
+ * r.next().a // 3
+ * r.eof()    // true
+ */
 class JsonReader {
   state: map;
 
+  /** Creates a reader over `text`, which may hold several JSON documents. */
   fn init(text: string): void {
     self.state = {text: text, pos: 0, error: nil};
   }
 
   // True when no non-whitespace text is left.
+  /** True when no document is left. */
   fn eof(): bool {
     _skipSpace(self.state);
     return self.state.pos >= len(self.state.text);
@@ -959,6 +977,7 @@ class JsonReader {
 
   // The next value, or `nil` at the end of the input. Check `eof()` to tell a
   // `null` value from the end.
+  /** Parses and returns the next document. */
   fn next(): any {
     if (self.eof()) {
       return nil;
@@ -971,6 +990,7 @@ class JsonReader {
   }
 
   // The position of the next unread character.
+  /** Returns the current byte offset. */
   fn position(): int {
     return self.state.pos;
   }
@@ -978,33 +998,39 @@ class JsonReader {
 
 // --- public: JsonLines ------------------------------------------------------
 
-// Reads newline-framed JSON (JSON Lines): `feed` appends a chunk, `hasNext`
-// says whether a complete line is buffered, and `next` parses it. A chunk may
-// split a line anywhere; blank lines are skipped.
-//
-//   let lines = JsonLines();
-//   lines.feed("{\"a\": 1}\n");
-//   lines.next().a // 1
+/**
+ * Reads newline-framed JSON (JSON Lines): `feed` appends a chunk, `hasNext`
+ * says whether a complete line is buffered, and `next` parses it. A chunk may
+ * split a line anywhere; blank lines are skipped.
+ *
+ * let lines = JsonLines();
+ * lines.feed("{\"a\": 1}\n");
+ * lines.next().a // 1
+ */
 class JsonLines {
   buffer: string;
   closed: bool;
 
+  /** Creates an empty newline-delimited JSON reader. */
   fn init(): void {
     self.buffer = "";
     self.closed = false;
   }
 
   // Appends a chunk; it may split a line anywhere.
+  /** Adds a chunk; a chunk may split a line anywhere. */
   fn feed(text: string): void {
     self.buffer = self.buffer + text;
   }
 
   // Declares the input complete, so a final line without a newline is readable.
+  /** Marks the stream closed after the last chunk. */
   fn close(): void {
     self.closed = true;
   }
 
   // True when a non-blank line is buffered (or the final one after `close`).
+  /** True when a complete line is buffered. */
   fn hasNext(): bool {
     var start = 0;
     while (start < len(self.buffer)) {
@@ -1026,6 +1052,7 @@ class JsonLines {
 
   // The next value. A missing line and a malformed line are runtime errors
   // (`json.lines` and `json.parse` respectively).
+  /** Parses and returns the next value. */
   fn next(): any {
     while (true) {
       let newline = self.buffer.indexOf("\n");
@@ -1049,6 +1076,7 @@ class JsonLines {
   }
 
   // True when nothing is left.
+  /** True when the stream is closed and no line is buffered. */
   fn eof(): bool {
     return !self.hasNext();
   }

@@ -118,7 +118,7 @@ directly:
 
 - Initialization: `SDL_Init`, `SDL_Quit`, `SDL_GetError`.
 - Window: `SDL_CreateWindow`, `SDL_DestroyWindow`, `SDL_SetWindowTitle`,
-  `SDL_SetWindowPosition`, `SDL_GetWindowSize`.
+  `SDL_SetWindowPosition`, `SDL_GetWindowSize`, `SDL_GetWindowSizeInPixels`.
 - Renderer: `SDL_CreateRenderer`, `SDL_DestroyRenderer`, `SDL_SetRenderVSync`,
   `SDL_SetRenderDrawColor`, `SDL_RenderClear`, `SDL_RenderPoint`,
   `SDL_RenderLine`, `SDL_RenderRect`, `SDL_RenderFillRect`,
@@ -133,7 +133,10 @@ SDL3 differs from SDL2 in ways the module reflects: `SDL_CreateWindow` takes no
 x/y (use `SDL_SetWindowPosition`), `SDL_CreateRenderer` takes only the window
 and a driver name (`nil` for the default), the predicates return `bool`, the
 window flags are `Uint64`, and the renderer's rectangle is `SDL_FRect` (floats)
-rather than `SDL_Rect` (ints).
+rather than `SDL_Rect` (ints). `std.ui.window` creates its window with
+`SDL_WINDOW_HIGH_PIXEL_DENSITY` and reads the physical backing size with
+`SDL_GetWindowSizeInPixels`, so layout stays in logical coordinates while the
+texture follows the display scale.
 
 The hand-written helpers keep the call sites short:
 

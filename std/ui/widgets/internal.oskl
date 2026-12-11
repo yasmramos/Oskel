@@ -1,9 +1,30 @@
-// Shared primitives and tree traversal for `std.ui`.
-//
-// A class module exports only its class, so the helpers a widget and the
-// public entry points share live here. The names are public because a module
-// cannot import a `_`-prefixed name; this module is internal to `std.ui` and
-// the facade never re-exports it.
+/**
+ * Shared primitives and tree traversal for `std.ui`.
+ *
+ * A class module exports only its class, so the helpers a widget and the
+ * public entry points share live here. The names are public because a module
+ * cannot import a `_`-prefixed name; this module is internal to `std.ui` and
+ * the facade never re-exports it.
+ */
+
+// The font a `Window` selected for its whole tree. The display list carries it
+// on every command, and a renderer's measurer reads it while `layoutWith` runs,
+// so layout and drawing agree without threading a family through every widget.
+var defaultFamily: string = "";
+var defaultFile: string = "";
+
+fn setDefaultFont(family: string, file: string): void {
+  defaultFamily = family;
+  defaultFile = file;
+}
+
+fn defaultFontFamily(): string {
+  return defaultFamily;
+}
+
+fn defaultFontFile(): string {
+  return defaultFile;
+}
 
 fn isTextInput(node: any): bool {
   let kind = type(node);
@@ -96,6 +117,8 @@ fn pushRound(out: array, kind: string, x: int, y: int, w: int, h: int,
     text: content,
     size: size,
     radius: radius,
+    family: defaultFamily,
+    fontFile: defaultFile,
   };
 }
 

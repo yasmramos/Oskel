@@ -32,3 +32,11 @@ while (j < 100000) {
 let gz = gzipEncode(big);
 print("big =", len(big), len(gz), len(gzipDecode(gz)), gzipDecode(gz) == big);
 print("zlib =", len(zlibEncode(big)), len(zlibDecode(zlibEncode(big))));
+var repetitive = "";
+var k = 0;
+while (k < 100) {
+  repetitive = repetitive + "abcdefghij";
+  k = k + 1;
+}
+let packed = gzipEncode(fromString(repetitive));
+print("packed =", len(repetitive), len(packed), toString(gzipDecode(packed)) == repetitive);

@@ -1,40 +1,42 @@
-// Standard library: filesystem paths.
-//
-// Imported as `import std.path;` (qualified: `std.path.join`),
-// `import std.path.*;` (unqualified: `join`), `import std.path as p;` or
-// `import { join, basename } from std.path;`.
-//
-// A path is an ordinary string, not a new type: the result of `join` feeds
-// `readFile`/`writeFile`/`fileExists` directly, and a path nests in a
-// collection, compares and interpolates like any other string. Keeping it a
-// string is what lets this module compose with the file builtins without a
-// wrapper to unwrap.
-//
-// The separator is `/` on every platform. Windows accepts `/` in every API
-// this language reaches (the file builtins and the C runtime both do), so a
-// single separator keeps the module deterministic and portable; a Windows path
-// that already uses `\` is normalised to `/` on the way in (see `toSlashes`).
-//
-// The module is pure Oskel over the portable primitive surface (indexing,
-// slicing, `len`, `ord`/`chr`, `str`, `panic`, `for ... in`, closures and
-// `push`), so it behaves identically on the development VM, under `oskel build`
-// and on WebAssembly. It avoids the string methods (`.split`, `.join`, ...)
-// that would build intermediate arrays, and the `pcall` builtin it does not
-// need.
-//
-// Deviations from POSIX `posixpath`, all deliberate:
-//   - `basename("a/b/")` is `"b"`, not `""`: a trailing separator is ignored,
-//     which is what Rust's `Path::file_name` does and what a caller expects.
-//     `dirname` follows the same rule, so the two stay inverse.
-//   - `dirname("a")` is `"."`, not `""`: the parent of a bare name is the
-//     current directory.
-//   - `join("a", "/b")` is `"a/b"`, not `"/b"`: a separator between parts
-//     collapses instead of discarding the parts before it. Building a path
-//     from pieces never silently drops one.
-//   - On Windows a drive path (`C:/a`) is absolute and `C:` is its root, so
-//     `isAbsolute`, `dirname` and `normalize` agree with the file builtins
-//     there. A bare `C:` is drive-relative and has no root.
-// `normalize` and `relative` match `posixpath.normpath`/`relpath` exactly.
+/**
+ * Standard library: filesystem paths.
+ *
+ * Imported as `import std.path;` (qualified: `std.path.join`),
+ * `import std.path.*;` (unqualified: `join`), `import std.path as p;` or
+ * `import { join, basename } from std.path;`.
+ *
+ * A path is an ordinary string, not a new type: the result of `join` feeds
+ * `readFile`/`writeFile`/`fileExists` directly, and a path nests in a
+ * collection, compares and interpolates like any other string. Keeping it a
+ * string is what lets this module compose with the file builtins without a
+ * wrapper to unwrap.
+ *
+ * The separator is `/` on every platform. Windows accepts `/` in every API
+ * this language reaches (the file builtins and the C runtime both do), so a
+ * single separator keeps the module deterministic and portable; a Windows path
+ * that already uses `\` is normalised to `/` on the way in (see `toSlashes`).
+ *
+ * The module is pure Oskel over the portable primitive surface (indexing,
+ * slicing, `len`, `ord`/`chr`, `str`, `panic`, `for ... in`, closures and
+ * `push`), so it behaves identically on the development VM, under `oskel build`
+ * and on WebAssembly. It avoids the string methods (`.split`, `.join`, ...)
+ * that would build intermediate arrays, and the `pcall` builtin it does not
+ * need.
+ *
+ * Deviations from POSIX `posixpath`, all deliberate:
+ *   - `basename("a/b/")` is `"b"`, not `""`: a trailing separator is ignored,
+ *     which is what Rust's `Path::file_name` does and what a caller expects.
+ *     `dirname` follows the same rule, so the two stay inverse.
+ *   - `dirname("a")` is `"."`, not `""`: the parent of a bare name is the
+ *     current directory.
+ *   - `join("a", "/b")` is `"a/b"`, not `"/b"`: a separator between parts
+ *     collapses instead of discarding the parts before it. Building a path
+ *     from pieces never silently drops one.
+ *   - On Windows a drive path (`C:/a`) is absolute and `C:` is its root, so
+ *     `isAbsolute`, `dirname` and `normalize` agree with the file builtins
+ *     there. A bare `C:` is drive-relative and has no root.
+ * `normalize` and `relative` match `posixpath.normpath`/`relpath` exactly.
+ */
 
 const _SEP = "/";
 
@@ -42,6 +44,7 @@ const _SEP = "/";
 // uses. `normalize`, `join` and `split` call it before they look at the path;
 // a caller that hands a path to a builtin directly can use it too. A drive
 // letter (`C:\a`) keeps its colon and becomes `C:/a`.
+/** Returns `p` with every `\` replaced by `/`, so a Windows path compares like a POSIX one. */
 @MustUse
 fn toSlashes(p: string): string {
   var out = "";
@@ -123,6 +126,7 @@ fn _trimmedEnd(p: string): int {
 //   join("/", "usr", "bin") -> "/usr/bin"
 //   join("a", "", "b")    -> "a/b"
 //   join()                -> ""
+/** Joins the arguments with `/`, collapsing duplicate separators. */
 @MustUse
 fn join(rest: string...): string {
   var raw = "";
@@ -147,6 +151,7 @@ fn join(rest: string...): string {
 //   basename("/a/b/")      -> "b"
 //   basename("/")          -> "/"
 //   basename("a")          -> "a"
+/** Returns the last segment of `p` (the file or directory name). */
 @MustUse
 fn basename(p: string): string {
   let text = toSlashes(p);
@@ -171,6 +176,7 @@ fn basename(p: string): string {
 //   dirname("/a")         -> "/"
 //   dirname("a/b")        -> "a"
 //   dirname("a")          -> "."
+/** Returns `p` without its last segment (`"."` when there is none). */
 @MustUse
 fn dirname(p: string): string {
   let text = toSlashes(p);
@@ -214,6 +220,7 @@ fn dirname(p: string): string {
 //   extension("a.tar.gz")   -> ".gz"
 //   extension("noext")      -> ""
 //   extension(".bashrc")    -> ""
+/** Returns the extension of the last segment, including the dot (`""` when absent). */
 @MustUse
 fn extension(p: string): string {
   let name = basename(p);
@@ -233,6 +240,7 @@ fn extension(p: string): string {
 //   stem("/a/b/c.txt") -> "c"
 //   stem("a.tar.gz")   -> "a.tar"
 //   stem(".bashrc")    -> ".bashrc"
+/** Returns the last segment without its extension. */
 @MustUse
 fn stem(p: string): string {
   let name = basename(p);
@@ -249,6 +257,7 @@ fn stem(p: string): string {
 //
 //   withExtension("a/b/c.txt", ".md") -> "a/b/c.md"
 //   withExtension("c", "md")          -> "c.md"
+/** Returns `p` with its extension replaced by `ext` (an empty `ext` removes it). */
 @MustUse
 fn withExtension(p: string, ext: string): string {
   var suffix = ext;
@@ -262,6 +271,7 @@ fn withExtension(p: string, ext: string): string {
 //
 //   withBasename("a/b/c.txt", "d.md") -> "a/b/d.md"
 //   withBasename("c.txt", "d.md")     -> "d.md"
+/** Returns `p` with its last segment replaced by `name`. */
 @MustUse
 fn withBasename(p: string, name: string): string {
   return _replaceName(p, name);
@@ -290,6 +300,7 @@ fn _replaceName(p: string, name: string): string {
 //   split("a/b/") -> ["a", "b"]
 //   split("/")    -> ["/"]
 //   split("")     -> []
+/** Returns the segments of `p` as an array. */
 @MustUse
 fn split(p: string): array {
   let text = toSlashes(p);
@@ -326,12 +337,14 @@ fn split(p: string): array {
 //   isAbsolute("C:/a") -> true on Windows, false elsewhere
 //   isAbsolute("a")  -> false
 //   isAbsolute("")   -> false
+/** True when `p` is absolute (`/x`, or a drive letter on Windows). */
 @MustUse
 fn isAbsolute(p: string): bool {
   return _root(p) != "";
 }
 
 // True when the path does not start with a separator.
+/** True when `p` is not absolute. */
 @MustUse
 fn isRelative(p: string): bool {
   return !isAbsolute(p);
@@ -348,6 +361,7 @@ fn isRelative(p: string): bool {
 //   normalize("a/../../b")   -> "../b"
 //   normalize("a//b/")       -> "a/b"
 //   normalize("/..")         -> "/"
+/** Resolves `.` and `..` segments and collapses duplicate separators. */
 @MustUse
 fn normalize(p: string): string {
   let root = _root(p);
@@ -406,6 +420,7 @@ fn _joinComponents(components: array): string {
 //   relative("/a/b", "/a/c")   -> "../c"
 //   relative("/a", "/a")       -> "."
 //   relative("a", "b")         -> "../b"
+/** Returns the path from `from` to `to` (both normalized). */
 @MustUse
 fn relative(from: string, to: string): string {
   let start = normalize(from);
