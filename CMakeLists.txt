@@ -2781,6 +2781,17 @@ if(BUILD_TESTING)
           "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
           "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library.cmake")
+      # The same library closed into a shared library (PHASE 10.5): the object
+      # is position independent, the host compiler links it with `-shared` and
+      # the C caller reaches it through the soname. Linux is the execution gate.
+      add_test(NAME oskel.build_library_shared
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_library_shared"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
+          "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
       if(OSKEL_FFI_CALLBACKS)
         oskel_add_hosted_callback_tests()
       endif()
@@ -2971,6 +2982,18 @@ if(BUILD_TESTING)
           "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
           "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library.cmake")
+      # The DLL half of the shared-library build: `cl /LD` or a mingw `-shared`,
+      # with the exports named on the link line because a COFF object does not
+      # mark them.
+      add_test(NAME oskel.build_library_shared_windows
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_library_shared_windows"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
+          "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
     endif()
 
     # The call-site checks (arity and argument types) are compile-time metadata:
@@ -4787,6 +4810,18 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
       "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
       "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library.cmake")
+  # The same library as a `libexpfn.dylib`: `-dynamiclib` closes the object and
+  # the caller reaches it through an rpath. An arm64 host stops after the link.
+  add_test(NAME oskel.build_library_shared_macos
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskel.build_library_shared_macos"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
+      "-DOSKEL_SKIP_RUN=${oskel_library_skip_run}"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+      "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
+      "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
 endif()
 
 # A builtin is a global, so a declaration with a builtin's name replaces it
