@@ -1523,6 +1523,8 @@ void CodeGen::syscallInsn() {
 
 void CodeGen::retInsn() { emitByte(0xC3); }
 
+void CodeGen::leaveInsn() { emitByte(0xC9); }
+
 void CodeGen::ud2() {
   emitByte(0x0F);
   emitByte(0x0B);

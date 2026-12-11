@@ -801,6 +801,12 @@ what is not true rather than reporting it as a caveat:
   Measured effect: `fib` 48.7 -> 27.8 ms, a 20M-iteration loop 350 -> 137 ms.
   The remaining gap is the call itself (`oskel_call` plus the argument window
   copy and the arity check in the callee), ~10 ns against ~1.5 ns for C.
+  A function's epilogue ends in `leave` (`c9`), not `mov rsp, rbp; pop rbp`:
+  one byte instead of four and one instruction instead of two, on every
+  `RETURN` of every proto. Over the 218 AOT fixtures that is 234 354
+  instructions and 714 032 bytes of `.text` fewer, and `fib` does not move
+  (17.6 against 17.8 ms over 21 runs), because the `leave` uop count is the
+  same as the pair it replaces on the cores we measured.
 - An `int` constant a `LOADK` defines for its only consumer is folded into
   that consumer, and the `LOADK` is not emitted at all: `x + 1` is one
   `add $1` instead of two stores, two loads and a tag check. The fold is the
