@@ -36,16 +36,24 @@ may change between minor versions.
   `std.glob.match` and `std.regex.match` are renamed to `matches`, because
   `match` is now a keyword.
 - **arm64 top-level functions and closures (PHASE 10.3f.3d).**
-  `arm64::lowerArm64Program` lowers a `CLOSURE` in the root chunk: the closure
-  is the 32-byte `AotClosure` header in a reserved area of the root frame, and
-  the callee's prologue checks its arity, binds its parameters from the
-  caller's argument window and returns through `x0`/`x1`. Recursion, mutual
-  recursion, function values, early `return`s and `switch` all run; `==`/`!=`
-  became total over int, bool, nil and string (a mismatched pair is false
-  instead of a runtime error). A nested function, a captured local and a
-  variadic function are rejected with `LoweringError`, never mis-compiled.
+  `arm64::lowerArm64Program` lowers a `CLOSURE`: the closure is the 32-byte
+  `AotClosure` header (allocated on the heap), and the callee's prologue checks
+  its arity, binds its parameters from the caller's argument window and returns
+  through `x0`/`x1`. Recursion, mutual recursion, function values, early
+  `return`s and `switch` all run; `==`/`!=` became total over int, bool, nil
+  and string (a mismatched pair is false instead of a runtime error). A
+  variadic function is rejected with `LoweringError`, never mis-compiled.
   `arm64_runtime_test` adds a functions fixture (parameters, recursion, a loop,
   a string return, string equality and nil) and a wrong-arity fixture.
+- **arm64 closures with captures (PHASE 10.3f.3e).** A captured local lives in
+  a shared 16-byte cell and the closure is a 32-byte `AotClosure` header plus
+  one cell pointer per capture, allocated on the heap (`malloc`) so it can
+  outlive the frame that built it. `GETUPVAL`/`SETUPVAL` read and write the
+  cell through the closure, a nested function is lowered recursively, and a
+  grandchild re-exports the parent's upvalue. `arm64_runtime_test` adds a
+  captures fixture (a counter closure, two closures over one cell, and a
+  closure that survives its frame); a variadic function and a boxed async
+  upvalue are still rejected with `LoweringError`.
 - **`@Deprecated(forRemoval = true)`.** The built-in attribute takes Java's one
   field: `forRemoval` is a boolean, so a function that will disappear warns
   `function 'f' is deprecated and will be removed` instead of the plain
