@@ -90,9 +90,19 @@ operator-precedence table.
 **Bytecode** (`include/bytecode.h`) is 41 opcodes, deliberately low-level: each
 one lowers to one or two x86-64 instructions or to one call to a named runtime
 primitive. `kOpcodeCount <= 50` is a compile-time ceiling, and adding an opcode
-means retiring one first (`DEVELOPMENT.md` §3.3). The instruction is
-`{op, a, b, c, jump, d, e, line, col}`: a register triple plus a jump target,
-with `d`/`e` used only by `ITER` and the position used only for diagnostics.
+means retiring one first (`DEVELOPMENT.md` §3.3). The instruction is a register
+triple plus a jump target, with `d`/`e` used only by `ITER` and the position
+used only for diagnostics:
+
+```cpp
+struct Instruction {
+  OpCode op;
+  int a, b, c;         // registers or constant index
+  int jump;            // absolute jump target
+  int d, e;            // ITER: paired-value and done registers
+  int line, col;       // diagnostics only
+};
+```
 
 A call is the shape that explains the encoding. `print("hi");` compiles to
 
@@ -149,18 +159,26 @@ a refcounted object.
 
 ```cpp
 // src/core/value.h — the hosted value (16 bytes on a 64-bit host).
+enum class VType : std::uint8_t {
+  Nil, Bool, Int, Float, Double, Str, Error, Array, Map, Func, Range, Ptr,
+};
+
 struct Value {
-  VType tag;                     // Nil, Bool, Int, Float, Double, Str, ...
+  VType tag;
   union Storage {
     bool      boolean;
     int64_t   integer;
     double    number;            // `float` too: stored widened, rounded on read
     StringPtr string;            // Ref<String>, a refcounted handle
+    ErrorPtr  error;
     ArrayPtr  array;
     MapPtr    map;
-    // ErrorPtr, FuncPtr, RangePtr, PtrPtr
+    FuncPtr   function;
+    RangePtr  range;
+    PtrPtr    pointer;
   } data;
 };
+static_assert(sizeof(Value) == 16, "Value must stay a 16-byte tagged union");
 ```
 
 `RefCounted` has an **atomic** reference count — a value can cross a thread
@@ -171,9 +189,9 @@ pending list, so tearing down a deep structure costs constant C++ stack.
 
 ### 3.3 The native `AotValue`
 
-`AotValue` is `{u64 tag, u64 payload}`, asserted to be 16 bytes and trivially
-copyable: it is passed and returned in two registers, and a runtime helper takes
-and returns one without touching memory. The layout is frozen next to the tags
+`AotValue` is two 64-bit words, asserted to be 16 bytes and trivially copyable:
+it is passed and returned in two registers, and a runtime helper takes and
+returns one without touching memory. The layout is frozen next to the tags
 because machine code depends on it.
 
 ```cpp
@@ -184,6 +202,8 @@ struct AotValue {
 };
 static_assert(sizeof(AotValue) == 16,
               "AotValue must be 16 bytes to be passed and returned in two registers");
+static_assert(std::is_trivially_copyable<AotValue>::value,
+              "AotValue crosses the ABI boundary and must stay trivially copyable");
 
 enum class AotTag : std::uint64_t {
   Nil = 0, Bool = 1, Int = 2, Float = 3, Double = 4, Str = 5,
@@ -581,8 +601,10 @@ message and exit 65 rather than emit an incomplete image.
   wrong-arity message; `arm64_runtime_test` runs those fixtures on an Apple
   Silicon host.
 - **Still missing:** the variadic tail, collections, `float`/`double`
-  arithmetic and printing, and `str`/`repr` of a function. A shape the lowering
-  cannot handle throws instead of emitting a wrong image.
+  arithmetic and printing, and `str`/`repr` of a function. The design also
+  keeps the AAPCS64 extern thunk (callbacks and struct-by-value) and the arm64
+  unwind/function-start tables in the slice before the target can be enabled. A
+  shape the lowering cannot handle throws instead of emitting a wrong image.
 
 The plan is [`phase10-arm64-design.md`](phase10-arm64-design.md); the live gap
 list is the end of [`BACKLOG.md`](BACKLOG.md) §6 item 30.
