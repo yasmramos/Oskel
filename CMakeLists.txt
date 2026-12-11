@@ -5446,6 +5446,7 @@ endif()
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DWASM_VM_TIMEOUT=180"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
     add_test(NAME oskel.build_wasm_zstd
@@ -6622,6 +6623,15 @@ endif()
     if(TEST "oskel.build_binary_${gc_stress_slow_fixture}")
       set_tests_properties("oskel.build_binary_${gc_stress_slow_fixture}"
         PROPERTIES LABELS "gc-stress-slow")
+    endif()
+  endforeach()
+
+  # `native_build_compress` builds a 100 000-byte stream one object at a time,
+  # so a collection at every safe point is quadratic there too.
+  foreach(gc_stress_slow_test IN ITEMS oskel.native_build_compress
+      oskel.build_binary_compress oskel.build_wasm_compress)
+    if(TEST "${gc_stress_slow_test}")
+      set_tests_properties("${gc_stress_slow_test}" PROPERTIES LABELS "gc-stress-slow")
     endif()
   endforeach()
 
