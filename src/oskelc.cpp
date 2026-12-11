@@ -57,6 +57,8 @@ const char* kUsage =
     "  --emit-object             write the hosted relocatable object (input of oskelld)\n"
     "  --emit-shared             close the hosted object into a shared library\n"
     "                            ($CC -shared, -dynamiclib or cl /LD; PHASE 10.5)\n"
+    "  --emit-header <file>      write the C header for the `export fn` entry\n"
+    "                            points (with --emit-object or --emit-shared)\n"
     "  --deps-file <file>        write the files the build read, one per line\n"
     "\n"
     "`oskel <file.oskl>` is the development engine that runs the same sources\n"

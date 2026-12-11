@@ -1815,9 +1815,23 @@ corpus are clean.
   Tests: `oskel.build_library_shared` (Linux, the execution gate),
   `oskel.build_library_shared_macos` (links, skips the run on arm64) and
   `oskel.build_library_shared_windows`.
-- Not done yet: a generated header (the inverse of `bindgen`), the arm64 Mach-O
-  ADRP/PAGEOFF12 pair for the block, and the Mach-O `-r` rename of
-  `oskel_data`. BACKLOG §6 item 28 tracks them.
+- `--emit-header <file>` writes the C header of a library build: one prototype
+  per `export fn` plus `oskel_module_init`, from the chunk's own export list
+  (`renderExportHeader` in `src/frontend/export_header.cpp`), so the header
+  cannot drift from the object. The mapping is the validated export surface
+  (`int`, `double`, `bool`, `cstring` -> `const char*`, `ptr` -> `void*`, none
+  -> `void`); parameters are `arg0`, `arg1`, ... because the export list
+  carries types, not names. The guard is `OSKEL_<FILE>_H` (the extension is
+  stripped) and the file is wrapped in `extern "C"`. It requires
+  `--emit-object` or `--emit-shared` -- a header beside an executable would
+  declare symbols the image lacks -- and a missing value or a missing library
+  flag is exit 64 with its own message (`oskel.build_emit_header_usage`).
+  Tests: `oskel.build_library_header` (Linux), `..._header_windows` and
+  `..._header_macos`, which compile the caller from the generated header
+  (`tests/hosted/export_fn_header_caller.c`), so a wrongly mapped type fails to
+  compile.
+- Not done yet: the arm64 Mach-O ADRP/PAGEOFF12 pair for the block and the
+  Mach-O `-r` rename of `oskel_data`. BACKLOG §6 item 28 tracks them.
 
 ## The WebAssembly backend (PHASE 9)
 

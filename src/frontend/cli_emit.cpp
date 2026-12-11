@@ -10,6 +10,8 @@
 
 #include "frontend/cli_internal.h"
 
+#include "frontend/export_header.h"
+
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -794,6 +796,19 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
   return 0;
 }
 
+// Writes the C header for a library build (PHASE 10.5). The prototypes come
+// from the chunk's own `export fn` list, so the header cannot drift from the
+// object: both are produced from the same `Bytecode`.
+int writeExportHeader(const Bytecode& bytecode, const std::string& path, const std::string& tool) {
+  std::ofstream out(path, std::ios::binary);
+  if (out) out << renderExportHeader(bytecode, path);
+  if (!out) {
+    std::cerr << tool << ": cannot write '" << path << "'\n";
+    return 74;
+  }
+  return 0;
+}
+
 // Compiles `source` (resolving imports) and writes a native binary to `output`.
 // The whole pipeline is the compiler's: lex, parse, compile to bytecode, then
 // lower the bytecode to machine code and wrap it in a static executable. The
@@ -828,8 +843,8 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
                 bool emitObject, bool emitShared, bool autoHostedForUi, bool sourcePositions,
                 bool sourceTable, bool sourceSnippet, const std::vector<std::string>& linkLibs,
                 const std::vector<std::string>& libraryPaths,
-                const std::vector<std::string>& linkObjects, const std::string& tool,
-                TypeRule typeRule, std::vector<std::string>* deps) {
+                const std::vector<std::string>& linkObjects, const std::string& headerPath,
+                const std::string& tool, TypeRule typeRule, std::vector<std::string>* deps) {
   std::vector<Token> tokens;
   try {
     tokens = lex(source);
@@ -881,10 +896,12 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
     printCompileWarning(name, source, warning, platformPosix());
   }
 
-  return emitNativeImage(bytecode, output, target, mode, linker, emitObject, emitShared,
-                         autoHostedForUi, sourcePositions, sourceTable, sourceSnippet,
-                         hostRequirements(compiler.loadedModulePaths(), bytecode), linkLibs,
-                         libraryPaths, linkObjects, tool, name);
+  const int status = emitNativeImage(bytecode, output, target, mode, linker, emitObject, emitShared,
+                                     autoHostedForUi, sourcePositions, sourceTable, sourceSnippet,
+                                     hostRequirements(compiler.loadedModulePaths(), bytecode),
+                                     linkLibs, libraryPaths, linkObjects, tool, name);
+  if (status == 0 && !headerPath.empty()) return writeExportHeader(bytecode, headerPath, tool);
+  return status;
 }
 
 // Reads a `.oskc` image and prepares it for a destination.
@@ -957,14 +974,17 @@ int buildBinaryFromBytecode(const std::string& path, const std::string& output,
                             bool emitShared, bool sourcePositions, bool sourceTable,
                             bool sourceSnippet, const std::vector<std::string>& linkLibs,
                             const std::vector<std::string>& libraryPaths,
-                            const std::vector<std::string>& linkObjects, const std::string& tool) {
+                            const std::vector<std::string>& linkObjects,
+                            const std::string& headerPath, const std::string& tool) {
   Bytecode chunk;
   std::uint32_t needs = 0;
   if (!loadBytecodeImage(path, targetAbiCapabilities(target), chunk, needs, tool)) return 66;
-  return emitNativeImage(chunk, output, target, mode, linker, emitObject, emitShared,
-                         /*autoHostedForUi=*/true, sourcePositions, sourceTable, sourceSnippet,
-                         HostRequirements::fromBits(needs), linkLibs, libraryPaths, linkObjects,
-                         tool, path);
+  const int status = emitNativeImage(chunk, output, target, mode, linker, emitObject, emitShared,
+                                     /*autoHostedForUi=*/true, sourcePositions, sourceTable,
+                                     sourceSnippet, HostRequirements::fromBits(needs), linkLibs,
+                                     libraryPaths, linkObjects, tool, path);
+  if (status == 0 && !headerPath.empty()) return writeExportHeader(chunk, headerPath, tool);
+  return status;
 }
 
 // Compiles `source` to a `.oskc` image and writes it to `output`.
@@ -1148,6 +1168,7 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
   Linker buildLinker = Linker::Host;
   bool buildEmitObject = false;
   bool buildEmitShared = false;
+  std::string buildHeader;
   std::vector<std::string> buildLinkLibs;
   std::vector<std::string> buildLibraryPaths;
   std::vector<std::string> buildLinkObjects;
@@ -1283,6 +1304,14 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
       buildEmitShared = true;
       continue;
     }
+    if (arg == "--emit-header") {
+      if (i + 1 >= arguments.size()) {
+        std::cerr << tool << ": option '" << arg << "' needs an argument\n";
+        return 64;
+      }
+      buildHeader = arguments[++i];
+      continue;
+    }
     if (arg == "-h" || arg == "--help") {
       std::cout << "Oskel " << kVersion << "\n\n" << usage;
       return 0;
@@ -1358,6 +1387,12 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
     std::cerr << tool << ": '--emit-shared' requires the host linker; remove '--linker own'\n";
     return 64;
   }
+  // The header declares the `export fn` entry points, which only a library
+  // build emits; a header beside an executable would name symbols it lacks.
+  if (!buildHeader.empty() && !buildEmitObject && !buildEmitShared) {
+    std::cerr << tool << ": '--emit-header' requires '--emit-object' or '--emit-shared'\n";
+    return 64;
+  }
   if (buildLinker == Linker::Own) {
     if (buildEmitObject) {
       std::cerr << tool << ": '--linker own' and '--emit-object' are mutually exclusive\n";
@@ -1411,7 +1446,7 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
     const int code = buildBinaryFromBytecode(
         buildFile, buildOutput, buildTarget, buildMode, buildLinker, buildEmitObject,
         buildEmitShared, buildSourcePositions, buildSourceTable, buildSourceSnippet, buildLinkLibs,
-        buildLibraryPaths, buildLinkObjects, tool);
+        buildLibraryPaths, buildLinkObjects, buildHeader, tool);
     // An image carries its own modules, so the list is the image alone.
     if (code == 0 && !buildDepsFile.empty()) {
       buildDeps.push_back(buildFile);
@@ -1431,7 +1466,7 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
       buildBinary(buildSource, buildFile, buildOutput, argv0, buildTarget, buildMode, buildLinker,
                   buildEmitObject, buildEmitShared, !buildModeExplicit, buildSourcePositions,
                   buildSourceTable, buildSourceSnippet, buildLinkLibs, buildLibraryPaths,
-                  buildLinkObjects, tool, buildTypeRule, &buildDeps);
+                  buildLinkObjects, buildHeader, tool, buildTypeRule, &buildDeps);
   if (code == 0 && !buildDepsFile.empty() && !writeDepsFile(buildDepsFile, buildDeps)) {
     std::cerr << tool << ": warning: cannot write deps file '" << buildDepsFile << "'\n";
   }
