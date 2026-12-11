@@ -3,13 +3,14 @@
 Language support for the [Oskel](../..) programming language (`.oskl`) in Apache
 NetBeans: the same syntax highlighting the VS Code extension has, plus the
 editor behaviour the language needs (indentation, auto-closing pairs, code
-templates), the compiler's diagnostics as you save, and completion, live
-diagnostics and go-to-definition through the IDE's own language server client.
+templates, formatting), the compiler's diagnostics as you save, and completion,
+live diagnostics and go-to-definition through the IDE's own language server
+client.
 
 It is a NetBeans module, `org.netbeans.modules.oskel`, with no third-party
 dependency: the grammar is the VS Code one, and the only external programs it
-runs are the engine's own — `oskel` for the on-save check and `oskel-lsp` for
-the language features.
+runs are the engine's own — `oskel` for the on-save check and the formatter,
+and `oskel-lsp` for the language features.
 
 ## What it gives you
 
@@ -32,6 +33,14 @@ the language features.
   keypress is one undoable edit. The action replaces the platform's
   `toggle-comment`, which stays disabled for a kit that declares no comment
   syntax.
+- **Format Document** (`Alt-Shift-F`) runs the compiler's own formatter over the
+  buffer. There is one formatter, `oskel fmt`, not a second one written in Java,
+  so the editor and the command line produce the same text; the buffer is what
+  gets formatted (an unsaved edit is formatted as it is, not the copy on disk),
+  and the smallest replacement that turns the old text into the new one is
+  applied, so the caret, the selection and a single `Ctrl-Z` all behave as if
+  the user had typed the change. A buffer the compiler cannot read is left
+  untouched and the reason appears in the status bar.
 - **Folding** for `{ … }` blocks whose braces are on different lines, for block
   comments that span lines, and for the `// region` … `// endregion` markers the
   VS Code extension's `folding` entry declares (`// #region` works too). The
@@ -79,6 +88,12 @@ to the declaration on line 3](docs/definition.png)
 ![Folding: the block markers in the left margin, and a function body collapsed
 to its {block} placeholder](docs/folding.png)
 
+![Format Document before: irregular spacing around the keywords, the operators
+and the colons, and a class body indented by three different widths](docs/format-before.png)
+
+![The same buffer after Alt-Shift-F: `oskel fmt`'s canonical text, with the
+caret still on line 16 and the status bar saying `Oskel: formatted`](docs/format-after.png)
+
 ![The editor after a save: the type error is underlined, marked in the left
 margin and listed in the annotation bar](docs/diagnostics-on-save.png)
 
@@ -91,8 +106,9 @@ path, diagnostics and check-on-save](docs/options-panel.png)
   specification versions of the platform modules it uses, so an installation
   older than those refuses to install it. The language features use the IDE's
   own `org.netbeans.modules.lsp.client`, which ships with the IDE.
-- The `oskel` binary, for the diagnostics, and `oskel-lsp` for the language
-  features. Highlighting, indentation and templates work without either. An
+- The `oskel` binary, for the diagnostics and the formatter, and `oskel-lsp`
+  for the language features. Highlighting, indentation and templates work
+  without either. An
   installed engine is found on `PATH`; anything else goes in the options panel
   (a bare name is looked up on `PATH`, a relative path is resolved against the
   file's directory). With the compiler set and the server field empty, the
@@ -157,10 +173,17 @@ platform and fails when the module drifts:
   module build runs, the built jar's `META-INF/generated-layer.xml` is read back
   for the provider entry, because the annotation only reaches the IDE through the
   layer the build generates;
-- `OskelCompiler`, `OskelLanguageServer`, `OskelDiagnostics` and `OskelPairing` —
-  the classes that import nothing from NetBeans, which is why they can be tested
-  without an IDE — are compiled and run against the real compiler, and the
-  diagnostic position is compared with the caret the compiler itself prints;
+- the reformat task is `@MimeRegistration`-registered as a
+  `ReformatTask.Factory` for the module's MIME type and the module declares the
+  `editor.indent` dependency it compiles against — a task that is not in the MIME
+  lookup is a Format action that silently does nothing — and the formatter is
+  required to ask for `oskel fmt -`, so the buffer travels through stdin and no
+  temporary file is written beside the user's tree;
+- `OskelCompiler`, `OskelLanguageServer`, `OskelDiagnostics`, `OskelPairing` and
+  `OskelFormatter` — the classes that import nothing from NetBeans, which is why
+  they can be tested without an IDE — are compiled and run against the real
+  compiler, and the diagnostic position is compared with the caret the compiler
+  itself prints;
 - when `NETBEANS_HOME` is set (and `ant` and a JDK are on `PATH`), the whole
   module is built with `ant netbeans`, which compiles every Java source and
   validates the layer.
@@ -197,6 +220,16 @@ NETBEANS_HOME=/path/to/netbeans cmake -DROOT=. -DOSKEL=build/oskel \
   `Tools → Oskel → Check File` runs without saving, and its annotations stay
   when the server goes away. The on-save check can be turned off in the options
   panel; the live ones cannot, because they are the client's.
+- **Formatting is `oskel fmt`, and it is file-scoped.** The formatter re-emits
+  the whole token stream, so there is nothing to reformat inside a selection:
+  Format Document and Format Selection both format the file the selection
+  belongs to, which the status bar reports. A second, Java-side formatter would
+  drift from the command line's on the first language change, and a temporary
+  file beside the source would write into the user's tree (the same reason the
+  check runs `oskel -c` and never `oskelc -c`): the text goes through stdin and
+  the answer comes back through stdout, with the diagnostic naming the buffer
+  instead of `-`. Formatting changes only whitespace, so the document's
+  positions and the check's annotations stay valid afterwards.
 - **Templates cannot spell `${...}`.** Oskel interpolates with `${expr}`, which
   is exactly NetBeans' template parameter syntax, so the `print` template
   inserts a plain string and the user adds the interpolation.
@@ -224,6 +257,8 @@ NETBEANS_HOME=/path/to/netbeans cmake -DROOT=. -DOSKEL=build/oskel \
 | `src/.../OskelPairing.java` | The pairing rules, free of editor APIs. |
 | `src/.../OskelIndentation.java` | The indentation rules, free of editor APIs. |
 | `src/.../OskelCheck.java` | The on-save task and the annotation publisher. |
+| `src/.../OskelReformatTask.java` | Format Document: the `ReformatTask` the IDE calls. |
+| `src/.../OskelFormatter.java` | Runs `oskel fmt -` over the buffer, free of editor APIs. |
 | `src/.../OskelCompiler.java` | Runs `oskel -c`, resolves the binary. |
 | `src/.../OskelLanguageServer.java` | Resolves `oskel-lsp` from the setting, the compiler's directory or `PATH`. |
 | `src/.../OskelLanguageServerProvider.java` | The `LanguageServerProvider` the IDE's LSP client starts. |
