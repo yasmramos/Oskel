@@ -134,6 +134,13 @@ fn ${NAME default="name"}(${PARAMS}): ${TYPE default="int"} {
 }</code>
         <description>The caller must use the result; discarding it warns.</description>
     </codetemplate>
+    <codetemplate abbreviation="deprecated" xml:space="preserve">
+        <code>@Deprecated
+fn ${NAME default="name"}(${PARAMS}): ${TYPE default="int"} {
+    ${cursor}
+}</code>
+        <description>Using this function warns; the compiler reports each use.</description>
+    </codetemplate>
     <codetemplate abbreviation="test" xml:space="preserve">
         <code>@Test
 fn ${NAME default="name"}(): void {

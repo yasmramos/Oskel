@@ -1870,7 +1870,38 @@ void Compiler::flushModuleNativeUses() {
       checkNativeCall(path + "." + member, sig->second, use.callArgs, use.line, use.col);
     }
   }
+  // A qualified read of a deprecated export is the same warning the direct form
+  // gives, so `m.old()` cannot slip through the module boundary. The member is
+  // resolved against the module's public deprecations, which `importModule`
+  // carried beside its symbols.
+  for (const PendingModuleUse& use : pendingModuleUses_) {
+    std::string path;
+    std::string member;
+    if (!moduleExportOf(use.root, use.members, path, member)) continue;
+    auto module = loadedModules_.find(path);
+    if (module == loadedModules_.end()) continue;
+    if (module->second.deprecated.count(member) == 0) continue;
+    warnDeprecated(member, use.line, use.col);
+  }
   pendingModuleUses_.clear();
+}
+
+// A read that resolved to a global at the use site may name a wildcard or
+// selective import that is only recorded once its `import` statement is
+// compiled. Resolving the queue here, after every import has loaded, reports a
+// deprecated export no matter where the `import` sits in the file.
+void Compiler::flushDeferredDeprecations() {
+  for (const PendingGlobalRead& use : pendingGlobalReads_) {
+    auto binding = importedNames_.find(use.name);
+    if (binding == importedNames_.end() || binding->second.kind != ImportBinding::Kind::Name) {
+      continue;
+    }
+    auto module = loadedModules_.find(binding->second.module);
+    if (module == loadedModules_.end()) continue;
+    if (module->second.deprecated.count(use.name) == 0) continue;
+    warnDeprecated(use.name, use.line, use.col);
+  }
+  pendingGlobalReads_.clear();
 }
 
 // Records a non-fatal diagnostic (PHASE 6.7.5).
@@ -1904,6 +1935,49 @@ void Compiler::checkDiscardedCall(const Expr& expr) {
   warn("the result of '@MustUse' function '" + callee->name +
            "' is discarded; assign it to '_' to acknowledge",
        expr.line, expr.col);
+}
+
+// Whether a read of `name` names a `@Deprecated` binding. Mirrors `mustUseFor`:
+// a local or upvalue that shadows the name is a different function and carries
+// its own flag, so the check is skipped for it. A native is in
+// `deprecatedGlobals_` too, so it needs no separate signature lookup.
+bool Compiler::deprecatedFor(const std::string& name) const {
+  LocalVar local;
+  if (resolveLocalIn(scopes_, name, local)) return local.isDeprecated;
+  for (auto frame = funcStack_.rbegin(); frame != funcStack_.rend(); ++frame) {
+    if (resolveLocalIn(frame->scopes, name, local)) return local.isDeprecated;
+  }
+  return deprecatedGlobals_.count(name) != 0;
+}
+
+// A use of a `@Deprecated` function is a warning, never an error, so a program
+// that would have run still runs and keeps its exit code (docs/language.md
+// §4.6). The body of a deprecated function reading its own name is recursion,
+// not a use the author can remove, so it is skipped.
+void Compiler::warnDeprecated(const std::string& name, int line, int col) {
+  for (const std::string& compiling : deprecatedBodies_) {
+    if (compiling == name) return;
+  }
+  warn("function '" + name + "' is deprecated", line, col);
+}
+
+void Compiler::clearFunctionFlags(const std::string& name) {
+  auto clear = [&](std::vector<Scope>& scopes) -> bool {
+    for (auto scope = scopes.rbegin(); scope != scopes.rend(); ++scope) {
+      auto binding = scope->vars.find(name);
+      if (binding == scope->vars.end()) continue;
+      binding->second.isMustUse = false;
+      binding->second.isDeprecated = false;
+      return true;
+    }
+    return false;
+  };
+  if (clear(scopes_)) return;
+  for (auto frame = funcStack_.rbegin(); frame != funcStack_.rend(); ++frame) {
+    if (clear(frame->scopes)) return;
+  }
+  mustUseGlobals_.erase(name);
+  deprecatedGlobals_.erase(name);
 }
 
 void Compiler::checkFieldAssign(const MemberExpr& member, const AssignExpr& assign) {
@@ -2299,6 +2373,8 @@ void Compiler::resetChunk(const std::string& name) {
   moduleImportNames_.clear();
   loadingStack_.clear();
   pendingModuleUses_.clear();
+  pendingGlobalReads_.clear();
+  deprecatedBodies_.clear();
   declaredGlobals_.clear();
   warnings_.clear();
 }
@@ -2327,6 +2403,7 @@ void Compiler::clearSession() {
   structTypeParams_.clear();
   externSignatures_.clear();
   mustUseGlobals_.clear();
+  deprecatedGlobals_.clear();
   loadedModules_.clear();
   materializedModules_.clear();
   namespaces_.clear();
@@ -2379,6 +2456,9 @@ Bytecode Compiler::compileTopLevelBody(const StmtPtr& program) {
     // Register `@MustUse` flags as well, for the same reason: a hoisted
     // function is compiled before the declarations that follow it.
     registerMustUseDecls(*block);
+    // `@Deprecated` reads are checked the same way, including a native declared
+    // later in the file.
+    registerDeprecatedDecls(*block);
     // Register the module binding paths, so a hoisted function that reads a
     // module's native export (`std.math.pow`) is recognised before the `import`
     // statement is compiled (PHASE 7f.2).
@@ -2410,6 +2490,9 @@ Bytecode Compiler::compileTopLevelBody(const StmtPtr& program) {
   // to module native exports and record the ones that name a `native fn` on the
   // chunk's proto (PHASE 7f.2).
   flushModuleNativeUses();
+  // The same point resolves a read that named a deprecated export through a
+  // wildcard/selective import.
+  flushDeferredDeprecations();
 
   // A script's async tasks run to completion before the process exits, so an
   // `async fn main` needs no top-level `await` (PHASE 11.2.2). The helpers are
@@ -2504,6 +2587,7 @@ Compiler::SessionSnapshot Compiler::snapshotSession() const {
   snapshot.nativeSigs = nativeSigs_;
   snapshot.externSignatures = externSignatures_;
   snapshot.mustUseGlobals = mustUseGlobals_;
+  snapshot.deprecatedGlobals = deprecatedGlobals_;
   snapshot.loadedModules = loadedModules_;
   snapshot.materializedModules = materializedModules_;
   snapshot.namespaces = namespaces_;
@@ -2534,6 +2618,7 @@ void Compiler::restoreSession(SessionSnapshot snapshot) {
   nativeSigs_ = std::move(snapshot.nativeSigs);
   externSignatures_ = std::move(snapshot.externSignatures);
   mustUseGlobals_ = std::move(snapshot.mustUseGlobals);
+  deprecatedGlobals_ = std::move(snapshot.deprecatedGlobals);
   loadedModules_ = std::move(snapshot.loadedModules);
   materializedModules_ = std::move(snapshot.materializedModules);
   namespaces_ = std::move(snapshot.namespaces);
@@ -2667,6 +2752,7 @@ void Compiler::hoistBlockFunctions(const BlockStmt& block) {
     std::unordered_map<std::string, TypeRef> blockTypes;
     std::unordered_map<std::string, bool> blockNatives;
     std::unordered_map<std::string, bool> blockMustUse;
+    std::unordered_map<std::string, bool> blockDeprecated;
     std::unordered_map<std::string, bool> blockImmutable;
     for (const auto& [name, local] : scopes_.back().vars) {
       blockSlots[name] = local.slot;
@@ -2722,6 +2808,7 @@ void Compiler::hoistBlockFunctions(const BlockStmt& block) {
         blockTypes[fn->name] = TypeRef{"function", false};
         blockNatives[fn->name] = fn->isNative;
         blockMustUse[fn->name] = fn->mustUse;
+        blockDeprecated[fn->name] = fn->deprecated;
         auto found = blockSlots.find(fn->name);
         int slot;
         if (found != blockSlots.end()) {
@@ -2753,6 +2840,7 @@ void Compiler::hoistBlockFunctions(const BlockStmt& block) {
                    blockTypes[name],
                    blockNatives[name],
                    blockMustUse[name]};
+      var.isDeprecated = blockDeprecated[name];
       var.boxed = boxLocals_;
       scopes_.back().vars[name] = var;
     }
@@ -2771,6 +2859,7 @@ void Compiler::hoistBlockFunctions(const BlockStmt& block) {
       if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
         int slot = fn->predeclaredSlot;
         LocalVar var{fn->name, slot, false, TypeRef{"function", false}, fn->isNative, fn->mustUse};
+        var.isDeprecated = fn->deprecated;
         var.boxed = boxLocals_;
         scopes_.back().vars[fn->name] = var;
       }
@@ -2898,8 +2987,10 @@ void Compiler::compileLet(const LetStmt& s) {
     functionReturnTypes_.erase(s.name);
     functionParams_.erase(s.name);
     functionTypeParams_.erase(s.name);
-    // The binding is no longer the `@MustUse` function it may have shadowed.
+    // The binding is no longer the `@MustUse`/`@Deprecated` function it may
+    // have shadowed.
     mustUseGlobals_.erase(s.name);
+    deprecatedGlobals_.erase(s.name);
   } else {
     // `compileBlockBody` reserved a slot (and created its cell) for every
     // direct declaration of the block. Fill that cell instead of allocating a
@@ -2992,6 +3083,8 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   auto savedFunctionParams = std::move(functionParams_);
   auto savedNativeSigs = std::move(nativeSigs_);
   auto savedMustUseGlobals = std::move(mustUseGlobals_);
+  auto savedDeprecatedGlobals = std::move(deprecatedGlobals_);
+  auto savedDeprecatedBodies = std::move(deprecatedBodies_);
   std::deque<FuncState> savedFuncStack = std::move(funcStack_);
   // A module's imports are its own: the namespace tables, bound names and
   // wildcard bindings it creates must not be visible to the importing program
@@ -3002,6 +3095,7 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   auto savedImportedNames = std::move(importedNames_);
   auto savedModuleByBindingPath = std::move(moduleByBindingPath_);
   auto savedPendingModuleUses = std::move(pendingModuleUses_);
+  auto savedPendingGlobalReads = std::move(pendingGlobalReads_);
   auto savedEnumNames = std::move(enumNames_);
   auto savedEnumMembers = std::move(enumMembers_);
   auto savedEnumMemberOwners = std::move(enumMemberOwners_);
@@ -3032,6 +3126,9 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   asyncReturnTypes_.clear();
   functionParams_.clear();
   mustUseGlobals_.clear();
+  deprecatedGlobals_.clear();
+  deprecatedBodies_.clear();
+  pendingGlobalReads_.clear();
   namespaces_.clear();
   importedNames_.clear();
   enumNames_.clear();
@@ -3068,8 +3165,10 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
 
   // Resolve the module's own qualified accesses to native exports now that its
   // imports are loaded, so a module that reads `std.math.pow` internally records
-  // the use on its proto (PHASE 7f.2).
+  // the use on its proto (PHASE 7f.2), and report the module's own uses of a
+  // deprecated import.
   flushModuleNativeUses();
+  flushDeferredDeprecations();
 
   ImportedModule module;
   module.path = path;
@@ -3083,6 +3182,20 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   for (const std::string& name : module.symbols) {
     auto sig = nativeSigs_.find(name);
     if (sig != nativeSigs_.end()) module.nativeSigs.emplace(name, sig->second);
+  }
+  // A public name declared `@Deprecated` travels with the module, so the
+  // importing program warns at the use site (`m.old()`, or a wildcard/selective
+  // import) without re-parsing the module. The module's declarations are locals
+  // of its frame, not globals, so the flag is read from the AST that was just
+  // compiled instead of from `deprecatedGlobals_`.
+  if (block) {
+    for (const auto& child : block->stmts) {
+      if (!child) continue;
+      const auto* decl = std::get_if<FnDeclStmt>(&child->node);
+      if (!decl || !decl->deprecated) continue;
+      if (decl->name.empty() || decl->name[0] == '_') continue;
+      module.deprecated.insert(decl->name);
+    }
   }
   // Enums are compile-time metadata, so they are not in `symbols`; carry the
   // module's own declarations beside it for the importer that names the enum
@@ -3125,11 +3238,14 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   functionParams_ = std::move(savedFunctionParams);
   nativeSigs_ = std::move(savedNativeSigs);
   mustUseGlobals_ = std::move(savedMustUseGlobals);
+  deprecatedGlobals_ = std::move(savedDeprecatedGlobals);
+  deprecatedBodies_ = std::move(savedDeprecatedBodies);
   funcStack_ = std::move(savedFuncStack);
   namespaces_ = std::move(savedNamespaces);
   importedNames_ = std::move(savedImportedNames);
   moduleByBindingPath_ = std::move(savedModuleByBindingPath);
   pendingModuleUses_ = std::move(savedPendingModuleUses);
+  pendingGlobalReads_ = std::move(savedPendingGlobalReads);
   enumNames_ = std::move(savedEnumNames);
   enumMembers_ = std::move(savedEnumMembers);
   enumMemberOwners_ = std::move(savedEnumMemberOwners);
@@ -3818,6 +3934,10 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
     bc_.exportedFns.push_back(std::move(entry));
   }
   int reg = allocReg();
+  // The body of a deprecated function may call itself (directly, or through a
+  // closure it creates); that is recursion, not a use the author can remove, so
+  // the warning is suppressed while it is compiled.
+  if (fn.deprecated) deprecatedBodies_.push_back(fn.name);
   if (fn.isNative) {
     // A `native fn` has no body: it binds the name to the function the host
     // registered under the same name (the registry `registerBuiltins` fills).
@@ -3846,6 +3966,7 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
                                      std::string(), false);
     emit(OpCode::CLOSURE, reg, child);
   }
+  if (fn.deprecated) deprecatedBodies_.pop_back();
 
   if (inGlobalScope()) {
     // Top-level functions are globals; the interpreter hoists them in the global
@@ -3903,6 +4024,13 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
     } else {
       mustUseGlobals_.erase(fn.name);
     }
+    // `@Deprecated` is tracked for every global function, natives included.
+    // The binding that wins is the one whose declaration was compiled last.
+    if (fn.deprecated) {
+      deprecatedGlobals_.insert(fn.name);
+    } else {
+      deprecatedGlobals_.erase(fn.name);
+    }
   } else {
     // Local declaration: a frame slot holding the closure value (PHASE 6b).
     // `compileBlockBody` reserves the slot so mutual recursion resolves and a
@@ -3915,6 +4043,7 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
         emit(OpCode::SETLOCAL, reg, slot);
       }
       LocalVar var{fn.name, slot, false, TypeRef{"function", false}, fn.isNative, fn.mustUse};
+      var.isDeprecated = fn.deprecated;
       var.boxed = boxLocals_;
       scopes_.back().vars[fn.name] = var;
     } else {
@@ -3927,6 +4056,7 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
         }
         existing->second.isNative = fn.isNative;
         existing->second.isMustUse = fn.mustUse;
+        existing->second.isDeprecated = fn.deprecated;
       } else {
         int slot = declareLocal(fn.name, false, TypeRef{"function", false});
         if (boxLocals_) {
@@ -3938,6 +4068,7 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
         }
         scopes_.back().vars[fn.name].isNative = fn.isNative;
         scopes_.back().vars[fn.name].isMustUse = fn.mustUse;
+        scopes_.back().vars[fn.name].isDeprecated = fn.deprecated;
       }
     }
   }
@@ -4208,6 +4339,18 @@ void Compiler::registerMustUseDecls(const BlockStmt& block) {
     if (!child) continue;
     if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
       if (!fn->isNative && fn->mustUse) mustUseGlobals_.insert(fn->name);
+    }
+  }
+}
+
+// The `@Deprecated` counterpart of `registerMustUseDecls`. A native is included
+// here, because its flag lives in this set rather than in `NativeSig`.
+void Compiler::registerDeprecatedDecls(const BlockStmt& block) {
+  if (!inGlobalScope()) return;
+  for (const auto& child : block.stmts) {
+    if (!child) continue;
+    if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
+      if (fn->deprecated) deprecatedGlobals_.insert(fn->name);
     }
   }
 }
@@ -5678,7 +5821,7 @@ void Compiler::emitDeferredBlocks(size_t minDepth) {
 
 // ---------------------------------------------------------------- expressions
 
-int Compiler::compileVariable(const std::string& name) {
+int Compiler::compileVariable(const std::string& name, int line, int col) {
   LocalVar local;
   int reg = allocReg();
   // A read of a `native fn`/`extern "C"` binding is a use of a host function.
@@ -5689,7 +5832,14 @@ int Compiler::compileVariable(const std::string& name) {
   // `native fn`) reaches the body as a `GETUPVAL`, which leaves no `GETGLOBAL`
   // for the lowerer to count.
   if (nativeSigFor(name) != nullptr) recordNativeUse(name);
+  // Every read of a `@Deprecated` binding warns, whatever the enclosing
+  // expression does with it: a call, a callback reference and `let g = old`
+  // all name the deprecated function. The check must run before the branches
+  // below because `resolveUpvalue` records a capture and cannot be called
+  // twice.
+  const bool deprecated = deprecatedFor(name);
   if (resolveLocal(name, local)) {
+    if (deprecated) warnDeprecated(name, line, col);
     if (local.boxed) {
       int box = allocReg();
       emit(OpCode::GETLOCAL, box, local.slot);
@@ -5700,6 +5850,7 @@ int Compiler::compileVariable(const std::string& name) {
       emit(OpCode::GETLOCAL, reg, local.slot);
     }
   } else if (int upvalue = resolveUpvalue(name); upvalue >= 0) {
+    if (deprecated) warnDeprecated(name, line, col);
     // Captured by an enclosing function: a shared cell reached through the
     // closure's upvalue list (PHASE 6b). A boxed capture is read through its
     // one-element array (PHASE 11.2.3).
@@ -5713,6 +5864,14 @@ int Compiler::compileVariable(const std::string& name) {
       emit(OpCode::GETUPVAL, reg, upvalue);
     }
   } else {
+    // A global that is not deprecated yet may become one through an import
+    // compiled later in the file (a hoisted function runs before its `import`
+    // statement), so the read is queued and resolved at chunk end.
+    if (deprecated) {
+      warnDeprecated(name, line, col);
+    } else {
+      pendingGlobalReads_.push_back(PendingGlobalRead{name, line, col});
+    }
     emit(OpCode::GETGLOBAL, reg, addString(importBindingName(name)));
   }
   return reg;
@@ -5905,6 +6064,8 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
     if (assign.op == Tok::Eq) {
       int value = compileExpr(*assign.value);
       writeTarget(value);
+      // The value is compiled first, so `old = old;` still reports the read.
+      clearFunctionFlags(name);
       return value;
     }
 
@@ -6635,7 +6796,9 @@ int Compiler::compileExpr(const Expr& expr) {
           [&](const InterpExpr& interpolation) -> int {
             return compileInterpolation(interpolation, expr.line, expr.col);
           },
-          [&](const VariableExpr& variable) -> int { return compileVariable(variable.name); },
+          [&](const VariableExpr& variable) -> int {
+            return compileVariable(variable.name, expr.line, expr.col);
+          },
           [&](const ArrayExpr& array) -> int { return compileArray(array); },
           [&](const MapExpr& map) -> int { return compileMap(map); },
           [&](const StructLitExpr& literal) -> int {

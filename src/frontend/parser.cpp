@@ -1408,6 +1408,9 @@ StmtPtr Parser::parseAttributedDecl() {
   }
   if (match(Tok::Struct)) {
     if (attributes.mustUse) error(at, "attribute before a struct");
+    if (attributes.deprecated) {
+      throw CompileError{"'@Deprecated' applies only to a function", at.line, at.col};
+    }
     if (attributes.test) {
       throw CompileError{"'@Test' applies only to a function", at.line, at.col};
     }
@@ -1415,6 +1418,9 @@ StmtPtr Parser::parseAttributedDecl() {
   }
   if (match(Tok::Class)) {
     if (attributes.mustUse) error(at, "attribute before a class");
+    if (attributes.deprecated) {
+      throw CompileError{"'@Deprecated' applies only to a function", at.line, at.col};
+    }
     if (attributes.test) {
       throw CompileError{"'@Test' applies only to a function", at.line, at.col};
     }
@@ -1422,12 +1428,18 @@ StmtPtr Parser::parseAttributedDecl() {
   }
   if (match(Tok::Enum)) {
     if (attributes.mustUse) error(at, "attribute before an enum");
+    if (attributes.deprecated) {
+      throw CompileError{"'@Deprecated' applies only to a function", at.line, at.col};
+    }
     if (attributes.test) {
       throw CompileError{"'@Test' applies only to a function", at.line, at.col};
     }
     return parseEnumDecl(std::move(attributes.annotations));
   }
   if (attributes.mustUse) error(peek(), "attribute before a non-function");
+  if (attributes.deprecated) {
+    throw CompileError{"'@Deprecated' applies only to a function", at.line, at.col};
+  }
   if (attributes.test) {
     throw CompileError{"'@Test' applies only to a function", at.line, at.col};
   }
@@ -1460,6 +1472,14 @@ AttributeSet Parser::parseAttributes() {
         error(peek(), "'@MustUse' does not take arguments");
       }
       attributes.mustUse = true;
+    } else if (name.lexeme == "Deprecated") {
+      if (check(Tok::LParen)) {
+        error(peek(), "'@Deprecated' does not take arguments");
+      }
+      if (attributes.deprecated) {
+        throw CompileError{"annotation '@Deprecated' is applied twice", name.line, name.col};
+      }
+      attributes.deprecated = true;
     } else if (annotationNames_.count(name.lexeme) != 0) {
       if (!atTopLevel_) {
         throw CompileError{
@@ -1516,7 +1536,7 @@ StmtPtr Parser::parseAnnotationDecl() {
   consume(Tok::Interface, "expected 'interface' after '@'");
   const Token& name = consume(Tok::Ident, "expected an annotation name");
   rejectEnumNameAsBinding(name);
-  if (name.lexeme == "MustUse" || name.lexeme == "Test") {
+  if (name.lexeme == "MustUse" || name.lexeme == "Test" || name.lexeme == "Deprecated") {
     throw CompileError{"'" + name.lexeme + "' is a reserved annotation name", name.line, name.col};
   }
   if (declaredAnnotations_.count(name.lexeme) != 0) {
@@ -1711,6 +1731,7 @@ StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync, bool isExport
   decl.isAsync = isAsync;
   decl.isExport = isExport;
   decl.isTest = attributes.test;
+  decl.deprecated = attributes.deprecated;
   decl.annotations = std::move(attributes.annotations);
   decl.typeParams = std::move(typeParams);
   decl.doc = std::move(fnDoc);
@@ -1746,6 +1767,7 @@ StmtPtr Parser::parseNativeDecl(AttributeSet attributes) {
   FnDeclStmt decl{name.lexeme, std::move(params), std::move(returnType), nullptr};
   decl.isNative = true;
   decl.mustUse = attributes.mustUse;
+  decl.deprecated = attributes.deprecated;
   decl.annotations = std::move(attributes.annotations);
   decl.doc = std::move(nativeDoc);
   return makeStmt(std::move(decl), keyword.line, keyword.col);

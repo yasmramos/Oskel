@@ -126,6 +126,11 @@
     "body": ["@MustUse", "fn ${1:name}(${2}): ${3:int} {", "\t$0", "}"],
     "description": "The caller must use the result; discarding it warns."
   },
+  "Deprecated function": {
+    "prefix": ["deprecated"],
+    "body": ["@Deprecated", "fn ${1:name}(${2}): ${3:int} {", "\t$0", "}"],
+    "description": "Using this function warns; the compiler reports each use."
+  },
   "Test function": {
     "prefix": ["test"],
     "body": ["@Test", "fn ${1:name}(): void {", "\t$0", "}"],

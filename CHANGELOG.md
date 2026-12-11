@@ -10,6 +10,14 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`@Deprecated`.** A `fn` or `native fn` declared `@Deprecated` reports a
+  warning (`function 'old' is deprecated`) with the position of every use of
+  its name, not only of a call. It is compile-time metadata like `@MustUse`:
+  no bytecode changes and the exit code is unchanged. A shadowing binding does
+  not inherit the flag, reassigning the name drops it, recursion inside the
+  deprecated function is silent, and a public deprecated export warns in the
+  importing program through the namespace, alias, wildcard and selective forms.
+  The name `Deprecated` is reserved, like `MustUse` and `Test`.
 - **Documentation comments.** `/** ... */` and `///` document the declaration
   that follows: functions, classes (with their fields and methods), structs,
   enums, annotations, interfaces, variables, imports and `extern "C"` blocks.

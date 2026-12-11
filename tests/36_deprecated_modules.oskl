@@ -1,0 +1,16 @@
+// PHASE 6.7 slice 6: `@Deprecated` across a module boundary.
+//
+// The flag travels with the public export, so the warning points at the use in
+// the importing program. Every import form reaches it: the alias and the
+// wildcard below. The warning is a diagnostic, so the program still exits 0 and
+// the VM and the compiled image print the same stdout.
+
+import modules.legacy as legacy;
+import modules.legacy.*;
+
+assertEq(legacy.old(4), 5);
+assertEq(old(5), 6);
+assertEq(legacy.fresh(3), 6);
+assertEq(fresh(7), 14);
+
+print("deprecated modules ok");
