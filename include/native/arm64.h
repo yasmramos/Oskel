@@ -94,7 +94,11 @@ class Encoder {
   void cbz(int rt, Label label);
   void cbnz(int rt, Label label);
   void ret();
+  void blr(int rn);
   void svc(std::uint16_t imm);
+  // Pads with zero bytes until the code is a multiple of `boundary`. Only for
+  // data placed after the final `ret`: the padding is not executable.
+  void align(std::size_t boundary);
 
   // PC-relative addresses and literal loads. `adr` reaches +/-1 MiB,
   // `ldrLiteral` +/-1 MiB in 4-byte units and `adrp` a 4 GiB page range; a

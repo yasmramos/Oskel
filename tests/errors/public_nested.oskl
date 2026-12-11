@@ -1,0 +1,7 @@
+// expect-exit: 65
+// expect-message: is only allowed at the top level of a module
+// A module export must be a top-level declaration.
+fn f(): int {
+  @Public let _x: int = 1;
+  return _x;
+}

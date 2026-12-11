@@ -450,7 +450,7 @@ what is not true rather than reporting it as a caveat:
   surface; `tests/native_build_ui.oskl` is its VM/AOT fixture.
 - `std.io` is **in-memory text streams, not file I/O**. `StringReader` and
   `StringWriter` are classes (maps with closures), and `splitLines`/`joinLines`
-  are free functions. `tests/62_std_io.oskl` is the VM test and
+  are free functions. `tests/116_std_io.oskl` is the VM test and
   `tests/native_build_io.oskl` the VM/AOT/WASM parity fixture.
 - `std.os.process` is the one standard-library module that is **hosted-only by
   import**. It declares the C library's `getenv` and `system`, so the compiler
@@ -494,7 +494,7 @@ what is not true rather than reporting it as a caveat:
   "needs a file system" message, never a mis-compiled image. `listDir` sorts
   in `std.fs.dir`, so the host order does not reach the program. Fixtures:
   `tests/native_build_fs.oskl` (both halves, freestanding parity),
-  `oskel.build_fs_hosted` (hosted parity) and `tests/64_std_fs.oskl` (VM
+  `oskel.build_fs_hosted` (hosted parity) and `tests/118_std_fs.oskl` (VM
   directory/error paths). The `fsClose` emitter saves only `rbx`, so it
   reserves 8 extra bytes before
   calling the close thunk: Windows C APIs require `rsp` 16-byte aligned at the
@@ -517,7 +517,7 @@ what is not true rather than reporting it as a caveat:
   lines and the file's CRLF survive an edit, which is what `oskelp add` and
   `oskelp remove` need. Multi-line strings and the date/time types are out of
   scope on purpose: a manifest uses neither, and a date is kept as the text it
-  was written as. Fixtures: `tests/93_std_toml.oskl` (VM),
+  was written as. Fixtures: `tests/141_std_toml.oskl` (VM),
   `tests/native_build_toml.oskl` (the same file built by
   `oskel.build_binary_toml` and `oskel.build_wasm_toml`, so the module stays on
   the portable primitive surface).
@@ -801,6 +801,16 @@ what is not true rather than reporting it as a caveat:
   Measured effect: `fib` 48.7 -> 27.8 ms, a 20M-iteration loop 350 -> 137 ms.
   The remaining gap is the call itself (`oskel_call` plus the argument window
   copy and the arity check in the callee), ~10 ns against ~1.5 ns for C.
+  A frame stores the closure it was entered with in the `self` slot only when
+  a proto can read it back: `GETUPVAL`/`SETUPVAL` walk the captured cells
+  through it and a `CLOSURE` can re-export an upvalue the frame has, and
+  neither exists without an upvalue table (`frame.writesSelf`). The slot stays
+  reserved, because the frame shape is fixed, but the store is gone -- 22 772
+  of them over the 218 AOT fixtures, 62 080 bytes of `.text`. Do not reuse
+  `frame.hasSelf` for this: that flag means "this is a function proto, not the
+  root chunk", and it decides which epilogue a `RETURN` emits and whether a
+  `HALT` is rejected, so clearing it for a proto with no upvalues makes the
+  frame run the root epilogue and mis-compiles the body.
   A function's epilogue ends in `leave` (`c9`), not `mov rsp, rbp; pop rbp`:
   one byte instead of four and one instruction instead of two, on every
   `RETURN` of every proto. Over the 218 AOT fixtures that is 234 354
@@ -1694,14 +1704,22 @@ corpus are clean.
   starts with `arm64::lowerEmptyMain` (`include/native/arm64_lower.h`): a frame
   record, a zero return value and `ret`, wrapped by `arm64_lower_test` into an
   `MH_OBJECT` and a structural `MH_EXECUTE`. `arm64::lowerArm64Chunk` lowers
-  `LOADK` (nil/bool/int), `MOVE`, `RETURN` and `HALT` over a 16-byte register
-  file based at x19; any other opcode throws `LoweringError`. The runtime
-  prelude and entry landed as `arm64::emitRuntimePrelude`: `oskel_write` and
-  `oskel_exit` call libSystem's `write`/`exit` through `BRANCH26` relocations,
-  and a `main` writes a message embedded in `__text` with `adr`.
+  the scalar surface over a 16-byte register file based at x19: `LOADK`
+  (nil/bool/int/float/double/string), `MOVE`, the integer arithmetic and
+  comparison opcodes, `UNOP`, the branches, `GETGLOBAL`/`SETGLOBAL`,
+  `DECLLOCAL`/`SETLOCAL`/`GETLOCAL`, `ARENA_MARK`/`ARENA_RELEASE`, `CALL`,
+  `RETURN` and `HALT`; any other opcode throws `LoweringError`. The runtime
+  prelude and entry are `arm64::emitRuntimePrelude` (`oskel_write` and
+  `oskel_exit` call libSystem's `write`/`exit` through `BRANCH26` relocations)
+  and `arm64::lowerArm64Program`, which emits the whole image: `oskel_fail`,
+  the integer arithmetic and comparison helpers, `oskel_call`, a `print` over
+  `str`/`int`/`bool`/`nil`, the globals table (seeded with `print`), the
+  locals area and a `main` that preserves the callee-saved `x22`.
   `arm64_runtime_test` checks the words, the object and the image on every host
-  and runs the image on an arm64 macOS host. The CLI still rejects the target;
-  the scalar lowering and `print` are the next pieces.
+  and runs a hello, an arithmetic, a loop and a bool/nil/branch fixture on an
+  arm64 macOS host. The CLI still rejects the target: closures/user functions,
+  collections, float/double arithmetic and printing, string equality and the
+  rest of the runtime are the next pieces.
 - The multi-object e2e helper is an `OBJECT` library compiled with
   `-fno-sanitize=all` when the build is sanitized: the object is linked into a
   plain emitted binary that does not carry the ASan runtime. The archive test
@@ -1784,9 +1802,22 @@ corpus are clean.
   `oskel build --target x86_64-windows-win64 --mode hosted --emit-object` gives
   a COFF object with a 48-byte `.data` and one `IMAGE_REL_AMD64_REL32 .data`
   per entry point.
+- `--emit-shared` closes the object into a shared library through the host C
+  compiler: `$CC -shared` (plus `-Wl,-soname,<file>` on Linux), `-dynamiclib`
+  on macOS and `cl /LD` on Windows, which is what `linkHostedSharedObject`
+  builds. The object is already PIC (RIP-relative references, `PLT32` calls),
+  so no `-fPIC` pass is involved. The ELF and Mach-O writers export every
+  global symbol; a COFF object marks none, so the Windows link names each
+  `export fn` and `oskel_module_init` (`/EXPORT:`, or `--export-all-symbols`
+  for mingw), and `/IMPLIB:` keeps the import library beside the DLL. The own
+  linker has no `ET_DYN` writer, so `--emit-shared --linker own` is rejected
+  with exit 64; `--emit-object` and `--emit-shared` are mutually exclusive.
+  Tests: `oskel.build_library_shared` (Linux, the execution gate),
+  `oskel.build_library_shared_macos` (links, skips the run on arm64) and
+  `oskel.build_library_shared_windows`.
 - Not done yet: a generated header (the inverse of `bindgen`), the arm64 Mach-O
-  ADRP/PAGEOFF12 pair for the block, the Mach-O `-r` rename of `oskel_data`, and
-  the shared library (`--emit-shared`). BACKLOG §6 item 28 tracks them.
+  ADRP/PAGEOFF12 pair for the block, and the Mach-O `-r` rename of
+  `oskel_data`. BACKLOG §6 item 28 tracks them.
 
 ## The WebAssembly backend (PHASE 9)
 
@@ -1996,7 +2027,7 @@ corpus are clean.
   program-level `let buffer = ...` shadows the builtin inside `std.mem` (it did,
   in the first test run). A new builtin the module uses needs the same
   treatment.
-- Tests: `tests/85_std_mem.oskl` is the VM fixture (including the error paths
+- Tests: `tests/139_std_mem.oskl` is the VM fixture (including the error paths
   through `pcall`); `tests/native_build_mem.oskl` is shared by
   `oskel.build_binary_mem` and `oskel.build_wasm_mem`, which compare it with the
   VM byte for byte. `tests/native_build_mem_ptr_at.oskl` proves a hosted
@@ -2072,7 +2103,7 @@ corpus are clean.
   answer `nil`/`false`, so a version probe costs no `pcall`. `pointer(0)` is
   `nil` because `intToPtr(0)` is `nil` in this engine, which is why `isNull`
   takes `ptr?` rather than `ptr`.
-- Tests: `tests/91_std_ffi.oskl` is the VM fixture (calls, probes, both failure
+- Tests: `tests/140_std_ffi.oskl` is the VM fixture (calls, probes, both failure
   policies, the pointer round trip); `tests/native_build_std_ffi.oskl` is
   registered for the freestanding, hosted and WASM destinations through
   `tests/build_error.cmake` (hosted rejects the module's `cfn` capture), and the
@@ -2552,8 +2583,8 @@ corpus are clean.
   obj.m()` would otherwise await a payload. An async method is still a factory
   closure in the instance map.
 - Tests: `tests/65_async.oskl` (payloads, recursion, values, methods, error
-  values), `tests/65_async_modules.oskl` (imported async functions),
-  `tests/71_async_scheduler.oskl` (spawn, yield, order, async main) and
+  values), `tests/119_async_modules.oskl` (imported async functions),
+  `tests/125_async_scheduler.oskl` (spawn, yield, order, async main) and
   `tests/72_async_top_level.oskl` (top-level await in a `let`, `if` and loop)
   run on the VM; `oskel.build_binary_async*` and `oskel.build_wasm_async*`
   compare them byte for byte, and
@@ -3450,8 +3481,8 @@ and a feature that works only in AOT is a bug. Concretely:
   payload and the trailers are ordinary fields; `receive` returns UTF-8 text,
   not raw bytes. The building blocks (`open`/`sendRequest`/`receive`/`readResponse`/`close`)
   exist because `request`/`get` block until the peer answers: one thread cannot
-  play both ends, so `tests/72_http_client.oskl` interleaves the server side
-  (VM and hosted AOT parity) while `tests/72_http_client_roundtrip.oskl` puts
+  play both ends, so `tests/132_http_client.oskl` interleaves the server side
+  (VM and hosted AOT parity) while `tests/133_http_client_roundtrip.oskl` puts
   the server in a `std.thread` worker and covers the composed path (VM only,
   because `std.thread` is). `host` is resolved with `getaddrinfo`
   (`std.internal.net.resolveIPv4`), and there is no TLS: the scheme is `http`.

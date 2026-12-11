@@ -32,16 +32,22 @@ model and standard library are unchanged.
   a frame record, a zero return value and `ret`. `arm64_lower_test` wraps it in
   an `MH_OBJECT` and links a structural `MH_EXECUTE`, fixing the entry
   convention before any opcode is ported.
-- `arm64::lowerArm64Chunk` lowers `LOADK` (nil/bool/int), `MOVE`, `RETURN` and
-  `HALT` over a 16-byte register file based at x19; any other opcode throws
-  `LoweringError`. The first runnable hello-world still needs `print` and the
-  scalar lowering.
+- `arm64::lowerArm64Chunk` lowers the scalar surface over a 16-byte register
+  file based at x19: `LOADK` (nil/bool/int/float/double/string), `MOVE`, the
+  integer arithmetic and comparison opcodes, `UNOP`, the branches,
+  `GETGLOBAL`/`SETGLOBAL`, `DECLLOCAL`/`SETLOCAL`/`GETLOCAL`,
+  `ARENA_MARK`/`ARENA_RELEASE`, `CALL`, `RETURN` and `HALT`; any other opcode
+  throws `LoweringError`.
 - The runtime prelude and entry are done (`arm64::emitRuntimePrelude`):
   `oskel_write` and `oskel_exit` call libSystem's `write`/`exit` through
-  `BRANCH26` relocations, and a `main` writes a message embedded in `__text`
-  with `adr`. `arm64_runtime_test` checks the words, the object and the image on
-  every host and runs the image on an arm64 macOS host. The scalar lowering and
-  `print` are the next piece.
+  `BRANCH26` relocations. `arm64::lowerArm64Program` composes a whole image:
+  `oskel_fail`, the integer arithmetic and comparison helpers, `oskel_call`, a
+  `print` over `str`/`int`/`bool`/`nil`, the globals table (seeded with
+  `print`), the locals area and a `main` that preserves the callee-saved `x22`.
+  `arm64_runtime_test` checks the words, the object and the image on every host
+  and runs a hello, an arithmetic, a loop and a bool/nil/branch fixture on an
+  arm64 macOS host. Closures/user functions, collections, float/double
+  arithmetic and printing, string equality and the rest of the runtime remain.
 - The executable half is done structurally: `linkMachOExecutable` accepts
   `aarch64-macos-aapcs64`, writes `CPU_TYPE_ARM64`, a 12-byte
   `adrp`/`ldr`/`br` stub per import, and applies `BRANCH26`/`UNSIGNED`
@@ -107,12 +113,14 @@ model and standard library are unchanged.
 
 1. (done) `arm64::Encoder` plus encoding unit tests (no runtime yet).
 2. (done) arm64 Mach-O container plus structural tests (still not executable).
-3. (runtime prelude and entry done) `arm64::emitRuntimePrelude` emits
-   `oskel_write`/`oskel_exit` over libSystem and a `main` that writes a message;
-   `arm64_runtime_test` checks the words, the object and the image on every host
-   and runs the image on `macos-latest` (arm64). The scalar lowering and
-   `print` are the next piece.
-4. Builtins/operators/collections parity fixtures.
+3. (done) The runtime prelude and entry: `arm64::emitRuntimePrelude` emits
+   `oskel_write`/`oskel_exit` over libSystem, and `arm64::lowerArm64Program`
+   composes the whole image (helpers, `oskel_call`, `print`, the globals table,
+   the locals area and `main`). `arm64_runtime_test` checks the words, the
+   object and the image on every host and runs a hello, an arithmetic, a loop
+   and a bool/nil/branch fixture on `macos-latest` (arm64).
+4. Builtins/operators/collections parity fixtures (float/double arithmetic and
+   printing, string equality, closures/user functions, collections).
 5. FFI: AAPCS64 extern thunk, callbacks and struct-by-value.
 6. Unwind and function starts for arm64.
 7. Re-enable execution on the arm64 runner.

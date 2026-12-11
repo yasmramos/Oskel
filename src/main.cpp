@@ -166,23 +166,6 @@ int runBytecodeFile(const std::string &path,
   return runChunk(bytecode, path, std::string(), scriptArgs, useJit);
 }
 
-bool isStatementStart(const std::string &text) {
-  // An attribute (`@MustUse`) always begins a declaration, never an expression.
-  if (!text.empty() && text[0] == '@') return true;
-  size_t end = 0;
-  while (end < text.size() &&
-         (std::isalnum(static_cast<unsigned char>(text[end])) ||
-          text[end] == '_')) {
-    ++end;
-  }
-  std::string word = text.substr(0, end);
-  return word == "let" || word == "var" || word == "const" || word == "fn" ||
-         word == "if" || word == "while" || word == "do" || word == "for" || word == "return" ||
-         word == "break" || word == "continue" || word == "else" ||
-         word == "import" || word == "switch" || word == "struct" ||
-         word == "enum" || word == "native" || word == "extern";
-}
-
 void printReplHelp() {
   std::cout << "commands:\n"
                "  :help            show this help\n"
@@ -386,14 +369,11 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
       continue;
     }
 
-    // A new REPL entry that begins with a statement keyword is parsed as a
-    // program; everything else is first tried as a bare expression.
-    size_t firstNewline = buffer.find('\n');
-    std::string firstLineText = firstNewline == std::string::npos
-                                    ? buffer
-                                    : buffer.substr(0, firstNewline);
-
-    if (!isStatementStart(trim(firstLineText))) {
+    // An entry is parsed structurally: it is tried as a bare expression first
+    // and, when that parse fails (a `let`, a `fn`, an `import`, ...), as a
+    // program. A declaration can never parse as an expression, so the split
+    // does not depend on a keyword list that would have to track the grammar.
+    {
       try {
         Parser expressionParser(tokens, "<repl>");
         installModuleProbes(expressionParser, scanners);
