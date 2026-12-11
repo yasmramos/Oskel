@@ -14,7 +14,7 @@ if(NOT DEFINED OSKELINT_EXE OR NOT DEFINED ROOT)
 endif()
 
 set(files)
-foreach(directory std examples tools/oskelp/src)
+foreach(directory std examples tools/oskelp/src tools/oskeldoc/src)
   file(GLOB_RECURSE found "${ROOT}/${directory}/*.oskl")
   list(APPEND files ${found})
 endforeach()

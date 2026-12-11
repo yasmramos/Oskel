@@ -1,0 +1,188 @@
+// `oskeldoc`, the Oskel documentation generator, written in Oskel.
+//
+// This is the implementation; the `oskeldoc` executable is a small launcher
+// that finds the engine and runs this file on the VM. The compiler stays the
+// only parser: this program asks `oskel --docs-json` for each module's model
+// and renders it, so a doc comment cannot mean one thing to the compiler and
+// another to the tool.
+//
+// Usage:
+//   oskeldoc [options] <file-or-directory>...
+//
+//   --format markdown|html|json   output format (default: markdown)
+//   --out <dir>              write one file per module into <dir>
+//   --module <name>          module name for a single input
+//   --strict                 fail when a doc tag does not match the declaration
+//   -h, --help               show the help
+//   -v, --version            show the version
+//
+// Without `--out` the rendered pages go to stdout. With `--out` a directory of
+// inputs also gets an `index.md` (or `index.html`) landing page.
+
+import std.cli as cli;
+import std.fs;
+import std.fs.dir as dir;
+import std.os.process as process;
+import std.path as pathlib;
+
+import oskeldoc.html as html;
+import oskeldoc.jsonout as jsonout;
+import oskeldoc.markdown as markdown;
+import oskeldoc.model as model;
+import oskeldoc.tags as tags;
+
+// The engine version this program reports. CMake fails configure when this
+// constant and `include/version.h` disagree.
+const VERSION = "0.7.0";
+
+fn _spec(): map {
+  return {
+    name: "oskeldoc",
+    description: "Render the documentation comments of Oskel modules.",
+    options: [
+      {name: "format", short: "f", kind: "string", def: "markdown",
+       help: "output format: markdown (default), html or json"},
+      {name: "out", short: "o", kind: "string",
+       help: "write one file per module into this directory"},
+      {name: "module", kind: "string",
+       help: "module name for a single input"},
+      {name: "strict", kind: "flag",
+       help: "fail when a doc tag does not match the declaration"},
+      {name: "help", short: "h", kind: "flag", help: "show this help"},
+      {name: "version", short: "v", kind: "flag", help: "show the version"}
+    ],
+    positionals: [{name: "input", required: true, variadic: true}]
+  };
+}
+
+// Expands a directory into the `.oskl` files below it, recursively. A plain
+// file is kept as given, so `oskeldoc std/math.oskl` and `oskeldoc std` both
+// work.
+fn _inputs(values: array): array {
+  let out = [];
+  for value in values {
+    let path = str(value);
+    if (dir.isDir(path)) {
+      for file in dir.files(path) {
+        if (pathlib.extension(file) == ".oskl") {
+          out.push(file);
+        }
+      }
+    } else {
+      out.push(path);
+    }
+  }
+  return out;
+}
+
+fn _moduleOf(file: string, override: string): string {
+  if (override != "") {
+    return override;
+  }
+  return model.moduleName(file);
+}
+
+// The first line of the module doc, for the index page.
+fn _summary(document: any): string {
+  let body = tags.inline(tags.parse(model.text(document["moduleDoc"]))["body"]);
+  let newline = body.indexOf("\n");
+  if (newline < 0) {
+    return body;
+  }
+  return body[0:newline];
+}
+
+fn main(): void {
+  let spec = _spec();
+  let parsed = cli.parse(args(), spec);
+  if (parsed.options["help"] == true) {
+    print(cli.usage(spec));
+    return;
+  }
+  if (parsed.options["version"] == true) {
+    print("Oskel " + VERSION);
+    return;
+  }
+  if (!parsed.ok) {
+    for error in parsed.errors {
+      eprint("oskeldoc: " + error);
+    }
+    exit(64);
+  }
+
+  var format = str(parsed.options["format"]);
+  if (format == "md") {
+    format = "markdown";
+  }
+  if (format != "markdown" && format != "json" && format != "html") {
+    eprint("oskeldoc: unknown format '${format}' (expected markdown, html or json)");
+    exit(64);
+  }
+
+  let files = _inputs(parsed.positionals[0]);
+  if (len(files) == 0) {
+    eprint("oskeldoc: no Oskel file found");
+    exit(64);
+  }
+  let moduleOverride = str(parsed.options["module"] ?? "");
+  if (moduleOverride != "" && len(files) > 1) {
+    eprint("oskeldoc: --module names one module; give one input");
+    exit(64);
+  }
+
+  let outDir = str(parsed.options["out"] ?? "");
+  if (outDir != "") {
+    dir.makePath(outDir);
+  }
+
+  let rendered = [];
+  let entries = [];
+  var index = 0;
+  for file in files {
+    let module = _moduleOf(file, moduleOverride);
+    let target = process.tmpDir() + "/oskeldoc-" + str(index) + "-" + str(int(clock())) + ".json";
+    let document = model.load(file, target);
+    dir.remove(target);
+
+    let issues = markdown.warnings(document);
+    for issue in issues {
+      eprint("oskeldoc: ${module}: ${issue}");
+    }
+    if (parsed.options["strict"] == true && len(issues) > 0) {
+      exit(1);
+    }
+
+    if (format == "json") {
+      rendered.push(jsonout.render(document));
+    } else if (format == "html") {
+      rendered.push(html.renderModule(document, module));
+    } else {
+      rendered.push(markdown.renderModule(document, module));
+    }
+    entries.push({module: module, summary: _summary(document)});
+    index = index + 1;
+  }
+
+  if (outDir == "") {
+    if (format == "json" && len(rendered) > 1) {
+      print("[" + rendered.join(",") + "]");
+    } else {
+      print(rendered.join("\n---\n\n"));
+    }
+    return;
+  }
+
+  let extension = format == "json" ? ".json" : (format == "html" ? ".html" : ".md");
+  index = 0;
+  for entry in entries {
+    fs.writeText(outDir + "/" + entry["module"] + extension, rendered[index]);
+    index = index + 1;
+  }
+  if (format == "html" && len(entries) > 1) {
+    fs.writeText(outDir + "/index.html", html.renderIndex(entries));
+  } else if (format == "markdown" && len(entries) > 1) {
+    fs.writeText(outDir + "/index.md", markdown.renderIndex(entries));
+  }
+}
+
+main();

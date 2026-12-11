@@ -1,0 +1,391 @@
+// Semantic HTML rendering of the documentation model.
+//
+// The page is what a JavaDoc reader expects to *read*, without JavaDoc's
+// frames and layout tables: one heading per declaration, a `<section>` per
+// kind, the tags as definition lists and every signature in `<code>`. There is
+// no stylesheet and no script, so the page is readable as it is and a site can
+// restyle it.
+//
+// The comment body is Markdown. This renderer converts the inline subset a doc
+// comment actually uses -- code spans, bold, italic and links -- and the block
+// subset it uses -- paragraphs, `-` lists and fenced code -- and escapes
+// everything else. A comment that needs a table or a nested list belongs in the
+// Markdown output; this is deliberately not a second Markdown engine.
+
+import oskeldoc.model as model;
+import oskeldoc.tags as tags;
+
+fn escape(text: string): string {
+  var out = "";
+  for c in text {
+    if (c == "&") {
+      out = out + "&amp;";
+    } else if (c == "<") {
+      out = out + "&lt;";
+    } else if (c == ">") {
+      out = out + "&gt;";
+    } else if (c == "\"") {
+      out = out + "&quot;";
+    } else {
+      out = out + c;
+    }
+  }
+  return out;
+}
+
+// The inline Markdown a doc comment uses, plus the JavaDoc `{@...}` tags.
+fn inline(text: string): string {
+  var out = "";
+  var rest = text;
+  while (len(rest) > 0) {
+    let c = rest[0];
+    if (c == "`") {
+      let close = rest[1:len(rest)].indexOf("`");
+      if (close >= 0) {
+        out = out + "<code>" + escape(rest[1:close + 1]) + "</code>";
+        rest = rest[close + 2:len(rest)];
+        continue;
+      }
+    } else if (rest.startsWith("**")) {
+      let close = rest[2:len(rest)].indexOf("**");
+      if (close >= 0) {
+        out = out + "<strong>" + inline(rest[2:close + 2]) + "</strong>";
+        rest = rest[close + 4:len(rest)];
+        continue;
+      }
+    } else if (c == "*") {
+      let close = rest[1:len(rest)].indexOf("*");
+      if (close >= 0) {
+        out = out + "<em>" + inline(rest[1:close + 1]) + "</em>";
+        rest = rest[close + 2:len(rest)];
+        continue;
+      }
+    } else if (c == "[") {
+      let closeBracket = rest.indexOf("]");
+      let openParen = rest.indexOf("(");
+      let closeParen = rest.indexOf(")");
+      if (closeBracket > 0 && openParen == closeBracket + 1 && closeParen > openParen) {
+        let label = rest[1:closeBracket];
+        let url = rest[(openParen + 1):closeParen];
+        out = out + "<a href=\"" + escape(url) + "\">" + inline(label) + "</a>";
+        rest = rest[(closeParen + 1):len(rest)];
+        continue;
+      }
+    } else if (rest.startsWith("{@")) {
+      let close = rest.indexOf("}");
+      if (close > 2) {
+        let inner = rest[2:close];
+        let space = inner.indexOf(" ");
+        let kind = space < 0 ? inner : inner[0:space];
+        let value = space < 0 ? "" : inner[(space + 1):len(inner)];
+        if (kind == "code") {
+          out = out + "<code>" + escape(value) + "</code>";
+        } else {
+          out = out + escape(value);
+        }
+        rest = rest[(close + 1):len(rest)];
+        continue;
+      }
+    }
+    if (c == "&") {
+      out = out + "&amp;";
+    } else if (c == "<") {
+      out = out + "&lt;";
+    } else if (c == ">") {
+      out = out + "&gt;";
+    } else if (c == "\"") {
+      out = out + "&quot;";
+    } else {
+      out = out + c;
+    }
+    rest = rest[1:len(rest)];
+  }
+  return out;
+}
+
+// The block Markdown a doc comment uses: blank-line paragraphs, `-` lists and
+// fenced code. Anything else stays in the paragraph it appeared in.
+fn body(text: string): string {
+  let lines = text.split("\n");
+  var out = "";
+  var i = 0;
+  while (i < len(lines)) {
+    let line = lines[i];
+    if (line.trim() == "") {
+      i = i + 1;
+      continue;
+    }
+    if (line.trimStart().startsWith("```")) {
+      let code = [];
+      i = i + 1;
+      while (i < len(lines) && !lines[i].trimStart().startsWith("```")) {
+        code.push(lines[i]);
+        i = i + 1;
+      }
+      if (i < len(lines)) {
+        i = i + 1;
+      }
+      out = out + "<pre><code>" + escape(code.join("\n")) + "</code></pre>\n";
+      continue;
+    }
+    if (line.trimStart().startsWith("- ")) {
+      out = out + "<ul>\n";
+      while (i < len(lines) && lines[i].trimStart().startsWith("- ")) {
+        let item = lines[i].trimStart();
+        out = out + "<li>" + inline(item[2:len(item)]) + "</li>\n";
+        i = i + 1;
+      }
+      out = out + "</ul>\n";
+      continue;
+    }
+    let paragraph = [line.trim()];
+    i = i + 1;
+    while (i < len(lines) && lines[i].trim() != "" &&
+           !lines[i].trimStart().startsWith("- ") &&
+           !lines[i].trimStart().startsWith("```")) {
+      paragraph.push(lines[i].trim());
+      i = i + 1;
+    }
+    out = out + "<p>" + inline(paragraph.join(" ")) + "</p>\n";
+  }
+  return out.trimEnd();
+}
+
+fn _tags(out: array, doc: map): void {
+  let params = doc["params"];
+  if (len(params) > 0) {
+    out.push("<h4>Parameters</h4>");
+    out.push("<dl class=\"parameters\">");
+    for param in params {
+      out.push("<dt><code>" + escape(param["name"]) + "</code></dt>");
+      out.push("<dd>" + inline(param["text"]) + "</dd>");
+    }
+    out.push("</dl>");
+  }
+  if (doc["returns"] != "") {
+    out.push("<p><strong>Returns</strong> " + inline(doc["returns"]) + "</p>");
+  }
+  if (doc["raises"] != "") {
+    out.push("<p><strong>Raises</strong> " + inline(doc["raises"]) + "</p>");
+  }
+  if (doc["since"] != "") {
+    out.push("<p><strong>Since</strong> " + inline(doc["since"]) + "</p>");
+  }
+  if (doc["deprecated"] != "") {
+    out.push("<p><strong>Deprecated</strong> " + inline(doc["deprecated"]) + "</p>");
+  }
+  let see = doc["see"];
+  if (len(see) > 0) {
+    out.push("<h4>See also</h4>");
+    out.push("<ul class=\"see\">");
+    for entry in see {
+      out.push("<li>" + inline(entry) + "</li>");
+    }
+    out.push("</ul>");
+  }
+  if (doc["example"] != "") {
+    out.push("<h4>Example</h4>");
+    out.push(body(doc["example"]));
+  }
+  for entry in doc["unknown"] {
+    out.push("<p><strong>@" + escape(entry["tag"]) + "</strong> " +
+      inline(entry["text"]) + "</p>");
+  }
+}
+
+fn _doc(out: array, decl: any): void {
+  let doc = tags.parse(model.text(decl["doc"]));
+  if (doc["body"] != "") {
+    out.push(body(doc["body"]));
+  }
+  _tags(out, doc);
+}
+
+fn _fields(out: array, fields: any): void {
+  if (type(fields) != "array" || len(fields) == 0) {
+    return;
+  }
+  out.push("<h4>Fields</h4>");
+  out.push("<ul class=\"fields\">");
+  for field in fields {
+    var line = "<code>" + escape(model.text(field["name"]));
+    let t = model.text(field["type"]);
+    if (t != "") {
+      line = line + ": " + escape(t);
+    }
+    line = line + "</code>";
+    let summary = tags.parse(model.text(field["doc"]))["body"];
+    if (summary != "") {
+      line = line + " — " + inline(summary.replace("\n", " "));
+    }
+    out.push("<li>" + line + "</li>");
+  }
+  out.push("</ul>");
+}
+
+fn _methods(out: array, methods: any): void {
+  if (type(methods) != "array" || len(methods) == 0) {
+    return;
+  }
+  out.push("<h4>Methods</h4>");
+  for method in methods {
+    out.push("<div class=\"method\">");
+    out.push("<h5><code>" + escape(model.signature(method)) + "</code></h5>");
+    _doc(out, method);
+    out.push("</div>");
+  }
+}
+
+fn _members(out: array, members: any): void {
+  if (type(members) != "array" || len(members) == 0) {
+    return;
+  }
+  out.push("<h4>Members</h4>");
+  out.push("<ul class=\"members\">");
+  for member in members {
+    var line = "<code>" + escape(model.text(member["name"])) + "</code>";
+    if (member["value"] != nil && member["value"] != 0) {
+      line = line + " = " + str(member["value"]);
+    }
+    let summary = tags.parse(model.text(member["doc"]))["body"];
+    if (summary != "") {
+      line = line + " — " + inline(summary.replace("\n", " "));
+    }
+    out.push("<li>" + line + "</li>");
+  }
+  out.push("</ul>");
+}
+
+fn _section(out: array, decls: array, kind: string, title: string): void {
+  let items = model.ofKind(decls, kind);
+  if (len(items) == 0) {
+    return;
+  }
+  out.push("<section class=\"" + kind + "\">");
+  out.push("<h2>" + title + "</h2>");
+  for decl in items {
+    out.push("<article class=\"declaration\">");
+    var heading = model.text(decl["name"]);
+    if (kind == "annotation") {
+      heading = "@" + heading;
+    }
+    if (kind == "function") {
+      heading = model.signature(decl);
+    }
+    out.push("<h3><code>" + escape(heading) + "</code></h3>");
+    _doc(out, decl);
+    _fields(out, decl["fields"]);
+    _methods(out, decl["methods"]);
+    _members(out, decl["members"]);
+    out.push("</article>");
+  }
+  out.push("</section>");
+}
+
+fn _sectionVariables(out: array, decls: array): void {
+  let items = model.ofKind(decls, "variable");
+  if (len(items) == 0) {
+    return;
+  }
+  out.push("<section class=\"variables\">");
+  out.push("<h2>Constants and variables</h2>");
+  for decl in items {
+    out.push("<article class=\"declaration\">");
+    out.push("<h3><code>" + escape(model.text(decl["name"])) + "</code></h3>");
+    var meta = model.text(decl["binding"]);
+    let t = model.text(decl["type"]);
+    if (t != "") {
+      if (meta != "") {
+        meta = meta + " · ";
+      }
+      meta = meta + "<code>" + escape(t) + "</code>";
+    }
+    if (meta != "") {
+      out.push("<p>" + meta + "</p>");
+    }
+    _doc(out, decl);
+    out.push("</article>");
+  }
+  out.push("</section>");
+}
+
+fn _sectionExtern(out: array, decls: array): void {
+  let items = model.ofKind(decls, "extern");
+  if (len(items) == 0) {
+    return;
+  }
+  out.push("<section class=\"extern\">");
+  out.push("<h2>C bindings</h2>");
+  for decl in items {
+    let functions = decl["functions"];
+    if (type(functions) != "array") {
+      continue;
+    }
+    for entry in functions {
+      out.push("<article class=\"declaration\">");
+      out.push("<h3><code>" + escape(model.signature(entry)) + "</code></h3>");
+      _doc(out, entry);
+      out.push("</article>");
+    }
+  }
+  out.push("</section>");
+}
+
+fn renderModule(document: any, name: string): string {
+  let out = [];
+  out.push("<!DOCTYPE html>");
+  out.push("<html lang=\"en\">");
+  out.push("<head>");
+  out.push("<meta charset=\"utf-8\">");
+  out.push("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
+  out.push("<title>" + escape(name) + "</title>");
+  out.push("</head>");
+  out.push("<body>");
+  out.push("<main>");
+  out.push("<h1>" + escape(name) + "</h1>");
+  let moduleDoc = tags.parse(model.text(document["moduleDoc"]));
+  if (moduleDoc["body"] != "") {
+    out.push(body(moduleDoc["body"]));
+  }
+  let decls = model.declarations(document);
+  _section(out, decls, "class", "Classes");
+  _section(out, decls, "struct", "Structs");
+  _section(out, decls, "enum", "Enums");
+  _section(out, decls, "annotation", "Annotations");
+  _section(out, decls, "interface", "Interfaces");
+  _section(out, decls, "function", "Functions");
+  _sectionVariables(out, decls);
+  _sectionExtern(out, decls);
+  out.push("</main>");
+  out.push("</body>");
+  out.push("</html>");
+  return out.join("\n") + "\n";
+}
+
+fn renderIndex(entries: array): string {
+  let out = [];
+  out.push("<!DOCTYPE html>");
+  out.push("<html lang=\"en\">");
+  out.push("<head>");
+  out.push("<meta charset=\"utf-8\">");
+  out.push("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
+  out.push("<title>Documentation</title>");
+  out.push("</head>");
+  out.push("<body>");
+  out.push("<main>");
+  out.push("<h1>Documentation</h1>");
+  out.push("<ul>");
+  for entry in entries {
+    var line = "<a href=\"" + escape(entry["module"]) + ".html\">" +
+      escape(entry["module"]) + "</a>";
+    if (entry["summary"] != "") {
+      line = line + " — " + inline(entry["summary"]);
+    }
+    out.push("<li>" + line + "</li>");
+  }
+  out.push("</ul>");
+  out.push("</main>");
+  out.push("</body>");
+  out.push("</html>");
+  return out.join("\n") + "\n";
+}

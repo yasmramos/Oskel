@@ -180,6 +180,12 @@ int runDumpLivenessCommand(const std::vector<std::string>& arguments, const std:
 int runListTestsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
                         const std::string& tool, const std::string& usage);
 
+// `oskel --docs-json <file.oskl> [-o <out>]`: front-end-only. Parses the file
+// and writes the documentation model (doc comments attached to declarations)
+// as JSON, with no lowering and no binary. `oskeldoc` renders it.
+int runDocsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                   const std::string& tool, const std::string& usage);
+
 // Parses the AOT command line
 // (`<file.oskl> [-o <out>] [--target T] [--mode M] [--link-lib L]`) and writes
 // the binary. `oskelc` drives it; `oskel` does not link it (see `cli_emit.cpp`).

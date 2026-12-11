@@ -139,6 +139,24 @@ Parser::TopLevelScope::TopLevelScope(bool& flag, bool value) : flag_(flag), prev
 
 Parser::TopLevelScope::~TopLevelScope() { flag_ = previous_; }
 
+DocComment Parser::takeDoc() {
+  if (pos_ >= tokens_.size()) return {};
+  Token& token = tokens_[pos_];
+  if (token.doc.empty()) return {};
+  DocComment doc;
+  doc.text = std::move(token.doc);
+  doc.line = token.docLine;
+  doc.col = token.docCol;
+  token.doc.clear();
+  return doc;
+}
+
+DocComment Parser::takeCurrentDoc() {
+  DocComment doc = std::move(currentDoc_);
+  currentDoc_ = {};
+  return doc;
+}
+
 StmtPtr Parser::parseProgram() {
   TopLevelScope topLevel(atTopLevel_);
   // A `struct` name is visible to the whole module, like a hoisted `fn`, so a
@@ -803,6 +821,7 @@ ExprPtr Parser::parseFullExpression() {
 
 StmtPtr Parser::parseStatement() {
   DepthGuard guard(*this);
+  currentDoc_ = takeDoc();
   const Token& token = peek();
 
   // `name: loop` names the loop for a labeled `break`/`continue`. Only a loop
@@ -878,6 +897,7 @@ StmtPtr Parser::parseStatement() {
 
 StmtPtr Parser::parseVarDecl() {
   const Token& keyword = previous();
+  DocComment varDoc = takeCurrentDoc();
   // Binding kinds (see LetStmt): `var` is mutable with an optional
   // initializer; `let` is immutable and evaluated at runtime; `const` is
   // immutable and must be initialized with a compile-time constant
@@ -913,6 +933,7 @@ StmtPtr Parser::parseVarDecl() {
   }
   consume(Tok::Semicolon, "expected ';' after variable declaration");
   LetStmt stmt{name.lexeme, std::move(type), std::move(init), keyword.type};
+  stmt.doc = std::move(varDoc);
   return makeStmt(std::move(stmt), keyword.line, keyword.col);
 }
 
@@ -1477,6 +1498,7 @@ AttributeSet Parser::parseAttributes() {
 // grammar mirrors a `struct` field plus an optional `= default`.
 StmtPtr Parser::parseAnnotationDecl() {
   const Token& at = previous();
+  DocComment annotationDoc = takeCurrentDoc();
   if (nestingDepth_ > 0) {
     throw CompileError{"'@interface' is only allowed at the top level of a module", at.line,
                        at.col};
@@ -1503,6 +1525,7 @@ StmtPtr Parser::parseAnnotationDecl() {
   while (!check(Tok::RBrace)) {
     if (check(Tok::Eof)) error(peek(), "expected '}' to close the annotation body");
     if (match(Tok::Semicolon)) continue;
+    DocComment fieldDoc = takeDoc();
     const Token& field = consume(Tok::Ident, "expected an annotation field name");
     if (!seen.insert(field.lexeme).second) {
       throw CompileError{"duplicate field '" + field.lexeme + "' in annotation '" + decl.name + "'",
@@ -1513,6 +1536,7 @@ StmtPtr Parser::parseAnnotationDecl() {
     entry.line = field.line;
     entry.col = field.col;
     entry.type = parseTypeAnnotation();
+    entry.doc = std::move(fieldDoc);
     if (!entry.type.isPresent()) error(field, "expected a type for the annotation field");
     if (match(Tok::Eq)) entry.initializer = parseExpression();
     decl.fields.push_back(std::move(entry));
@@ -1523,6 +1547,7 @@ StmtPtr Parser::parseAnnotationDecl() {
   consume(Tok::RBrace, "expected '}' to close the annotation body");
   match(Tok::Semicolon);
 
+  decl.doc = std::move(annotationDoc);
   declaredAnnotations_.insert(decl.name);
   annotationNames_.insert(decl.name);
   annotationDecls_[decl.name] = decl;
@@ -1629,6 +1654,7 @@ void Parser::checkAnnotationValue(const TypeRef& type, const Value& value,
 
 StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync, bool isExport) {
   const Token& keyword = previous();
+  DocComment fnDoc = takeCurrentDoc();
   if (check(Tok::LParen)) {
     error(peek(),
           "'fn' declares a named function; write an anonymous function as a lambda: "
@@ -1677,6 +1703,7 @@ StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync, bool isExport
   decl.isTest = attributes.test;
   decl.annotations = std::move(attributes.annotations);
   decl.typeParams = std::move(typeParams);
+  decl.doc = std::move(fnDoc);
   typeParams_ = std::move(savedTypeParams);
   return makeStmt(std::move(decl), keyword.line, keyword.col);
 }
@@ -1691,6 +1718,7 @@ StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync, bool isExport
 // rejected, and the declaration ends with `;`.
 StmtPtr Parser::parseNativeDecl(AttributeSet attributes) {
   const Token& keyword = previous();
+  DocComment nativeDoc = takeCurrentDoc();
   if (nestingDepth_ > 0) {
     throw CompileError{"'native fn' is only allowed at the top level of a module", keyword.line,
                        keyword.col};
@@ -1709,6 +1737,7 @@ StmtPtr Parser::parseNativeDecl(AttributeSet attributes) {
   decl.isNative = true;
   decl.mustUse = attributes.mustUse;
   decl.annotations = std::move(attributes.annotations);
+  decl.doc = std::move(nativeDoc);
   return makeStmt(std::move(decl), keyword.line, keyword.col);
 }
 
@@ -1735,6 +1764,7 @@ StmtPtr Parser::parseExportDecl() {
 // parser free of any target dependency. The AOT backend resolves the names.
 StmtPtr Parser::parseAsmDecl() {
   const Token& keyword = previous();
+  DocComment asmDoc = takeCurrentDoc();
   if (nestingDepth_ > 0) {
     throw CompileError{"'asm fn' is only allowed at the top level of a module", keyword.line,
                        keyword.col};
@@ -1758,6 +1788,7 @@ StmtPtr Parser::parseAsmDecl() {
   decl.isAsm = true;
   decl.cVariadic = cVariadic;
   decl.asmBody = std::move(body);
+  decl.doc = std::move(asmDoc);
   return makeStmt(std::move(decl), keyword.line, keyword.col);
 }
 
@@ -1892,6 +1923,7 @@ AsmOperand Parser::parseAsmOperand() {
 // compile error, and it emits no bytecode.
 StmtPtr Parser::parseExternDecl() {
   const Token& keyword = previous();
+  DocComment blockDoc = takeCurrentDoc();
   if (nestingDepth_ > 0) {
     throw CompileError{"'extern' is only allowed at the top level of a module", keyword.line,
                        keyword.col};
@@ -1901,8 +1933,10 @@ StmtPtr Parser::parseExternDecl() {
   // block. `fn` cannot start an ABI string, so it is unambiguous.
   if (match(Tok::Fn)) {
     std::vector<FnDeclStmt> decls;
-    decls.push_back(parseExternFnDecl());
-    return makeStmt(ExternBlockStmt{"C", std::move(decls)}, keyword.line, keyword.col);
+    decls.push_back(parseExternFnDecl(blockDoc));
+    ExternBlockStmt block{"C", std::move(decls)};
+    block.doc = std::move(blockDoc);
+    return makeStmt(std::move(block), keyword.line, keyword.col);
   }
 
   const Token& abiToken = consume(Tok::Str, "expected an ABI string or 'fn' after 'extern'");
@@ -1922,8 +1956,10 @@ StmtPtr Parser::parseExternDecl() {
   // for a one-entry block, exactly like the implicit-ABI `extern fn ...;` form.
   if (match(Tok::Fn)) {
     std::vector<FnDeclStmt> decls;
-    decls.push_back(parseExternFnDecl());
-    return makeStmt(ExternBlockStmt{abi, std::move(decls)}, keyword.line, keyword.col);
+    decls.push_back(parseExternFnDecl(blockDoc));
+    ExternBlockStmt block{abi, std::move(decls)};
+    block.doc = std::move(blockDoc);
+    return makeStmt(std::move(block), keyword.line, keyword.col);
   }
 
   consume(Tok::LBrace, "expected '{' after the 'extern' ABI");
@@ -1931,21 +1967,24 @@ StmtPtr Parser::parseExternDecl() {
   while (!check(Tok::RBrace)) {
     if (check(Tok::Eof)) error(peek(), "expected '}' to close the 'extern' block");
     if (match(Tok::Semicolon)) continue;
+    DocComment itemDoc = takeDoc();
     // Only bodyless `fn` declarations are valid inside an `extern` block.
     if (!match(Tok::Fn)) {
       error(peek(), "only 'fn' declarations are allowed inside an 'extern' block");
     }
-    decls.push_back(parseExternFnDecl());
+    decls.push_back(parseExternFnDecl(std::move(itemDoc)));
   }
   consume(Tok::RBrace, "expected '}' to close the 'extern' block");
 
-  return makeStmt(ExternBlockStmt{abi, std::move(decls)}, keyword.line, keyword.col);
+  ExternBlockStmt block{abi, std::move(decls)};
+  block.doc = std::move(blockDoc);
+  return makeStmt(std::move(block), keyword.line, keyword.col);
 }
 
 // One bodyless `fn name(params): ret;` in an `extern` declaration (the caller
 // has already consumed the `fn`). Shared by the block and the single-line form,
 // so both accept exactly the same grammar and produce the same `FnDeclStmt`.
-FnDeclStmt Parser::parseExternFnDecl() {
+FnDeclStmt Parser::parseExternFnDecl(DocComment doc) {
   const Token& name = consume(Tok::Ident, "expected a function name");
   rejectEnumNameAsBinding(name);
   bool cVariadic = false;
@@ -1969,6 +2008,7 @@ FnDeclStmt Parser::parseExternFnDecl() {
   FnDeclStmt decl{name.lexeme, std::move(params), std::move(returnType), nullptr};
   decl.isNative = true;
   decl.cVariadic = cVariadic;
+  decl.doc = std::move(doc);
   return decl;
 }
 
@@ -1979,6 +2019,7 @@ FnDeclStmt Parser::parseExternFnDecl() {
 // literals can refer to it.
 StmtPtr Parser::parseStructDecl(std::vector<AnnotationUse> annotations) {
   const Token& keyword = previous();
+  DocComment structDoc = takeCurrentDoc();
   if (nestingDepth_ > 0) {
     // Like `import`, a struct is module-level metadata: declaring it inside a
     // block or a function body is rejected, so its shape is the same for every
@@ -2010,6 +2051,7 @@ StmtPtr Parser::parseStructDecl(std::vector<AnnotationUse> annotations) {
   while (!check(Tok::RBrace)) {
     if (check(Tok::Eof)) error(peek(), "expected '}' to close the struct body");
     if (match(Tok::Semicolon)) continue;  // stray separators are harmless
+    DocComment fieldDoc = takeDoc();
     const Token& field = consume(Tok::Ident, "expected a field name");
     if (!seen.insert(field.lexeme).second) {
       throw CompileError{
@@ -2021,6 +2063,7 @@ StmtPtr Parser::parseStructDecl(std::vector<AnnotationUse> annotations) {
     entry.line = field.line;
     entry.col = field.col;
     entry.type = parseTypeAnnotation();
+    entry.doc = std::move(fieldDoc);
     decl.fields.push_back(std::move(entry));
     if (!match(Tok::Semicolon) && !check(Tok::RBrace)) {
       error(peek(), "expected ';' or '}' after the struct field");
@@ -2030,6 +2073,7 @@ StmtPtr Parser::parseStructDecl(std::vector<AnnotationUse> annotations) {
   match(Tok::Semicolon);
 
   decl.annotations = std::move(annotations);
+  decl.doc = std::move(structDoc);
   structNames_.insert(decl.name);
   declaredStructs_.insert(decl.name);
   if (!decl.typeParams.empty()) {
@@ -2048,6 +2092,7 @@ StmtPtr Parser::parseStructDecl(std::vector<AnnotationUse> annotations) {
 // member is folded here to the `int64_t` the compiler will load at a use.
 StmtPtr Parser::parseEnumDecl(std::vector<AnnotationUse> annotations) {
   const Token& keyword = previous();
+  DocComment enumDoc = takeCurrentDoc();
   if (nestingDepth_ > 0) {
     throw CompileError{"'enum' is only allowed at the top level of a module", keyword.line,
                        keyword.col};
@@ -2093,6 +2138,7 @@ StmtPtr Parser::parseEnumDecl(std::vector<AnnotationUse> annotations) {
   while (!check(Tok::RBrace)) {
     if (check(Tok::Eof)) error(peek(), "expected '}' to close the enum body");
     if (match(Tok::Semicolon)) continue;  // stray separators are harmless
+    DocComment memberDoc = takeDoc();
     const Token& member = consume(Tok::Ident, "expected an enum member name");
     if (!seen.insert(member.lexeme).second) {
       throw CompileError{
@@ -2125,6 +2171,7 @@ StmtPtr Parser::parseEnumDecl(std::vector<AnnotationUse> annotations) {
     entry.value = value;
     entry.line = member.line;
     entry.col = member.col;
+    entry.doc = std::move(memberDoc);
     decl.members.push_back(entry);
 
     const std::string qualified = decl.name + "." + entry.name;
@@ -2150,6 +2197,7 @@ StmtPtr Parser::parseEnumDecl(std::vector<AnnotationUse> annotations) {
   restoreBare();
 
   decl.annotations = std::move(annotations);
+  decl.doc = std::move(enumDoc);
   enumNames_.insert(decl.name);
   declaredEnums_.insert(decl.name);
   return makeStmt(std::move(decl), keyword.line, keyword.col);
@@ -2259,6 +2307,7 @@ static SelfWrites collectSelfWrites(const Stmt& stmt) {
 
 StmtPtr Parser::parseInterfaceDecl() {
   const Token& keyword = previous();
+  DocComment interfaceDoc = takeCurrentDoc();
   if (nestingDepth_ > 0) {
     throw CompileError{"an interface is only allowed at the top level of a module",
                        keyword.line, keyword.col};
@@ -2285,9 +2334,11 @@ StmtPtr Parser::parseInterfaceDecl() {
   info.name = name.lexeme;
   info.line = name.line;
   info.col = name.col;
+  info.doc = interfaceDoc;
   while (!check(Tok::RBrace)) {
     if (check(Tok::Eof)) error(peek(), "expected '}' to close the interface body");
     if (match(Tok::Semicolon)) continue;
+    DocComment methodDoc = takeDoc();
     const bool isAsync = match(Tok::Async);
     if (isAsync)
       consume(Tok::Fn, "expected 'fn' after 'async'");
@@ -2333,6 +2384,7 @@ StmtPtr Parser::parseInterfaceDecl() {
     method.isAsync = isAsync;
     method.line = methodName.line;
     method.col = methodName.col;
+    method.doc = std::move(methodDoc);
     info.methods[method.name] = std::move(method);
   }
   consume(Tok::RBrace, "expected '}' to close the interface body");
@@ -2523,6 +2575,7 @@ ClassInfo Parser::resolveClassInfo(const std::string& name,
   result.parent = own.parent;
   result.line = own.line;
   result.col = own.col;
+  result.doc = own.doc;
 
   if (own.parent.empty()) {
     result.fields = own.fields;
@@ -2828,6 +2881,7 @@ std::unordered_map<std::string, ClassInfo> Parser::effectiveClassInfos() const {
 
 StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
   const Token& keyword = previous();
+  DocComment classDoc = takeCurrentDoc();
   if (nestingDepth_ > 0) {
     // Like `struct`, a class is module-level metadata.
     throw CompileError{"'class' is only allowed at the top level of a module", keyword.line,
@@ -2887,12 +2941,14 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
   info->interfaces = implementedInterfaces;
   info->line = keyword.line;
   info->col = keyword.col;
+  info->doc = classDoc;
   std::unordered_set<std::string> seenFields;
   std::unordered_set<std::string> seenMethods;
 
   while (!check(Tok::RBrace)) {
     if (check(Tok::Eof)) error(peek(), "expected '}' to close the class body");
     if (match(Tok::Semicolon)) continue;  // stray separators are harmless
+    DocComment memberDoc = takeDoc();
     bool isAsync = match(Tok::Async);
     if (isAsync) consume(Tok::Fn, "expected 'fn' after 'async'");
     if (isAsync || match(Tok::Fn)) {
@@ -2946,6 +3002,7 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
         currentClassName_ = savedClass;
         currentClassParent_ = savedParent;
       }
+      method.doc = std::move(memberDoc);
       info->methods.push_back(std::move(method));
       continue;
     }
@@ -2961,6 +3018,7 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
     entry.line = field.line;
     entry.col = field.col;
     entry.type = parseTypeAnnotation();
+    entry.doc = std::move(memberDoc);
     // `x: int = 5;` (PHASE 6.8.1): an optional default, so a field that never
     // changes does not need an `init` line. The parser only records it; the
     // generated field builder writes it into the instance map instead of `nil`.
@@ -3065,6 +3123,7 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
     constructor.classMethods.push_back(std::move(sig));
   }
   constructor.annotations = std::move(annotations);
+  constructor.doc = std::move(classDoc);
 
   classInfos_[name.lexeme] = info;
 
@@ -3381,6 +3440,7 @@ StmtPtr Parser::parseImport() {
   }
 
   ImportStmt stmt;
+  stmt.doc = takeCurrentDoc();
 
   if (match(Tok::LBrace)) {
     // Selective: `import { sqrt, pow } from std.math;`

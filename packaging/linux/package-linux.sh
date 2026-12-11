@@ -57,12 +57,20 @@ if [ ! -x "$stage/bin/oskelp" ]; then
   echo "package-linux: $stage/bin/oskelp not found; did the install step run?" >&2
   exit 1
 fi
+if [ ! -x "$stage/bin/oskeldoc" ]; then
+  echo "package-linux: $stage/bin/oskeldoc not found; did the install step run?" >&2
+  exit 1
+fi
 if [ ! -f "$stage/share/oskel/std/math.oskl" ]; then
   echo "package-linux: $stage/share/oskel/std/math.oskl not found" >&2
   exit 1
 fi
 if [ ! -f "$stage/share/oskelp/src/oskelp/main.oskl" ]; then
   echo "package-linux: $stage/share/oskelp/src/oskelp/main.oskl not found" >&2
+  exit 1
+fi
+if [ ! -f "$stage/share/oskeldoc/src/oskeldoc/main.oskl" ]; then
+  echo "package-linux: $stage/share/oskeldoc/src/oskeldoc/main.oskl not found" >&2
   exit 1
 fi
 if [ ! -d "$stage/lib/oskel/ui" ]; then
@@ -122,11 +130,12 @@ install_icons() {
 # ---------------------------------------------------------------------- .deb
 root="$work/deb"
 mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/oskel" \
-  "$root/usr/share/oskelp" "$root/usr/lib/oskel"
+  "$root/usr/share/oskelp" "$root/usr/share/oskeldoc" "$root/usr/lib/oskel"
 install -m 0755 "$stage/bin/oskel" "$root/usr/bin/oskel"
 install -m 0755 "$stage/bin/oskelc" "$root/usr/bin/oskelc"
 install -m 0755 "$stage/bin/oskelld" "$root/usr/bin/oskelld"
 install -m 0755 "$stage/bin/oskelp" "$root/usr/bin/oskelp"
+install -m 0755 "$stage/bin/oskeldoc" "$root/usr/bin/oskeldoc"
 install -m 0755 "$stage/bin/bindgen" "$root/usr/bin/bindgen"
 install -m 0755 "$stage/bin/oskelint" "$root/usr/bin/oskelint"
 install -m 0755 "$stage/bin/oskel-fmt" "$root/usr/bin/oskel-fmt"
@@ -136,6 +145,7 @@ if [ -f "$stage/bin/liboskel-frontend.so" ]; then
 fi
 cp -a "$stage/share/oskel/std" "$root/usr/share/oskel/std"
 cp -a "$stage/share/oskelp/src" "$root/usr/share/oskelp/src"
+cp -a "$stage/share/oskeldoc/src" "$root/usr/share/oskeldoc/src"
 cp -a "$stage/lib/oskel/ui" "$root/usr/lib/oskel/ui"
 install_icons "$root"
 
@@ -211,11 +221,12 @@ general-purpose language with a Lua-style bytecode architecture.
 
 %install
 mkdir -p %{buildroot}/usr/bin %{buildroot}/usr/share/oskel \
-  %{buildroot}/usr/share/oskelp %{buildroot}/usr/lib/oskel
+  %{buildroot}/usr/share/oskelp %{buildroot}/usr/share/oskeldoc %{buildroot}/usr/lib/oskel
 install -m 0755 "$stage/bin/oskel" %{buildroot}/usr/bin/oskel
 install -m 0755 "$stage/bin/oskelc" %{buildroot}/usr/bin/oskelc
 install -m 0755 "$stage/bin/oskelld" %{buildroot}/usr/bin/oskelld
 install -m 0755 "$stage/bin/oskelp" %{buildroot}/usr/bin/oskelp
+install -m 0755 "$stage/bin/oskeldoc" %{buildroot}/usr/bin/oskeldoc
 install -m 0755 "$stage/bin/bindgen" %{buildroot}/usr/bin/bindgen
 install -m 0755 "$stage/bin/oskelint" %{buildroot}/usr/bin/oskelint
 install -m 0755 "$stage/bin/oskel-fmt" %{buildroot}/usr/bin/oskel-fmt
@@ -225,6 +236,7 @@ if [ -f "$stage/bin/liboskel-frontend.so" ]; then
 fi
 cp -a "$stage/share/oskel/std" %{buildroot}/usr/share/oskel/std
 cp -a "$stage/share/oskelp/src" %{buildroot}/usr/share/oskelp/src
+cp -a "$stage/share/oskeldoc/src" %{buildroot}/usr/share/oskeldoc/src
 cp -a "$stage/lib/oskel/ui" %{buildroot}/usr/lib/oskel/ui
 $(cat "$rpm_icon_lines")
 
@@ -233,6 +245,7 @@ $(cat "$rpm_icon_lines")
 /usr/bin/oskelc
 /usr/bin/oskelld
 /usr/bin/oskelp
+/usr/bin/oskeldoc
 /usr/bin/bindgen
 /usr/bin/oskelint
 /usr/bin/oskel-fmt
@@ -240,6 +253,7 @@ $(cat "$rpm_icon_lines")
 $rpm_lsp_lib_line
 /usr/share/oskel/std
 /usr/share/oskelp/src
+/usr/share/oskeldoc/src
 /usr/lib/oskel/ui
 /usr/share/icons/hicolor/*/apps/oskel.png
 /usr/share/icons/hicolor/*/mimetypes/text-x-oskel.png

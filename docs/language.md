@@ -32,6 +32,7 @@ The language surface this reference documents is implemented on the development 
    - [2.3 Numbers](#23-numbers)
    - [2.4 Strings](#24-strings)
    - [2.5 Interpolation](#25-interpolation)
+   - [2.6 Documentation comments](#26-documentation-comments)
 3. [Data types](#3-data-types)
    - [3.1 Truthiness](#31-truthiness)
    - [3.2 Equality](#32-equality)
@@ -305,6 +306,59 @@ print("\${not evaluated}"); // ${not evaluated}
 Strings are UTF-8 and **immutable**. Length and index operations work on code points, not bytes.
 
 ---
+
+### 2.6 Documentation comments
+
+A comment that starts with `/**` or `///` documents the declaration that
+follows it:
+
+```oskel
+/** A 2-D point.
+ *
+ * The origin is `Point(0, 0)`.
+ *
+ * @since 0.6.0
+ */
+class Point {
+  /// The horizontal coordinate.
+  x: int;
+
+  /// Euclidean distance to `other`.
+  /// @param other the point to measure against
+  /// @return the distance, never negative
+  fn distance(other: Point): double {
+    let dx = self.x - other.x;
+    let dy = self.y - other.y;
+    return math.sqrt(dx * dx + dy * dy);
+  }
+}
+```
+
+The body is Markdown. In a `/** ... */` block the leading `*` gutter is removed
+and the indentation after it is kept, so an indented code sample survives.
+Adjacent `///` lines join into one comment and the single space after `///` is
+removed.
+
+A blank line breaks a `///` group. Only the last comment before a declaration
+documents it, so an ordinary comment between the doc comment and the
+declaration detaches it. A comment that starts after code (`x = 1; /// note`)
+is an ordinary comment, and so are `////` and `/**/`.
+
+A doc comment attaches to a module-level `fn`, `class` (and its fields and
+methods), `struct` and its fields, `enum` and its members, `@interface` and its
+fields, `interface` and its methods, `const`/`let`/`var`, `import` and
+`extern "C"` (and each function inside it). The comment before the first
+`import` documents the module.
+
+The JavaDoc tags are `@param`/`@arg`, `@return`/`@returns`,
+`@raises`/`@throws`, `@since`, `@deprecated`, `@see` and `@example`; an unknown
+tag is kept and rendered. `{@link X}`, `{@code X}` and `{@literal X}` are
+resolved inline.
+
+The text is compile-time metadata: the bytecode does not carry it, so a program
+with or without doc comments compiles to the same image. `oskel --docs-json
+<file.oskl>` prints the model and `oskeldoc` renders it; see
+[oskeldoc.md](oskeldoc.md).
 
 ## 3. Data types
 

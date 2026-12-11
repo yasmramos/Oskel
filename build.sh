@@ -89,6 +89,11 @@ echo "Built build/bindgen"
 "$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/oskelp tools/oskelp_launcher.cpp
 echo "Built build/oskelp"
 
+# The documentation generator: also an Oskel program in tools/oskeldoc/src, and
+# also a launcher that links no engine code.
+"$CXX" -std=c++17 $CXXFLAGS -Wall -Wextra -Iinclude -Isrc -o build/oskeldoc tools/oskeldoc_launcher.cpp
+echo "Built build/oskeldoc"
+
 # The linter. Unlike the two tools above it links the engine, because its rule
 # asks `registerBuiltins` which names are builtins instead of keeping a second
 # list. It never runs a program, so `oskelc` stays interpreter-free.

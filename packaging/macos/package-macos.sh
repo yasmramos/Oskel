@@ -69,12 +69,20 @@ if [ ! -x "$stage/bin/oskelp" ]; then
   echo "package-macos: $stage/bin/oskelp not found; did the install step run?" >&2
   exit 1
 fi
+if [ ! -x "$stage/bin/oskeldoc" ]; then
+  echo "package-macos: $stage/bin/oskeldoc not found; did the install step run?" >&2
+  exit 1
+fi
 if [ ! -f "$stage/share/oskel/std/math.oskl" ]; then
   echo "package-macos: $stage/share/oskel/std/math.oskl not found" >&2
   exit 1
 fi
 if [ ! -f "$stage/share/oskelp/src/oskelp/main.oskl" ]; then
   echo "package-macos: $stage/share/oskelp/src/oskelp/main.oskl not found" >&2
+  exit 1
+fi
+if [ ! -f "$stage/share/oskeldoc/src/oskeldoc/main.oskl" ]; then
+  echo "package-macos: $stage/share/oskeldoc/src/oskeldoc/main.oskl not found" >&2
   exit 1
 fi
 if [ ! -d "$stage/lib/oskel/ui" ]; then
@@ -94,11 +102,13 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # already holds package metadata from a previous run.
 payload="$work/payload"
 mkdir -p "$payload/usr/local/bin" "$payload/usr/local/share/oskel" \
-  "$payload/usr/local/share/oskelp" "$payload/usr/local/lib/oskel"
+  "$payload/usr/local/share/oskelp" "$payload/usr/local/share/oskeldoc" \
+  "$payload/usr/local/lib/oskel"
 install -m 0755 "$stage/bin/oskel" "$payload/usr/local/bin/oskel"
 install -m 0755 "$stage/bin/oskelc" "$payload/usr/local/bin/oskelc"
 install -m 0755 "$stage/bin/oskelld" "$payload/usr/local/bin/oskelld"
 install -m 0755 "$stage/bin/oskelp" "$payload/usr/local/bin/oskelp"
+install -m 0755 "$stage/bin/oskeldoc" "$payload/usr/local/bin/oskeldoc"
 install -m 0755 "$stage/bin/bindgen" "$payload/usr/local/bin/bindgen"
 install -m 0755 "$stage/bin/oskelint" "$payload/usr/local/bin/oskelint"
 install -m 0755 "$stage/bin/oskel-fmt" "$payload/usr/local/bin/oskel-fmt"
@@ -108,6 +118,7 @@ if [ -f "$stage/bin/liboskel-frontend.dylib" ]; then
 fi
 cp -a "$stage/share/oskel/std" "$payload/usr/local/share/oskel/std"
 cp -a "$stage/share/oskelp/src" "$payload/usr/local/share/oskelp/src"
+cp -a "$stage/share/oskeldoc/src" "$payload/usr/local/share/oskeldoc/src"
 cp -a "$stage/lib/oskel/ui" "$payload/usr/local/lib/oskel/ui"
 install -m 0644 "$repo_root/assets/oskel.icns" \
   "$payload/usr/local/share/oskel/oskel.icns"
@@ -157,6 +168,7 @@ mkdir -p "$dmg_src"
 install -m 0755 "$stage/bin/oskel" "$dmg_src/oskel"
 install -m 0755 "$stage/bin/oskelld" "$dmg_src/oskelld"
 install -m 0755 "$stage/bin/oskelp" "$dmg_src/oskelp"
+install -m 0755 "$stage/bin/oskeldoc" "$dmg_src/oskeldoc"
 install -m 0755 "$stage/bin/bindgen" "$dmg_src/bindgen"
 install -m 0755 "$stage/bin/oskelint" "$dmg_src/oskelint"
 install -m 0755 "$stage/bin/oskel-fmt" "$dmg_src/oskel-fmt"

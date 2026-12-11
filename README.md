@@ -262,6 +262,10 @@ g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskelld \
 g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskelp \
     tools/oskelp_launcher.cpp
 
+# the documentation generator (a launcher for the Oskel implementation)
+g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskeldoc \
+    tools/oskeldoc_launcher.cpp
+
 # the formatter (front end only, no interpreter)
 g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskel-fmt \
     tools/oskel_fmt_main.cpp src/core/*.cpp src/frontend/*.cpp src/frontend/native/*.cpp
@@ -273,8 +277,8 @@ g++ -std=c++17 -O2 -Wall -Wextra -Iinclude -Isrc -o build/oskel-lsp \
 ```
 
 `./build.sh` and `build.bat` run these commands for you, and `CMakeLists.txt`
-builds the same eight targets (`oskel`, `oskelc`, `oskelld`, `bindgen`, `oskelp`,
-`oskelint`, `oskel-fmt`, `oskel-lsp`).
+builds the same nine targets (`oskel`, `oskelc`, `oskelld`, `bindgen`, `oskelp`,
+`oskeldoc`, `oskelint`, `oskel-fmt`, `oskel-lsp`).
 
 ### oskelc (the host compiler)
 
@@ -399,6 +403,32 @@ function per process, or the `std.test` explicit runner (`run`, nested
 `suite`, `beforeAll`/`afterAll`, `beforeEach`/`afterEach` and assertions). The
 runner is pure Oskel, so it needs no annotation processor; a file that uses it
 is an ordinary program and `oskelp test` uses its exit code.
+
+### oskeldoc (the documentation generator)
+
+`oskeldoc` renders the documentation comments of Oskel modules to Markdown, or
+to the JSON model the compiler produces. The implementation is the Oskel
+program in `tools/oskeldoc/src`; the executable is a small launcher that runs
+it on the VM, and the installed package ships the source under
+`share/oskeldoc/src`. The compiler stays the only parser: the tool asks
+`oskel --docs-json` for each module and renders the model.
+
+A `/** ... */` or `///` comment documents the declaration that follows it. The
+body is Markdown with JavaDoc tags (`@param`, `@return`, `@raises`, `@since`,
+`@deprecated`, `@see`, `@example`) and inline `{@link X}`/`{@code X}`:
+
+```sh
+./build/oskeldoc std/math.oskl                 # one page on stdout
+./build/oskeldoc --out docs/std std            # a tree, one page per module
+./build/oskeldoc --format json std/math.oskl   # the model, for tooling
+./build/oskeldoc --format html --out docs/std std  # a semantic HTML tree
+./build/oskeldoc --strict --out docs/std std   # fail on a mismatched @param
+```
+
+The text is compile-time metadata: it is not stored in the bytecode, so a
+program with or without doc comments produces the same image. See
+[docs/oskeldoc.md](docs/oskeldoc.md) for the tags, the JSON schema and the
+warnings.
 
 ### oskelint (the linter)
 

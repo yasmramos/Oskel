@@ -1,0 +1,157 @@
+// JavaDoc-style tags inside a doc comment.
+//
+// The prose before the first tag is the body and stays Markdown. A line that
+// starts with `@name` opens a tag, and the lines after it (until the next tag)
+// continue that tag, so a long `@param` may wrap.
+//
+// `parse` answers:
+//   {body, params: [{name, text}], returns, raises, deprecated, since,
+//    see: [], example, unknown: [{tag, text}]}
+//
+// The accepted spellings are the Java ones plus their Oskel-friendly aliases:
+// `@param`/`@arg`, `@return`/`@returns`, `@raises`/`@throws`. An unknown tag is
+// kept, not dropped, so a typo shows up in the rendered page.
+
+fn _tagName(line: string): string {
+  var end = 1;
+  while (end < len(line)) {
+    let c = line[end];
+    if (c == " " || c == "\t") {
+      break;
+    }
+    end = end + 1;
+  }
+  return line[1:end];
+}
+
+fn _tagText(line: string): string {
+  let name = _tagName(line);
+  return line[(len(name) + 1):len(line)].trim();
+}
+
+fn _append(text: string, line: string): string {
+  let next = line.trim();
+  if (next == "") {
+    return text;
+  }
+  if (text == "") {
+    return next;
+  }
+  return text + "\n" + next;
+}
+
+fn parse(text: string): map {
+  let body = [];
+  let params = [];
+  let see = [];
+  let unknown = [];
+  var returns = "";
+  var raises = "";
+  var deprecated = "";
+  var since = "";
+  var example = "";
+  var current = "";
+  for raw in text.split("\n") {
+    let line = raw.trimEnd();
+    let trimmed = line.trimStart();
+    if (trimmed.startsWith("@")) {
+      let tag = _tagName(trimmed);
+      let rest = _tagText(trimmed);
+      if (tag == "param" || tag == "arg") {
+        let space = rest.indexOf(" ");
+        if (space < 0) {
+          params.push({name: rest, text: ""});
+        } else {
+          params.push({name: rest[0:space], text: rest[(space + 1):len(rest)]});
+        }
+        current = "param";
+      } else if (tag == "return" || tag == "returns") {
+        returns = rest;
+        current = "return";
+      } else if (tag == "raises" || tag == "throws") {
+        raises = rest;
+        current = "raises";
+      } else if (tag == "deprecated") {
+        deprecated = rest;
+        current = "deprecated";
+      } else if (tag == "since") {
+        since = rest;
+        current = "since";
+      } else if (tag == "see") {
+        see.push(rest);
+        current = "see";
+      } else if (tag == "example") {
+        example = rest;
+        current = "example";
+      } else {
+        unknown.push({tag: tag, text: rest});
+        current = "unknown";
+      }
+    } else if (current == "" || current == "body") {
+      body.push(line);
+      current = "body";
+    } else if (current == "param" && len(params) > 0) {
+      let last = params[len(params) - 1];
+      last.text = _append(last.text, line);
+    } else if (current == "return") {
+      returns = _append(returns, line);
+    } else if (current == "raises") {
+      raises = _append(raises, line);
+    } else if (current == "deprecated") {
+      deprecated = _append(deprecated, line);
+    } else if (current == "since") {
+      since = _append(since, line);
+    } else if (current == "see" && len(see) > 0) {
+      see[len(see) - 1] = _append(see[len(see) - 1], line);
+    } else if (current == "example") {
+      example = _append(example, line);
+    } else if (current == "unknown" && len(unknown) > 0) {
+      let last = unknown[len(unknown) - 1];
+      last.text = _append(last.text, line);
+    }
+  }
+  return {
+    body: body.join("\n").trim(),
+    params: params,
+    returns: returns,
+    raises: raises,
+    deprecated: deprecated,
+    since: since,
+    see: see,
+    example: example,
+    unknown: unknown
+  };
+}
+
+// Resolves the inline tags `{@link X}`, `{@code X}` and `{@literal X}`: the
+// prose is Markdown, so a `{@link}` becomes its target and `{@code}` a code
+// span. An unterminated tag is left as written rather than swallowing the rest.
+fn inline(text: string): string {
+  var out = "";
+  var rest = text;
+  while (true) {
+    let open = rest.indexOf("{@");
+    if (open < 0) {
+      out = out + rest;
+      break;
+    }
+    out = out + rest[0:open];
+    let tail = rest[open:len(rest)];
+    let close = tail.indexOf("}");
+    if (close < 0) {
+      out = out + tail;
+      break;
+    }
+    let inner = tail[2:close];
+    let space = inner.indexOf(" ");
+    let kind = space < 0 ? inner : inner[0:space];
+    let value = space < 0 ? "" : inner[(space + 1):len(inner)];
+    if (kind == "code") {
+      out = out + "`" + value + "`";
+    } else {
+      out = out + value;
+    }
+    rest = tail[(close + 1):len(tail)];
+  }
+  return out;
+}

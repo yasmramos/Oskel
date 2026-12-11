@@ -78,6 +78,20 @@ struct Param {
   bool variadic = false;
 };
 
+// A documentation comment (`/** ... */` or consecutive `///` lines) attached
+// to the declaration that follows it. `text` is normalized: the comment
+// markers and the per-line `*` gutter are stripped and the lines are joined
+// with `\n`. The body is Markdown, with JavaDoc-style tags (`@param`,
+// `@return`, ...) parsed by `oskeldoc`. Compile-time metadata only: the
+// bytecode never carries it.
+struct DocComment {
+  std::string text;
+  int line = 0;
+  int col = 0;
+
+  bool empty() const { return text.empty(); }
+};
+
 // The primitive type names accepted in an annotation. `any` opts out of
 // checking. `float` also accepts an int (numeric widening). `void` is a
 // return-only type (see `parseTypeAnnotation`). These names match
@@ -211,6 +225,7 @@ struct StructField {
   // (PHASE 6.8.1).
   int line = 1;
   int col = 1;
+  DocComment doc;
 };
 
 // One named value in an annotation use: `@Route(path = "/users")`.
@@ -451,6 +466,7 @@ struct LetStmt {
   // declaration is a direct child of a block with hoisted functions. -1 when
   // no slot was reserved. Compiler bookkeeping only; the parser leaves it -1.
   mutable int predeclaredSlot = -1;
+  DocComment doc;
 };
 
 // A `class` method's declared signature (PHASE 6.8.1). A method is stored in
@@ -484,6 +500,7 @@ struct ClassMethodInfo {
   bool callsSuperInit = false;
   int line = 1;
   int col = 1;
+  DocComment doc;
 };
 
 // A `class` declaration before the parser expands it into constructor and
@@ -506,6 +523,7 @@ struct ClassInfo {
   bool resolved = false;
   int line = 1;
   int col = 1;
+  DocComment doc;
 };
 
 // One operand of an `asm fn` instruction (PHASE 13). The parser keeps the
@@ -629,6 +647,7 @@ struct FnDeclStmt {
   // declaration is a direct child of a block with hoisted functions. -1 when
   // no slot was reserved. Compiler bookkeeping only; the parser leaves it -1.
   mutable int predeclaredSlot = -1;
+  DocComment doc;
 };
 
 // `struct Point { x: int; y: int; }` (PHASE 6.5). A data-only type: no
@@ -644,6 +663,7 @@ struct StructDeclStmt {
   // Type parameters of a generic struct (`struct Box<T> { value: T; }`,
   // post-1.0 generics). Compile-time metadata only: a value is still a plain map.
   std::vector<std::string> typeParams{};
+  DocComment doc;
 };
 
 // One member of an `enum` declaration. `value` is the folded integer value:
@@ -655,6 +675,7 @@ struct EnumMember {
   int64_t value = 0;
   int line = 1;
   int col = 1;
+  DocComment doc;
 };
 
 // `enum Color { RED, GREEN = 5, BLUE }` (PHASE 6.9). A scoped set of integer
@@ -665,6 +686,7 @@ struct EnumDeclStmt {
   std::vector<EnumMember> members;
   // `@Route(...) enum E { ... }`: compile-time metadata only.
   std::vector<AnnotationUse> annotations{};
+  DocComment doc;
 };
 
 // `@interface Name { field: type = default; ... }`. An annotation declaration
@@ -674,6 +696,7 @@ struct EnumDeclStmt {
 struct AnnotationDeclStmt {
   std::string name;
   std::vector<StructField> fields;
+  DocComment doc;
 };
 
 struct BlockStmt {
@@ -771,6 +794,7 @@ struct ImportStmt {
   Mode mode = Mode::Qualified;
   std::string alias;         // Qualified only: bound under this name instead
   std::vector<std::string> names;  // Selective only: the selected names
+  DocComment doc;
 };
 
 // One `case` of a `switch`. `values` holds the case labels, each a literal
@@ -809,6 +833,7 @@ struct SwitchStmt {
 struct ExternBlockStmt {
   std::string abi;                 // the ABI string literal, e.g. "C"
   std::vector<FnDeclStmt> decls;   // each `fn ...;`, all `isNative`
+  DocComment doc;
 };
 
 using StmtNode =

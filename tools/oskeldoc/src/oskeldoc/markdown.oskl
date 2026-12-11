@@ -1,0 +1,343 @@
+// Markdown rendering of the documentation model.
+//
+// The page is semantic Markdown, not HTML in a comment: a heading per
+// declaration, the prose as written, and the JavaDoc tags as small labelled
+// lists. It renders on GitHub, in an editor preview and in any static-site
+// generator without a stylesheet of its own.
+//
+// `renderModule` renders one model; `renderIndex` the landing page of a
+// directory; `warnings` reports a tag that names a parameter the function does
+// not have (and `@return` on a function that returns nothing).
+
+import oskeldoc.model as model;
+import oskeldoc.tags as tags;
+
+fn _tags(lines: array, doc: map): void {
+  let params = doc["params"];
+  if (len(params) > 0) {
+    lines.push("**Parameters**");
+    lines.push("");
+    for param in params {
+      let description = tags.inline(param["text"]);
+      if (description == "") {
+        lines.push("- `" + param["name"] + "`");
+      } else {
+        lines.push("- `" + param["name"] + "` — " + description);
+      }
+    }
+    lines.push("");
+  }
+  if (doc["returns"] != "") {
+    lines.push("**Returns** — " + tags.inline(doc["returns"]));
+    lines.push("");
+  }
+  if (doc["raises"] != "") {
+    lines.push("**Raises** — " + tags.inline(doc["raises"]));
+    lines.push("");
+  }
+  if (doc["since"] != "") {
+    lines.push("**Since** " + tags.inline(doc["since"]));
+    lines.push("");
+  }
+  if (doc["deprecated"] != "") {
+    lines.push("**Deprecated** — " + tags.inline(doc["deprecated"]));
+    lines.push("");
+  }
+  let see = doc["see"];
+  if (len(see) > 0) {
+    lines.push("**See also**");
+    lines.push("");
+    for entry in see {
+      lines.push("- " + tags.inline(entry));
+    }
+    lines.push("");
+  }
+  if (doc["example"] != "") {
+    lines.push("**Example**");
+    lines.push("");
+    lines.push(doc["example"]);
+    lines.push("");
+  }
+  for entry in doc["unknown"] {
+    lines.push("**@" + entry["tag"] + "** " + tags.inline(entry["text"]));
+    lines.push("");
+  }
+}
+
+fn _body(lines: array, doc: map): void {
+  let body = tags.inline(doc["body"]);
+  if (body != "") {
+    lines.push(body);
+    lines.push("");
+  }
+  _tags(lines, doc);
+}
+
+fn _fields(lines: array, fields: any): void {
+  if (type(fields) != "array" || len(fields) == 0) {
+    return;
+  }
+  lines.push("**Fields**");
+  lines.push("");
+  for field in fields {
+    var line = "- `" + model.text(field["name"]);
+    let t = model.text(field["type"]);
+    if (t != "") {
+      line = line + ": " + t;
+    }
+    line = line + "`";
+    let summary = tags.inline(tags.parse(model.text(field["doc"]))["body"]);
+    if (summary != "") {
+      line = line + " — " + summary.replace("\n", " ");
+    }
+    lines.push(line);
+  }
+  lines.push("");
+}
+
+fn _methods(lines: array, methods: any): void {
+  if (type(methods) != "array" || len(methods) == 0) {
+    return;
+  }
+  lines.push("**Methods**");
+  lines.push("");
+  for method in methods {
+    lines.push("#### `" + model.signature(method) + "`");
+    lines.push("");
+    _body(lines, tags.parse(model.text(method["doc"])));
+  }
+}
+
+fn _members(lines: array, members: any): void {
+  if (type(members) != "array" || len(members) == 0) {
+    return;
+  }
+  lines.push("**Members**");
+  lines.push("");
+  for member in members {
+    var line = "- `" + model.text(member["name"]) + "`";
+    if (member["value"] != nil && member["value"] != 0) {
+      line = line + " = " + str(member["value"]);
+    }
+    let summary = tags.inline(tags.parse(model.text(member["doc"]))["body"]);
+    if (summary != "") {
+      line = line + " — " + summary.replace("\n", " ");
+    }
+    lines.push(line);
+  }
+  lines.push("");
+}
+
+fn _sectionClasses(lines: array, decls: array): void {
+  let items = model.ofKind(decls, "class");
+  if (len(items) == 0) {
+    return;
+  }
+  lines.push("## Classes");
+  lines.push("");
+  for decl in items {
+    lines.push("### `" + model.text(decl["name"]) + "`");
+    lines.push("");
+    _body(lines, tags.parse(model.text(decl["doc"])));
+    _fields(lines, decl["fields"]);
+    _methods(lines, decl["methods"]);
+  }
+}
+
+fn _sectionStructs(lines: array, decls: array): void {
+  let items = model.ofKind(decls, "struct");
+  if (len(items) == 0) {
+    return;
+  }
+  lines.push("## Structs");
+  lines.push("");
+  for decl in items {
+    lines.push("### `" + model.text(decl["name"]) + "`");
+    lines.push("");
+    _body(lines, tags.parse(model.text(decl["doc"])));
+    _fields(lines, decl["fields"]);
+  }
+}
+
+fn _sectionEnums(lines: array, decls: array): void {
+  let items = model.ofKind(decls, "enum");
+  if (len(items) == 0) {
+    return;
+  }
+  lines.push("## Enums");
+  lines.push("");
+  for decl in items {
+    lines.push("### `" + model.text(decl["name"]) + "`");
+    lines.push("");
+    _body(lines, tags.parse(model.text(decl["doc"])));
+    _members(lines, decl["members"]);
+  }
+}
+
+fn _sectionAnnotations(lines: array, decls: array): void {
+  let items = model.ofKind(decls, "annotation");
+  if (len(items) == 0) {
+    return;
+  }
+  lines.push("## Annotations");
+  lines.push("");
+  for decl in items {
+    lines.push("### `@" + model.text(decl["name"]) + "`");
+    lines.push("");
+    _body(lines, tags.parse(model.text(decl["doc"])));
+    _fields(lines, decl["fields"]);
+  }
+}
+
+fn _sectionInterfaces(lines: array, decls: array): void {
+  let items = model.ofKind(decls, "interface");
+  if (len(items) == 0) {
+    return;
+  }
+  lines.push("## Interfaces");
+  lines.push("");
+  for decl in items {
+    lines.push("### `" + model.text(decl["name"]) + "`");
+    lines.push("");
+    _body(lines, tags.parse(model.text(decl["doc"])));
+    _methods(lines, decl["methods"]);
+  }
+}
+
+fn _sectionFunctions(lines: array, decls: array): void {
+  let items = model.ofKind(decls, "function");
+  if (len(items) == 0) {
+    return;
+  }
+  lines.push("## Functions");
+  lines.push("");
+  for decl in items {
+    lines.push("### `" + model.signature(decl) + "`");
+    lines.push("");
+    _body(lines, tags.parse(model.text(decl["doc"])));
+  }
+}
+
+fn _sectionVariables(lines: array, decls: array): void {
+  let items = model.ofKind(decls, "variable");
+  if (len(items) == 0) {
+    return;
+  }
+  lines.push("## Constants and variables");
+  lines.push("");
+  for decl in items {
+    lines.push("### `" + model.text(decl["name"]) + "`");
+    lines.push("");
+    var meta = model.text(decl["binding"]);
+    let t = model.text(decl["type"]);
+    if (t != "") {
+      if (meta != "") {
+        meta = meta + " · ";
+      }
+      meta = meta + "`" + t + "`";
+    }
+    if (meta != "") {
+      lines.push(meta);
+      lines.push("");
+    }
+    _body(lines, tags.parse(model.text(decl["doc"])));
+  }
+}
+
+fn _sectionExtern(lines: array, decls: array): void {
+  let items = model.ofKind(decls, "extern");
+  if (len(items) == 0) {
+    return;
+  }
+  lines.push("## C bindings");
+  lines.push("");
+  for decl in items {
+    let functions = decl["functions"];
+    if (type(functions) != "array") {
+      continue;
+    }
+    for entry in functions {
+      lines.push("### `" + model.signature(entry) + "`");
+      lines.push("");
+      _body(lines, tags.parse(model.text(entry["doc"])));
+    }
+  }
+}
+
+fn renderModule(document: any, name: string): string {
+  let lines = [];
+  lines.push("# " + name);
+  lines.push("");
+  let moduleDoc = tags.parse(model.text(document["moduleDoc"]));
+  if (moduleDoc["body"] != "") {
+    lines.push(tags.inline(moduleDoc["body"]));
+    lines.push("");
+  }
+  let decls = model.declarations(document);
+  _sectionClasses(lines, decls);
+  _sectionStructs(lines, decls);
+  _sectionEnums(lines, decls);
+  _sectionAnnotations(lines, decls);
+  _sectionInterfaces(lines, decls);
+  _sectionFunctions(lines, decls);
+  _sectionVariables(lines, decls);
+  _sectionExtern(lines, decls);
+  return lines.join("\n") + "\n";
+}
+
+fn renderIndex(entries: array): string {
+  let lines = ["# Documentation", ""];
+  for entry in entries {
+    var line = "- [" + entry["module"] + "](" + entry["module"] + ".md)";
+    let summary = entry["summary"];
+    if (summary != "") {
+      line = line + " — " + summary;
+    }
+    lines.push(line);
+  }
+  return lines.join("\n") + "\n";
+}
+
+fn _check(out: array, decl: any): void {
+  let doc = tags.parse(model.text(decl["doc"]));
+  let params = decl["params"];
+  for tagged in doc["params"] {
+    var found = false;
+    if (type(params) == "array") {
+      for actual in params {
+        if (actual["name"] == tagged["name"]) {
+          found = true;
+        }
+      }
+    }
+    if (!found) {
+      out.push("'@param " + tagged["name"] + "' names no parameter of '" +
+        model.text(decl["name"]) + "'");
+    }
+  }
+  let returns = model.text(decl["returnType"]);
+  if (doc["returns"] != "" && (returns == "" || returns == "void")) {
+    out.push("'@return' on '" + model.text(decl["name"]) + "', which returns nothing");
+  }
+}
+
+// A tag that does not match the declaration: a `@param` naming a parameter the
+// function does not have, or `@return` on a function that returns nothing. The
+// caller decides whether to warn or to fail; the text names the declaration.
+fn warnings(document: any): array {
+  let out = [];
+  for decl in model.declarations(document) {
+    let kind = model.text(decl["kind"]);
+    if (kind == "function") {
+      _check(out, decl);
+    } else if (kind == "class" || kind == "interface") {
+      let methods = decl["methods"];
+      if (type(methods) == "array") {
+        for method in methods {
+          _check(out, method);
+        }
+      }
+    }
+  }
+  return out;
+}

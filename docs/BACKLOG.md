@@ -40,8 +40,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 17 | Arena (`src/frontend/native/arena.cpp`) | 0 | 0 | 0 | 0 | 3 | 0 |
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 11 | 4 |
-| 20 | Tooling and project | 0 | 0 | 8 | 2 | 19 | 10 |
-| | **Total** | **0** | **10** | **43** | **28** | **174** | **81** |
+| 20 | Tooling and project | 0 | 0 | 9 | 2 | 19 | 11 |
+| | **Total** | **0** | **10** | **44** | **28** | **174** | **82** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1300,3 +1300,10 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     sync (`change: 2`) is implemented, including UTF-16 range application, and
     `initializationOptions`/`workspace/didChangeConfiguration` set the
     `OSKEL_MODULE_ROOT` and `OSKEL_PACKAGES` roots through the ABI.
+
+23. **[P2]** `oskeldoc` renders Markdown, a semantic HTML page and the JSON
+    model. Remaining: a generated `docs/std/` tree checked in by a test, so the
+    standard library stays documented; the HTML renderer's Markdown subset
+    (tables and nested lists are left as text); and a `.oskc` mode, which needs
+    the model serialized in the image -- doc comments are compile-time metadata
+    and the bytecode contract deliberately does not carry them.

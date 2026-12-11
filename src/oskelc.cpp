@@ -21,6 +21,7 @@ const char* kUsage =
     "  oskelc <file.oskl> [-o <out>]   compile to a native binary (AOT)\n"
     "  oskelc -c <file.oskl> [-o <out>]  compile to a portable .oskc image\n"
     "  oskelc --list-tests <file.oskl> [-o <out>]  list top-level @Test names\n"
+    "  oskelc --docs-json <file.oskl> [-o <out>]  write the documentation model\n"
     "  oskelc --dump-liveness <file.oskl> [-o <out>]  registers live at each instruction\n"
     "  oskelc --dump-register-plan <file.oskl> [-o <out>]  the allocation those live sets give\n"
     "  oskelc <file.oskc> [-o <out>]   build a native binary from a .oskc image\n"
@@ -100,6 +101,20 @@ int main(int argc, char **argv) {
           std::vector<std::string>(arguments.begin() + static_cast<std::ptrdiff_t>(i + 1),
                                    arguments.end()),
           argv[0], "oskelc", kUsage);
+    }
+  }
+
+  // `--docs-json` is a front-end-only query: parse the file and write the doc
+  // comments attached to its declarations, with no lowering. The flag is
+  // removed from the arguments so `-o` may appear on either side of it.
+  for (size_t i = 0; i < arguments.size(); ++i) {
+    if (arguments[i] == "--docs-json") {
+      std::vector<std::string> docsArguments;
+      docsArguments.reserve(arguments.size() - 1);
+      for (size_t j = 0; j < arguments.size(); ++j) {
+        if (j != i) docsArguments.push_back(arguments[j]);
+      }
+      return runDocsCommand(docsArguments, argv[0], "oskelc", kUsage);
     }
   }
 
