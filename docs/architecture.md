@@ -21,28 +21,31 @@ its counts go stale. This file is the description that is meant to stay true.
 ## 1. The shape of the system
 
 ```text
-.oskl source
-   │  lexer          tokens
-   │  parser         AST
-   │  compiler       Bytecode (register code + constants + protos)
-   ▼
- .oskc image ─────────────────────────────────────────────┐
-   │                                                      │
-   ├─ VM          (the development engine, `oskel`)       │  same observable
-   ├─ JIT         (hot protos inside the VM)              │  behaviour on
-   ├─ AOT x86-64  (`oskel build`)                         │  every engine
-   └─ WASM        (`oskel build --target wasm32-…`)       │
+ .oskl ──lexer──► tokens ──parser──► AST ──compiler──► Bytecode ──write──► .oskc
+                                                          │
+          ┌───────────────────────────────────────────────┼──────────────────────────────┐
+          ▼                                               ▼                              ▼
+ ┌──────────────────────┐                    ┌─────────────────────────┐      ┌────────────────────┐
+ │ VM  (`oskel`)        │                    │ AOT  (`oskelc`)         │      │ WASM               │
+ │ the reference engine │                    │ x86-64, freestanding or │      │ wasm32 module      │
+ │ + JIT for hot protos │                    │ hosted, per target      │      │ + a JS/WASI host   │
+ └──────────────────────┘                    └─────────────────────────┘      └────────────────────┘
+   the runtime in C++                          the runtime as emitted        the runtime as emitted
+                                               machine code                   instructions
 ```
+
+What the three consumers **share**: the lexer, the parser, the compiler, the
+`Bytecode` and its `.oskc` form, the value vocabulary (§3), the target model
+(`include/native/target.h`), the FFI class model (`include/ffi_types.h`) and
+every test fixture. What each one **re-implements**: the execution loop, the
+allocator and the collector, the builtin bodies, the error formatting and the
+entry prelude. That split is deliberate — the front end is the contract, the
+runtime is the implementation — and it is why a parity fixture compares
+*outputs* rather than internals.
 
 Three engines, one language. The VM is the **reference**: when two engines
 disagree, the VM's answer is the one that is right, and the divergence is a bug
 in the other engine (`DEVELOPMENT.md` §3, `AGENTS.md` "VM/AOT parity").
-
-The engines do not share an execution core. They share the **front end**
-(`src/frontend/`), the **value vocabulary** (`src/core/value.h`) and the
-**contracts** this document describes. Each backend re-implements the runtime
-in its own terms: the VM in C++, the AOT backend as emitted machine code, WASM
-as emitted instructions over a linear-memory heap.
 
 ### Sources of truth
 
@@ -91,8 +94,20 @@ means retiring one first (`DEVELOPMENT.md` §3.3). The instruction is
 `{op, a, b, c, jump, d, e, line, col}`: a register triple plus a jump target,
 with `d`/`e` used only by `ITER` and the position used only for diagnostics.
 
+A call is the shape that explains the encoding. `print("hi");` compiles to
+
+```text
+GETGLOBAL R0, K0   ; R0 = globals["print"]   (K0 is the string constant "print")
+LOADK     R1, K1   ; R1 = "hi"
+CALL      R0, 1    ; call R0 with b = 1 argument, read from R[a+1 .. a+b]
+```
+
+The callee slot and its arguments are one contiguous window, so the VM copies
+nothing and the native backend reads the arguments straight out of the caller's
+register file (§4.1).
+
 **The image** (`.oskc`) is the bytecode on disk, versioned, little-endian and
-validated on load — see §5.5.
+validated on load — see §5.4.
 
 ---
 
@@ -132,6 +147,22 @@ Two native tags exist that a program never sees:
 string, container, closure, range, error or pointer holds a `Ref<T>` handle to
 a refcounted object.
 
+```cpp
+// src/core/value.h — the hosted value (16 bytes on a 64-bit host).
+struct Value {
+  VType tag;                     // Nil, Bool, Int, Float, Double, Str, ...
+  union Storage {
+    bool      boolean;
+    int64_t   integer;
+    double    number;            // `float` too: stored widened, rounded on read
+    StringPtr string;            // Ref<String>, a refcounted handle
+    ArrayPtr  array;
+    MapPtr    map;
+    // ErrorPtr, FuncPtr, RangePtr, PtrPtr
+  } data;
+};
+```
+
 `RefCounted` has an **atomic** reference count — a value can cross a thread
 boundary — and a per-type `destroy` function pointer instead of a virtual
 destructor, so the object has no vtable and a `Ref<T>` released through the
@@ -144,6 +175,23 @@ pending list, so tearing down a deep structure costs constant C++ stack.
 copyable: it is passed and returned in two registers, and a runtime helper takes
 and returns one without touching memory. The layout is frozen next to the tags
 because machine code depends on it.
+
+```cpp
+// include/native/value.h
+struct AotValue {
+  std::uint64_t tag;      // AotTag
+  std::uint64_t payload;  // int64, IEEE-754 bits, or a pointer to the object
+};
+static_assert(sizeof(AotValue) == 16,
+              "AotValue must be 16 bytes to be passed and returned in two registers");
+
+enum class AotTag : std::uint64_t {
+  Nil = 0, Bool = 1, Int = 2, Float = 3, Double = 4, Str = 5,
+  Func = 6, Array = 7, Map = 8, Range = 9, Error = 10, Ptr = 11,
+  Unset = 12,    // a global slot nobody assigned — not the same as nil
+  Unbound = 13,  // a method body in a shared table — never reaches the program
+};
+```
 
 `Float` and `Double` carry the **IEEE-754 bit pattern**, never a reinterpreted
 integer: a helper moves the payload into an xmm register with `movq`. A `Float`
@@ -439,7 +487,7 @@ A target is `(arch, os, abi)`; a **link mode** decides how the image is closed.
 | `x86_64-macos-sysv` | ❌ | ✅ default | Mach-O + ad-hoc signature |
 | `x86_64-bare-metal` | ✅ multiboot kernel | ❌ | flat image + `.bss` |
 | `wasm32-freestanding-wasm` | ✅ | ❌ | `.wasm` module |
-| `aarch64-macos-aapcs64` | ❌ | ❌ (lowering incomplete) | Mach-O (object + linker only) |
+| `aarch64-macos-aapcs64` | ❌ | ❌ (no collections, floats or printing yet, §6.7) | Mach-O (object + linker) |
 
 An unsupported pair is **reported**, never emitted. macOS has no freestanding
 image, so `oskel build` defaults to hosted there and an explicit
@@ -500,12 +548,27 @@ determinism contract testable.
 
 ### 6.7 arm64 today
 
-`include/native/arm64.h` has an encoder with two-pass labels, the Mach-O object
-writer and linker accept `aarch64-macos-aapcs64`, and
-`arm64::lowerArm64Program` lowers functions, closures, scalars, globals, calls
-and `print`. The CLI still rejects the target because the runtime is
-incomplete; a shape the lowering cannot handle throws instead of emitting a
-wrong image.
+The object, the container and part of the runtime are in the tree; the target is
+not enabled yet, and the CLI rejects `aarch64-macos-aapcs64` with a dedicated
+message and exit 65 rather than emit an incomplete image.
+
+- `include/native/arm64.h` is a standalone encoder with two-pass labels, and
+  `arm64_codegen_test` pins every word against an independent assembler.
+- `buildRelocatableObject(Target::macArm64(), …)` and `linkMachOExecutable`
+  accept the target (`CPU_TYPE_ARM64`, a 12-byte `adrp`/`ldr`/`br` stub per
+  import, `BRANCH26`/`UNSIGNED` relocations).
+- `arm64::lowerArm64Program` lowers the runtime helpers, `oskel_call`, `print`,
+  the globals table, `main`, functions and closures (arity check, parameter
+  binding, recursion, captures through a shared cell), `==`/`!=` over `int`,
+  `bool`, `nil`, `string` and function identity, and the `, got N` suffix on a
+  wrong-arity message; `arm64_runtime_test` runs those fixtures on an Apple
+  Silicon host.
+- **Still missing:** the variadic tail, collections, `float`/`double`
+  arithmetic and printing, and `str`/`repr` of a function. A shape the lowering
+  cannot handle throws instead of emitting a wrong image.
+
+The plan is [`phase10-arm64-design.md`](phase10-arm64-design.md); the live gap
+list is the end of [`BACKLOG.md`](BACKLOG.md) §6 item 30.
 
 ---
 
