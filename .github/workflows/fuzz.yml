@@ -50,6 +50,17 @@ jobs:
           ./fuzz_parser -max_total_time=180 -print_final_stats=1
           -artifact_prefix=./ ../tests/fuzz/corpus
 
+      # The grammar generator is the deterministic half: every program it
+      # prints must compile, run and agree with the compiled image. A pull
+      # request walks 40 seeds (`oskel.generated_programs`); the weekly run
+      # walks 200, which is where a rarer shape shows up.
+      - name: Generate and run programs from the grammar
+        run: |
+          cmake --build build-fuzz --target oskel oskelc -j4
+          cmake -DOSKEL="$PWD/build-fuzz/oskel" -DROOT="$PWD" \
+            -DSEEDS=200 -DNATIVE=ON \
+            -P tests/check_generated_programs.cmake
+
       - name: Upload the reproducers
         if: failure()
         uses: actions/upload-artifact@v4

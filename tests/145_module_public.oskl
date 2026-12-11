@@ -1,0 +1,18 @@
+// `@Public` is the one way to export a top-level name that starts with `_`
+// (BACKLOG §3 #14). A `_` name without it stays private and cannot be
+// imported, which `tests/errors/module_private_import.oskl` pins.
+import modules.public_surface as surface;
+import { _answer, _greeting, _counter, PUBLIC, bump } from modules.public_surface;
+
+assertEq(_answer(), 42);
+assertEq(_greeting, "hi");
+assertEq(_counter, 0);
+assertEq(PUBLIC, "public");
+assertEq(bump(), 1);
+assertEq(bump(), 2);
+assertEq(surface._answer(), 42);
+assertEq(surface._greeting, "hi");
+
+// The table stores the value each binding had at module load, so the exported
+// `_counter` stays 0 while the module's own copy advances through `bump`.
+assertEq(_counter, 0);

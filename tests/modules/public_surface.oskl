@@ -1,0 +1,21 @@
+// `@Public` exports a top-level name that starts with `_`; every other `_`
+// name stays private to the module (BACKLOG §3 #14).
+
+@Public fn _answer(): int {
+  return 42;
+}
+
+@Public let _greeting: string = "hi";
+
+@Public var _counter: int = 0;
+
+const PUBLIC: string = "public";
+
+fn _hidden(): int {
+  return 7;
+}
+
+fn bump(): int {
+  _counter = _counter + 1;
+  return _counter;
+}

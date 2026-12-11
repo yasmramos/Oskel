@@ -216,6 +216,22 @@ the ones that only ever had a one-line record.
    `warnings_` per warning (O(n²) with many overflowing consts). A
    `warningKeys_` set now dedupes in O(log n) and the output order is unchanged.
 
+7. **[P2]** The unary overflow warning read its position off the wrapping
+   `Expr` while the binary case read the operator's (`BinaryExpr::opLine`/
+   `opCol`), so the two agreed only because `parseUnary` happened to build the
+   wrapper with the operator's position. `UnaryExpr` now carries `opLine`/
+   `opCol` like `BinaryExpr`, `parseUnary` fills them, and both warnings read
+   the node instead of the wrapper.
+   `tests/filecheck/overflow_warning.oskl` pins the operator column in both
+   shapes.
+
+8. **[P3]** `parseRange` already rejected `1..2..3` with
+   `range bounds cannot be ranges (use a variable for a chained range)`, and
+   the suggested form (`let first = 1..2; let second = first..3;`) compiles, so
+   the item was stale: the suggestion had shipped and nothing pinned it.
+   `tests/filecheck/chained_range.oskl` pins the message, the position and the
+   caret.
+
 ### 3. Compiler (`src/frontend/compiler.cpp`)
 
 16. **[P3]** `compileReplEntry` handles a comment-only entry (empty
@@ -511,6 +527,8 @@ numbers are stable and never reused.
 - #3 — `parseSwitch` accepts only literals and ranges as `case` labels; a `const` label (`case FOO:`) fails. (closed).
 - #4 — `parseImport` did not reject `from` being a user variable, so `import { x } from from;` was ambiguous, and `import m.from;` silently resolved a... (closed).
 - #5 — `parseProgram` pre-scanned `structNames_` without requiring `struct` to be followed by `{`, so a malformed declaration was either registered... (closed).
+- #7 — the unary overflow warning read the wrapper's position while the binary case read the operator's; `UnaryExpr` now carries `opLine`/`opCol` like `BinaryExpr`, and a FileCheck case pins both columns. (closed).
+- #8 — `parseRange` already suggested the alternative ("use a variable for a chained range") and the suggested form compiles; the item was stale, and `tests/filecheck/chained_range.oskl` pins the message. (closed).
 - #17 — User-defined annotations landed (`@interface`, docs/language.md §7.8): named fields with an optional type and default, validated against each use (unknown field, duplicate, missing required field, non-constant value, wrong type), compile-time metadata only so the bytecode is identical with and without them. (closed).
 
 ### 3. Compiler (`src/frontend/compiler.cpp`)
@@ -524,6 +542,9 @@ numbers are stable and never reused.
 - #7 — `compileCatch` does not emit `emitDeferredBlocks` on the fallback path; whether a fallback block's `defer` runs was undefined. (closed).
 - #8 — `compileExternBlock` does not reject a symbol that collides with a builtin (`print`, `len`, ...), which then shadows it silently. (closed).
 - #18 — Unions have no consumer: flow-sensitive narrowing landed on `type`/`isError`/`nil` checks in an `if`, so a union alternative can be used where a single type is required (docs/language.md §4.5). (closed).
+- #14 — `@Public` exports a top-level `_`-prefixed name: the module table, the symbol list a selective import validates and the `@Deprecated` propagation all honour it (docs/language.md §7.7.2). (closed).
+- #15 — The `compileStructLiteral` comment now says the map follows the declaration order, not the literal's order. (closed).
+- #17 — The REPL entry split is structural (try an expression, fall back to a program) instead of the `isStatementStart` keyword heuristic; `repl.entries` covers declarations and expressions. (closed).
 
 ### 5. JIT (`src/runtime/jit/jit.cpp`)
 
@@ -740,7 +761,7 @@ numbers are stable and never reused.
 
 ### 19. Tests
 
-- #1 — Widen the curated AOT parity list. A sweep of the 108 `tests/*.oskl` scripts no CMake target named found 96 that already agreed with the VM and three that did not (`44_range_length`: `len(range)` overflowed where `.length` saturated; `58_classes` and `61_class_field_typo`: the class-field error was a fixed "class instance has no such field"). All three are fixed, and all 96 are registered through `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which is what makes the sweep a gate instead of an exercise. The thirteen scripts that stay unregistered, and why: `29_extern_c`, `31_ffi_struct`, `32_ffi_callback`, `33_extern_single`, `53_ffi_variadic`, `54_extern_float_args` and `54_ffi_win32` are freestanding `extern "C"` programs (their hosted counterparts are `native_build_extern_*`, and `oskel.build_extern_error` pins the refusal); `72_net_async` and `72_http_client_roundtrip` import modules that need a hosted binary, and `87_std_thread` does too; `import_short_name_conflict` is a compile-error fixture with no program to run; `std_test_failure` exits 1 on purpose (it drives the framework's failure path); and `23_pcall` reads a never-assigned global, which the AOT backend rejects at compile time instead of raising at run time, so `pcall` cannot catch it -- a deliberate static check, documented in `DEVELOPMENT.md`. `73_async_event_loop` is registered now that Windows waits on real descriptors.
+- #1 — Widen the curated AOT parity list. A sweep of the 108 `tests/*.oskl` scripts no CMake target named found 96 that already agreed with the VM and three that did not (`44_range_length`: `len(range)` overflowed where `.length` saturated; `58_classes` and `61_class_field_typo`: the class-field error was a fixed "class instance has no such field"). All three are fixed, and all 96 are registered through `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which is what makes the sweep a gate instead of an exercise. The thirteen scripts that stay unregistered, and why: `29_extern_c`, `31_ffi_struct`, `32_ffi_callback`, `33_extern_single`, `53_ffi_variadic`, `54_extern_float_args` and `114_ffi_win32` are freestanding `extern "C"` programs (their hosted counterparts are `native_build_extern_*`, and `oskel.build_extern_error` pins the refusal); `134_net_async` and `133_http_client_roundtrip` import modules that need a hosted binary, and `87_std_thread` does too; `import_short_name_conflict` is a compile-error fixture with no program to run; `std_test_failure` exits 1 on purpose (it drives the framework's failure path); and `23_pcall` reads a never-assigned global, which the AOT backend rejects at compile time instead of raising at run time, so `pcall` cannot catch it -- a deliberate static check, documented in `DEVELOPMENT.md`. `73_async_event_loop` is registered now that Windows waits on real descriptors.
   `export_fn` is unregistered too: the AOT backend has no C entry point for it
   yet, and `oskel.build_rejects_export_fn` pins that refusal instead. (closed).
 - #2 — Add an AOT test that `try`/`catch` catches an error, `pcall` recovers, `error()` works and structural equality matches the VM. (closed).
