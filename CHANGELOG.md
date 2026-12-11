@@ -41,6 +41,13 @@ may change between minor versions.
   around a button, `SplitLayout` with a divider and `Overlay` with a fixed
   badge. `tests/native_build_ui_layout_gallery.oskl` pins their geometry,
   hit testing and click path on the VM, `oskel build` and WebAssembly.
+- **Composition layout containers.** `std.ui.layout` adds `BorderLayout`
+  (north/south/west/east/center), `DockLayout` (ordered `Edge` docking),
+  `FlowLayout` (wrapping lines with a separate line gap) and
+  `AspectRatioLayout` (one child locked to a width-to-height ratio). They are
+  pure Oskel over the portable surface; `examples/ui/layout_containers.oskl`
+  shows all four and `tests/native_build_ui_layout_containers.oskl` pins their
+  geometry on the VM, `oskel build` and WebAssembly.
 - **`JsonLines` in `std.json`.** A newline-framed reader over chunks:
   `feed(text)`, `hasNext()`, `next()`, `close()` and `eof()`, so JSON Lines
   (NDJSON) is parsed one value at a time; a chunk may split a line anywhere and

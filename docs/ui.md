@@ -52,13 +52,21 @@ an `Expander`, a `TreeView` and an `Image` placeholder on one dark surface.
 
 ![Oskel widget batch 4](../examples/ui/screenshots/widgets_batch4.png)
 
-`examples/ui/layouts.oskl` puts every layout container on one page:
+`examples/ui/layouts.oskl` puts the six core layout containers on one page:
 `FlexLayout` with grow, `GridLayout` with equal columns, `StackLayout` with a
 badge over a base layer, `CenterLayout` around a button, `SplitLayout` with a
 divider and `Overlay` with a fixed badge, all on the dark theme. The page shell
 itself is a flex column over a grid.
 
 ![Oskel layouts](../examples/ui/screenshots/layouts.png)
+
+`examples/ui/layout_containers.oskl` adds the four composition containers:
+a `BorderLayout` with north, south, west, east and center regions, a
+`DockLayout` that docks top, bottom, left and right before filling the rest, a
+`FlowLayout` that wraps a row of badges, and an `AspectRatioLayout` that keeps
+a 16:9 panel centered.
+
+![Oskel layout containers](../examples/ui/screenshots/layout_containers.png)
 
 `examples/ui/sparkline.oskl` shows two trend cards and a full-width line over
 the dark theme: a line sparkline for requests, a bar sparkline for errors and a
@@ -112,7 +120,8 @@ own class module under `std/ui/widgets/`, the two contracts live in
 `std/ui/widgets/contracts.oskl`, and the primitives and tree traversal they
 share live in `std/ui/widgets/internal.oskl`. Layout containers live in
 `std/ui/layout.oskl`; `FlexLayout`, `GridLayout`, `StackLayout`, `Overlay`,
-`CenterLayout` and `SplitLayout` are the current ones, over a shared `Layout`
+`CenterLayout`, `SplitLayout`, `BorderLayout`, `DockLayout`, `FlowLayout` and
+`AspectRatioLayout` are the current ones, over a shared `Layout`
 base. The design tokens live in `std/ui/theme.oskl`, the animation primitives
 in `std/ui/animation.oskl`, and the browser event bridge in
 `std/ui/browser.oskl`. `import std.ui as ui;` and `import std.ui.*;` keep
@@ -468,6 +477,10 @@ they are not part of the public API and are not documented for users.
 | `Overlay(children)` | viewport-filling layer container; every child gets the whole inner box, later children paint on top and hit testing walks in reverse paint order. Use it as the one `Window` overlay when a modal, a toast and a tooltip must share a frame; `add(child, x, y)` places a later child at a fixed offset instead of filling the box, and `withPadding(px)` insets it. Unlike `StackLayout` it fills the viewport |
 | `CenterLayout(child)` | one child centered in the box; `withAlignment(horizontal, vertical)` chooses `START`, `CENTER`, `END` or `STRETCH` per axis, and `withPadding(px)` insets the box. See [CenterLayout](#centerlayout) |
 | `SplitLayout(direction, first, second)` | two panes split by `ratio` percent along `direction` (`ROW` or `COLUMN`); `withRatio(percent)`, `withGap(px)`, `withDivider(bool)`, `withDividerColor(color)` and `withPadding(px)` configure it. See [SplitLayout](#splitlayout) |
+| `BorderLayout(center)` | five named regions: `withNorth(child)`, `withSouth(child)`, `withWest(child)`, `withEast(child)` and `withCenter(child)`. North and south span the width, west and east take the middle band, and the center fills the rest; a missing region collapses. `withGap(px)` separates regions. See [BorderLayout](#borderlayout) |
+| `DockLayout()` | ordered edge container; `add(child, layout.Edge.TOP/BOTTOM/LEFT/RIGHT/FILL)` docks each child to the current rectangle in insertion order, and `withGap(px)` separates regions. Add the `FILL` child last. See [DockLayout](#docklayout) |
+| `FlowLayout(children)` | left-to-right flow that wraps at the available width; `withGap(px)` separates items, `withLineGap(px)` separates lines, and `withJustify`/`withAlign` position each line. See [FlowLayout](#flowlayout) |
+| `AspectRatioLayout(ratio, child)` | one child constrained to `width / height = ratio`; `withRatio(ratio)` and `withAlignment(horizontal, vertical)` configure it. See [AspectRatioLayout](#aspectratiolayout) |
 | `Padding(all, child)` | inset one child |
 | `Panel(background, padding, child)` | filled surface around one child; `Panel(...).withSize(width, height)` pins either dimension (0 leaves it measured), so a row of cards can share one width |
 | `Card(title, child)` | bordered surface with a title strip above one child; `withPadding(px)`, `withSize(width, height)` and `withStyle(background, borderColor, titleColor, titleBackground)` adjust it. The title strip is 28 px, the heading is inset by `titleInset` (12 px) and the child fills the rest below it, so `withPadding(0)` keeps the heading off the border |
@@ -832,6 +845,99 @@ children on the main axis and the larger child on the cross axis; `place`
 resolves the actual panes. A split paints nothing except the optional divider
 and walks like a `Column` for focus, hit testing, pointer state and scrolling.
 
+### BorderLayout
+
+`std.ui.layout.BorderLayout` names five regions instead of relying on child
+order. North and south span the full inner width, west and east take the middle
+band, and the center fills what is left.
+
+```oskel
+let page = layout.BorderLayout(content)
+  .withNorth(toolbar)
+  .withSouth(status)
+  .withWest(sidebar)
+  .withEast(inspector)
+  .withGap(8)
+  .withPadding(12);
+```
+
+`withNorth`, `withSouth`, `withWest`, `withEast` and `withCenter` replace one
+region at a time; passing `nil` removes it, and a missing region collapses so
+the others take its space. Every region stretches across the other axis.
+`withGap(px)` separates adjacent regions and `withPadding(px)` insets the whole
+box. `measure` reports the natural size from the widest horizontal band and the
+tallest vertical stack; `place` resolves the actual rectangles. It paints
+nothing and walks like a `Column` for focus, hit testing, pointer state and
+scrolling.
+
+### DockLayout
+
+`std.ui.layout.DockLayout` docks each child to an edge of the rectangle left by
+the previous children. It is the ordered version of `BorderLayout`, useful for
+application shells.
+
+```oskel
+let shell = layout.DockLayout()
+  .add(menuBar, layout.Edge.TOP)
+  .add(statusBar, layout.Edge.BOTTOM)
+  .add(sidebar, layout.Edge.LEFT)
+  .add(inspector, layout.Edge.RIGHT)
+  .add(content, layout.Edge.FILL)
+  .withGap(8);
+```
+
+`add(child, edge)` takes `layout.Edge.TOP`, `BOTTOM`, `LEFT`, `RIGHT` or
+`FILL`. Insertion order is layout order: a top child consumes height across the
+current width, a left child consumes width across the current height, and a
+`FILL` child receives the rectangle left after the edges already added. Add the
+fill child last, and add top/bottom before left/right when the side rails must
+stop above the footer. `withGap(px)` separates every region and
+`withPadding(px)` insets the box. It paints nothing and walks like a `Column`
+for focus, hit testing, pointer state and scrolling.
+
+### FlowLayout
+
+`std.ui.layout.FlowLayout` places children left to right and wraps at the
+available width. It has no grow or shrink: every child keeps its measured
+width, which makes it the right container for chips, tags and toolbar groups.
+
+```oskel
+let tags = layout.FlowLayout([
+  ui.Badge("UI"),
+  ui.Badge("Compiler"),
+  ui.Badge("Runtime"),
+]).withGap(8).withLineGap(6)
+  .withJustify(layout.Justify.START)
+  .withAlign(layout.Align.CENTER);
+```
+
+`withGap(px)` separates items on a line and `withLineGap(px)` separates the
+lines. `withJustify(justify)` uses the same `Justify` enum as `FlexLayout` to
+distribute each line's free space, and `withAlign(align)` uses the `Align` enum
+to position each item inside its line (`STRETCH` fills the line height).
+`measure` reports the widest line and the stacked line heights; `place`
+resolves the actual lines. It paints nothing and walks like a `Column` for
+focus, hit testing, pointer state and scrolling.
+
+### AspectRatioLayout
+
+`std.ui.layout.AspectRatioLayout` constrains one child to a width-to-height
+ratio.
+
+```oskel
+let cover = layout.AspectRatioLayout(16.0 / 9.0, image)
+  .withAlignment(layout.Align.CENTER, layout.Align.CENTER)
+  .withPadding(8);
+```
+
+`ratio` is `width / height`, so `2.0` is twice as wide as it is tall.
+`withRatio(ratio)` replaces it and a non-positive value falls back to `1.0`.
+`measure` starts from the child's measured width and derives the height;
+`place` fits the ratio inside the frame the parent gives it, then
+`withAlignment(horizontal, vertical)` positions the result with the same
+`Align` enum as `CenterLayout`. It paints nothing and walks like a `Padding`
+for focus, hit testing, pointer state and scrolling.
+
 ### Application widgets
 
 The application layer adds a selector, a tab body, a loading indicator and the
@@ -1114,6 +1220,7 @@ build.
 | `native_build_ui_input_wheel` / `oskel.build_binary_ui_input_wheel` / `oskel.build_wasm_ui_input_wheel` | A wheel over an overflowing `Input` moves its viewport without moving the caret, clamps at both ends, survives a relayout, and lets the next edit bring the caret back; a field with no overflow passes the wheel to its enclosing `Scroll`. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_layout` / `oskel.build_binary_ui_layout` / `oskel.build_wasm_ui_layout` | `FlexLayout`, `GridLayout` and `StackLayout` measure and place rows, columns, grids, overlays, grow, shrink, basis, every `justify`, `align` and `alignContent` mode, wrapping, padding, disabled propagation, focus, hit testing, stack hit order and scrolling on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_layout_gallery` / `oskel.build_binary_ui_layout_gallery` / `oskel.build_wasm_ui_layout_gallery` | The six layout containers composed on one page: flex growth in a 1:2 ratio, grid cells sharing the inner width, `StackLayout` `END` alignment, `CenterLayout` centering, `SplitLayout` ratio and divider, `Overlay` filling its frame and placing an `add` child at a fixed offset, plus hit testing and the click path through the nested tree. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
+| `native_build_ui_layout_containers` / `oskel.build_binary_ui_layout_containers` / `oskel.build_wasm_ui_layout_containers` | `BorderLayout` places its five named regions and collapses a missing one, `DockLayout` consumes top, bottom, left and right before filling the rest, `FlowLayout` wraps a third 80 px item to a second line with its own line gap, and `AspectRatioLayout` fits a 2:1 child inside a 300x200 frame and centers it. The fixture also checks the click path through the border center. It runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_controls` / `oskel.build_binary_ui_controls` / `oskel.build_wasm_ui_controls` | `DoubleSlider` maps the pointer, drag and arrow keys to a snapped `double`, including vertical mode, ticks, styling and disabled state; a `Table` sorts on a header click, flips direction, reports `onSort`, resets selection, handles short rows, weighted columns, right/center alignment, a custom header style, a blank right-aligned cell, drags a header divider to resize a column and keeps the width across a relayout, edits a selected cell from the keyboard and the pointer, commits through `onEdit`, cancels a draft, and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_tree` / `oskel.build_binary_ui_tree` / `oskel.build_wasm_ui_tree` | `TreeView` flattens nested nodes, expands and collapses branches from the arrow and the keyboard, selects labels and reports `onSelect`, resets the selection on a toggle, pages the visible rows, starts from an `expanded` node, stays inert when disabled, and paints hover, selected and disabled colours, loads a lazy branch once on expansion, drags a node after a leaf and onto a branch, and renames a label through the inline editor. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_breadcrumb` / `oskel.build_binary_ui_breadcrumb` / `oskel.build_wasm_ui_breadcrumb` | `Breadcrumb` measures the trail and its separators, selects labels from the pointer and the keyboard, skips disabled items, reports `onSelect`, clamps an out-of-range initial selection, handles an empty trail, collapses a long trail behind an ellipsis, opens and picks from its overflow menu, and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |

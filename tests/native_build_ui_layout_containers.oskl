@@ -1,0 +1,165 @@
+// The four composition containers. It pins the named BorderLayout regions,
+// the insertion order of DockLayout edges, FlowLayout line wrapping and the
+// AspectRatioLayout fit.
+import std.ui as ui;
+import std.ui.layout as layout;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn hasText(commands: array, text: string): bool {
+  for cmd in commands {
+    if (cmd.kind == "text" && cmd.text == text) {
+      return true;
+    }
+  }
+  return false;
+}
+
+var clicked = 0;
+
+fn onClick(): void {
+  clicked = clicked + 1;
+}
+
+let theme = ui.darkTheme();
+
+let border = ui.BorderLayout(ui.Button("Center", () => onClick()))
+  .withNorth(ui.Panel(theme.accent, 4, ui.Text("North", 12)))
+  .withSouth(ui.Panel(theme.surface, 4, ui.Text("South", 12)))
+  .withWest(ui.Panel(theme.surface, 4, ui.Text("West", 12)))
+  .withEast(ui.Panel(theme.surface, 4, ui.Text("East", 12)))
+  .withGap(4);
+let borderBox = ui.Panel(theme.surface, 0, border).withSize(300, 200);
+
+let dock = ui.DockLayout()
+  .add(ui.Panel(theme.accent, 4, ui.Text("Top", 12)), layout.Edge.TOP)
+  .add(ui.Panel(theme.surface, 4, ui.Text("Bottom", 12)), layout.Edge.BOTTOM)
+  .add(ui.Panel(theme.surface, 4, ui.Text("Left", 12)), layout.Edge.LEFT)
+  .add(ui.Panel(theme.surface, 4, ui.Text("Right", 12)), layout.Edge.RIGHT)
+  .add(ui.Panel(theme.surfaceAlt, 4, ui.Text("Fill", 12)), layout.Edge.FILL)
+  .withGap(4);
+let dockBox = ui.Panel(theme.surface, 0, dock).withSize(300, 200);
+
+let flow = ui.FlowLayout([
+  ui.Panel(theme.surface, 2, ui.Text("1", 12)).withSize(80, 20),
+  ui.Panel(theme.surface, 2, ui.Text("2", 12)).withSize(80, 20),
+  ui.Panel(theme.surface, 2, ui.Text("3", 12)).withSize(80, 20),
+]).withGap(10).withLineGap(6);
+let flowBox = ui.Panel(theme.surface, 0, flow).withSize(200, 100);
+
+let aspect = ui.AspectRatioLayout(2.0,
+  ui.Panel(theme.accent, 0, ui.Text("2:1", 12)).withSize(200, 0))
+  .withAlignment(layout.Align.CENTER, layout.Align.CENTER);
+let aspectBox = ui.Panel(theme.surface, 0, aspect).withSize(300, 200);
+
+let collapsed = ui.BorderLayout(ui.Text("Center", 12))
+  .withWest(ui.Text("West", 12))
+  .withGap(4);
+let collapsedBox = ui.Panel(theme.surface, 0, collapsed).withSize(200, 100);
+
+let flowEnd = ui.FlowLayout([
+  ui.Panel(theme.surface, 2, ui.Text("A", 12)).withSize(40, 20),
+  ui.Panel(theme.surface, 2, ui.Text("B", 12)).withSize(40, 10),
+]).withGap(10).withJustify(layout.Justify.END)
+  .withAlign(layout.Align.CENTER);
+let flowEndBox = ui.Panel(theme.surface, 0, flowEnd).withSize(200, 100);
+
+let root = ui.Window("Containers", 900, 1000,
+  ui.Column(10, [
+    ui.CenterLayout(borderBox).withAlignment(layout.Align.START, layout.Align.START),
+    ui.CenterLayout(dockBox).withAlignment(layout.Align.START, layout.Align.START),
+    ui.CenterLayout(flowBox).withAlignment(layout.Align.START, layout.Align.START),
+    ui.CenterLayout(aspectBox).withAlignment(layout.Align.START, layout.Align.START),
+    ui.CenterLayout(collapsedBox).withAlignment(layout.Align.START, layout.Align.START),
+    ui.CenterLayout(flowEndBox).withAlignment(layout.Align.START, layout.Align.START),
+  ]));
+root.background = theme.background;
+ui.applyTheme(root, theme);
+ui.layout(root, 900, 1000);
+
+assertEq(type(border), "BorderLayout");
+assertEq(type(dock), "DockLayout");
+assertEq(type(flow), "FlowLayout");
+assertEq(type(aspect), "AspectRatioLayout");
+
+// BorderLayout: north/south span the width, west/east take the middle band,
+// and the center gets the rest.
+assertEq(border.w, 300);
+assertEq(border.h, 200);
+assertEq(border.north.x, border.x);
+assertEq(border.north.w, border.w);
+assertEq(border.south.y + border.south.h, border.y + border.h);
+assertEq(border.west.y, border.north.y + border.north.h + border.gap);
+assertEq(border.west.h, border.center.h);
+assertEq(border.center.x, border.west.x + border.west.w + border.gap);
+assertEq(border.center.w,
+         border.w - border.west.w - border.east.w - border.gap * 2);
+assertEq(border.east.x + border.east.w, border.x + border.w);
+
+// DockLayout: each edge consumes from the rectangle left by the previous
+// edges; the fill child receives what remains.
+assertEq(dock.w, 300);
+assertEq(dock.h, 200);
+let top = dock.children[0];
+let bottom = dock.children[1];
+let left = dock.children[2];
+let right = dock.children[3];
+let fill = dock.children[4];
+assertEq(top.x, dock.x);
+assertEq(top.w, dock.w);
+assertEq(bottom.y + bottom.h, dock.y + dock.h);
+assertEq(left.y, top.y + top.h + dock.gap);
+assertEq(right.x + right.w, dock.x + dock.w);
+assertEq(fill.x, left.x + left.w + dock.gap);
+assertEq(fill.y, left.y);
+assertEq(fill.h, left.h);
+assertEq(fill.w, right.x - fill.x - dock.gap);
+
+// FlowLayout: two 80 px items fit on the first line, the third wraps, and the
+// line gap separates the two rows.
+assertEq(flow.children[0].y, flow.children[1].y);
+assertEq(flow.children[2].y,
+         flow.children[0].y + flow.children[0].h + flow.lineGap);
+assertEq(flow.children[1].x, flow.children[0].x + flow.children[0].w +
+         flow.gap);
+
+// AspectRatioLayout: the child is 2:1 inside a 300x200 frame, centered.
+assertEq(aspect.w, 300);
+assertEq(aspect.h, 200);
+assertEq(aspect.child.w, 300);
+assertEq(aspect.child.h, 150);
+assertEq(aspect.child.x, aspect.x);
+assertEq(aspect.child.y, aspect.y + 25);
+
+// A missing region collapses: with no north, the west starts at the top.
+assertEq(collapsed.west.y, collapsed.y);
+assertEq(collapsed.west.h, collapsed.h);
+assertEq(collapsed.children[1].x,
+         collapsed.west.x + collapsed.west.w + collapsed.gap);
+assertEq(collapsed.children[1].w, collapsed.w - collapsed.west.w -
+         collapsed.gap);
+
+// FlowLayout: END pushes the pair to the right edge and CENTER aligns the
+// shorter item inside the line.
+assertEq(flowEnd.children[0].x, flowEnd.x + 200 - 90);
+assertEq(flowEnd.children[1].x, flowEnd.x + 200 - 40);
+assertEq(flowEnd.children[1].y, flowEnd.y + 5);
+
+assertEq(type(ui.hitTest(root, border.center.x + 2, border.center.y + 2)),
+         "Button");
+assertEq(ui.click(root, border.center.x + 2, border.center.y + 2), true);
+assertEq(clicked, 1);
+
+let commands = ui.commands(root);
+assertEq(hasText(commands, "Center"), true);
+assertEq(hasText(commands, "North"), true);
+assertEq(hasText(commands, "South"), true);
+assertEq(hasText(commands, "West"), true);
+assertEq(hasText(commands, "East"), true);
+assertEq(hasText(commands, "Top"), true);
+assertEq(hasText(commands, "Fill"), true);
+assertEq(hasText(commands, "2:1"), true);
