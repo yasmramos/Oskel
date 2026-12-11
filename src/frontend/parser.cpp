@@ -159,6 +159,7 @@ DocComment Parser::takeCurrentDoc() {
 
 StmtPtr Parser::parseProgram() {
   TopLevelScope topLevel(atTopLevel_);
+  moduleDoc_ = takeDoc();
   // A `struct` name is visible to the whole module, like a hoisted `fn`, so a
   // literal or an annotation may appear before the declaration. The pre-scan
   // requires the `{` every declaration needs: a malformed `struct Name` must

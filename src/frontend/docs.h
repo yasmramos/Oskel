@@ -14,4 +14,5 @@
 // `interfaces` is `Parser::declaredInterfaces()`, because an interface
 // declaration erases to an empty block and survives only in the parser.
 std::string docsJson(const std::string& path, const Stmt& program,
-                     const std::unordered_map<std::string, Parser::InterfaceInfo>& interfaces);
+                     const std::unordered_map<std::string, Parser::InterfaceInfo>& interfaces,
+                     const DocComment& moduleDoc = {});
