@@ -3364,45 +3364,74 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
   return makeStmt(std::move(constructor), keyword.line, keyword.col);
 }
 
-// Skips the `: type` of a lambda parameter, if there is one, and reports
-// whether what follows is a type the annotation can hold. Shared by the
-// single-parameter and the parenthesized forms so the two cannot disagree on
-// what a lambda looks like.
-bool Parser::skipLambdaAnnotation(std::size_t& index) const {
-  if (peek(index).type != Tok::Colon) return true;
-  ++index;
-  if (peek(index).type != Tok::Ident) return false;
-  ++index;
-  if (peek(index).type == Tok::Question) ++index;
-  return true;
+// Answers whether a lambda head starts here, without consuming it: the caller
+// parses it again for real, so this probe only looks and restores the cursor.
+bool Parser::atLambda(std::size_t offset) {
+  if (peek(offset).type != Tok::Ident && peek(offset).type != Tok::LParen) return false;
+  // Parse the head with the real grammar instead of scanning for a narrow
+  // spelling of the parameter list: a type annotation accepts a union
+  // (`x: int | string`), a callback signature (`f: fn(int): int`) and a
+  // generic (`b: Box<int>`), and a hand-written scanner that knew only
+  // `: Ident [?]` read every one of those lambdas as a parenthesized
+  // expression. The stream is restored either way; the caller parses it again
+  // for real, so this probe only answers a question and leaves no state.
+  const size_t start = pos_;
+  pos_ = start + offset;
+  bool isLambda = false;
+  bool malformed = false;
+  try {
+    if (check(Tok::Ident)) {
+      // A single parameter needs no parentheses, and it may carry a type:
+      // `x => ...`, `x: int => ...` and `rest... => ...` are all lambdas.
+      advance();
+      parseTypeAnnotation();
+      match(Tok::Ellipsis);
+    } else {
+      parseParams();
+    }
+    isLambda = check(Tok::Arrow);
+  } catch (const CompileError&) {
+    malformed = true;
+  }
+  pos_ = start;
+  // A head that does not parse can still be a lambda with a bad annotation
+  // (`(x: Nope) => x`). Answer yes so the real parse reports that annotation's
+  // error, rather than the caller reading the head as an expression and
+  // reporting a stray `:`.
+  return isLambda || (malformed && arrowAfterHead(start + offset));
 }
 
-bool Parser::atLambda(std::size_t offset) const {
-  if (peek(offset).type == Tok::Ident) {
-    // A single parameter needs no parentheses, and it may carry a type:
-    // `x => ...`, `x: int => ...` and `rest... => ...` are all lambdas.
-    std::size_t i = offset + 1;
-    if (!skipLambdaAnnotation(i)) return false;
-    if (peek(i).type == Tok::Ellipsis) ++i;
-    return peek(i).type == Tok::Arrow;
-  }
-  if (peek(offset).type != Tok::LParen) return false;
-  // `(` [ident [':' type] {, ident [':' type]} [,]] `)` `=>`. Parameters are
-  // plain identifiers (with an optional type annotation), so this cannot be
-  // confused with a parenthesized expression.
-  size_t i = offset + 1;
-  while (peek(i).type == Tok::Ident) {
-    ++i;
-    if (!skipLambdaAnnotation(i)) return false;
-    // A trailing `...` marks a variadic parameter; it must end the list.
-    if (peek(i).type == Tok::Ellipsis) {
-      ++i;
-      break;
+bool Parser::arrowAfterHead(std::size_t index) const {
+  // `index` is absolute: this scans `tokens_`, not `pos_ + offset`, because the
+  // caller has already moved the cursor and the answer is about the stream.
+  int depth = 0;
+  for (; index < tokens_.size(); ++index) {
+    switch (tokens_[index].type) {
+      case Tok::LParen:
+      case Tok::LBracket:
+      case Tok::LBrace:
+        ++depth;
+        break;
+      case Tok::RParen:
+      case Tok::RBracket:
+      case Tok::RBrace:
+        if (depth == 0) return false;
+        --depth;
+        break;
+      case Tok::Arrow:
+        if (depth == 0) return true;
+        break;
+      case Tok::Semicolon:
+      case Tok::Comma:
+      case Tok::Eq:
+      case Tok::Eof:
+        if (depth == 0) return false;
+        break;
+      default:
+        break;
     }
-    if (peek(i).type != Tok::Comma) break;
-    ++i;
   }
-  return peek(i).type == Tok::RParen && peek(i + 1).type == Tok::Arrow;
+  return false;
 }
 
 ExprPtr Parser::parseLambda(bool isAsync) {
