@@ -1,0 +1,23 @@
+// Streams produced by `std.compress`, printed as hex so an independent
+// implementation (Python's `gzip`/`zlib`) can decode them. Our own decoder
+// shares the encoder's assumptions, so this fixture is what pins the wire
+// format: `tests/check_compress_interop.cmake` runs it and decodes the output.
+import std.compress.*;
+import std.bytes.*;
+
+var text = "";
+var i = 0;
+while (i < 60) {
+  text = text + "The quick brown fox jumps over the lazy dog. ";
+  i = i + 1;
+}
+print("GZ:" + hexEncode(gzipEncode(fromString(text))));
+print("ZL:" + hexEncode(zlibEncode(fromString(text))));
+
+let all = [];
+var b = 0;
+while (b < 256) {
+  all.push(b);
+  b = b + 1;
+}
+print("BY:" + hexEncode(gzipEncode(all)));

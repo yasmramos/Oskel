@@ -95,8 +95,11 @@ may change between minor versions.
 - **`std.compress`, DEFLATE/zlib/gzip.** `inflate` reads every RFC 1951 block
   kind (stored, fixed and dynamic Huffman, with the LZ77 window);
   `zlibDecode`/`gzipDecode` verify the Adler-32 / CRC-32 and size trailers, and
-  `zlibEncode`/`gzipEncode` write valid stored-block streams; `isZlib`,
-  `isGzip` and `adler32` complete the module.
+  `zlibEncode`/`gzipEncode` compress with greedy LZ77 matches over the fixed
+  Huffman tree (a 2 700-byte text becomes 87 bytes), falling back to stored
+  blocks when that is smaller; `isZlib`, `isGzip` and `adler32` complete the
+  module. `tests/check_compress_interop.py` decodes the output with Python's
+  gzip/zlib, so the bitstream is checked against an independent implementation.
 
 - **`std.http.client` decodes compressed replies.** A `Content-Encoding:
   gzip`/`x-gzip`/`deflate` body is decoded before the `Response` is returned
