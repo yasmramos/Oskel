@@ -96,8 +96,11 @@ foreach(needle
   endif()
 endforeach()
 
+# Backticks need no escape inside a quoted CMake argument, and `\`` is not a
+# valid escape at all: CMake leaves the whole argument unparsed, so the fixture
+# used to be written with literal backslashes and the assertions below failed.
 file(WRITE "${WORK_DIR}/escape.oskl"
-  "/// A <script> & \`code\` **bold**.\nfn f(): void {}\n")
+  "/// A <script> & `code` **bold**.\nfn f(): void {}\n")
 execute_process(COMMAND "${OSKELDOC_EXE}" --format html "${WORK_DIR}/escape.oskl"
   RESULT_VARIABLE rc_escape OUTPUT_VARIABLE out_escape ERROR_VARIABLE err_escape)
 if(NOT rc_escape EQUAL 0)

@@ -3211,10 +3211,46 @@ The same warning reaches a wildcard (`import legacy.*;`) or selective
 (`import { connect } from legacy;`) import, and follows a name that is read
 before the import statement because functions are hoisted.
 
+**`forRemoval`.** `@Deprecated` takes one named field, `forRemoval` — the flag
+Java's annotation carries — so a function that will disappear says so:
+
+```oskel
+@Deprecated(forRemoval = true)
+fn legacyLogin(user: string): bool { ... }
+
+legacyLogin("ana");   // warning: function 'legacyLogin' is deprecated and will be removed
+```
+
+`forRemoval = false`, and the empty argument list `@Deprecated()`, are the bare
+form spelled out: the warning keeps the plain wording. Nothing else changes. It
+is still a **warning**, never an error, so the program compiles, runs and keeps
+its exit code; the flag adds no bytecode; and it travels with a public export
+across a module boundary exactly like the bare form, so the use site in the
+importing program reports the stronger wording.
+
+The field is validated, because an attribute that silently degrades is worse
+than none. A name that is not `forRemoval` is a compile error, and so is giving
+the field twice or a value that is not `true`/`false`:
+
+```oskel
+@Deprecated(since = "1.2")   // error: unknown '@Deprecated' field 'since'
+fn f(): void {}
+
+@Deprecated(forRemoval = 1)  // error: 'forRemoval' needs 'true' or 'false'
+fn g(): void {}
+```
+
+There is deliberately no `since` field: the version a deprecation starts at is
+prose, and the doc comment's `@since` tag already carries it (§2.6). Tooling
+reads the flag from the model instead: a function declared `forRemoval = true`
+reports `["deprecated", "deprecatedForRemoval"]` in `--docs-json` and in
+`--annotations-json`, so an editor or a processor can treat it differently from
+a plain deprecation.
+
 `@Deprecated` applies to a function only: writing it before a `struct`, `class`,
-`enum` or `let` is a compile error, as is repeating it or giving it arguments.
-Like `@MustUse` and `@Test`, the name `Deprecated` is reserved and cannot be
-declared as an `@interface`.
+`enum` or `let` is a compile error, as is repeating it. Like `@MustUse` and
+`@Test`, the name `Deprecated` is reserved and cannot be declared as an
+`@interface`.
 
 ### 7.7.2 `@Public`
 
@@ -6208,7 +6244,7 @@ two.
 | `parameterCount(text)` | The highest index SQLite would assign. |
 | `bindNamed(text, values)` / `tryBindNamed(text, values)` | `{sql, params}` with every parameter rewritten to `?N`. |
 | `splitQualified(name)` / `quoteName(name)` | `["main", "people"]`; `"main"."people"`. |
-| `table(name)` | A fluent builder: `table("t").select([...]).where("x").eq(1).build()` answers `{sql, params}`. |
+| `table(name)` | A fluent builder: `table("t").select("a", "b").where("x").eq(1).build()` answers `{sql, params}`; the column methods (`select`, `groupBy`, `returning`) are variadic. |
 | `case_(alias)` | A searched `CASE` column: `case_("g").when("age").lt(18).then("minor").build()`. |
 | `select(options)` | `SELECT` from `{table, alias, join, with, columns, where, groupBy, having, orderBy, limit, offset, distinct}`. |
 | `insert({table, row})` / `insertMany({table, columns, rows})` | `INSERT` for one row or many. |
@@ -6244,7 +6280,7 @@ A statement is built from a fluent chain, and the code reads as the SQL it
 writes:
 
 ```oskl
-let q = table("people").select(["id", "name"])
+let q = table("people").select("id", "name")
   .where("active").eq(true)
   .where("age").ge(18)
   .orderDesc("name")
@@ -6425,10 +6461,13 @@ one.
 
 `std.zstd` reads and writes the Zstandard frame format (RFC 8878): `decode`
 walks a frame, concatenated frames and skippable frames, verifies the XXH64
-content checksum and expands raw and RLE blocks; `encode` writes a valid frame
-of raw/RLE blocks; `checksum` is the XXH64 value and `isZstd` recognises the
-magic. Compressed blocks are the remaining piece: `decode` refuses one with a
-dedicated message instead of guessing (BACKLOG §6 item 50).
+content checksum, expands raw and RLE blocks and decodes a compressed block
+(Huffman literals with direct or FSE-compressed weights and 1 or 4 streams,
+and FSE sequences with predefined, RLE, compressed or repeated tables, the
+repeat offsets and the match execution); `encode` writes a valid frame of
+raw/RLE blocks; `checksum` is the XXH64 value and `isZstd` recognises the
+magic. A corrupt block is a dedicated `std.zstd.decode` message, never a
+guess.
 
 | Function | Description |
 | --- | --- |

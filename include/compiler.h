@@ -73,10 +73,11 @@ struct ImportedModule {
   // modules). A module's enums are compile-time metadata, not values in the
   // module table, so they travel beside `symbols` instead of inside it.
   std::unordered_map<std::string, std::vector<EnumMember>> enums;
-  // Public names the module declared `@Deprecated`. A read of one through the
-  // module (`m.old(...)`, or a wildcard/selective import) is a warning at the
-  // call site, in the importing program. Compile-time metadata only.
-  std::unordered_set<std::string> deprecated;
+  // Public names the module declared `@Deprecated`, with the `forRemoval`
+  // flag. A read of one through the module (`m.old(...)`, or a
+  // wildcard/selective import) is a warning at the call site, in the importing
+  // program. Compile-time metadata only.
+  std::unordered_map<std::string, Deprecation> deprecated;
 };
 
 // AST to bytecode compiler (PHASE 2-5).
@@ -292,10 +293,10 @@ class Compiler {
     // a call to it is a warning. A local that shadows the name is a different
     // function, so it carries its own flag.
     bool isMustUse = false;
-    // True when the binding was declared `@Deprecated`. Every read of the name
-    // is a warning; a local that shadows it is a different function and does
-    // not inherit the flag.
-    bool isDeprecated = false;
+    // The binding's `@Deprecated` state. Every read of the name is a warning;
+    // a local that shadows it is a different function and does not inherit the
+    // flag.
+    Deprecation deprecation;
     // True when the cell holds a one-element array instead of the value itself
     // (PHASE 11.2.3). A local of an async body that can suspend is boxed so
     // the value can be spilled into the task frame and a closure created before
@@ -560,11 +561,12 @@ class Compiler {
   std::unordered_set<std::string> mustUseGlobals_;
 
   // Names declared `@Deprecated` that resolve to a global binding (a plain
-  // `fn`, a `native fn`, or a global holding one). Like `mustUseGlobals_`, this
-  // is session state: a REPL entry must still see the annotation of a function
-  // declared by an earlier entry. A local or upvalue that shadows the name
-  // carries its own flag on the `LocalVar`.
-  std::unordered_set<std::string> deprecatedGlobals_;
+  // `fn`, a `native fn`, or a global holding one), with their `forRemoval`
+  // flag. Like `mustUseGlobals_`, this is session state: a REPL entry must
+  // still see the annotation of a function declared by an earlier entry. A
+  // local or upvalue that shadows the name carries its own flag on the
+  // `LocalVar`.
+  std::unordered_map<std::string, Deprecation> deprecatedGlobals_;
 
   // The deprecated functions whose bodies are being compiled, innermost last.
   // A read of one of these names inside its own body (direct or mutual
@@ -590,15 +592,16 @@ class Compiler {
   // discard and never reaches this check.
   void checkDiscardedCall(const Expr& expr);
 
-  // Whether the name resolves to a `@Deprecated` binding. Resolution mirrors a
-  // variable read: a local or upvalue that shadows the name is a different
-  // function and yields its own flag, so the check is skipped for it.
-  bool deprecatedFor(const std::string& name) const;
+  // The `@Deprecated` state of the binding `name` resolves to. Resolution
+  // mirrors a variable read: a local or upvalue that shadows the name is a
+  // different function and yields its own flag, so the check is skipped for it.
+  Deprecation deprecationFor(const std::string& name) const;
 
   // Emits the `@Deprecated` warning for a use of `name` at line/col, unless a
   // deprecated function that is currently being compiled reads its own name
-  // (recursion is not a use the author can remove).
-  void warnDeprecated(const std::string& name, int line, int col);
+  // (recursion is not a use the author can remove). A `forRemoval` binding
+  // says it will be removed.
+  void warnDeprecated(const std::string& name, int line, int col, Deprecation deprecation);
 
   // Drops the `@MustUse`/`@Deprecated` flag from the binding an assignment
   // targets: the name no longer holds the function that carried it, so a later
@@ -1201,7 +1204,7 @@ class Compiler {
     std::unordered_map<std::string, NativeSig> nativeSigs;
     std::unordered_map<std::string, std::string> externSignatures;
     std::unordered_set<std::string> mustUseGlobals;
-    std::unordered_set<std::string> deprecatedGlobals;
+    std::unordered_map<std::string, Deprecation> deprecatedGlobals;
     std::map<std::string, ImportedModule> loadedModules;
     std::set<std::string> materializedModules;
     std::set<std::string> namespaces;

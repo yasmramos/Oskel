@@ -10,6 +10,21 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **NetBeans: Format Document.** The module registers a `ReformatTask` for
+  `text/x-oskel`, so `Alt-Shift-F` formats the buffer with the compiler's own
+  `oskel fmt` instead of a second formatter written in Java. The text travels
+  through stdin and comes back through stdout — nothing is written beside the
+  user's tree, and the buffer is what gets formatted, so an unsaved edit is
+  formatted as it is — and only the smallest replacement that turns the old text
+  into the new one reaches the document, which keeps the caret, the selection and
+  a single `Ctrl-Z`. The formatter is file-scoped, because the compiler re-emits
+  the whole token stream, so a selection formats its file and the status bar says
+  so. A buffer the compiler cannot read is left untouched and the reason appears
+  in the status bar. `netbeans_module` asserts the `@MimeRegistration`, the
+  `editor.indent` dependency, the stdin form of the command and the built jar's
+  `ReformatTask.Factory` entry; `OskelSelfTest` pins the formatting, the
+  idempotence, the error wording and the diff (including a change inside a
+  surrogate pair).
 - **`match` pattern matching (PHASE 6.10.1).** `match (value) { case ...: }`
   dispatches on the shape of a value: literals, `const`/enum values, integer
   ranges, type names, `error(e)`, struct/class destructuring, array
@@ -34,6 +49,20 @@ may change between minor versions.
   variadic function are rejected with `LoweringError`, never mis-compiled.
   `arm64_runtime_test` adds a functions fixture (parameters, recursion, a loop,
   a string return, string equality and nil) and a wrong-arity fixture.
+- **`@Deprecated(forRemoval = true)`.** The built-in attribute takes Java's one
+  field: `forRemoval` is a boolean, so a function that will disappear warns
+  `function 'f' is deprecated and will be removed` instead of the plain
+  wording. `forRemoval = false` and the empty argument list `@Deprecated()` are
+  the bare form spelled out. It is still a warning, never an error, and adds no
+  bytecode (the image is byte for byte the same), and the flag travels with a
+  public export across a module boundary like the bare form. The field is
+  validated: an unknown name, a duplicate field and a non-boolean value are
+  compile errors, so a typo cannot silently drop the annotation. `--docs-json`
+  and `--annotations-json` report `deprecatedForRemoval` beside `deprecated`, so
+  a tool can tell the two apart. `36_deprecated` and `111_deprecated_modules`
+  cover the shapes, four `tests/errors/deprecated_*` fixtures the rejections,
+  and `compiler_test`, `docs_test` and `annotations_test` the wording and the
+  model.
 - **arm64 scalar lowering, globals, calls and `print` (PHASE 10.3f.3c).**
   `arm64::lowerArm64Program` emits a complete image: `oskel_fail`, the integer
   arithmetic and comparison helpers, `oskel_call`, a `print` over
@@ -253,12 +282,13 @@ may change between minor versions.
   predicates; `toMap` bridges to the `std.datetime` struct and
   `std.date.today()`/`fromEpoch()` build one.
 
-- **`std.zstd`, the Zstandard frame layer.** `decode` reads a frame,
-  concatenated frames and skippable frames, verifies the XXH64 content
-  checksum and expands raw and RLE blocks; `encode` writes a valid frame of
-  raw/RLE blocks; `checksum` and `isZstd` complete the module. A compressed
-  block is refused with a dedicated message until the Huffman/FSE half lands
-  (BACKLOG §6 item 50), and `tests/check_zstd_interop.py` checks both
+- **`std.zstd`, the Zstandard format.** `decode` reads a frame, concatenated
+  frames and skippable frames, verifies the XXH64 content checksum and expands
+  raw, RLE and compressed blocks: the Huffman literals (direct or
+  FSE-compressed weights, 1 or 4 streams) and the FSE sequences (predefined,
+  RLE, compressed or repeated tables, repeat offsets and match execution).
+  `encode` writes a valid frame of raw/RLE blocks; `checksum` and `isZstd`
+  complete the module, and `tests/check_zstd_interop.py` checks both
   directions against Python's `zstandard`.
 
 - **Carousel.** `std.ui.Carousel` shows one slide at a time with `<`/`>`
@@ -576,7 +606,9 @@ may change between minor versions.
   `groupBy` takes the same expressions as `orderBy`. Every argument that holds
   a statement -- `with`, `inQuery`/`notInQuery`, `whereExists`/`whereNotExists`,
   `whenExists`/`whenNotExists`, `union`/`unionAll`, `insertFrom` -- takes a
-  builder or a built map, so an inner statement never needs `build()`. The options-map functions stay public as the low-level
+  builder or a built map, so an inner statement never needs `build()`. The
+  column methods are variadic -- `select("id")`, `select("id", "name")` --
+  and an array argument is flattened, so `select(["id", "name"])` still works. The options-map functions stay public as the low-level
   layer the builder produces, so an existing program is unchanged.
   `tests/104_std_sql_builder.oskl` and `oskel.build_binary_104_std_sql_builder`
   pin it on the VM and in a compiled binary.

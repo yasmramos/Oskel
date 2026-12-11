@@ -13,4 +13,8 @@ assertEq(old(5), 6);
 assertEq(legacy.fresh(3), 6);
 assertEq(fresh(7), 14);
 
+// A `forRemoval` export warns with the stronger wording at both import forms.
+assertEq(legacy.retiring(1), 101);
+assertEq(retiring(2), 102);
+
 print("deprecated modules ok");

@@ -511,16 +511,14 @@ if(OSKEL_ENABLE_POSTGRES)
       # Same reason as SQLite3: `dlsym(RTLD_DEFAULT)` only sees a library that
       # is actually loaded, and `--as-needed` would drop an unreferenced one.
       target_link_libraries(oskel PRIVATE "-Wl,--no-as-needed" PostgreSQL::PostgreSQL)
-    else()
+    elseif(APPLE)
       target_link_libraries(oskel PRIVATE PostgreSQL::PostgreSQL)
     endif()
+    # Windows is deliberately not linked: the VM loads `libpq.dll` on demand
+    # in `lookupSymbol`, and linking the import library would make every copy
+    # of `oskel.exe` require the DLL at startup -- including the forwarding
+    # tests that run it with no compiler.
     set_target_properties(oskel PROPERTIES ENABLE_EXPORTS ON)
-    if(WIN32 AND MSVC)
-      # `lookupSymbol` reaches `PQ*` through GetProcAddress, so no translation
-      # unit references the import library and the linker would omit the
-      # import descriptor; the DLL then never loads. Force one descriptor.
-      target_link_options(oskel PRIVATE "/INCLUDE:PQconnectdb")
-    endif()
     if(WIN32)
       # The imported target names `libpq.lib`; the DLL the VM loads is beside
       # it (or under `bin`), so copy the DLL when the install layout has one.
@@ -4252,7 +4250,7 @@ if(BUILD_TESTING)
       08_constants 09_lambdas 10_closure_scopes 11_cycles 12_float_map_keys 13_modules
       14_switch 15_defer 16_types 17_nullability 18_structs 19_native_fn
       20_variadic 22_slicing 24_error_type 25_try_catch 27_void 28_ffi_types
-      30_ffi_ptr 34_unions 35_must_use 36_deprecated 145_deprecated_modules 146_logical_assign 37_do_while 113_slice_step
+      30_ffi_ptr 34_unions 35_must_use 36_deprecated 111_deprecated_modules 112_logical_assign 37_do_while 113_slice_step
       38_braceless_bodies 39_for_in_parens 40_for_in_key_value 41_float_literal_range 42_double_format 43_cyclic_equality
       44_range_length 45_int_conversion 46_string_pad 47_deep_container_teardown 48_int64_min 49_const_overflow
       50_path_nul 51_int_string_bases 52_unicode_case 55_std_json 56_std_datetime 57_std_path

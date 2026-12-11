@@ -1,0 +1,5 @@
+// expect-exit: 65
+// `@Deprecated` has one field, `forRemoval`. An unknown field is an error
+// rather than being ignored, so a typo cannot silently drop the annotation.
+@Deprecated(since = "1.0")
+fn f(): int { return 1; }

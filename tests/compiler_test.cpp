@@ -1644,19 +1644,58 @@ void testDeprecated() {
   // A `native fn` carries the flag as well.
   assert(compileWarnings("@Deprecated native fn f(x: int): int;\nf(1);\n").size() == 1);
 
+  // `forRemoval = true` is the same warning with a stronger wording, and the
+  // flag is still compile-time metadata: the bytecode does not change.
+  std::vector<Warning> removing =
+      compileWarnings("@Deprecated(forRemoval = true) fn f(): int { return 1; }\nprint(f());\n");
+  assert(removing.size() == 1);
+  assert(removing[0].message == "function 'f' is deprecated and will be removed");
+  Bytecode removingCode =
+      compileSource("@Deprecated(forRemoval = true) fn f(): int { return 1; }\nprint(f());\n");
+  assert(removingCode.code.size() == plain.code.size());
+
+  // An explicit `forRemoval = false` and an empty argument list are the plain
+  // wording, so a project can spell the default out.
+  assert(
+      compileWarnings("@Deprecated(forRemoval = false) fn f(): int { return 1; }\nprint(f());\n")[0]
+          .message == "function 'f' is deprecated");
+  assert(compileWarnings("@Deprecated() fn f(): int { return 1; }\nprint(f());\n")[0].message ==
+         "function 'f' is deprecated");
+
+  // The flag is tracked on a local function and on a `native fn` too.
+  std::vector<Warning> removingLocal = compileWarnings(
+      "fn outer(): int {\n  @Deprecated(forRemoval = true) fn inner(): int { return 1; }\n"
+      "  return inner();\n}\nprint(outer());\n");
+  assert(removingLocal.size() == 1);
+  assert(removingLocal[0].message == "function 'inner' is deprecated and will be removed");
+  assert(compileWarnings("@Deprecated(forRemoval = true) native fn f(x: int): int;\nf(1);\n")[0]
+             .message == "function 'f' is deprecated and will be removed");
+
+  // A shadowing binding is a different value and does not inherit it.
+  assert(compileWarnings("@Deprecated(forRemoval = true) fn f(): int { return 1; }\n"
+                         "fn g(): int {\n  let f = 5;\n  return f;\n}\nprint(g());\n")
+             .empty());
+
   // Hoisting: the call is compiled before the declaration that follows it.
   assert(compileWarnings("fn g(): int { return f(); }\n@Deprecated fn f(): int { return 1; }\n"
                          "print(g());\n")
              .size() == 1);
 
-  // The attribute applies only to a function, takes no arguments and cannot be
-  // repeated. Its name is reserved.
+  // The attribute applies only to a function and cannot be repeated. Its one
+  // field is `forRemoval`, a boolean given once; an unknown field is an error,
+  // so a typo cannot silently drop the annotation. Its name is reserved.
   expectCompileError("@Deprecated\nlet x = 1;\n", "'@Deprecated' applies only to a function");
   expectCompileError("@Deprecated\nstruct S { x: int; }\n",
                      "'@Deprecated' applies only to a function");
   expectCompileError("@Deprecated\nclass C {}\n", "'@Deprecated' applies only to a function");
   expectCompileError("@Deprecated\nenum E { A }\n", "'@Deprecated' applies only to a function");
-  expectCompileError("@Deprecated(x = 1)\nfn f() {}\n", "does not take arguments");
+  expectCompileError("@Deprecated(since = \"1.0\")\nfn f() {}\n",
+                     "unknown '@Deprecated' field 'since'");
+  expectCompileError("@Deprecated(forRemoval = 1)\nfn f() {}\n",
+                     "'forRemoval' needs 'true' or 'false'");
+  expectCompileError("@Deprecated(forRemoval = true, forRemoval = false)\nfn f() {}\n",
+                     "'forRemoval' is given twice");
+  expectCompileError("@Deprecated(forRemoval)\nfn f() {}\n", "expected '=' after 'forRemoval'");
   expectCompileError("@Deprecated\n@Deprecated\nfn f() {}\n", "applied twice");
   expectCompileError("@interface Deprecated {}\n", "reserved annotation name");
 
@@ -1672,6 +1711,8 @@ void testDeprecated() {
       if (path == "dep.m") {
         return Compiler::ImportedSource{
             parseModule("@Deprecated\nfn old(x: int): int { return x; }\n"
+                        "@Deprecated(forRemoval = true)\n"
+                        "fn retiring(x: int): int { return x + 100; }\n"
                         "fn fresh(x: int): int { return x; }\n"),
             true};
       }
@@ -1686,6 +1727,12 @@ void testDeprecated() {
   assert(moduleWarnings("import dep.m;\nprint(dep.m.fresh(1));\n").empty());
   assert(moduleWarnings("import dep.m.*;\nprint(old(1));\n").size() == 1);
   assert(moduleWarnings("import { old } from dep.m;\nprint(old(1));\n").size() == 1);
+  // A `forRemoval` export keeps the stronger wording on the other side.
+  std::vector<Warning> retiring = moduleWarnings("import dep.m;\nprint(dep.m.retiring(1));\n");
+  assert(retiring.size() == 1);
+  assert(retiring[0].message == "function 'retiring' is deprecated and will be removed");
+  assert(moduleWarnings("import dep.m.*;\nprint(retiring(1));\n")[0].message ==
+         "function 'retiring' is deprecated and will be removed");
   // A hoisted function reads the name before the wildcard import is compiled.
   assert(moduleWarnings("fn early(): int { return old(1); }\nimport dep.m.*;\nprint(early());\n")
              .size() == 1);
