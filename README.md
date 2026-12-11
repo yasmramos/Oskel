@@ -138,7 +138,7 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
   number the parameters and rewrite `:name`/`@name`/`$name`/`?N` to positional
   `?N` with the matching array. A statement is built from a fluent chain that
   reads as the SQL it writes --
-  `table("people").select(["id"]).where("active").eq(true).build()` -- with
+  `table("people").select("id").where("active").eq(true).build()` -- with
   `insert`/`insertFrom`/`insertMany`/`upsert`/`update`/`delete` (with
   `doNothing` for `ON CONFLICT DO NOTHING`), the joins
   (`innerJoin`/`leftJoin`/`rightJoin`/`fullJoin`/`crossJoin` with `on`), the

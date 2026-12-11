@@ -563,7 +563,9 @@ may change between minor versions.
   `groupBy` takes the same expressions as `orderBy`. Every argument that holds
   a statement -- `with`, `inQuery`/`notInQuery`, `whereExists`/`whereNotExists`,
   `whenExists`/`whenNotExists`, `union`/`unionAll`, `insertFrom` -- takes a
-  builder or a built map, so an inner statement never needs `build()`. The options-map functions stay public as the low-level
+  builder or a built map, so an inner statement never needs `build()`. The
+  column methods are variadic -- `select("id")`, `select("id", "name")` --
+  and an array argument is flattened, so `select(["id", "name"])` still works. The options-map functions stay public as the low-level
   layer the builder produces, so an existing program is unchanged.
   `tests/104_std_sql_builder.oskl` and `oskel.build_binary_104_std_sql_builder`
   pin it on the VM and in a compiled binary.

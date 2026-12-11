@@ -30,7 +30,7 @@ fn failed(name: string, result: map, message: string): void {
 
 // The query the module exists for.
 let people = table("people");
-let q = people.select(["id", "name"])
+let q = people.select("id", "name")
   .where("active").eq(true)
   .where("age").ge(18)
   .or("role").eq("admin")
@@ -51,6 +51,29 @@ same("equivalence", q, select({table: "people", columns: ["id", "name"],
       {op: "ge", column: "age", value: 18}]},
     {op: "eq", column: "role", value: "admin"}]},
   orderBy: [{column: "name", desc: true}], limit: 10}));
+
+
+// A column argument is variadic: one name, several, an array, or a mix with an
+// expression and a CASE.
+want("selectOne", table("t").select("id").build(),
+  "SELECT \"id\" FROM \"t\"", []);
+want("selectMany", table("t").select("id", "name")
+  .where("active").eq(true).build(),
+  "SELECT \"id\", \"name\" FROM \"t\" WHERE \"active\" = ?1", [true]);
+same("selectArrayForm", table("t").select("id", "name").build(),
+  table("t").select(["id", "name"]).build());
+same("selectArrayAmongNames", table("t").select("id", ["name", "age"]).build(),
+  table("t").select("id", "name", "age").build());
+want("selectStar", table("t").select("*").build(),
+  "SELECT * FROM \"t\"", []);
+want("selectMixed", table("t").select("id", {sql: "count(*)"},
+  case_("g").when("a").eq(1).then("x").otherwise("y").build()).build(),
+  "SELECT \"id\", count(*), CASE WHEN \"a\" = ?1 THEN ?2 ELSE ?3 END AS " +
+  "\"g\" FROM \"t\"", [1, "x", "y"]);
+want("groupByMany", table("t").select("a", "b").groupBy("a", "b").build(),
+  "SELECT \"a\", \"b\" FROM \"t\" GROUP BY \"a\", \"b\"", []);
+want("returningMany", table("t").insert({a: 1}).returning("id", "name").build(),
+  "INSERT INTO \"t\" (\"a\") VALUES (?1) RETURNING \"id\", \"name\"", [1]);
 
 // Every comparison terminal in one chain: a run of ANDs stays flat.
 let every = table("t").select(["id"])
@@ -339,5 +362,15 @@ failed("nothingWithUpdate", pcall(() => upsert({table: "t", row: {id: 1},
   "std.sql.upsert: 'nothing' and 'update' are mutually exclusive");
 failed("insertSelectNoQuery", pcall(() => insertSelect({table: "t"})),
   "std.sql.insertSelect: 'query' is required");
+
+failed("selectNoColumns", pcall(() => table("t").select()),
+  "std.sql.table: 'select' needs at least one column");
+failed("selectEmptyArray", pcall(() => table("t").select([])),
+  "std.sql.table: 'select' needs at least one column");
+failed("groupByNoColumns", pcall(() => table("t").select("a").groupBy()),
+  "std.sql.table: 'groupBy' needs at least one column");
+failed("returningNoColumns",
+  pcall(() => table("t").insert({a: 1}).returning()),
+  "std.sql.table: 'returning' needs at least one column");
 
 print("std.sql builder ok");
