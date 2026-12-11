@@ -6720,7 +6720,8 @@ int Compiler::compileStructLiteral(const StructLitExpr& literal, int line, int c
     }
   }
 
-  // Lower to a map, in declaration order so the runtime table has a stable
+  // Lower to a map whose entries follow the *declaration* order, not the
+  // literal's order, so every value of the struct has the same runtime table
   // shape. Each value is checked against its field's annotation when it has
   // one.
   int table = allocReg();
