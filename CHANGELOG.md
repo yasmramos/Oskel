@@ -10,6 +10,11 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **NetBeans: New File and Check on the node.** `File -> New File -> Oskel ->
+  Oskel File` starts a file from a template the compiler's own `-c` accepts, so
+  a new file is checkable from the first keystroke. `Check File` is on the
+  file's node in the project view as well as in the editor's context menu, so a
+  file can be checked without opening it.
 - **NetBeans: Run and Stop.** The module runs the focused program from the
   editor and streams what it prints into the Output window, one tab per file.
   The buffer is saved first, because the compiler reads the file, and a file
