@@ -6,3 +6,5 @@
 }
 
 @interface Tag {}
+
+@interface _Hidden {}

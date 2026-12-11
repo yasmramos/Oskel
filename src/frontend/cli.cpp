@@ -314,7 +314,10 @@ class AnnotationScannerImpl {
           if (const auto* block = program ? std::get_if<BlockStmt>(&program->node) : nullptr) {
             for (const auto& child : block->stmts) {
               if (!child) continue;
-              if (const auto* decl = std::get_if<AnnotationDeclStmt>(&child->node)) {
+              const auto* decl = std::get_if<AnnotationDeclStmt>(&child->node);
+              // A name starting with `_` is private: it is neither importable
+              // nor a name an importing module may use as an attribute.
+              if (decl != nullptr && !decl->name.empty() && decl->name[0] != '_') {
                 result[decl->name] = *decl;
               }
             }
