@@ -102,6 +102,60 @@ static void testInstructions() {
   expectWord("svc #0", 0xD4000001u, [](arm64::Encoder& e) { e.svc(0); });
 }
 
+static void testMoreInstructions() {
+  expectWord("msub x0, x1, x2, x3", 0x9B028C20u, [](arm64::Encoder& e) { e.msub(0, 1, 2, 3); });
+  expectWord("cset x0, eq", 0x9A9F17E0u, [](arm64::Encoder& e) { e.cset(0, arm64::Encoder::Eq); });
+  expectWord("cset x0, ne", 0x9A9F07E0u, [](arm64::Encoder& e) { e.cset(0, arm64::Encoder::Ne); });
+  expectWord("tst x0, x1", 0xEA01001Fu, [](arm64::Encoder& e) { e.tst(0, 1); });
+  expectWord("neg x0, x1", 0xCB0103E0u, [](arm64::Encoder& e) { e.neg(0, 1); });
+  expectWord("mvn x0, x1", 0xAA2103E0u, [](arm64::Encoder& e) { e.mvn(0, 1); });
+  expectWord("ldrb w0, [x1, #3]", 0x39400C20u, [](arm64::Encoder& e) { e.ldrb(0, 1, 3); });
+  expectWord("strb w0, [x1, #3]", 0x39000C20u, [](arm64::Encoder& e) { e.strb(0, 1, 3); });
+  expectWord("ldrsb x0, [x1, #3]", 0x39800C20u, [](arm64::Encoder& e) { e.ldrsb(0, 1, 3); });
+}
+
+static void testPcRelative() {
+  {
+    arm64::Encoder e;
+    auto l = e.newLabel();
+    e.adr(1, l);
+    e.bind(l);
+    e.finalize();
+    check(read32(e.code(), 0) == 0x10000021u, "adr x1, +4");
+  }
+  {
+    arm64::Encoder e;
+    auto l = e.newLabel();
+    e.adrp(0, l);
+    e.bind(l);
+    e.finalize();
+    check(read32(e.code(), 0) == 0x90000000u, "adrp x0, same page");
+  }
+  {
+    arm64::Encoder e;
+    auto l = e.newLabel();
+    e.ldrLiteral(0, l);
+    e.bind(l);
+    e.finalize();
+    check(read32(e.code(), 0) == 0x58000020u, "ldr x0, literal +4");
+  }
+  {
+    arm64::Encoder e;
+    auto l = e.newLabel();
+    e.bind(l);
+    e.ret();
+    e.adr(1, l);
+    e.finalize();
+    check(read32(e.code(), 4) == 0x10FFFFE1u, "adr x1, -4");
+  }
+  {
+    arm64::Encoder e;
+    const std::size_t at = e.blExternal();
+    e.finalize();
+    check(at == 0 && read32(e.code(), 0) == 0x94000000u, "blExternal emits an unpatched bl");
+  }
+}
+
 static void testMovImm64() {
   arm64::Encoder e;
   e.movImm64(0, 0x0000000100020003ull);
@@ -194,6 +248,8 @@ static void testUnboundLabel() {
 
 int main() {
   testInstructions();
+  testMoreInstructions();
+  testPcRelative();
   testMovImm64();
   testBranches();
   testUnboundLabel();

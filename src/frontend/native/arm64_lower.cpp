@@ -109,4 +109,52 @@ std::vector<std::uint8_t> lowerEmptyMain() {
   return lowerArm64Chunk(proto);
 }
 
+RuntimePrelude emitRuntimePrelude(const std::string& message) {
+  Encoder e;
+  const Encoder::Label writeHelper = e.newLabel();
+  const Encoder::Label exitHelper = e.newLabel();
+  const Encoder::Label messageLabel = e.newLabel();
+
+  // long oskel_write(long fd, const void* ptr, unsigned long len)
+  e.bind(writeHelper);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  const std::size_t writeCall = e.blExternal();
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+
+  // void oskel_exit(long code)
+  e.bind(exitHelper);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  const std::size_t exitCall = e.blExternal();
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+
+  // int main(void)
+  const std::size_t mainOffset = e.offset();
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.movz(0, 1);  // stdout
+  e.adr(1, messageLabel);
+  e.movImm64(2, message.size());
+  e.bl(writeHelper);
+  e.movz(0, 0);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+
+  e.bind(messageLabel);
+  e.rawBytes(message);
+  e.finalize();
+
+  RuntimePrelude prelude;
+  prelude.text = e.code();
+  prelude.externals = {
+      ExternalRef{writeCall, "write", true, RelocKind::Branch26},
+      ExternalRef{exitCall, "exit", true, RelocKind::Branch26},
+  };
+  prelude.exports = {ExportedSymbol{"main", mainOffset}};
+  return prelude;
+}
+
 }  // namespace arm64
