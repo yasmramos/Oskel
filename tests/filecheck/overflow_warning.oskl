@@ -1,0 +1,23 @@
+const max: int = 9223372036854775807;
+const sum: int = max + 1;
+const min: int = -9223372036854775807 - 1;
+const negated: int = -min;
+print(sum);
+print(negated);
+
+// The warning points at the operator that overflowed: the `+` of the binary
+// shape and the `-` of the unary one. Both read the position off the node
+// (`BinaryExpr::opLine/opCol` and `UnaryExpr::opLine/opCol`), never off the
+// wrapping expression, whose position is the start of the operand for a binary
+// and the operator for a unary.
+//
+// RUN: %oskel -c %s
+// EXIT: 0
+// CHECK: {{.*}}:2:22: warning: integer overflow in a constant expression; the value wraps around
+// CHECK-NEXT:   |
+// CHECK-NEXT: 2 | const sum: int = max + 1;
+// CHECK-NEXT:   |                      ^
+// CHECK: {{.*}}:4:22: warning: integer overflow in a constant expression; the value wraps around
+// CHECK-NEXT:   |
+// CHECK-NEXT: 4 | const negated: int = -min;
+// CHECK-NEXT:   |                      ^

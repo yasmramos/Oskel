@@ -242,6 +242,46 @@ static void runImage(const std::vector<std::uint8_t>& image, const std::string& 
   check(ok, what);
 }
 
+static void runImageFailure(const std::vector<std::uint8_t>& image, int expectedCode,
+                            const std::string& expected, const char* what) {
+  char path[] = "/tmp/oskel-arm64-runtime-XXXXXX";
+  const int fd = mkstemp(path);
+  if (fd < 0) {
+    check(false, what);
+    return;
+  }
+  std::size_t written = 0;
+  while (written < image.size()) {
+    const ssize_t n = write(fd, image.data() + written, image.size() - written);
+    if (n <= 0) break;
+    written += static_cast<std::size_t>(n);
+  }
+  fchmod(fd, 0755);
+  close(fd);
+  if (written != image.size()) {
+    check(false, what);
+    unlink(path);
+    return;
+  }
+  std::string output;
+  bool ok = false;
+  const std::string command = std::string(path) + " 2>&1";
+  FILE* pipe = popen(command.c_str(), "r");
+  if (pipe != nullptr) {
+    char buffer[256];
+    std::size_t n = 0;
+    while ((n = fread(buffer, 1, sizeof(buffer), pipe)) > 0) output.append(buffer, n);
+    const int status = pclose(pipe);
+    ok = WIFEXITED(status) && WEXITSTATUS(status) == expectedCode &&
+         output.find(expected) != std::string::npos;
+  }
+  unlink(path);
+  if (!ok)
+    std::printf("  expected exit %d with %s, got %s\n", expectedCode, expected.c_str(),
+                output.c_str());
+  check(ok, what);
+}
+
 static void testExecution() {
   const arm64::RuntimePrelude prelude = arm64::emitRuntimePrelude("hello\n");
   const std::vector<std::uint8_t> object = buildRelocatableObject(
@@ -314,19 +354,82 @@ static void testProgram() {
   const std::vector<std::uint8_t> scalarsExecutable = linkProgram(scalarsImage);
   check(read32(scalarsExecutable, 12) == 2u, "the scalar image is MH_EXECUTE");
 
+  // Top-level functions: parameters, recursion, a loop with locals, a bool and
+  // a string return, and a call in an expression. Each closure is a bare
+  // 32-byte header in the root's frame; the callee binds its parameters from
+  // the caller's argument window.
+  const Bytecode functions = compileSource(
+      "fn add(a, b) { return a + b; }\n"
+      "fn fib(n) { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); }\n"
+      "fn sum(n) { var i = 0; var s = 0; while (i < n) { s = s + i; i = i + 1; } return s; }\n"
+      "fn even(n) { return n % 2 == 0; }\n"
+      "fn greeting() { return \"hi\"; }\n"
+      "fn square(x) { return x * x; }\n"
+      "fn same(a, b) { return a == b; }\n"
+      "fn isnil(x) { if (x == nil) { return 1; } return 0; }\n"
+      "print(add(2, 3));\n"
+      "print(fib(10));\n"
+      "print(sum(5));\n"
+      "print(even(4), even(5));\n"
+      "print(greeting());\n"
+      "print(square(3) + square(4));\n"
+      "print(same(\"hi\", \"hi\"), same(\"hi\", \"ho\"));\n"
+      "print(isnil(nil), isnil(0));\n"
+      "print(same(1, nil), same(true, 1));\n");
+  const arm64::Arm64Image functionsImage = arm64::lowerArm64Program(functions);
+  const std::vector<std::uint8_t> functionsExecutable = linkProgram(functionsImage);
+  check(read32(functionsExecutable, 12) == 2u, "the functions image is MH_EXECUTE");
+  check(functionsImage.exports.size() == 1 && functionsImage.exports[0].name == "main",
+        "the functions image exports main");
+
+  // A wrong arity is a run-time error the callee raises: `f` is a value, so the
+  // compile-time call check cannot see it and the prologue's guard must.
+  const Bytecode arity = compileSource(
+      "fn add(a, b) { return a + b; }\n"
+      "let f = add;\n"
+      "f(1);\n");
+  const arm64::Arm64Image arityImage = arm64::lowerArm64Program(arity);
+  const std::vector<std::uint8_t> arityExecutable = linkProgram(arityImage);
+  check(read32(arityExecutable, 12) == 2u, "the arity image is MH_EXECUTE");
+
 #if defined(__APPLE__) && defined(__aarch64__)
   runImage(helloExecutable, "hello from arm64\n", "the hello program prints its string");
   runImage(arithmeticExecutable, "7\n", "the arithmetic program prints 7");
   runImage(loopExecutable, "0\n1\n2\n", "the loop program prints 0, 1, 2");
   runImage(scalarsExecutable, "true false nil\n3 1 -2\nyes\n",
            "the scalar program prints bools, nil, division and a branch");
+  runImage(functionsExecutable, "5\n55\n10\ntrue false\nhi\n25\ntrue false\n1 0\nfalse false\n",
+           "the functions program calls, recurses and returns");
+  runImageFailure(arityExecutable, 70, "add() expects 2 arguments",
+                  "a wrong arity exits 70 with the function's message");
 #endif
+}
+
+static void testRefusals() {
+  const auto expectError = [](const std::string& source, const char* what, const char* needle) {
+    const Bytecode bytecode = compileSource(source);
+    try {
+      arm64::lowerArm64Program(bytecode);
+      check(false, what);
+    } catch (const LoweringError& error) {
+      check(std::string(error.what()).find(needle) != std::string::npos, what);
+    }
+  };
+  expectError(
+      "fn outer(x) { fn inner() { return x; } return inner(); }\n"
+      "print(outer(1));\n",
+      "a nested function is refused", "nested functions");
+  expectError(
+      "fn f(a, rest...) { return a; }\n"
+      "print(f(1, 2));\n",
+      "a variadic function is refused", "variadic");
 }
 
 int main() {
   testPreludeWords();
   testObjectAndImage();
   testProgram();
+  testRefusals();
 #if defined(__APPLE__) && defined(__aarch64__)
   testExecution();
 #else
