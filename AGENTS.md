@@ -1802,9 +1802,22 @@ corpus are clean.
   `oskel build --target x86_64-windows-win64 --mode hosted --emit-object` gives
   a COFF object with a 48-byte `.data` and one `IMAGE_REL_AMD64_REL32 .data`
   per entry point.
+- `--emit-shared` closes the object into a shared library through the host C
+  compiler: `$CC -shared` (plus `-Wl,-soname,<file>` on Linux), `-dynamiclib`
+  on macOS and `cl /LD` on Windows, which is what `linkHostedSharedObject`
+  builds. The object is already PIC (RIP-relative references, `PLT32` calls),
+  so no `-fPIC` pass is involved. The ELF and Mach-O writers export every
+  global symbol; a COFF object marks none, so the Windows link names each
+  `export fn` and `oskel_module_init` (`/EXPORT:`, or `--export-all-symbols`
+  for mingw), and `/IMPLIB:` keeps the import library beside the DLL. The own
+  linker has no `ET_DYN` writer, so `--emit-shared --linker own` is rejected
+  with exit 64; `--emit-object` and `--emit-shared` are mutually exclusive.
+  Tests: `oskel.build_library_shared` (Linux, the execution gate),
+  `oskel.build_library_shared_macos` (links, skips the run on arm64) and
+  `oskel.build_library_shared_windows`.
 - Not done yet: a generated header (the inverse of `bindgen`), the arm64 Mach-O
-  ADRP/PAGEOFF12 pair for the block, the Mach-O `-r` rename of `oskel_data`, and
-  the shared library (`--emit-shared`). BACKLOG §6 item 28 tracks them.
+  ADRP/PAGEOFF12 pair for the block, and the Mach-O `-r` rename of
+  `oskel_data`. BACKLOG §6 item 28 tracks them.
 
 ## The WebAssembly backend (PHASE 9)
 

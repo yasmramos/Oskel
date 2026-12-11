@@ -511,16 +511,14 @@ if(OSKEL_ENABLE_POSTGRES)
       # Same reason as SQLite3: `dlsym(RTLD_DEFAULT)` only sees a library that
       # is actually loaded, and `--as-needed` would drop an unreferenced one.
       target_link_libraries(oskel PRIVATE "-Wl,--no-as-needed" PostgreSQL::PostgreSQL)
-    else()
+    elseif(APPLE)
       target_link_libraries(oskel PRIVATE PostgreSQL::PostgreSQL)
     endif()
+    # Windows is deliberately not linked: the VM loads `libpq.dll` on demand
+    # in `lookupSymbol`, and linking the import library would make every copy
+    # of `oskel.exe` require the DLL at startup -- including the forwarding
+    # tests that run it with no compiler.
     set_target_properties(oskel PROPERTIES ENABLE_EXPORTS ON)
-    if(WIN32 AND MSVC)
-      # `lookupSymbol` reaches `PQ*` through GetProcAddress, so no translation
-      # unit references the import library and the linker would omit the
-      # import descriptor; the DLL then never loads. Force one descriptor.
-      target_link_options(oskel PRIVATE "/INCLUDE:PQconnectdb")
-    endif()
     if(WIN32)
       # The imported target names `libpq.lib`; the DLL the VM loads is beside
       # it (or under `bin`), so copy the DLL when the install layout has one.
@@ -2781,6 +2779,17 @@ if(BUILD_TESTING)
           "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
           "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library.cmake")
+      # The same library closed into a shared library (PHASE 10.5): the object
+      # is position independent, the host compiler links it with `-shared` and
+      # the C caller reaches it through the soname. Linux is the execution gate.
+      add_test(NAME oskel.build_library_shared
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_library_shared"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
+          "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
       if(OSKEL_FFI_CALLBACKS)
         oskel_add_hosted_callback_tests()
       endif()
@@ -2971,6 +2980,18 @@ if(BUILD_TESTING)
           "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
           "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library.cmake")
+      # The DLL half of the shared-library build: `cl /LD` or a mingw `-shared`,
+      # with the exports named on the link line because a COFF object does not
+      # mark them.
+      add_test(NAME oskel.build_library_shared_windows
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_library_shared_windows"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
+          "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
     endif()
 
     # The call-site checks (arity and argument types) are compile-time metadata:
@@ -4243,7 +4264,7 @@ if(BUILD_TESTING)
       85_std_http 139_std_mem 92_generics 93_std_regex 99_bound_method_cache 100_map_index_threshold 101_std_sql 104_std_sql_builder 102_shared_method_table native_build_cli native_build_hash native_build_http native_build_log native_build_log_file
       native_build_net native_build_regex native_build_semver native_build_shared_methods native_build_string_iteration native_build_terminal native_build_url native_build_uuid
       103_lambda_inference native_build_concat_chain 105_language_features 106_labeled_loops
-      109_annotations_import 110_union_narrowing 145_module_public
+      109_annotations_import 110_union_narrowing 147_module_public
     )
     foreach(oskel_parity_fixture IN LISTS oskel_aot_parity_fixtures)
       add_test(NAME oskel.build_binary_${oskel_parity_fixture}
@@ -4787,6 +4808,18 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
       "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
       "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library.cmake")
+  # The same library as a `libexpfn.dylib`: `-dynamiclib` closes the object and
+  # the caller reaches it through an rpath. An arm64 host stops after the link.
+  add_test(NAME oskel.build_library_shared_macos
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskel.build_library_shared_macos"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
+      "-DOSKEL_SKIP_RUN=${oskel_library_skip_run}"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+      "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
+      "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
 endif()
 
 # A builtin is a global, so a declaration with a builtin's name replaces it

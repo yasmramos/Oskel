@@ -759,7 +759,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     process. Closing this needs an ownership distinction on the handle
     (borrowed vs owned) or a `cstrFree` that carries the source address, in the
 
-28. **[P2] The library surface is emitted; a shared library is not.** `oskel
+28. **[P2] The library surface is emitted; a generated header and the arm64
+    block are not.** `oskel
     build --mode hosted --emit-object` now turns a module with `export fn` into a
     library object: one C entry point per export, `oskel_module_init`, and no
     `main` (`tests/hosted/export_fn_caller.c` calls every class, driven by
@@ -776,11 +777,15 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     arena handle instead of its own address
     (`tests/errors/export_fn_return_ptr.oskl`). A freestanding build still
     rejects `export fn` with exit 65.
-    What remains: a generated header (the inverse of `bindgen`), the arm64
-    Mach-O writer's ADRP/PAGEOFF12 pair for the state block, the Mach-O `-r`
-    merge renaming each object's `oskel_data`, and the shared library
-    (`--emit-shared` delegating to `$CC -shared`/`cl /LD`/`-dynamiclib` until
-    the own linker grows `ET_DYN`, a `SONAME` and GOT-based PIC). Nothing here
+    `--emit-shared` closes the same object into a shared library through the
+    host C compiler (`$CC -shared`, `-dynamiclib`, `cl /LD`), because the own
+    linker has no `ET_DYN`, `SONAME` or GOT-based PIC yet; the Windows link
+    names each export (a COFF object marks none) and the Linux link writes the
+    soname. `oskel.build_library_shared{,_macos,_windows}` run the C caller
+    against the library. What remains: a generated header (the inverse of
+    `bindgen`), the arm64 Mach-O writer's ADRP/PAGEOFF12 pair for the state
+    block, and the Mach-O `-r` merge renaming each object's `oskel_data`.
+    Nothing here
     is VM-visible: `export fn` is an AOT build directive, and the VM runs such a
     function as an ordinary one.
 

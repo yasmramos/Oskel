@@ -323,6 +323,20 @@ void* PlatformPosix::lookupSymbol(const char* name) {
         return reinterpret_cast<void*>(found);
       }
     }
+    // libpq is the same shape: the PostgreSQL driver is optional and the
+    // engine does not import the library, so every copy of `oskel.exe` would
+    // otherwise need `libpq.dll` at startup -- including the tests that run a
+    // copied image with no compiler. Load it when a `PQ*` name is asked for;
+    // the DLL lives on PATH (`bin` of the PostgreSQL install) in CI.
+    static HMODULE libpq = [] {
+      HMODULE module = GetModuleHandleA("libpq.dll");
+      return module != nullptr ? module : LoadLibraryA("libpq.dll");
+    }();
+    if (libpq != nullptr) {
+      if (FARPROC found = GetProcAddress(libpq, symbol)) {
+        return reinterpret_cast<void*>(found);
+      }
+    }
     // A third-party library the host loaded (`SDL3.dll`, a plugin, ...) is not
     // one of the modules above. Walk every module the process has loaded; the
     // snapshot is kernel32's own, so no extra library is needed. The fast paths

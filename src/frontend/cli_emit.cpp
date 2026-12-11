@@ -448,6 +448,106 @@ int linkHostedObject(const std::string& objectPath, const std::string& output, c
   return 0;
 }
 
+// Closes a relocatable object into a shared library (PHASE 10.5).
+//
+// The object the backend writes is already position independent -- every
+// reference is RIP-relative and every libc call goes through a `PLT32`
+// relocation -- so the host C compiler can link it with `-shared`. The own
+// linker has no `ET_DYN` writer yet, which is why `--emit-shared` requires the
+// host linker. A Windows DLL also needs its export table: the COFF object does
+// not mark its exports, so they are named on the link command line.
+int linkHostedSharedObject(const std::string& objectPath, const std::string& output,
+                           const Target& target, const std::string& tool,
+                           const std::vector<std::string>& linkLibs,
+                           const std::vector<std::string>& libraryPaths,
+                           const std::vector<std::string>& linkObjects,
+                           const std::vector<std::string>& runPaths,
+                           const std::vector<std::string>& exports) {
+  const std::string compiler = hostedLinkerCommand();
+  auto isPath = [](const std::string& lib) {
+    return lib.find('/') != std::string::npos || lib.find('\\') != std::string::npos;
+  };
+  std::string command;
+  if (target.os == Os::Windows && isMicrosoftCompiler(compiler)) {
+    command = shellQuote(compiler) + " /nologo /MT /LD " + shellQuote(objectPath);
+    for (const std::string& object : linkObjects) {
+      command += " " + shellQuote(object);
+    }
+    // `/NOENTRY`: a plain DLL has no `DllMain`, and the CRT libs are named
+    // explicitly because the object carries no `.drectve` asking for them.
+    // `/IMPLIB:` keeps the import library beside the DLL instead of wherever
+    // the linker's working directory happens to be.
+    std::string importLib = output;
+    const std::size_t dot = importLib.find_last_of('.');
+    const std::size_t slash = importLib.find_last_of("/\\");
+    if (dot != std::string::npos && (slash == std::string::npos || dot > slash)) {
+      importLib = importLib.substr(0, dot) + ".lib";
+    } else {
+      importLib += ".lib";
+    }
+    command +=
+        " /Fe:" + shellQuote(output) + " /link /DLL /NOENTRY /IMPLIB:" + shellQuote(importLib);
+    for (const std::string& name : exports) {
+      command += " /EXPORT:" + shellQuote(name);
+    }
+    command += " libcmt.lib libucrt.lib libvcruntime.lib kernel32.lib ws2_32.lib";
+    for (const std::string& dir : libraryPaths) {
+      command += " /LIBPATH:" + shellQuote(dir);
+    }
+    for (const std::string& lib : linkLibs) {
+      const std::string name =
+          isPath(lib) || (lib.size() > 4 && lib.substr(lib.size() - 4) == ".lib") ? lib
+                                                                                  : lib + ".lib";
+      command += " " + shellQuote(name);
+    }
+  } else {
+    command = shellQuote(compiler) + " " + shellQuote(objectPath);
+    for (const std::string& object : linkObjects) {
+      command += " " + shellQuote(object);
+    }
+    command += " -o " + shellQuote(output);
+    if (target.os == Os::MacOs) {
+      command += " -dynamiclib -arch x86_64";
+    } else {
+      command += " -shared";
+      if (target.os == Os::Linux) {
+        // The soname is what a consumer records in `DT_NEEDED`; the file name
+        // is the stable spelling, not the path the build used.
+        const std::size_t slash = output.find_last_of("/\\");
+        const std::string base = slash == std::string::npos ? output : output.substr(slash + 1);
+        command += " -Wl,-soname," + shellQuote(base);
+      }
+    }
+    if (target.os == Os::Windows) {
+      // MinGW exports nothing from a DLL unless asked, and `ld` writes no
+      // import library beside the DLL either: the object carries no
+      // `__declspec(dllexport)` and a consumer links through `lib<stem>.dll.a`.
+      const std::size_t slash = output.find_last_of("/\\");
+      const std::string base = slash == std::string::npos ? output : output.substr(slash + 1);
+      std::string implib = base;
+      const std::size_t dot = implib.find_last_of('.');
+      if (dot != std::string::npos) implib = implib.substr(0, dot);
+      command += " -Wl,--export-all-symbols -Wl,--out-implib," +
+                 shellQuote("lib" + implib + ".dll.a") + " -lws2_32";
+    }
+    command += " -pthread -lm";
+    for (const std::string& dir : libraryPaths) command += " -L" + shellQuote(dir);
+    for (const std::string& dir : runPaths) {
+      command += " -Wl,-rpath," + shellQuote(dir);
+    }
+    for (const std::string& lib : linkLibs) {
+      command += " " + (isPath(lib) ? shellQuote(lib) : "-l" + lib);
+    }
+  }
+  const int status = runHostedLinkCommand(command);
+  if (status != 0) {
+    std::string message = tool + ": linking the shared library failed (command: " + command + ")\n";
+    platformPosix().writeErr(message.data(), message.size());
+    return 65;
+  }
+  return 0;
+}
+
 // Compiles `source` (resolving imports) and writes a native binary to `output`.
 // The whole pipeline is the compiler's: lex, parse, compile to bytecode, then
 // lower the bytecode to machine code and wrap it in a static executable. The
@@ -500,9 +600,10 @@ int linkHostedObject(const std::string& objectPath, const std::string& output, c
 //
 // Returns 0 on success, 65 for a lowering error and 74 for a write failure.
 int emitNativeImage(const Bytecode& bytecode, const std::string& output, const Target& target,
-                    LinkMode mode, Linker linker, bool emitObject, bool autoHostedForUi,
-                    bool sourcePositions, bool sourceTable, bool sourceSnippet,
-                    const HostRequirements& host, const std::vector<std::string>& linkLibs,
+                    LinkMode mode, Linker linker, bool emitObject, bool emitShared,
+                    bool autoHostedForUi, bool sourcePositions, bool sourceTable,
+                    bool sourceSnippet, const HostRequirements& host,
+                    const std::vector<std::string>& linkLibs,
                     const std::vector<std::string>& libraryPaths,
                     const std::vector<std::string>& linkObjects, const std::string& tool,
                     const std::string& sourceName) {
@@ -605,6 +706,26 @@ int emitNativeImage(const Bytecode& bytecode, const std::string& output, const T
         }
         return 0;
       }
+      if (emitShared) {
+        // `--emit-shared` closes the same object into a shared library through
+        // the host C compiler (PHASE 10.5). The own linker has no `ET_DYN`
+        // output yet, so the option is rejected with it before this point.
+        const std::string objectPath =
+            output + (target.os == Os::Windows ? ".oskel.tmp.obj" : ".oskel.tmp.o");
+        if (!writeBinaryFile(objectPath, object)) {
+          std::string message = tool + ": cannot write temporary object '" + objectPath + "'\n";
+          platformPosix().writeErr(message.data(), message.size());
+          return 74;
+        }
+        std::vector<std::string> exported;
+        exported.reserve(chunk.exports.size());
+        for (const ExportedSymbol& symbol : chunk.exports) exported.push_back(symbol.name);
+        const int linkStatus =
+            linkHostedSharedObject(objectPath, output, target, tool, effectiveLinkLibs,
+                                   effectiveLibraryPaths, linkObjects, runPaths, exported);
+        std::remove(objectPath.c_str());
+        return linkStatus;
+      }
       if (linker == Linker::Own) {
         // The project's own linker closes the object itself (PHASE 10.1). It
         // produces the image in memory, so the common write below still runs.
@@ -704,8 +825,8 @@ std::string platformNameForTarget(const Target& target) {
 
 int buildBinary(const std::string& source, const std::string& name, const std::string& output,
                 const std::string& argv0, const Target& target, LinkMode mode, Linker linker,
-                bool emitObject, bool autoHostedForUi, bool sourcePositions, bool sourceTable,
-                bool sourceSnippet, const std::vector<std::string>& linkLibs,
+                bool emitObject, bool emitShared, bool autoHostedForUi, bool sourcePositions,
+                bool sourceTable, bool sourceSnippet, const std::vector<std::string>& linkLibs,
                 const std::vector<std::string>& libraryPaths,
                 const std::vector<std::string>& linkObjects, const std::string& tool,
                 TypeRule typeRule, std::vector<std::string>* deps) {
@@ -760,8 +881,8 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
     printCompileWarning(name, source, warning, platformPosix());
   }
 
-  return emitNativeImage(bytecode, output, target, mode, linker, emitObject, autoHostedForUi,
-                         sourcePositions, sourceTable, sourceSnippet,
+  return emitNativeImage(bytecode, output, target, mode, linker, emitObject, emitShared,
+                         autoHostedForUi, sourcePositions, sourceTable, sourceSnippet,
                          hostRequirements(compiler.loadedModulePaths(), bytecode), linkLibs,
                          libraryPaths, linkObjects, tool, name);
 }
@@ -833,14 +954,14 @@ bool loadBytecodeImage(const std::string& path, const ffi::AbiCapabilities& dest
 // malformed file and 74 for a write failure.
 int buildBinaryFromBytecode(const std::string& path, const std::string& output,
                             const Target& target, LinkMode mode, Linker linker, bool emitObject,
-                            bool sourcePositions, bool sourceTable, bool sourceSnippet,
-                            const std::vector<std::string>& linkLibs,
+                            bool emitShared, bool sourcePositions, bool sourceTable,
+                            bool sourceSnippet, const std::vector<std::string>& linkLibs,
                             const std::vector<std::string>& libraryPaths,
                             const std::vector<std::string>& linkObjects, const std::string& tool) {
   Bytecode chunk;
   std::uint32_t needs = 0;
   if (!loadBytecodeImage(path, targetAbiCapabilities(target), chunk, needs, tool)) return 66;
-  return emitNativeImage(chunk, output, target, mode, linker, emitObject,
+  return emitNativeImage(chunk, output, target, mode, linker, emitObject, emitShared,
                          /*autoHostedForUi=*/true, sourcePositions, sourceTable, sourceSnippet,
                          HostRequirements::fromBits(needs), linkLibs, libraryPaths, linkObjects,
                          tool, path);
@@ -1026,6 +1147,7 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
   TypeRule buildTypeRule = TypeRule::Auto;
   Linker buildLinker = Linker::Host;
   bool buildEmitObject = false;
+  bool buildEmitShared = false;
   std::vector<std::string> buildLinkLibs;
   std::vector<std::string> buildLibraryPaths;
   std::vector<std::string> buildLinkObjects;
@@ -1157,6 +1279,10 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
       buildEmitObject = true;
       continue;
     }
+    if (arg == "--emit-shared") {
+      buildEmitShared = true;
+      continue;
+    }
     if (arg == "-h" || arg == "--help") {
       std::cout << "Oskel " << kVersion << "\n\n" << usage;
       return 0;
@@ -1215,6 +1341,23 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
               << "'\n";
     return 64;
   }
+  if (buildEmitShared && buildEmitObject) {
+    std::cerr << tool << ": '--emit-shared' and '--emit-object' are mutually exclusive\n";
+    return 64;
+  }
+  if (buildEmitShared && isWasmTarget(buildTarget)) {
+    std::cerr << tool << ": '--emit-shared' is not available for the WebAssembly target\n";
+    return 64;
+  }
+  if (buildEmitShared && buildMode != LinkMode::Hosted) {
+    std::cerr << tool << ": '--emit-shared' requires '--mode " << linkModeName(LinkMode::Hosted)
+              << "'\n";
+    return 64;
+  }
+  if (buildEmitShared && buildLinker == Linker::Own) {
+    std::cerr << tool << ": '--emit-shared' requires the host linker; remove '--linker own'\n";
+    return 64;
+  }
   if (buildLinker == Linker::Own) {
     if (buildEmitObject) {
       std::cerr << tool << ": '--linker own' and '--emit-object' are mutually exclusive\n";
@@ -1239,19 +1382,36 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
   }
   if (buildOutput.empty()) {
     buildOutput = stripExtension(buildFile);
-    // The output name follows the target: a Windows image is an `.exe`.
-    if (buildTarget.os == Os::Windows) buildOutput += ".exe";
-    if (isWasmTarget(buildTarget)) buildOutput += ".wasm";
+    if (buildEmitShared) {
+      // A shared library follows the platform's convention: `lib<stem>.so`,
+      // `lib<stem>.dylib` or `<stem>.dll`.
+      const std::size_t slash = buildOutput.find_last_of("/\\");
+      const std::string dir =
+          slash == std::string::npos ? std::string() : buildOutput.substr(0, slash + 1);
+      const std::string stem =
+          slash == std::string::npos ? buildOutput : buildOutput.substr(slash + 1);
+      if (buildTarget.os == Os::Windows) {
+        buildOutput = dir + stem + ".dll";
+      } else if (buildTarget.os == Os::MacOs) {
+        buildOutput = dir + "lib" + stem + ".dylib";
+      } else {
+        buildOutput = dir + "lib" + stem + ".so";
+      }
+    } else {
+      // The output name follows the target: a Windows image is an `.exe`.
+      if (buildTarget.os == Os::Windows) buildOutput += ".exe";
+      if (isWasmTarget(buildTarget)) buildOutput += ".wasm";
+    }
   }
   // A `.oskc` argument skips the front end entirely: the file is the compiled
   // form of a program, so `oskel build app.oskc` and `oskelc app.oskc` lower it
   // exactly as the source would have been lowered. This is the "compile once,
   // use anywhere" path -- the file written on one machine builds on another.
   if (isBytecodeImagePath(buildFile)) {
-    const int code = buildBinaryFromBytecode(buildFile, buildOutput, buildTarget, buildMode,
-                                             buildLinker, buildEmitObject, buildSourcePositions,
-                                             buildSourceTable, buildSourceSnippet, buildLinkLibs,
-                                             buildLibraryPaths, buildLinkObjects, tool);
+    const int code = buildBinaryFromBytecode(
+        buildFile, buildOutput, buildTarget, buildMode, buildLinker, buildEmitObject,
+        buildEmitShared, buildSourcePositions, buildSourceTable, buildSourceSnippet, buildLinkLibs,
+        buildLibraryPaths, buildLinkObjects, tool);
     // An image carries its own modules, so the list is the image alone.
     if (code == 0 && !buildDepsFile.empty()) {
       buildDeps.push_back(buildFile);
@@ -1269,9 +1429,9 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
   buildDeps.push_back(buildFile);
   const int code =
       buildBinary(buildSource, buildFile, buildOutput, argv0, buildTarget, buildMode, buildLinker,
-                  buildEmitObject, !buildModeExplicit, buildSourcePositions, buildSourceTable,
-                  buildSourceSnippet, buildLinkLibs, buildLibraryPaths, buildLinkObjects, tool,
-                  buildTypeRule, &buildDeps);
+                  buildEmitObject, buildEmitShared, !buildModeExplicit, buildSourcePositions,
+                  buildSourceTable, buildSourceSnippet, buildLinkLibs, buildLibraryPaths,
+                  buildLinkObjects, tool, buildTypeRule, &buildDeps);
   if (code == 0 && !buildDepsFile.empty() && !writeDepsFile(buildDepsFile, buildDeps)) {
     std::cerr << tool << ": warning: cannot write deps file '" << buildDepsFile << "'\n";
   }
