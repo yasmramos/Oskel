@@ -6220,7 +6220,7 @@ two.
 | `parameterCount(text)` | The highest index SQLite would assign. |
 | `bindNamed(text, values)` / `tryBindNamed(text, values)` | `{sql, params}` with every parameter rewritten to `?N`. |
 | `splitQualified(name)` / `quoteName(name)` | `["main", "people"]`; `"main"."people"`. |
-| `table(name)` | A fluent builder: `table("t").select("a", "b").where("x").eq(1).build()` answers `{sql, params}`; the column methods (`select`, `groupBy`, `returning`) are variadic. |
+| `table(name)` | A fluent builder: `table("t").select("a", "b").where("x").eq(1).build()` answers `{sql, params}`; the column methods (`select`, `groupBy`, `returning`) are variadic, and `whereExpr(sql)` starts a condition on an expression. |
 | `case_(alias)` | A searched `CASE` column: `case_("g").when("age").lt(18).then("minor").build()`. |
 | `select(options)` | `SELECT` from `{table, alias, join, with, columns, where, groupBy, having, orderBy, limit, offset, distinct}`. |
 | `insert({table, row})` / `insertMany({table, columns, rows})` | `INSERT` for one row or many. |

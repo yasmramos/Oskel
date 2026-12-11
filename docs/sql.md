@@ -252,6 +252,31 @@ table("t").select("id").where("a").eq(1).where("b").eq(2).or("c").eq(3)
 shapes with no column on the left. A condition that is started and not finished
 is an error: `.where("x").build()` reports that it needs a comparison.
 
+`whereExpr(sql)`, `andExpr(sql)`, `orExpr(sql)`, `havingExpr(sql)` and
+`onExpr(sql)` start a condition whose left side is an expression, so the value
+is still bound instead of being written into the text:
+
+```oskl
+table("people").select("id").whereExpr("lower(name)").eq("ada");
+// WHERE lower(name) = ?1                     → ["ada"]
+
+table("people").select("id").where("active").eq(true)
+  .andExpr("date(at)").eq("2026-01-01");
+// WHERE ("active" = ?1 AND date(at) = ?2)     → [true, "2026-01-01"]
+
+table("people").select("role", {sql: "count(*)"}).groupBy("role")
+  .havingExpr("count(*)").gt(3);
+// GROUP BY "role" HAVING count(*) > ?1        → [3]
+
+case_("size").whenExpr("length(name)").gt(3).then("long").otherwise("short");
+// CASE WHEN length(name) > ?1 THEN ?2 ELSE ?3 END AS "size"
+```
+
+The expression is emitted as it stands, so it is the caller's text -- the
+module neither parses nor quotes it. Every terminal works on it (`eq`, `in`,
+`between`, `isNull`, `eqColumn`, ...), and the map layer spells the same
+condition `{op: "eq", expr: "lower(name)", value: "ada"}`.
+
 ### A CASE column
 
 `case_(alias)` builds a searched `CASE` for the column list: `when(column)`
