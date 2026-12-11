@@ -61,6 +61,16 @@ and `oskel-lsp` for the language features.
   *Navigate → Go to Symbol*.
 - **Go to definition**: `Ctrl`-hover underlines a name the server can resolve,
   and clicking it jumps to the declaration.
+- **Run File** (`Shift-Alt-F6`, the *Run* menu and the editor popup) runs the
+  focused program and streams what it prints into the Output window, one tab per
+  file. The buffer is saved first, because the compiler reads the file: running
+  an unsaved buffer would execute the previous version. A file under an
+  `oskel.toml` goes through `oskelp run`, so the project's own build and its
+  `target/` binary are what run; a loose script goes through the interpreter.
+  **Stop Program** (*Tools → Oskel → Stop Program*) ends it, and starting a
+  second run stops the first, so the single Output tab always shows the program
+  that is actually going. `Shift-F6` alone belongs to the project system's own
+  "Run File", which is why this one carries `Alt` as well.
 - **Tools → Oskel → Check File** runs the check without saving, and
   **Clear Diagnostics** removes the annotations.
 - **Tools → Options → Oskel** sets the compiler and language server paths and
