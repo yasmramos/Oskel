@@ -24,6 +24,13 @@ may change between minor versions.
   the narrowed type. `docs/language.md` §4.5 documents the rules,
   `tests/110_union_narrowing.oskl` is the VM/AOT fixture and
   `tests/compiler_test.cpp::testUnionNarrowing` pins the checker.
+- **`@Public` exports a private name.** A top-level binding whose name starts
+  with `_` is private to its module, and `@Public` is the one way to export it:
+  the module table, the symbol list a selective import validates and the
+  `@Deprecated` flag all honour the attribute. It applies to a top-level `fn`,
+  `async fn`, `native fn`, `let`, `var` or `const`; `Public` is reserved, so it
+  cannot be declared as an `@interface`. `docs/language.md` §7.7.2 documents it
+  and `tests/111_module_public.oskl` is the VM/AOT fixture.
 - **`oskelp` annotation processors.** A package declares
   `[annotations] processors = [...]` (and optionally `output`, default
   `src/generated`) in `oskel.toml`; before every command that compiles

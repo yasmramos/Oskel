@@ -23,7 +23,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 0 | 0 | 17 | 0 |
 | 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 1 | 4 | 7 | 5 |
-| 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 3 | 10 | 8 |
+| 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 3 | 0 | 9 | 4 |
 | 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 6 | 1 | 45 | 14 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 11 | 4 |
 | 20 | Tooling and project | 0 | 0 | 9 | 3 | 19 | 12 |
-| | **Total** | **0** | **10** | **42** | **27** | **182** | **79** |
+| | **Total** | **0** | **10** | **42** | **24** | **185** | **76** |
 
 <!-- backlog-dashboard:end -->
 
@@ -86,17 +86,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 13. **[P2]** `compileFnDecl` for a `native fn` emits a `GETGLOBAL`; a name the
     host never registered fails only at run time. Warn when the host lacks it.
-
-14. **[P3]** `compileModuleBody` exports only names that do not start with `_`;
-    there is no way to export such a name.
-
-15. **[P3]** `compileStructLiteral` iterates the declaration's fields (stable
-    shape) while the comment can be read as iterating the literal's entries.
-    Clarify the comment.
-
-17. **[P3]** `compileExpression` (REPL) does not handle an entry that is a
-    `let`/`fn`; the statement/expression split relies on the heuristic
-    `isStatementStart`.
 
 ---
 

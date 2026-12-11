@@ -3210,12 +3210,17 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
     for (const auto& child : block->stmts) {
       if (!child) continue;
       const std::string* name = nullptr;
+      bool isPublic = false;
       if (const auto* let = std::get_if<LetStmt>(&child->node)) {
         name = &let->name;
+        isPublic = let->isPublic;
       } else if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
         name = &fn->name;
+        isPublic = fn->isPublic;
       }
-      if (name != nullptr && !name->empty() && (*name)[0] != '_') {
+      // A leading '_' is the private marker; `@Public` is the one way to export
+      // such a name.
+      if (name != nullptr && !name->empty() && ((*name)[0] != '_' || isPublic)) {
         symbols.push_back(*name);
       }
     }
@@ -3259,7 +3264,7 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
       if (!child) continue;
       const auto* decl = std::get_if<FnDeclStmt>(&child->node);
       if (!decl || !decl->deprecated) continue;
-      if (decl->name.empty() || decl->name[0] == '_') continue;
+      if (decl->name.empty() || (decl->name[0] == '_' && !decl->isPublic)) continue;
       module.deprecated.insert(decl->name);
     }
   }
@@ -3344,12 +3349,24 @@ void Compiler::compileModuleBody(const StmtPtr& program) {
 
   // Return the module's public surface as a table: { name = value, ... }.
   // Every top-level declaration lives in the scope pushed above; one that
-  // starts with '_' stays private and is simply left out of the table.
+  // starts with '_' stays private and is simply left out of the table, unless
+  // it carries `@Public`.
+  std::unordered_set<std::string> publicNames;
+  if (const auto* block = program ? std::get_if<BlockStmt>(&program->node) : nullptr) {
+    for (const auto& child : block->stmts) {
+      if (!child) continue;
+      if (const auto* let = std::get_if<LetStmt>(&child->node)) {
+        if (let->isPublic) publicNames.insert(let->name);
+      } else if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
+        if (fn->isPublic) publicNames.insert(fn->name);
+      }
+    }
+  }
   int table = allocReg();
   emit(OpCode::NEWTABLE, table, 0, 1);
   for (const auto& entry : scopes_.back().vars) {
     const std::string& name = entry.first;
-    if (name.empty() || name[0] == '_') continue;
+    if (name.empty() || (name[0] == '_' && publicNames.count(name) == 0)) continue;
     int value = allocReg();
     emit(OpCode::GETLOCAL, value, entry.second.slot);
     emit(OpCode::SETTABLE, value, table, -addString(name) - 1);
