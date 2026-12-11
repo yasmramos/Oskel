@@ -511,16 +511,14 @@ if(OSKEL_ENABLE_POSTGRES)
       # Same reason as SQLite3: `dlsym(RTLD_DEFAULT)` only sees a library that
       # is actually loaded, and `--as-needed` would drop an unreferenced one.
       target_link_libraries(oskel PRIVATE "-Wl,--no-as-needed" PostgreSQL::PostgreSQL)
-    else()
+    elseif(APPLE)
       target_link_libraries(oskel PRIVATE PostgreSQL::PostgreSQL)
     endif()
+    # Windows is deliberately not linked: the VM loads `libpq.dll` on demand
+    # in `lookupSymbol`, and linking the import library would make every copy
+    # of `oskel.exe` require the DLL at startup -- including the forwarding
+    # tests that run it with no compiler.
     set_target_properties(oskel PROPERTIES ENABLE_EXPORTS ON)
-    if(WIN32 AND MSVC)
-      # `lookupSymbol` reaches `PQ*` through GetProcAddress, so no translation
-      # unit references the import library and the linker would omit the
-      # import descriptor; the DLL then never loads. Force one descriptor.
-      target_link_options(oskel PRIVATE "/INCLUDE:PQconnectdb")
-    endif()
     if(WIN32)
       # The imported target names `libpq.lib`; the DLL the VM loads is beside
       # it (or under `bin`), so copy the DLL when the install layout has one.
