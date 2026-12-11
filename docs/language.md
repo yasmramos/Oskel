@@ -6196,10 +6196,13 @@ one.
 
 `std.zstd` reads and writes the Zstandard frame format (RFC 8878): `decode`
 walks a frame, concatenated frames and skippable frames, verifies the XXH64
-content checksum and expands raw and RLE blocks; `encode` writes a valid frame
-of raw/RLE blocks; `checksum` is the XXH64 value and `isZstd` recognises the
-magic. Compressed blocks are the remaining piece: `decode` refuses one with a
-dedicated message instead of guessing (BACKLOG §6 item 50).
+content checksum, expands raw and RLE blocks and decodes a compressed block
+(Huffman literals with direct or FSE-compressed weights and 1 or 4 streams,
+and FSE sequences with predefined, RLE, compressed or repeated tables, the
+repeat offsets and the match execution); `encode` writes a valid frame of
+raw/RLE blocks; `checksum` is the XXH64 value and `isZstd` recognises the
+magic. A corrupt block is a dedicated `std.zstd.decode` message, never a
+guess.
 
 | Function | Description |
 | --- | --- |

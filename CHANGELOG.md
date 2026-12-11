@@ -125,12 +125,13 @@ may change between minor versions.
   predicates; `toMap` bridges to the `std.datetime` struct and
   `std.date.today()`/`fromEpoch()` build one.
 
-- **`std.zstd`, the Zstandard frame layer.** `decode` reads a frame,
-  concatenated frames and skippable frames, verifies the XXH64 content
-  checksum and expands raw and RLE blocks; `encode` writes a valid frame of
-  raw/RLE blocks; `checksum` and `isZstd` complete the module. A compressed
-  block is refused with a dedicated message until the Huffman/FSE half lands
-  (BACKLOG §6 item 50), and `tests/check_zstd_interop.py` checks both
+- **`std.zstd`, the Zstandard format.** `decode` reads a frame, concatenated
+  frames and skippable frames, verifies the XXH64 content checksum and expands
+  raw, RLE and compressed blocks: the Huffman literals (direct or
+  FSE-compressed weights, 1 or 4 streams) and the FSE sequences (predefined,
+  RLE, compressed or repeated tables, repeat offsets and match execution).
+  `encode` writes a valid frame of raw/RLE blocks; `checksum` and `isZstd`
+  complete the module, and `tests/check_zstd_interop.py` checks both
   directions against Python's `zstandard`.
 
 - **Carousel.** `std.ui.Carousel` shows one slide at a time with `<`/`>`
