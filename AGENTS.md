@@ -235,6 +235,30 @@ what is not true rather than reporting it as a caveat:
   `.oskel/deps` (`prepareProject(..., materialize=false)`). Paths are normalized
   to forward slashes, and the schema is documented in `docs/oskelp.md`; keep the
   e2e assertions in `tests/run_oskelp_case.cmake` in step with it.
+- Annotation processors live in `tools/oskelp/src/oskelp/annotations.oskl` and
+  hang off `commands.oskl`'s `_prepareProject(manifestPath, locked, process)`,
+  which every compiling command calls; `metadata` and `annotations` pass
+  `process = false`, because they report the model instead of building it. The
+  hook is a module-level function, not a call inside `project.prepare`, because
+  `annotations.oskl` imports `project` for `run`/`findTool` and a reverse import
+  would be a cycle. The model is the compiler's: one `--annotations-json` per
+  module under `src/` into `target/annotations/`, merged by **string
+  concatenation** into `{"formatVersion", "package", "modules": [<doc>, ...]}`
+  (no second JSON writer), which is also what `oskelp annotations` prints. A
+  processor is an ordinary Oskel *program* (top-level code, not `fn main`,
+  which never runs) receiving `args()[0]` = the model and `args()[1]` = the
+  output directory, and it needs `$OSKEL` (the engine), not just `oskelc`. The
+  output directory must be strictly inside `src/` -- the one module root, and a
+  value naming `src/` itself would be deleted by the refresh -- and is cleared
+  on every run, so a stale generated module cannot survive. A generated module
+  keeps the class-module rule: a PascalCase file name must export exactly one
+  public name, so a generated namespace module is lowercase. A dependency
+  exposes exactly `src/<package>/` (materialised as `.oskel/deps/<name>/`), so
+  a package a consumer imports must generate inside `src/<name>/`; the default
+  `src/generated` is for an application. `oskelp publish` runs the member's
+  processors before copying and ships the processor files, so the published
+  copy is current and still builds on its own, and it refuses a processor that
+  lives outside the package directory.
 - The bare-metal boot tests need `qemu-system-x86_64` (`apt install
   qemu-system-x86` on Debian/Ubuntu, `brew install qemu` on macOS, `choco
   install qemu` on Windows). Without it `bare_metal_test` skips the
@@ -777,6 +801,12 @@ what is not true rather than reporting it as a caveat:
   Measured effect: `fib` 48.7 -> 27.8 ms, a 20M-iteration loop 350 -> 137 ms.
   The remaining gap is the call itself (`oskel_call` plus the argument window
   copy and the arity check in the callee), ~10 ns against ~1.5 ns for C.
+  A function's epilogue ends in `leave` (`c9`), not `mov rsp, rbp; pop rbp`:
+  one byte instead of four and one instruction instead of two, on every
+  `RETURN` of every proto. Over the 218 AOT fixtures that is 234 354
+  instructions and 714 032 bytes of `.text` fewer, and `fib` does not move
+  (17.6 against 17.8 ms over 21 runs), because the `leave` uop count is the
+  same as the pair it replaces on the cores we measured.
 - An `int` constant a `LOADK` defines for its only consumer is folded into
   that consumer, and the `LOADK` is not emitted at all: `x + 1` is one
   `add $1` instead of two stores, two loads and a tag check. The fold is the

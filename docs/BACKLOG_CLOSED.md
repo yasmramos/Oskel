@@ -79,6 +79,21 @@ the ones that only ever had a one-line record.
    cleared cell after a normal return, a re-entrant `map` callback repeated 50
    times (the vector stays at one slot) and a `panic` unwind.
 
+7. **[P3]** `Jit::get`/`getHot` keyed an entry on the `Bytecode` object alone,
+   so a proto edited after it was compiled (an embedder rewriting `code` or
+   `constants` and running the chunk again) was served the body compiled from
+   the old content.
+
+   `Bytecode` gained a `revision` counter and a `touch()` that bumps it. The
+   cache entry records the revision it compiled, and a mismatch recompiles:
+   `get` replaces the body in place (the key keeps its single place in
+   `order_`, so a stale duplicate cannot evict the fresh entry) and `getHot`
+   restarts the call count, so the edited proto gets the same cold calls a
+   fresh one would. The compiler and the loader leave the counter at zero;
+   `VM::prepareSharedMethodTables` writes `sharedMethodSlot`, which the JIT
+   does not read, so it does not bump it. `tests/jit_test.cpp` rewrites
+   `add`'s `ADD` into `SUB`, calls `touch()` and checks the recompiled body
+   (42 -> -2), the single cache entry and the tiered reset.
 8. **[P3]** The frame's register window was derived in two places: the VM's
    `pushOskelFrame` took `max(numRegisters, numParams)` and the JIT's analysis
    took the same max, so a change to the floor had to be made twice and a
@@ -486,6 +501,7 @@ numbers are stable and never reused.
 - #1 — `ITER` over a map yielded only the key; `for k, v` then did a `$mapValue` lookup per iteration. (closed).
 - #2 — `ITER` (and `compileForIn`) used `instruction.jump` as the output register. (closed).
 - #6 — `scratchCells_` grew without bound across nested calls and was never reclaimed until the next `run()`; `VM::call` now clears its cell and drops the slots of calls that already returned. (closed).
+- #7 — `Jit::get`/`getHot` keyed on the `Bytecode` object alone; `Bytecode::revision`/`touch()` now makes an edited proto recompile (and restart the tier). (closed).
 - #8 — the frame window was derived in the VM and in the JIT's analysis; `Bytecode::frameRegisters()`/`frameLocals()` is now the one derivation. (closed).
 
 ### 2. Parser (`src/frontend/parser.cpp`)
@@ -507,6 +523,7 @@ numbers are stable and never reused.
 - #6 — `compileTry`/`compileReturn` emit `emitDeferredBlocks(1)` before `RETURN`; the interaction of `try` inside a block with a `defer` was untested. (closed).
 - #7 — `compileCatch` does not emit `emitDeferredBlocks` on the fallback path; whether a fallback block's `defer` runs was undefined. (closed).
 - #8 — `compileExternBlock` does not reject a symbol that collides with a builtin (`print`, `len`, ...), which then shadows it silently. (closed).
+- #18 — Unions have no consumer: flow-sensitive narrowing landed on `type`/`isError`/`nil` checks in an `if`, so a union alternative can be used where a single type is required (docs/language.md §4.5). (closed).
 
 ### 5. JIT (`src/runtime/jit/jit.cpp`)
 
@@ -835,7 +852,8 @@ traceable.
 - `docs/language.md` §4.3 assigned `2` to a `let` binding, which the compiler
   rejects (`cannot assign to immutable variable 'x'`), and §4.5's union example
   used `try` at the top level, where it is also rejected. Both examples now use
-  `var` and a function body, and §4.5 states that a union is not narrowed.
+  `var` and a function body, and §4.5 states that a union is not narrowed
+  (superseded: unions narrow along an `if` now; see §4.5).
 - `DEVELOPMENT.md` PHASE 6.8 said two instances compare unequal; the
   implemented rule (and `docs/language.md` §3.2) is structural over the declared
   fields, with the class name in the identity. The development note is corrected

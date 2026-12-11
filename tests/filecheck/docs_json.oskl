@@ -1,0 +1,9 @@
+/** Adds two numbers. */
+fn add(a: int, b: int): int { return a + b; }
+
+// RUN: %oskel --docs-json %s
+// EXIT: 0
+// CHECK: "formatVersion": 1
+// CHECK: "kind": "function","name": "add","doc": "Adds two numbers."
+// CHECK: "returnType": "int"
+// CHECK-NOT: "moduleDoc": "unexpected"

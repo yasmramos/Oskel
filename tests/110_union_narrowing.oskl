@@ -1,0 +1,104 @@
+// PHASE 6.7.4: flow-sensitive union narrowing.
+//
+// A union constrains what may be stored. `if (type(x) == "T")`, `isError(x)`
+// and `x != nil` narrow the value for the branch that proves the check, so the
+// alternative can be used where a single type is required. The narrowing is
+// compile-time metadata only: the value keeps its runtime type and the
+// bytecode is unchanged, so this file also runs identically on the VM and in a
+// compiled image.
+
+fn classify(value: int | string | bool): string {
+  if (type(value) == "int") {
+    let n: int = value;          // narrowed to int
+    return "int:" + str(n + 1);
+  } else if (type(value) == "string") {
+    let s: string = value;       // narrowed to string
+    return "string:" + s.upper();
+  } else {
+    let b: bool = value;         // the remaining alternative
+    return "bool:" + str(b);
+  }
+}
+assertEq(classify(41), "int:42");
+assertEq(classify("ok"), "string:OK");
+assertEq(classify(true), "bool:true");
+
+// A guard clause keeps the negation in force after the `if`.
+fn unwrap(result: int | error): int {
+  if (isError(result)) {
+    return -1;
+  }
+  let n: int = result;           // narrowed to int
+  return n * 2;
+}
+assertEq(unwrap(21), 42);
+assertEq(unwrap(error("boom")), -1);
+
+// `!isError` narrows the then branch, and `x != nil` drops the `?`.
+fn textOr(value: string?): string {
+  if (!isError(value) && value != nil) {
+    let s: string = value;
+    return s;
+  }
+  return "";
+}
+assertEq(textOr("hi"), "hi");
+assertEq(textOr(nil), "");
+
+// `&&` narrows both operands; two checks on one variable compose.
+fn pair(a: int | string, b: int | error): int {
+  if (type(a) == "int" && !isError(b)) {
+    let x: int = a;
+    let y: int = b;
+    return x + y;
+  }
+  return 0;
+}
+assertEq(pair(2, 3), 5);
+assertEq(pair("s", 3), 0);
+assertEq(pair(2, error("no")), 0);
+
+// The reversed comparison and the `!=` spelling mean the same thing.
+fn opposite(value: int | string): string {
+  if ("int" == type(value)) { return "int"; }
+  if (type(value) != "int") { return "not-int"; }
+  return "unreachable";
+}
+assertEq(opposite(1), "int");
+assertEq(opposite("s"), "not-int");
+
+// A global narrows like a local.
+var globalValue: int | string = 7;
+if (type(globalValue) == "int") {
+  let n: int = globalValue;
+  assertEq(n, 7);
+}
+
+// An assignment inside the branch replaces the narrowing with the stored type.
+fn reassign(value: int | string): string {
+  if (type(value) == "int") {
+    value = "now a string";
+    let s: string = value;
+    return s;
+  }
+  return "not-int";
+}
+assertEq(reassign(1), "now a string");
+assertEq(reassign("s"), "not-int");
+
+// A nested closure starts from an empty narrowing, so its own binding of the
+// same name keeps its type even when the branch narrowed the outer one.
+fn closureIsolation(value: int | string): int {
+  if (type(value) == "int") {
+    let read = () => {
+      let value = "inner";
+      return len(value);
+    };
+    let n: int = value;
+    return n + read();
+  }
+  return 0;
+}
+assertEq(closureIsolation(5), 10);
+
+print("union narrowing ok");

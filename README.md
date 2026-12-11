@@ -68,7 +68,7 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
 - Dynamic types: `nil`, `bool`, `int` (64-bit), `float` (binary32), `double` (binary64), `string`, `error`, `array`, `map`, `function` and `range`.
 - Variables with `var` (mutable), `let` (immutable, runtime) and `const` (immutable, folded at compile time), block scope and real closures.
 - First-class functions, recursion, `=>` lambdas (`(x: int) => x * 2`) and variadic `rest...` parameters.
-- Typed signatures and nullability: every `fn` and lambda spells out its parameter and return types (strict by default; write `any` for a dynamic value, or opt out with a leading `// oskel: loose-types` or `--loose-types`). Locals are inferred or annotated (`let x: int = 5`), and nullable `T?`, unions (`T | E`) and the null-safe `?.`, `??` and `!!` operators are available.
+- Typed signatures and nullability: every `fn` and lambda spells out its parameter and return types (strict by default; write `any` for a dynamic value, or opt out with a leading `// oskel: loose-types` or `--loose-types`). Locals are inferred or annotated (`let x: int = 5`), and nullable `T?`, unions (`T | E`, narrowed by `type`/`isError`/`nil` checks in an `if`) and the null-safe `?.`, `??` and `!!` operators are available.
 - `struct` declarations (data only, no methods) checked against their literal at compile time.
 - Generic functions and structs (type erasure): `fn identity<T>(x: T): T`, `struct Box<T> { value: T }`, with explicit (`identity<int>(1)`, `Box<int> { ... }`) or inferred (`identity(1)`, `Box { value: 1 }`) type arguments. The compiler substitutes and checks the instantiated signature, but the value stays a closure or a plain map, so the VM, `oskel build` and WASM agree.
 - `class` declarations (fields plus methods): instantiating is calling the class name (`Point(3, 4)`, no `new`) and `self` is explicit. A class may extend one parent with `extends` and use `super`/`super.method`; a child instance is assignable to its base class and inherited interfaces. A class is parser sugar over a map plus closures, so it runs identically on the VM and under `oskel build`. Field and method annotations are checked at compile time.
@@ -98,7 +98,11 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
   provider's fields and defaults. `oskel --annotations-json <file>` (and the
   `oskelc` twin) writes the declarations and uses, with defaults and arguments
   folded and the declaring module of each imported use, for a processor to read
-  (`docs/annotations.md`); there is no runtime reflection.
+  (`docs/annotations.md`); there is no runtime reflection. A project declares
+  its processors in `oskel.toml` (`[annotations] processors = [...]`), and
+  `oskelp build`/`run`/`check`/`test`/`bench` run them over that model before
+  compiling, with the modules they generate living under `src/` so the compiler
+  imports them like any other (`docs/oskelp.md`).
 - `@Deprecated` functions: every call or reference warns at its position, and the flag follows the export across modules.
 - Modules with Java-style `import`, and C interop via `extern "C"` / `native fn`.
 - Built-in standard library: strings, arrays, maps, math, files, network address text, hosted POSIX TCP sockets (`std.internal.net`) and asynchronous socket reads (`std.internal.net_async`), the hosted C error surface (`std.clib`) and utilities.
@@ -954,7 +958,8 @@ Ideas for future versions:
 
 Editor support: a VS Code extension lives in [`editors/vscode`](editors/vscode)
 and a NetBeans module in [`editors/netbeans`](editors/netbeans). Both use the
-same TextMate grammar, so the two editors highlight the language identically.
+same TextMate grammar, so the two editors highlight the language identically,
+and both run `oskel-lsp` for completion, live diagnostics and navigation.
 
 ## Releases
 

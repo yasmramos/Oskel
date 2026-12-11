@@ -175,6 +175,10 @@ class Jit {
   struct Entry {
     std::shared_ptr<const Bytecode> proto;  // keeps the address stable
     std::unique_ptr<JitFunction> function;
+    // The proto's `revision` when `function` was compiled. A mismatch means
+    // the caller edited the proto after the entry was built, so the compiled
+    // body no longer describes it and must be replaced.
+    std::uint64_t revision = 0;
     std::uint32_t calls = 0;
     bool attempted = false;  // compiled, or known outside the subset
   };

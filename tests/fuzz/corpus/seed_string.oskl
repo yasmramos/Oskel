@@ -1,0 +1,5 @@
+let name = "oskel";
+let parts = ["a", "b", "c"];
+print("hello, ${name}!");
+print(parts.join("-").upper());
+print("  trim me  ".trim());

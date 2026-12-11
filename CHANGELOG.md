@@ -24,6 +24,55 @@ may change between minor versions.
   bool/nil/branch fixture and runs them on an arm64 macOS host. The CLI still
   rejects `aarch64-macos-aapcs64` until closures, collections, float/double
   arithmetic and the rest of the runtime land.
+- **NetBeans: the language server.** The module now starts `oskel-lsp` through
+  the IDE's own `org.netbeans.modules.lsp.client`, so the editor gains
+  completion (with the documentation pane), diagnostics that appear while the
+  file is edited instead of only on save, structure breadcrumbs from the
+  server's document symbols, and `Ctrl`-hover links to a definition. The module
+  contributes only the process: `OskelLanguageServer` resolves the binary from
+  the new options field, from the configured compiler's directory or from
+  `PATH`, and `OskelLanguageServerProvider` is `@MimeRegistration`-registered
+  for `text/x-oskel`. Nothing is lost without the server — the grammar,
+  indentation, templates, folding, toggle comment and the `oskel -c` on-save
+  check are the module's own code. `netbeans_module` now asserts the provider
+  registration and the `lsp.client`/`projectapi` dependencies, and
+  `OskelSelfTest` pins the resolver's rules (an absolute path is kept, a
+  relative one resolves against the file's directory, a bare name is `PATH`'s,
+  and an unconfigured server prefers the compiler's directory when the binary is
+  there).
+- **Flow-sensitive union narrowing.** A union now has a consumer: the type
+  checker narrows a value in the branch that proves an alternative, so
+  `if (type(x) == "int")` makes `x` an `int` for the checker and `isError(x)`,
+  `!isError(x)` and `x != nil` narrow the same way. The `else` branch gets the
+  union with the checked member removed (`int | string` becomes `string`),
+  `&&`/`||` narrow both operands in the branch that proves them, and a `then`
+  branch that cannot fall through (`return`/`break`/`continue`) keeps its
+  negation in force on the code after the `if`, so the guard-clause idiom works.
+  The narrowing is compile-time metadata, erased like every annotation, so the
+  bytecode is unchanged and the VM, AOT and WASM engines agree by construction.
+  It covers simple variables in the current function; an assignment replaces
+  the narrowed type. `docs/language.md` §4.5 documents the rules,
+  `tests/110_union_narrowing.oskl` is the VM/AOT fixture and
+  `tests/compiler_test.cpp::testUnionNarrowing` pins the checker.
+- **`oskelp` annotation processors.** A package declares
+  `[annotations] processors = [...]` (and optionally `output`, default
+  `src/generated`) in `oskel.toml`; before every command that compiles
+  (`build`, `run`, `check`, `test`, `bench`) `oskelp` writes one
+  `--annotations-json` model per module into `target/annotations/`, merges them
+  into `target/annotations/annotations.json` and runs each processor over it.
+  A processor is an ordinary Oskel program receiving the model and the output
+  directory; the modules it writes land under `src/`, so the compiler imports
+  them like any other module, and the directory is cleared on every run. A
+  missing or failing processor fails the command by name (`70` for a runtime
+  error), and an `output` outside `src/` is refused. `oskelp annotations` prints
+  the merged document a processor reads, with `--output` and `--package`. A
+  package another package imports must generate inside `src/<name>/` (a
+  dependency exposes exactly that directory), and `oskelp publish` runs the
+  processors before copying and ships them, so the published copy is current
+  and still builds on its own. One round per invocation; a project without the
+  section is untouched. The contract is in `docs/oskelp.md`, the schema in
+  `docs/annotations.md`, and `oskelp.end_to_end` plus five `manifest` cases pin
+  the workflow and the validation.
 - **arm64 runtime prelude and entry (PHASE 10.3f.3b).** The arm64 slice gained
   the runtime half the scalar lowering will call into: `arm64::emitRuntimePrelude`
   emits `oskel_write`/`oskel_exit` over libSystem's `write`/`exit` (as

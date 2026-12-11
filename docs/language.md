@@ -1111,32 +1111,56 @@ fn parse(s: string): int | error { ... }
 let recovered = parse(input) catch 0;    // int
 ```
 
-**Consuming a union.** A union constrains what may be *stored*, not how the
-value is *used*: annotations are erased, so after the assignment the value keeps
-its runtime type and there is no compile-time narrowing. The language has no
-`match` and no flow-sensitive narrowing — an `if (type(x) == "int")` branch
-does not make `x` an `int` for the checker. A union is therefore a
-documentation-and-assignment aid, not a closed sum type; consume the value with
-the ordinary dynamic checks:
+**Consuming a union.** The type checker narrows a union along the branches of
+an `if`, so an alternative can be used where a single type is required. Four
+checks prove an alternative, and the branch that proves it sees the narrowed
+type:
+
+- `type(x) == "T"` (or `"T" == type(x)`) narrows `x` to `T`; the `else` branch
+  gets the union with `T` removed (`int | string` becomes `string` there).
+- `type(x) != "T"` swaps the two branches.
+- `isError(x)` narrows `x` to `error`; `!isError(x)` and the `else` branch get
+  the union with `error` removed.
+- `x != nil` drops the `?` (`string?` becomes `string`); `x == nil` is the
+  complement.
+
+`&&` narrows both operands in the true branch and `||` both in the false one,
+and two checks on the same variable compose. A `then` branch that cannot fall
+through (`return`, `break`, `continue`, or an `if` with both branches closed)
+keeps its negation in force on the code after the `if`, which is the
+guard-clause idiom:
 
 ```oskel
-let r: int | error = parse(input);
-if (isError(r)) {
-  print("failed:", r.message);
-} else {
-  print(r + 1);          // still checked at run time, not narrowed by the compiler
+fn unwrap(result: int | error): int {
+  if (isError(result)) {
+    return -1;
+  }
+  return result + 1;          // result is an int here
 }
 
-let v: int | string = pick();
-if (type(v) == "string") {
-  print(v.upper());      // the call is a run-time dispatch, as for any `any`
+let value: int | string = pick();
+if (type(value) == "string") {
+  print(value.upper());       // value is a string here
+} else {
+  print(value + 1);           // ... and an int here
 }
 ```
 
+The narrowing is compile-time metadata, erased like every annotation: the value
+keeps its runtime type and the bytecode is identical with or without it. It is
+deliberately conservative. It applies to a **simple variable** (not a member or
+an index), only in the branch it proves (and after an `if` whose other branch
+cannot fall through), and only in the current function (a closure starts from
+the declared types). An assignment to the variable
+replaces the narrowed type with the assigned value's, while a compound or
+logical assignment (`+=`, `&&=`) drops it. A function call is not assumed to
+mutate a captured variable, so narrowing a variable a call can change is a
+hint, not a proof; check again after the call when it matters. There is still
+no `match` over the alternatives; use the checks above.
+
 Use a union when the two alternatives share the operations the caller performs;
-when the caller must branch on the alternative, model it as an `error` result
-(the `isError` pair above) or keep the alternatives in separate variables. A
-dedicated `match` with narrowing is tracked in `docs/BACKLOG.md` §3 item 18.
+when the caller must branch on the alternative, the checks above or an `error`
+result model it.
 
 ---
 

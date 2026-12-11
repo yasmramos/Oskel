@@ -183,8 +183,12 @@ These are current, deliberate and do not weaken the metadata contract:
   does not carry the metadata, including in a compiled binary and a `.oskc`
   image. Making it readable at run time would change the image and needs an
   explicit language decision, not a tooling change.
-- **No automatic processor step in `oskelp`.** `oskelp build`/`run` do not run
-  a processor from `oskel.toml` today; a project invokes the query itself.
+- **One processing round.** A package declares its processors in
+  `[annotations]` and `oskelp` runs each one once, over the model of the sources
+  that exist when the command starts (see
+  [oskelp.md](oskelp.md#annotation-processing)). A processor cannot declare a
+  new annotation for a later round, and a generated module's own uses are
+  visible only on the next invocation.
 
 ## Stability
 

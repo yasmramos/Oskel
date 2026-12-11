@@ -857,8 +857,17 @@ Slices, each independently shippable:
   is what makes a fallback of a different type check without a cast. A union is
   compile-time only and has no C representation, so it is rejected in `extern
   "C"`/`native fn` signatures and in struct fields (`void` cannot be a member
-  either). Tested by `tests/34_unions.oskl`, the `union_*` error cases and
-  `testUnionTypes` in `compiler_test.cpp`.
+  either). A union is consumed by flow narrowing: `if (type(x) == "T")`
+  narrows `x` to `T` in the branch that proves it and to the union without `T`
+  in the `else`, `isError`/`!isError` and `x != nil` narrow the same way,
+  `&&`/`||` narrow both operands in the branch that proves them, and a `then`
+  branch that cannot fall through keeps its negation on the code after the
+  `if`. The state lives on the compiler (`NarrowingState`, keyed by local slot
+  and global name), never in the bytecode, so VM/AOT/WASM parity holds by
+  construction; a slot is cleared when its scope exits and a fresh binding
+  owns it. Tested by `tests/34_unions.oskl`, `tests/110_union_narrowing.oskl`,
+  the `union_*` error cases and `testUnionTypes`/`testUnionNarrowing` in
+  `compiler_test.cpp`.
 - **6.7.5 `@MustUse` (done)** — a warning (never a hard error) when a
   `@MustUse` return is discarded, matching Rust `#[must_use]` and Kotlin
   `@CheckReturnValue`. A hard error would violate the `docs/language.md` §4.5

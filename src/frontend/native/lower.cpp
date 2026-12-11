@@ -363,8 +363,7 @@ void emitFunctionEpilogue(CodeGen& cg, std::int64_t markOffset = 0, int fileRegi
     cg.subRegImm32(X64Reg::Rcx, 1);
     cg.movToMem(kAotGlobalBase, 16LL * traceTopSlot + 8, X64Reg::Rcx);
   }
-  cg.movReg(X64Reg::Rsp, X64Reg::Rbp);
-  cg.pop(X64Reg::Rbp);
+  cg.leaveInsn();
   cg.retInsn();
 }
 
@@ -6095,8 +6094,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     cg.xorReg(X64Reg::Rsi, X64Reg::Rsi);
     cg.callLabel(chunkEntry);
     cg.bind(ready);
-    cg.movReg(X64Reg::Rsp, X64Reg::Rbp);
-    cg.pop(X64Reg::Rbp);
+    cg.leaveInsn();
     cg.retInsn();
     unwind.push_back({initStart, cg.code().size(), 0, 4, false, {}, {}});
     cg.exportSymbol("oskel_module_init", initStart);
@@ -6118,8 +6116,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     }
     cg.callLabel(chunkEntry);
     cg.xorReg(X64Reg::Rax, X64Reg::Rax);
-    cg.movReg(X64Reg::Rsp, X64Reg::Rbp);
-    cg.pop(X64Reg::Rbp);
+    cg.leaveInsn();
     cg.retInsn();
     // The `main` wrapper has no `sub rsp`; its prologue is `push rbp; mov rbp, rsp`.
     unwind.push_back({mainStart, cg.code().size(), 0, 4, false, {}, {}});

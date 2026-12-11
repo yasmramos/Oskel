@@ -1,0 +1,10 @@
+@Test
+fn alpha(): void {}
+@Test
+fn beta(): void {}
+
+// RUN: %oskel --list-tests %s
+// EXIT: 0
+// CHECK: alpha
+// CHECK-NEXT: beta
+// CHECK-NOT: gamma
