@@ -1,4 +1,4 @@
-// A public deprecated function, imported by `111_deprecated_modules.oskl`.
+// A public deprecated function, imported by `145_deprecated_modules.oskl`.
 
 @Deprecated
 fn old(x: int): int {
