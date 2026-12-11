@@ -43,6 +43,7 @@ const char* kUsage =
     "  oskel -c <file.oskl>       parse a script without running it\n"
     "  oskel --list-tests <file.oskl>  list the top-level @Test names\n"
     "  oskel --docs-json <file.oskl> [-o <out>]  write the documentation model\n"
+    "  oskel --annotations-json <file.oskl> [-o <out>]  write the annotations model\n"
     "  oskel fmt <file.oskl>...    rewrite a file into the canonical layout\n"
     "                            (`--check` reports instead of writing)\n"
     "  oskel build <file.oskl>...  compile to a native binary; the arguments go\n"
@@ -526,6 +527,15 @@ int main(int argc, char **argv) {
   if (!arguments.empty() && arguments[0] == "--docs-json") {
     return runDocsCommand(std::vector<std::string>(arguments.begin() + 1, arguments.end()), argv[0],
                           "oskel", kUsage);
+  }
+
+  // `oskel --annotations-json <file.oskl> [-o <out>]`: the annotations model of
+  // one module -- every `@interface` and every use with its arguments resolved.
+  // Front-end only, shared with `oskelc`; a processor reads it instead of
+  // parsing Oskel again.
+  if (!arguments.empty() && arguments[0] == "--annotations-json") {
+    return runAnnotationsCommand(std::vector<std::string>(arguments.begin() + 1, arguments.end()),
+                                 argv[0], "oskel", kUsage);
   }
 
   // `oskel build <file.oskl> ...`: the engine owns the VM and the compiler owns

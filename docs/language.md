@@ -3123,8 +3123,27 @@ accepted for an enum-typed field.
 Both the declaration and its uses are **compile-time metadata**: they emit no
 bytecode, so the bytecode of a program is identical with and without them, and
 the VM and the AOT backend behave the same. Annotations are therefore not
-values and cannot be read at run time; they are the input a tool such as
-`oskelp` reads from the AST.
+values and cannot be read at run time.
+
+They are readable at **compile time** through a front-end query, so a processor
+can act on them without parsing Oskel again:
+
+```sh
+oskel --annotations-json app.oskl      # or the oskelc twin
+```
+
+The JSON carries every `@interface` this module declared, with each field's
+default folded to its constant value, and every use with the declaration it
+targets (`function`, `struct`, `class` or `enum`, plus the function modifiers)
+and each argument's folded value and position. `docs/annotations.md` documents
+the schema. The query lowers nothing and writes no binary, so it cannot change
+what the program does.
+
+Two limits are deliberate today. A use is still confined to the module that
+declares the annotation (`@interface` is not importable yet), and there is no
+`oskelp` step that runs a processor automatically: a tool consumes the model
+itself. Neither limit changes the metadata contract, and both can be lifted
+without the bytecode learning about annotations.
 
 `@Test` is a built-in annotation, like `@MustUse` and `@Deprecated`, and the
 name `Test` is reserved. It marks a top-level function with no parameters and a

@@ -186,6 +186,13 @@ int runListTestsCommand(const std::vector<std::string>& arguments, const std::st
 int runDocsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
                    const std::string& tool, const std::string& usage);
 
+// `oskel --annotations-json <file.oskl> [-o <out>]`: front-end-only. Parses the
+// file and writes its `@interface` declarations and every annotation use with
+// the arguments resolved, as JSON. A processor reads it instead of parsing
+// Oskel again; nothing is lowered and no bytecode changes.
+int runAnnotationsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                          const std::string& tool, const std::string& usage);
+
 // Parses the AOT command line
 // (`<file.oskl> [-o <out>] [--target T] [--mode M] [--link-lib L]`) and writes
 // the binary. `oskelc` drives it; `oskel` does not link it (see `cli_emit.cpp`).

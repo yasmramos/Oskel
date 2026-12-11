@@ -1612,6 +1612,11 @@ void Parser::validateAnnotations(const Stmt& program) const {
   }
 }
 
+bool Parser::foldAnnotationConstant(const Expr& expr, Value& out) const {
+  std::string reason;
+  return foldConstant(expr, out, reason);
+}
+
 void Parser::validateAnnotationUse(const AnnotationUse& use) const {
   auto found = annotationDecls_.find(use.name);
   if (found == annotationDecls_.end()) {

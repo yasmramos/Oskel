@@ -1,0 +1,52 @@
+// The annotations model: declarations, uses, resolved defaults and values.
+
+/// Routing metadata.
+@interface Route {
+  /// The URL path.
+  path: string = "/";
+  level: int = 1 + 1;
+  weight: double = 0.5;
+  enabled: bool = true;
+  note: string? = nil;
+}
+
+@interface Tag {}
+
+enum Color { RED, GREEN }
+
+@interface ColorTag {
+  color: Color = Color.RED;
+}
+
+@Tag
+@Route(path = "/users", level = 3)
+fn handler(): void {}
+
+@Route(path = "/native")
+native fn c_call(x: int): int;
+
+@Tag
+@Route(path = "/orders")
+async fn orders(): int {
+  return 1;
+}
+
+@Tag
+struct User {
+  name: string;
+}
+
+@Tag
+class Service {
+  name: string;
+}
+
+@Tag
+enum Status { OK, FAILED }
+
+@ColorTag(color = Color.GREEN)
+fn painted(): Color {
+  return Color.GREEN;
+}
+
+print("annotations ok");

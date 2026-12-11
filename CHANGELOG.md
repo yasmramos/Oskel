@@ -10,6 +10,17 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`oskel --annotations-json` and `oskelc --annotations-json`.** A front-end
+  query that writes the user annotations model as JSON (format version 1):
+  every `@interface` the module declared, with each field's default folded to
+  its constant value, and every use with the declaration it targets
+  (`function` with its modifiers, `struct`, `class` or `enum`) and each
+  argument's folded value and position. A processor reads what the parser
+  validated instead of parsing Oskel again; a class reports its own name, never
+  a hidden `$class$` builder. Like `--docs-json` it lowers nothing, writes no
+  binary and leaves the bytecode unchanged. The schema is in
+  `docs/annotations.md` and `docs/language.md` §7.8; `annotations_test` and
+  `oskel.annotations_json` pin the model, the `-o` bytes and the `oskelc` twin.
 - **`@Deprecated`.** A `fn` or `native fn` declared `@Deprecated` reports a
   warning (`function 'old' is deprecated`) with the position of every use of
   its name, not only of a call. It is compile-time metadata like `@MustUse`:

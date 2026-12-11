@@ -214,6 +214,12 @@ class Parser {
     return result;
   }
 
+  // Folds an annotation argument or field default to its constant value for the
+  // front-end annotations model (`oskel --annotations-json`). Validation already
+  // proved the expression folds, so a false answer is an internal inconsistency,
+  // never a user error. Constant folding is otherwise private to the parser.
+  bool foldAnnotationConstant(const Expr& expr, Value& out) const;
+
   const std::string& where() const { return where_; }
 
   // Non-fatal diagnostics raised while folding `const` initializers. An integer

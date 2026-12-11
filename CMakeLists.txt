@@ -961,6 +961,7 @@ if(BUILD_TESTING)
   oskel_add_cpp_test(lexer_test)
   oskel_add_cpp_test(format_test)
   oskel_add_cpp_test(docs_test)
+  oskel_add_cpp_test(annotations_test)
   add_executable(frontend_c_test
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/frontend_c_test.cpp")
   target_link_libraries(frontend_c_test PRIVATE oskel_frontend_c)
@@ -1270,6 +1271,16 @@ if(BUILD_TESTING)
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/docs_json"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/docs_json.cmake")
+
+  # The user annotations model: every `@interface` with its defaults resolved
+  # and every use with its arguments folded, so a processor can read what the
+  # parser validated instead of parsing Oskel again.
+  add_test(NAME oskel.annotations_json
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKELC=$<TARGET_FILE:oskelc>"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/annotations_json"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/annotations_json.cmake")
 
   add_test(NAME oskel.docs_erasure
     COMMAND ${CMAKE_COMMAND}

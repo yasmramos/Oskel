@@ -869,10 +869,12 @@ int runDumpLivenessCommand(const std::vector<std::string>& arguments, const std:
   return 0;
 }
 
-int runDocsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
-                   const std::string& tool, const std::string& usage) {
-  std::string file;
-  std::string output;
+namespace {
+
+// The shared half of `--docs-json` and `--annotations-json`: the same options,
+// the same input read and the same parse, so the two queries cannot drift.
+int parseJsonQueryArguments(const std::vector<std::string>& arguments, const std::string& tool,
+                            const std::string& usage, std::string& file, std::string& output) {
   for (size_t i = 0; i < arguments.size(); ++i) {
     const std::string& arg = arguments[i];
     if (arg == "-o" || arg == "--output") {
@@ -897,7 +899,12 @@ int runDocsCommand(const std::vector<std::string>& arguments, const std::string&
     std::cerr << tool << ": no input file\n" << usage;
     return 64;
   }
+  return 0;
+}
 
+int parseJsonQueryProgram(const std::string& file, const std::string& argv0,
+                          const std::string& tool, std::unique_ptr<Parser>& parser,
+                          StmtPtr& program) {
   std::string source;
   if (!readSourceFile(file, source)) {
     std::cerr << tool << ": cannot read file '" << file << "'\n";
@@ -912,13 +919,12 @@ int runDocsCommand(const std::vector<std::string>& arguments, const std::string&
     return 65;
   }
 
-  StmtPtr program;
   ModuleResolver resolver = resolverFor(file, argv0);
   auto scanners = makeModuleScanners(resolver);
-  Parser parser(std::move(tokens), file);
+  parser = std::make_unique<Parser>(std::move(tokens), file);
   try {
-    installModuleProbes(parser, scanners);
-    program = parser.parseProgram();
+    installModuleProbes(*parser, scanners);
+    program = parser->parseProgram();
   } catch (const CompileError& error) {
     printCompileError(file, source, error, platformPosix());
     return 65;
@@ -927,9 +933,11 @@ int runDocsCommand(const std::vector<std::string>& arguments, const std::string&
     std::cerr << tool << ": cannot parse '" << file << "'\n";
     return 65;
   }
+  return 0;
+}
 
-  const std::string json =
-      docsJson(file, *program, parser.declaredInterfaces(), parser.moduleDoc());
+int writeJsonQueryResult(const std::string& json, const std::string& output,
+                         const std::string& tool) {
   if (output.empty()) {
     std::cout << json;
     return 0;
@@ -940,6 +948,35 @@ int runDocsCommand(const std::vector<std::string>& arguments, const std::string&
     return 74;
   }
   return 0;
+}
+
+}  // namespace
+
+int runDocsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                   const std::string& tool, const std::string& usage) {
+  std::string file;
+  std::string output;
+  int code = parseJsonQueryArguments(arguments, tool, usage, file, output);
+  if (code != 0) return code;
+  std::unique_ptr<Parser> parser;
+  StmtPtr program;
+  code = parseJsonQueryProgram(file, argv0, tool, parser, program);
+  if (code != 0) return code;
+  return writeJsonQueryResult(
+      docsJson(file, *program, parser->declaredInterfaces(), parser->moduleDoc()), output, tool);
+}
+
+int runAnnotationsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                          const std::string& tool, const std::string& usage) {
+  std::string file;
+  std::string output;
+  int code = parseJsonQueryArguments(arguments, tool, usage, file, output);
+  if (code != 0) return code;
+  std::unique_ptr<Parser> parser;
+  StmtPtr program;
+  code = parseJsonQueryProgram(file, argv0, tool, parser, program);
+  if (code != 0) return code;
+  return writeJsonQueryResult(annotationsJson(file, *program, *parser), output, tool);
 }
 
 int runListTestsCommand(const std::vector<std::string>& arguments, const std::string& argv0,

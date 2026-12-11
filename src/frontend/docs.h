@@ -16,3 +16,12 @@
 std::string docsJson(const std::string& path, const Stmt& program,
                      const std::unordered_map<std::string, Parser::InterfaceInfo>& interfaces,
                      const DocComment& moduleDoc = {});
+
+// The annotations model of one parsed module, as JSON (format version 1).
+// `annotations` is every `@interface` this module declared, with each field's
+// default resolved to its constant value; `uses` is every `@Name(...)` applied
+// to a top-level `fn`, `native fn`, `async fn`, `struct`, `class` or `enum`,
+// with the declaration it targets and each argument's folded value. A processor
+// (a project tool, an editor, `oskelp`) reads this instead of parsing Oskel
+// again. Like `docsJson`, nothing is compiled and the bytecode is unaffected.
+std::string annotationsJson(const std::string& path, const Stmt& program, const Parser& parser);
