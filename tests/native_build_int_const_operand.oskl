@@ -1,0 +1,148 @@
+// `x op <int constant>` folds the constant into the inline integer fast path.
+// The `LOADK` that would define it is not emitted at all -- nothing reads the
+// slot after the consumer -- so the two stores and the reload disappear and the
+// operation takes an immediate. Every shape below is compared with the VM by
+// `oskel.build_binary_int_const_operand`, so a mis-compile shows as a diff.
+//
+// The refusals matter as much as the folds: a constant the helper can still
+// reach (a string operand, a call argument, a concat chain) must stay in its
+// slot, and a large one cannot travel as an `imm32`.
+
+fn addOne(x: int): int {
+  return x + 1;
+}
+
+fn subTwo(x: int): int {
+  return x - 2;
+}
+
+fn mulThree(x: int): int {
+  return x * 3;
+}
+
+// The constant on the left: the fast path materializes `Int` in the result tag.
+fn constLeft(x: int): int {
+  return 1 + x;
+}
+
+fn subFromTen(x: int): int {
+  return 10 - x;
+}
+
+// Beyond `imm32`, so the fast path loads it into the payload register instead.
+fn big(x: int): int {
+  return x + 5000000000;
+}
+
+fn bigNegative(x: int): int {
+  return x - 5000000000;
+}
+
+fn negative(x: int): int {
+  return x + -5;
+}
+
+// Wrapping: `2^62 * 4` is zero in 64-bit arithmetic, and the immediate form has
+// to wrap exactly like the helper.
+fn wrap(): int {
+  return 4611686018427387904 * 4;
+}
+
+// A `double` operand still reaches the helper, which needs the constant as a
+// tagged value: the fold has to materialize it on that path.
+fn doublePlusInt(d: double): double {
+  return d + 1;
+}
+
+fn doubleMinusInt(d: double): double {
+  return d - 1;
+}
+
+// A constant with two uses is not folded: `let c` lives in a local, and both
+// reads are of the same cell.
+fn twoUses(x: int): int {
+  let c = 2;
+  return x * c + c;
+}
+
+// The constant is a call argument, not an operand of an arithmetic op.
+fn takesThree(v: int): int {
+  return v;
+}
+
+// A concat chain stages its parts by reading their slots, so an interpolated
+// constant has to be stored: the fold must not touch it.
+fn chained(n: int): string {
+  return "a${1}b${n}";
+}
+
+// A loop the promoting pass refuses (the body calls `len`), so the condition and
+// the body are lowered instruction by instruction. The bound is a parameter:
+// the `LOADK` of a constant condition would be the loop head, a jump target.
+fn counted(n: int): int {
+  var i = 0;
+  var s = 0;
+  while (i < n) {
+    s = s + i * 2 + len("x") * 0;
+    i = i + 1;
+  }
+  return s;
+}
+
+fn lessThanTwo(x: int): bool {
+  return x < 2;
+}
+
+fn twoLessThan(x: int): bool {
+  return 2 < x;
+}
+
+fn greaterThanFive(x: int): bool {
+  return x > 5;
+}
+
+fn fiveGreaterThan(x: int): bool {
+  return 5 > x;
+}
+
+fn atMostFive(x: int): bool {
+  return x <= 5;
+}
+
+fn fiveAtMost(x: int): bool {
+  return 5 <= x;
+}
+
+fn isSeven(x: int): bool {
+  return x == 7;
+}
+
+fn notSeven(x: int): bool {
+  return 7 != x;
+}
+
+fn atLeastBig(x: int): bool {
+  return x >= 5000000000;
+}
+
+fn bigAtLeast(x: int): bool {
+  return 5000000000 >= x;
+}
+
+print("add ${addOne(41)} ${addOne(-1)}");
+print("sub ${subTwo(44)} ${subTwo(0)}");
+print("mul ${mulThree(14)} ${mulThree(-2)}");
+print("left ${constLeft(41)} ${subFromTen(3)}");
+print("big ${big(1)} ${bigNegative(5000000001)} ${negative(5)}");
+print("wrap ${wrap()}");
+print("double ${doublePlusInt(1.5)} ${doubleMinusInt(2.5)}");
+print("two ${twoUses(5)} ${takesThree(3)}");
+print("chain ${chained(0)}");
+print("loop ${counted(4)}");
+print("lt ${lessThanTwo(0)} ${lessThanTwo(3)}");
+print("gt ${greaterThanFive(9)} ${greaterThanFive(1)}");
+print("le ${atMostFive(5)} ${atMostFive(6)}");
+print("eq ${isSeven(7)} ${isSeven(8)}");
+print("big ${atLeastBig(6000000000)} ${atLeastBig(1)}");
+print("swap ${twoLessThan(0)} ${twoLessThan(3)} ${fiveGreaterThan(0)} ${fiveGreaterThan(9)}");
+print("swap2 ${fiveAtMost(0)} ${fiveAtMost(9)} ${notSeven(7)} ${notSeven(8)} ${bigAtLeast(6000000000)} ${bigAtLeast(1)}");
