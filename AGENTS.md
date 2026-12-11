@@ -174,6 +174,21 @@ what is not true rather than reporting it as a caveat:
   `oskelp test`, builds the multiboot image and boots it under QEMU when
   `qemu-system-x86_64` is on `PATH`. The kernel is a project, not a globbed
   example, so adding or changing it does not need a new `examples.<name>` entry.
+- A user `@interface` may be **declared in one module and used in another**.
+  The parser probes the provider through `Parser::AnnotationScanner`, the fourth
+  module scanner beside enums, interfaces and classes (`ModuleScanners` in
+  `src/frontend/cli.cpp` cross-wires all four, and every driver must set it:
+  `cli.cpp`, `cli_emit.cpp`, `check.cpp` and `main.cpp` -- a driver that forgets
+  it rejects the imported use as `unknown attribute`). An import seeds the
+  spelling (`Route`, or `alias.Route` for a qualified import), the declaration
+  is validated against the provider's fields and defaults, and the AST records
+  the declaring module on `AnnotationUse::module`. A local declaration owns its
+  plain name; two imports binding one plain name to different modules is
+  `ambiguous annotation '@X'`, never a silent pick. A name starting with `_` is
+  private and the scanner must not export it. A selective import of an
+  annotation is accepted by `compileImport` as a compile-time export with no
+  table entry, which is why the annotation map is consulted there and why
+  `--annotations-json` reports the declaration only in its own module.
 - `@Test` marks a top-level `fn` with no parameters and a `void` (or omitted)
   return type; `Test` is reserved like `MustUse`, so `@interface Test` is an
   error. `oskelc --list-tests <file> [-o <out>]` (and `oskel --list-tests`) is
