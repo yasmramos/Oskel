@@ -136,6 +136,20 @@ and links -- and escapes everything else, including a `<script>` written in a
 comment. A comment that needs a table or a nested list belongs in the Markdown
 output.
 
+A name that starts with `_` is private, so the Markdown and HTML pages leave it
+out; the JSON keeps it, because a tool may want the whole module.
+
+## The standard library
+
+Every module under `std/` opens with a module doc (the doc block at the top of
+the file) and every class carries a class doc. The core modules document each
+public function and method, so the generated pages are a usable reference:
+
+```sh
+oskeldoc std/collections.oskl
+oskeldoc --out docs/std $(find std -name '*.oskl' | sort)
+```
+
 ## Warnings and `--strict`
 
 A `@param` that names no parameter of the function, or a `@return` on a function

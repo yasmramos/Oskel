@@ -928,7 +928,8 @@ int runDocsCommand(const std::vector<std::string>& arguments, const std::string&
     return 65;
   }
 
-  const std::string json = docsJson(file, *program, parser.declaredInterfaces());
+  const std::string json =
+      docsJson(file, *program, parser.declaredInterfaces(), parser.moduleDoc());
   if (output.empty()) {
     std::cout << json;
     return 0;

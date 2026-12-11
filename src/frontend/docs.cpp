@@ -431,15 +431,16 @@ std::string interfaceJson(const Parser::InterfaceInfo& info) {
 }  // namespace
 
 std::string docsJson(const std::string& path, const Stmt& program,
-                     const std::unordered_map<std::string, Parser::InterfaceInfo>& interfaces) {
+                     const std::unordered_map<std::string, Parser::InterfaceInfo>& interfaces,
+                     const DocComment& moduleDoc) {
   struct Entry {
     int line = 0;
     int col = 0;
     std::string json;
   };
   std::vector<Entry> entries;
-  std::string moduleDoc;
-  int moduleDocLine = 0;
+  std::string moduleDocText = moduleDoc.text;
+  int moduleDocLine = moduleDocText.empty() ? 0 : moduleDoc.line;
   const auto* block = std::get_if<BlockStmt>(&program.node);
   if (block != nullptr) {
     for (const StmtPtr& child : block->stmts) {
@@ -468,7 +469,7 @@ std::string docsJson(const std::string& path, const Stmt& program,
         // order comes from the line, not from the statement position.
         if (moduleDocLine == 0 || child->line < moduleDocLine) {
           moduleDocLine = child->line;
-          moduleDoc = decl->doc.text;
+          moduleDocText = decl->doc.text;
         }
         entries.push_back({child->line, child->col, importJson(*decl, child->line, child->col)});
       } else if (const auto* decl = std::get_if<ExternBlockStmt>(&child->node)) {
@@ -495,7 +496,7 @@ std::string docsJson(const std::string& path, const Stmt& program,
   std::string out = "{\n  \"formatVersion\": 1,\n  ";
   addString(out, "path", path);
   out += ",\n  ";
-  addString(out, "moduleDoc", moduleDoc);
+  addString(out, "moduleDoc", moduleDocText);
   out += ",\n  \"declarations\": [";
   for (std::size_t i = 0; i < entries.size(); ++i) {
     if (i != 0) out += ',';

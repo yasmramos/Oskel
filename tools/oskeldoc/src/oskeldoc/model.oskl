@@ -96,3 +96,33 @@ fn ofKind(decls: array, kind: string): array {
   }
   return out;
 }
+
+// A leading underscore marks a binding private (docs/language.md §18.6). The
+// rendered page hides it; the JSON keeps it, because tooling may want the
+// whole module.
+fn isPrivate(item: any): bool {
+  return text(item["name"]).startsWith("_");
+}
+
+fn publicDeclarations(document: any): array {
+  let out = [];
+  for decl in declarations(document) {
+    if (!isPrivate(decl)) {
+      out.push(decl);
+    }
+  }
+  return out;
+}
+
+fn publicMembers(items: any): array {
+  let out = [];
+  if (type(items) != "array") {
+    return out;
+  }
+  for item in items {
+    if (!isPrivate(item)) {
+      out.push(item);
+    }
+  }
+  return out;
+}

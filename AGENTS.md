@@ -2780,7 +2780,9 @@ corpus are clean.
 - `oskeldoc` writes Markdown by default, a semantic HTML page with `--format
   html` (`<section>` per kind, `<article>` per declaration, the tags as `<dl>`,
   the comment body through a small Markdown-subset converter in `html.oskl`)
-  and the JSON model with `--format json`.
+  and the JSON model with `--format json`. A doc comment at the top of a file,
+  separated from the first declaration by a blank line, documents the module;
+  rendered pages hide `_`-prefixed private names.
   `--out <dir>` writes one page per module and an `index.md` when there is more
   than one. Every packaging format ships `oskeldoc` and `share/oskeldoc/src`,
   beside `oskelp`; the launcher resolves the source tree the same way, and the
