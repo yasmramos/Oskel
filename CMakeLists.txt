@@ -6099,6 +6099,36 @@ endif()
     endforeach()
   endif()
 
+  # --- Fuzzing harnesses (tests/fuzz) ---
+  # With clang the harnesses link libFuzzer; with any other compiler they build
+  # as standalone drivers over the corpus, so the code path stays compiled and
+  # a seed is still executed on every platform.
+  option(OSKEL_FUZZ "Build the lexer/parser fuzz harnesses" OFF)
+  if(OSKEL_FUZZ)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+      foreach(harness lexer parser)
+        add_executable(fuzz_${harness} "${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/fuzz_${harness}.cpp")
+        target_link_libraries(fuzz_${harness} PRIVATE oskel_frontend)
+        target_compile_options(fuzz_${harness} PRIVATE
+          -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -g)
+        target_link_options(fuzz_${harness} PRIVATE -fsanitize=fuzzer,address,undefined)
+        add_test(NAME fuzz.${harness}.smoke
+          COMMAND fuzz_${harness} -runs=200 "${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus")
+      endforeach()
+    else()
+      message(STATUS "OSKEL_FUZZ: clang is not the compiler, building the standalone drivers")
+      foreach(harness lexer parser)
+        add_executable(fuzz_${harness}_standalone
+          "${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/fuzz_${harness}.cpp"
+          "${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/standalone_main.cpp")
+        target_compile_definitions(fuzz_${harness}_standalone PRIVATE OSKEL_FUZZ_STANDALONE)
+        target_link_libraries(fuzz_${harness}_standalone PRIVATE oskel_frontend)
+        add_test(NAME fuzz.${harness}.corpus
+          COMMAND fuzz_${harness}_standalone "${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus")
+      endforeach()
+    endif()
+  endif()
+
   # --- .oskl script tests (auto-detected) ---
   file(GLOB oskel_tests CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.oskl"
