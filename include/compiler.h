@@ -73,6 +73,10 @@ struct ImportedModule {
   // modules). A module's enums are compile-time metadata, not values in the
   // module table, so they travel beside `symbols` instead of inside it.
   std::unordered_map<std::string, std::vector<EnumMember>> enums;
+  // Public names the module declared `@Deprecated`. A read of one through the
+  // module (`m.old(...)`, or a wildcard/selective import) is a warning at the
+  // call site, in the importing program. Compile-time metadata only.
+  std::unordered_set<std::string> deprecated;
 };
 
 // AST to bytecode compiler (PHASE 2-5).
@@ -266,6 +270,10 @@ class Compiler {
     // a call to it is a warning. A local that shadows the name is a different
     // function, so it carries its own flag.
     bool isMustUse = false;
+    // True when the binding was declared `@Deprecated`. Every read of the name
+    // is a warning; a local that shadows it is a different function and does
+    // not inherit the flag.
+    bool isDeprecated = false;
     // True when the cell holds a one-element array instead of the value itself
     // (PHASE 11.2.3). A local of an async body that can suspend is boxed so
     // the value can be spilled into the task frame and a closure created before
@@ -510,6 +518,18 @@ class Compiler {
   // (PHASE 6.7.5).
   std::unordered_set<std::string> mustUseGlobals_;
 
+  // Names declared `@Deprecated` that resolve to a global binding (a plain
+  // `fn`, a `native fn`, or a global holding one). Like `mustUseGlobals_`, this
+  // is session state: a REPL entry must still see the annotation of a function
+  // declared by an earlier entry. A local or upvalue that shadows the name
+  // carries its own flag on the `LocalVar`.
+  std::unordered_set<std::string> deprecatedGlobals_;
+
+  // The deprecated functions whose bodies are being compiled, innermost last.
+  // A read of one of these names inside its own body (direct or mutual
+  // recursion) is not a use the author can remove, so it does not warn.
+  std::vector<std::string> deprecatedBodies_;
+
   // Non-fatal diagnostics collected while compiling (PHASE 6.7.5). The CLI
   // prints them to stderr; the program still runs. A hard error would violate
   // the §4.6 principle that inference never rejects a program that would run.
@@ -528,6 +548,23 @@ class Compiler {
   // `_ = f();` is an assignment, not a bare call, so it acknowledges the
   // discard and never reaches this check.
   void checkDiscardedCall(const Expr& expr);
+
+  // Whether the name resolves to a `@Deprecated` binding. Resolution mirrors a
+  // variable read: a local or upvalue that shadows the name is a different
+  // function and yields its own flag, so the check is skipped for it.
+  bool deprecatedFor(const std::string& name) const;
+
+  // Emits the `@Deprecated` warning for a use of `name` at line/col, unless a
+  // deprecated function that is currently being compiled reads its own name
+  // (recursion is not a use the author can remove).
+  void warnDeprecated(const std::string& name, int line, int col);
+
+  // Drops the `@MustUse`/`@Deprecated` flag from the binding an assignment
+  // targets: the name no longer holds the function that carried it, so a later
+  // call must not inherit the annotation. The innermost binding wins, exactly
+  // like a read; the global sets are cleared only when no local or upvalue
+  // binding shadows the name.
+  void clearFunctionFlags(const std::string& name);
 
   // Checks `object.field = value` against the field's annotation when the
   // object's type is known (PHASE 6.8). A class instance is a map at run time,
@@ -842,6 +879,17 @@ class Compiler {
   // import has been loaded.
   void flushModuleNativeUses();
 
+  // Resolves the queued bare global reads (`pendingGlobalReads_`) against the
+  // import bindings and warns for each one that names a deprecated export of a
+  // loaded module. Called beside `flushModuleNativeUses`, once every import has
+  // been loaded.
+  void flushDeferredDeprecations();
+
+  // Registers the `@Deprecated` flag of every function declared directly in
+  // `block`, so a hoisted function compiled before the declaration is checked
+  // against it.
+  void registerDeprecatedDecls(const BlockStmt& block);
+
   // Upvalue resolution (PHASE 6b). Returns the index of `name` in the current
   // proto's capture list, adding the entry (and, transitively, the re-export
   // entries in every function in between) when it is not there yet. Returns -1
@@ -850,7 +898,7 @@ class Compiler {
   int resolveUpvalue(const std::string& name);
 
   int compileExpr(const Expr& expr);
-  int compileVariable(const std::string& name);
+  int compileVariable(const std::string& name, int line, int col);
   int compileLambda(const LambdaExpr& lambda, int line, int col);
   int compileAssign(const AssignExpr& assign, int line, int col);
   // `&&=`, `||=` and `??=`: short-circuiting compound assignment. `targetReg`
@@ -1069,6 +1117,7 @@ class Compiler {
     std::unordered_map<std::string, NativeSig> nativeSigs;
     std::unordered_map<std::string, std::string> externSignatures;
     std::unordered_set<std::string> mustUseGlobals;
+    std::unordered_set<std::string> deprecatedGlobals;
     std::map<std::string, ImportedModule> loadedModules;
     std::set<std::string> materializedModules;
     std::set<std::string> namespaces;
@@ -1243,6 +1292,19 @@ class Compiler {
     int col = 0;
   };
   std::vector<PendingModuleUse> pendingModuleUses_;
+
+  // Bare reads of a name that resolved to a global at the point of use, queued
+  // so a deprecated export reached through a wildcard/selective import can be
+  // reported once the whole chunk is compiled. The import binding is not
+  // recorded yet when a hoisted function is compiled before its `import`
+  // statement, and a name that is not imported (a builtin, an ordinary global)
+  // simply finds no entry at flush time.
+  struct PendingGlobalRead {
+    std::string name;
+    int line = 0;
+    int col = 0;
+  };
+  std::vector<PendingGlobalRead> pendingGlobalReads_;
 
   // The `MemberExpr` node currently being compiled as the callee of a call, and
   // that call's argument types, captured while the scopes are open. Set by

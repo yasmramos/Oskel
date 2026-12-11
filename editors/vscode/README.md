@@ -27,7 +27,7 @@ needs is the `oskel` binary, and only for diagnostics.
 - Comments: `//` and nestable `/* ... */`.
 - Imports: `import std.math;`, `import a.b.*;`, `import a.b as m;` and
   `import { x, y } from a.b;`.
-- `@MustUse`, `extern "C" { fn ... }`, `extern fn ...;` and `native fn ...;`.
+- `@MustUse`, `@Deprecated`, `extern "C" { fn ... }`, `extern fn ...;` and `native fn ...;`.
 - Builtins (`print`, `len`, `sqrt`, `time`, `memSize`, `args`, ...) and calls.
 - `self` inside a class method.
 - Operators, including `**`, `??`, `?.`, `!!`, `..`, `..=`, `...`, `=>` and the
@@ -111,6 +111,7 @@ Type a prefix and press `Tab` in an `.oskl` file:
 | `extern` | an `extern "C"` block |
 | `native` | a `native fn` declaration |
 | `mustuse` | an `@MustUse` function |
+| `deprecated` | an `@Deprecated` function |
 | `catch`, `try`, `defer` | error handling and `defer` |
 | `print`, `assertEq` | the common builtin calls |
 

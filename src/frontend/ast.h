@@ -578,6 +578,11 @@ struct FnDeclStmt {
   // error, so inference never rejects a program that would have run. `_ = f();`
   // acknowledges the discard.
   bool mustUse = false;
+  // `@Deprecated fn f() ...`: every read of the name is a compile-time warning,
+  // not an error. The warning is emitted at the use site, so a call, a callback
+  // reference and an assignment of the function all report it once. Compile-time
+  // metadata only; never reaches the bytecode.
+  bool deprecated = false;
   // `@Test fn name() ...`: a test entry point for `oskelp test`. The function
   // is ordinary code; the flag only lets the compiler list it for the test
   // harness. Compile-time metadata, never emitted.

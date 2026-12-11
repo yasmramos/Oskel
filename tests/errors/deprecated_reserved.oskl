@@ -1,0 +1,3 @@
+// expect-exit: 65
+// `Deprecated` is a built-in attribute, not a user annotation.
+@interface Deprecated {}

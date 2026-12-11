@@ -1430,6 +1430,104 @@ void testMustUse() {
   expectCompileError("@MustUse\nstruct S { x: int; }\n", "attribute before a struct");
 }
 
+void testDeprecated() {
+  // `@Deprecated` is compile-time metadata that warns at every use of the
+  // name. The annotation adds no bytecode, so the same program with and
+  // without it compiles identically.
+  Bytecode annotated = compileSource("@Deprecated fn f(): int { return 1; }\nprint(f());\n");
+  Bytecode plain = compileSource("fn f(): int { return 1; }\nprint(f());\n");
+  assert(annotated.code.size() == plain.code.size());
+
+  // The warning names the function and points at the use.
+  std::vector<Warning> warned =
+      compileWarnings("@Deprecated fn f(): int { return 1; }\nprint(f());\n");
+  assert(warned.size() == 1);
+  assert(warned[0].line == 2);
+  assert(warned[0].message == "function 'f' is deprecated");
+
+  // A reference is a use even when it is not called directly.
+  assert(
+      compileWarnings("@Deprecated fn f(): int { return 1; }\nlet g = f;\nprint(g());\n").size() ==
+      1);
+  // A plain function never warns.
+  assert(compileWarnings("fn f(): int { return 1; }\nprint(f());\n").empty());
+
+  // Recursion inside the deprecated body is not a use the author can remove,
+  // so only the outside call warns.
+  assert(compileWarnings("@Deprecated fn f(n: int): int {\n  if (n <= 1) { return 1; }\n"
+                         "  return n * f(n - 1);\n}\nprint(f(3));\n")
+             .size() == 1);
+
+  // A shadowing binding is a different value, so the flag does not leak.
+  assert(compileWarnings("@Deprecated fn f(): int { return 1; }\n"
+                         "fn g(): int {\n  let f = 5;\n  return f;\n}\nprint(g());\n")
+             .empty());
+
+  // A local function is tracked too.
+  std::vector<Warning> local = compileWarnings(
+      "fn outer(): int {\n  @Deprecated fn inner(): int { return 1; }\n"
+      "  return inner();\n}\nprint(outer());\n");
+  assert(local.size() == 1);
+  assert(local[0].line == 3);
+
+  // Reassigning the name drops the flag: it no longer holds the function. The
+  // read on the right of `f = f` is still a use, so that form warns.
+  assert(compileWarnings("@Deprecated fn f(x: int): int { return x; }\nf = (x) => x + 1;\n"
+                         "print(f(1));\n")
+             .empty());
+  assert(compileWarnings("@Deprecated fn f(x: int): int { return x; }\nf = f;\nprint(f(1));\n")
+             .size() == 1);
+
+  // A `native fn` carries the flag as well.
+  assert(compileWarnings("@Deprecated native fn f(x: int): int;\nf(1);\n").size() == 1);
+
+  // Hoisting: the call is compiled before the declaration that follows it.
+  assert(compileWarnings("fn g(): int { return f(); }\n@Deprecated fn f(): int { return 1; }\n"
+                         "print(g());\n")
+             .size() == 1);
+
+  // The attribute applies only to a function, takes no arguments and cannot be
+  // repeated. Its name is reserved.
+  expectCompileError("@Deprecated\nlet x = 1;\n", "'@Deprecated' applies only to a function");
+  expectCompileError("@Deprecated\nstruct S { x: int; }\n",
+                     "'@Deprecated' applies only to a function");
+  expectCompileError("@Deprecated\nclass C {}\n", "'@Deprecated' applies only to a function");
+  expectCompileError("@Deprecated\nenum E { A }\n", "'@Deprecated' applies only to a function");
+  expectCompileError("@Deprecated(x = 1)\nfn f() {}\n", "does not take arguments");
+  expectCompileError("@Deprecated\n@Deprecated\nfn f() {}\n", "applied twice");
+  expectCompileError("@interface Deprecated {}\n", "reserved annotation name");
+
+  // Across a module boundary the flag travels with the export, so every import
+  // form warns at its own use site.
+  auto parseModule = [](const std::string& source) {
+    return Parser(lex(source), "<module>").parseProgram();
+  };
+  auto moduleWarnings = [&](const std::string& program) {
+    Compiler compiler;
+    compiler.setStrictTypes(false);
+    compiler.setImportLoader([&](const std::string& path, int, int) -> Compiler::ImportedSource {
+      if (path == "dep.m") {
+        return Compiler::ImportedSource{
+            parseModule("@Deprecated\nfn old(x: int): int { return x; }\n"
+                        "fn fresh(x: int): int { return x; }\n"),
+            true};
+      }
+      throw CompileError{"module '" + path + "' not found", 1, 1};
+    });
+    compiler.compile(parseModule(program));
+    return compiler.warnings();
+  };
+  std::vector<Warning> qualified = moduleWarnings("import dep.m;\nprint(dep.m.old(1));\n");
+  assert(qualified.size() == 1);
+  assert(qualified[0].message == "function 'old' is deprecated");
+  assert(moduleWarnings("import dep.m;\nprint(dep.m.fresh(1));\n").empty());
+  assert(moduleWarnings("import dep.m.*;\nprint(old(1));\n").size() == 1);
+  assert(moduleWarnings("import { old } from dep.m;\nprint(old(1));\n").size() == 1);
+  // A hoisted function reads the name before the wildcard import is compiled.
+  assert(moduleWarnings("fn early(): int { return old(1); }\nimport dep.m.*;\nprint(early());\n")
+             .size() == 1);
+}
+
 void testAnnotations() {
   // A `@interface` declaration and its uses are compile-time metadata: they
   // emit no bytecode, so the annotated program is byte for byte the plain one.
@@ -2357,6 +2455,7 @@ int main() {
   testDiagnosticSnippetUtf8Caret();
   testRuntimeTraceElision();
   testMustUse();
+  testDeprecated();
   testAnnotations();
   testTestAttribute();
   testClassSugar();

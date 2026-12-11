@@ -1,0 +1,5 @@
+// expect-exit: 65
+// An annotation may appear only once per declaration.
+@Deprecated
+@Deprecated
+fn f(): int { return 1; }

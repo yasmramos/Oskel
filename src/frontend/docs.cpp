@@ -197,6 +197,7 @@ std::string functionJson(const FnDeclStmt& fn, int line, int col) {
   if (fn.isAsync) modifiers.emplace_back("async");
   if (fn.isTest) modifiers.emplace_back("test");
   if (fn.mustUse) modifiers.emplace_back("mustUse");
+  if (fn.deprecated) modifiers.emplace_back("deprecated");
   addStringArray(out, "modifiers", modifiers);
   out += ',';
   addNumber(out, "line", line);
