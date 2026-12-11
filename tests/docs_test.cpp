@@ -78,6 +78,7 @@ void testTrailingCommentIsNotADoc() {
 void testDocsAttachToDeclarations() {
   const std::string source =
       "/// Module doc.\n"
+      "\n"
       "import std.math;\n"
       "\n"
       "/** A point. */\n"

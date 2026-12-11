@@ -15,8 +15,9 @@ may change between minor versions.
   enums, annotations, interfaces, variables, imports and `extern "C"` blocks.
   The body is Markdown with JavaDoc tags (`@param`, `@return`, `@raises`,
   `@since`, `@deprecated`, `@see`, `@example`) and inline `{@link X}`,
-  `{@code X}` and `{@literal X}`. A doc comment at the top of the file
-  documents the module; a later one documents its declaration. The text is
+  `{@code X}` and `{@literal X}`. A doc comment at the top of the file,
+  separated from the first declaration by a blank line, documents the module;
+  one written directly above a declaration documents that declaration. The text is
   compile-time metadata: the bytecode does not carry it, so a program with or
   without doc comments produces the same image.
 - **`oskel --docs-json` and `oskelc --docs-json`.** A front-end query that
