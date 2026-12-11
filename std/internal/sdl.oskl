@@ -55,6 +55,7 @@ extern "C" {
   fn SDL_SetWindowTitle(window: ptr, title: cstring): bool;
   fn SDL_SetWindowPosition(window: ptr, x: int32, y: int32): bool;
   fn SDL_GetWindowSize(window: ptr, w: ptr, h: ptr): bool;
+  fn SDL_GetWindowSizeInPixels(window: ptr, w: ptr, h: ptr): bool;
   fn SDL_CreateSurface(width: int32, height: int32, format: uint32): ptr;
   fn SDL_DestroySurface(surface: ptr): void;
   fn SDL_ReadSurfacePixel(surface: ptr, x: int32, y: int32, r: ptr, g: ptr, b: ptr, a: ptr): bool;
@@ -115,6 +116,7 @@ const SDL_WINDOW_HIGH_PIXEL_DENSITY = 0x00002000;
 const SDL_EVENT_QUIT = 0x00000100;
 const SDL_EVENT_WINDOW_EXPOSED = 0x00000204;
 const SDL_EVENT_WINDOW_RESIZED = 0x00000206;
+const SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED = 0x00000207;
 const SDL_EVENT_WINDOW_MOUSE_LEAVE = 0x0000020D;
 const SDL_EVENT_WINDOW_FOCUS_LOST = 0x0000020F;
 const SDL_EVENT_KEY_DOWN = 0x00000300;

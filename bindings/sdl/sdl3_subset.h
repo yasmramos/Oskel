@@ -54,6 +54,7 @@ void SDL_DestroyWindow(SDL_Window *window);
 bool SDL_SetWindowTitle(SDL_Window *window, const char *title);
 bool SDL_SetWindowPosition(SDL_Window *window, int x, int y);
 bool SDL_GetWindowSize(SDL_Window *window, int *w, int *h);
+bool SDL_GetWindowSizeInPixels(SDL_Window* window, int* w, int* h);
 
 SDL_Surface *SDL_CreateSurface(int width, int height, Uint32 format);
 void SDL_DestroySurface(SDL_Surface *surface);

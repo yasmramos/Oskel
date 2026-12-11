@@ -1213,6 +1213,14 @@ fn _applyThemeNode(node: any, t: any): void {
   }
 }
 
+fn _applyRootFont(root: any): void {
+  if (type(root) == "Window") {
+    internal.setDefaultFont(root.fontFamily, root.fontFile);
+  } else {
+    internal.setDefaultFont("", "");
+  }
+}
+
 // Measures and places the tree with the default fixed advance.
 fn layout(root: any, width: int, height: int): void {
   layoutWith(root, width, height, internal.fixedAdvance);
@@ -1223,6 +1231,7 @@ fn layout(root: any, width: int, height: int): void {
 // it opted into `withResponsive()`; any other root uses the viewport passed
 // here.
 fn layoutWith(root: any, width: int, height: int, measure: function): void {
+  _applyRootFont(root);
   if (type(root) == "Window") {
     if (root.responsive && width > 0 && height > 0) {
       root.width = width;
@@ -1237,6 +1246,7 @@ fn layoutWith(root: any, width: int, height: int, measure: function): void {
 // The draw commands for a laid-out tree, in paint order.
 @MustUse
 fn commands(root: any): array {
+  _applyRootFont(root);
   let out = [];
   root.collect(out);
   return out;
@@ -1276,7 +1286,9 @@ fn damage(previous: any, current: array, width: int, height: int): array {
                before.y != after.y || before.w != after.w ||
                before.h != after.h || before.color != after.color ||
                before.text != after.text || before.size != after.size ||
-               before.radius != after.radius) {
+               before.radius != after.radius ||
+               before.family != after.family ||
+               before.fontFile != after.fontFile) {
       changed = true;
     }
     if (!changed) {

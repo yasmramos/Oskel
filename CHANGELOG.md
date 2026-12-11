@@ -10,6 +10,19 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Custom fonts and high-density UI windows.** `Window.withFontFamily(name)`
+  selects an installed face and `Window.withFontFile(path)` loads a font file
+  for every text command in the tree; a file wins over a family, and a missing
+  face falls back to the backend default. The display list carries `family` and
+  `fontFile`, `ui.damage` treats a font change as damage, and the Skia measurer
+  reads the same selection so layout and drawing agree. The native window now
+  uses `SDL_WINDOW_HIGH_PIXEL_DENSITY`: layout and damage stay in logical
+  coordinates while the Skia surface, texture and pixel buffer follow
+  `SDL_GetWindowSizeInPixels` and `Target.scale`. The browser host applies
+  `family` as a CSS font family; `fontFile` is declared with `@font-face` there.
+  `examples/ui/fonts.oskl` shows the serif face,
+  `tests/native_build_ui_font.oskl` pins the display list on the VM,
+  `oskel build` and WebAssembly.
 - **`@Deprecated`.** A `fn` or `native fn` declared `@Deprecated` reports a
   warning (`function 'old' is deprecated`) with the position of every use of
   its name, not only of a call. It is compile-time metadata like `@MustUse`:

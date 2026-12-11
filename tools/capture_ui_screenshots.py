@@ -59,6 +59,8 @@ EXAMPLES = [
      ROOT / "examples/ui/screenshots/todo.png"),
     ("window", ROOT / "examples/ui/window.oskl", "Oskel UI",
      ROOT / "examples/ui/screenshots/window.png"),
+    ("fonts", ROOT / "examples/ui/fonts.oskl", "Oskel fonts",
+     ROOT / "examples/ui/screenshots/fonts.png"),
     ("gallery", ROOT / "examples/ui/gallery.oskl", "Oskel Gallery",
      ROOT / "examples/ui/screenshots/gallery.png"),
     ("input_scroll", ROOT / "examples/ui/input_scroll.oskl",
@@ -427,16 +429,45 @@ def skia_color(value: int):
                              (value >> 8) & 0xFF, value & 0xFF)
 
 
-def load_typeface():
+TYPEFACE_CACHE: dict[tuple[str, str], object] = {}
+
+
+def load_typeface(family: str = "", font_file: str = ""):
     import skia
-    for candidate in FONT_CANDIDATES:
-        path = Path(candidate)
+
+    key = (family, font_file)
+    if key in TYPEFACE_CACHE:
+        return TYPEFACE_CACHE[key]
+
+    typeface = None
+    if font_file:
+        path = Path(font_file)
         if path.exists():
             typeface = skia.Typeface.MakeFromFile(str(path))
-            if typeface is not None:
-                return typeface
-    make_default = getattr(skia.Typeface, "MakeDefault", None)
-    return make_default() if make_default else None
+    if typeface is None and family:
+        normal = getattr(skia.FontStyle, "Normal", None)
+        style = normal() if normal else skia.FontStyle()
+        try:
+            typeface = skia.Typeface.MakeFromName(family, style)
+        except Exception:
+            typeface = None
+        if typeface is None:
+            try:
+                typeface = skia.FontMgr().matchFamilyStyle(family, style)
+            except Exception:
+                typeface = None
+    if typeface is None:
+        for candidate in FONT_CANDIDATES:
+            path = Path(candidate)
+            if path.exists():
+                typeface = skia.Typeface.MakeFromFile(str(path))
+                if typeface is not None:
+                    break
+    if typeface is None:
+        make_default = getattr(skia.Typeface, "MakeDefault", None)
+        typeface = make_default() if make_default else None
+    TYPEFACE_CACHE[key] = typeface
+    return typeface
 
 
 def render_display_list(document: dict, output: Path, scale: int = 1) -> None:
@@ -454,8 +485,7 @@ def render_display_list(document: dict, output: Path, scale: int = 1) -> None:
     canvas.scale(scale, scale)
     canvas.clear(skia_color(int(document["background"])))
 
-    typeface = load_typeface()
-    fonts: dict[int, object] = {}
+    fonts: dict[tuple[int, str, str], object] = {}
     output.parent.mkdir(parents=True, exist_ok=True)
 
     for command in document["commands"]:
@@ -491,12 +521,15 @@ def render_display_list(document: dict, output: Path, scale: int = 1) -> None:
             if not text:
                 continue
             size = max(1, int(command.get("size") or 14))
-            if size not in fonts:
-                fonts[size] = skia.Font(typeface, size)
+            family = str(command.get("family") or "")
+            font_file = str(command.get("fontFile") or "")
+            key = (size, family, font_file)
+            if key not in fonts:
+                fonts[key] = skia.Font(load_typeface(family, font_file), size)
             paint = skia.Paint(AntiAlias=True,
                                Color=skia_color(int(command["color"])))
             canvas.drawString(text, float(command["x"]), float(command["y"]),
-                              fonts[size], paint)
+                              fonts[key], paint)
         elif kind == "clip":
             canvas.save()
             canvas.clipRect(skia.Rect.MakeXYWH(int(command["x"]),

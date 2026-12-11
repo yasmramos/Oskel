@@ -51,6 +51,9 @@ assert(resizeRenderer != nil);
 let target = backend.Target(resizeRenderer, 80, 60);
 assertEq(target.width, 80);
 assertEq(target.height, 60);
+assertEq(target.logicalWidth, 80);
+assertEq(target.logicalHeight, 60);
+assertEq(int(target.scale * 10.0), 10);
 assert(target.frame(root));
 assertEq(target.presented, 1);
 assert(target.frame(root));
@@ -66,6 +69,20 @@ assertEq(target.width, 160);
 assertEq(target.height, 120);
 assert(target.frame(root));
 assertEq(target.presented, 4);
+
+// A high-density target keeps the layout in logical coordinates and the
+// surface, texture and pixel buffer in physical ones.
+let scaled = backend.Target(resizeRenderer, 160, 120);
+assert(scaled.resizePixels(80, 60, 160, 120));
+assertEq(scaled.width, 160);
+assertEq(scaled.height, 120);
+assertEq(scaled.logicalWidth, 80);
+assertEq(scaled.logicalHeight, 60);
+assertEq(int(scaled.scale * 10.0), 20);
+assert(scaled.frame(root));
+assertEq(scaled.presented, 1);
+scaled.close();
+
 target.close();
 sdl.SDL_DestroyRenderer(resizeRenderer);
 sdl.SDL_DestroyWindow(resizeWindow);

@@ -1,0 +1,42 @@
+// A window can select the face for every text command in its tree. The family
+// is an installed font name; `withFontFile(path)` loads a specific file
+// instead. A host that cannot resolve either falls back to its default face.
+//
+// `tools/capture_ui_screenshots.py --only fonts` renders this display list
+// without SDL3 or the C++ Skia build.
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 520;
+const HEIGHT = 260;
+
+let theme = ui.darkTheme();
+let root = ui.Window("Oskel fonts", WIDTH, HEIGHT,
+  ui.Padding(24, ui.Column(theme.spacingMedium, [
+    ui.Text("Serif window", theme.fontTitle),
+    ui.Text("Every text command in this tree uses the same family. " +
+            "Layout measures with that face, so wrapping and drawing agree.",
+            theme.fontBody).withWrap().withColor(theme.muted),
+    ui.Card("Font selection", ui.Column(theme.spacingSmall, [
+      ui.Text("withFontFamily(\"DejaVu Serif\")", theme.fontBody),
+      ui.Text("withFontFile(\"assets/MyFont.ttf\")", theme.fontBody)
+        .withColor(theme.muted),
+    ])).withPadding(theme.spacingMedium),
+  ]))).withFontFamily("DejaVu Serif");
+root.background = theme.background;
+ui.applyTheme(root, theme);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  ui.layout(root, WIDTH, HEIGHT);
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  _ = ui_window.run("Oskel fonts", root, WIDTH, HEIGHT, 0);
+}
