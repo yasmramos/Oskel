@@ -393,6 +393,31 @@ else()
     list(APPEND problems "  the module does not build:\n${message}")
   else()
     message(STATUS "check_netbeans_module: the module builds against ${netbeans_home}")
+    # The annotation alone proves nothing: the provider reaches the IDE only
+    # through the layer `mimelookup` generates at build time, so the built jar
+    # is what says whether the editor will start the server.
+    set(jar "${module}/build/cluster/modules/org-netbeans-modules-oskel.jar")
+    set(unpacked "${module}/build/layer-check")
+    file(REMOVE_RECURSE "${unpacked}")
+    file(MAKE_DIRECTORY "${unpacked}")
+    execute_process(
+      COMMAND "${CMAKE_COMMAND}" -E tar xf "${jar}" META-INF/generated-layer.xml
+      WORKING_DIRECTORY "${unpacked}"
+      RESULT_VARIABLE untar_exit
+      OUTPUT_QUIET ERROR_QUIET)
+    if(NOT EXISTS "${unpacked}/META-INF/generated-layer.xml")
+      list(APPEND problems
+        "  the built module carries no META-INF/generated-layer.xml"
+        "  (${jar}), so no annotation registration reaches the IDE")
+    else()
+      file(READ "${unpacked}/META-INF/generated-layer.xml" generated_layer)
+      if(NOT generated_layer MATCHES "instanceOf\" stringvalue=\"org\\.netbeans\\.modules\\.lsp\\.client\\.spi\\.LanguageServerProvider\"")
+        list(APPEND problems
+          "  the built module registers no LanguageServerProvider, so the IDE"
+          "  never starts oskel-lsp and the editor offers no completion")
+      endif()
+    endif()
+    file(REMOVE_RECURSE "${unpacked}")
   endif()
 endif()
 

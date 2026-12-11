@@ -153,7 +153,10 @@ platform and fails when the module drifts:
 - the language server provider is `@MimeRegistration`-registered for the module's
   own MIME type, and the module declares the `lsp.client` and `projectapi`
   dependencies it compiles against — a provider that is not in the MIME lookup is
-  never started, and the editor then silently offers no completion;
+  never started, and the editor then silently offers no completion. Where the
+  module build runs, the built jar's `META-INF/generated-layer.xml` is read back
+  for the provider entry, because the annotation only reaches the IDE through the
+  layer the build generates;
 - `OskelCompiler`, `OskelLanguageServer`, `OskelDiagnostics` and `OskelPairing` —
   the classes that import nothing from NetBeans, which is why they can be tested
   without an IDE — are compiled and run against the real compiler, and the
