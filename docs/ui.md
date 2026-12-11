@@ -52,6 +52,14 @@ an `Expander`, a `TreeView` and an `Image` placeholder on one dark surface.
 
 ![Oskel widget batch 4](../examples/ui/screenshots/widgets_batch4.png)
 
+`examples/ui/layouts.oskl` puts every layout container on one page:
+`FlexLayout` with grow, `GridLayout` with equal columns, `StackLayout` with a
+badge over a base layer, `CenterLayout` around a button, `SplitLayout` with a
+divider and `Overlay` with a fixed badge, all on the dark theme. The page shell
+itself is a flex column over a grid.
+
+![Oskel layouts](../examples/ui/screenshots/layouts.png)
+
 `examples/ui/sparkline.oskl` shows two trend cards and a full-width line over
 the dark theme: a line sparkline for requests, a bar sparkline for errors and a
 pinned range for the latency series.
@@ -1105,6 +1113,7 @@ build.
 | `native_build_ui_input_wrap` / `oskel.build_binary_ui_input_wrap` / `oskel.build_wasm_ui_input_wrap` | `Input` soft-wraps a long row at its last space or at a character boundary for one long word; `lineTexts` keeps every source index, Home/End and Up/Down follow the visual rows, and a selection crossing a wrap boundary paints one rectangle per row. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_input_wheel` / `oskel.build_binary_ui_input_wheel` / `oskel.build_wasm_ui_input_wheel` | A wheel over an overflowing `Input` moves its viewport without moving the caret, clamps at both ends, survives a relayout, and lets the next edit bring the caret back; a field with no overflow passes the wheel to its enclosing `Scroll`. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_layout` / `oskel.build_binary_ui_layout` / `oskel.build_wasm_ui_layout` | `FlexLayout`, `GridLayout` and `StackLayout` measure and place rows, columns, grids, overlays, grow, shrink, basis, every `justify`, `align` and `alignContent` mode, wrapping, padding, disabled propagation, focus, hit testing, stack hit order and scrolling on the VM, under `oskel build` and on the WebAssembly module. |
+| `native_build_ui_layout_gallery` / `oskel.build_binary_ui_layout_gallery` / `oskel.build_wasm_ui_layout_gallery` | The six layout containers composed on one page: flex growth in a 1:2 ratio, grid cells sharing the inner width, `StackLayout` `END` alignment, `CenterLayout` centering, `SplitLayout` ratio and divider, `Overlay` filling its frame and placing an `add` child at a fixed offset, plus hit testing and the click path through the nested tree. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_controls` / `oskel.build_binary_ui_controls` / `oskel.build_wasm_ui_controls` | `DoubleSlider` maps the pointer, drag and arrow keys to a snapped `double`, including vertical mode, ticks, styling and disabled state; a `Table` sorts on a header click, flips direction, reports `onSort`, resets selection, handles short rows, weighted columns, right/center alignment, a custom header style, a blank right-aligned cell, drags a header divider to resize a column and keeps the width across a relayout, edits a selected cell from the keyboard and the pointer, commits through `onEdit`, cancels a draft, and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_tree` / `oskel.build_binary_ui_tree` / `oskel.build_wasm_ui_tree` | `TreeView` flattens nested nodes, expands and collapses branches from the arrow and the keyboard, selects labels and reports `onSelect`, resets the selection on a toggle, pages the visible rows, starts from an `expanded` node, stays inert when disabled, and paints hover, selected and disabled colours, loads a lazy branch once on expansion, drags a node after a leaf and onto a branch, and renames a label through the inline editor. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |
 | `native_build_ui_breadcrumb` / `oskel.build_binary_ui_breadcrumb` / `oskel.build_wasm_ui_breadcrumb` | `Breadcrumb` measures the trail and its separators, selects labels from the pointer and the keyboard, skips disabled items, reports `onSelect`, clamps an out-of-range initial selection, handles an empty trail, collapses a long trail behind an ellipsis, opens and picks from its overflow menu, and stays inert when disabled. The fixture runs on the VM, under `oskel build` and on the WebAssembly module. |

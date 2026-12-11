@@ -1,0 +1,97 @@
+// Every layout container on one surface: `FlexLayout`, `GridLayout`,
+// `StackLayout`, `CenterLayout`, `SplitLayout` and `Overlay`. Each card shows
+// one container in isolation, while the page shell itself is a flex column
+// over a grid.
+//
+//   oskel examples/ui/layouts.oskl
+//   oskel examples/ui/layouts.oskl --dump
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.layout as layout;
+import std.ui.window as ui_window;
+
+const WIDTH = 960;
+const HEIGHT = 640;
+
+let theme = ui.darkTheme();
+
+fn tile(label: string): any {
+  return ui.Panel(theme.surface, 8, ui.Text(label, 13).withColor(theme.text));
+}
+
+fn demoCard(title: string, demo: any): any {
+  return ui.Panel(theme.surfaceAlt, 14, ui.FlexLayout(layout.Direction.COLUMN, [
+    ui.Text(title, 16).withColor(theme.text),
+    demo.withFlex(1, 1, -1),
+  ]).withGap(8)).withSize(0, 220);
+}
+
+let flexDemo = ui.FlexLayout(layout.Direction.ROW, [
+  tile("1").withFlex(1, 1, -1),
+  tile("2").withFlex(2, 1, -1),
+  tile("3").withFlex(1, 1, -1),
+]).withGap(8).withJustify(layout.Justify.CENTER)
+  .withAlign(layout.Align.STRETCH);
+
+let gridDemo = ui.GridLayout(3, [
+  tile("A").withSize(0, 68),
+  tile("B").withSize(0, 68),
+  tile("C").withSize(0, 68),
+  tile("D").withSize(0, 68),
+  tile("E").withSize(0, 68),
+  tile("F").withSize(0, 68),
+]).withGap(6);
+
+let stackDemo = ui.StackLayout([
+  ui.Panel(theme.surface, 12, ui.Text("Base layer", 13).withColor(theme.text))
+    .withSize(230, 130),
+  ui.Badge("Top").withStyle(theme.accent, theme.onAccent),
+]).withAlign(layout.Align.END).withPadding(4);
+
+let centerDemo = ui.CenterLayout(ui.Button("Continue", () => nil))
+  .withAlignment(layout.Align.CENTER, layout.Align.CENTER);
+
+let splitDemo = ui.SplitLayout(layout.Direction.ROW,
+  ui.Panel(theme.surface, 8, ui.Text("Sidebar", 13).withColor(theme.text)),
+  ui.Panel(theme.surface, 8, ui.Text("Content", 13).withColor(theme.text)))
+  .withRatio(35)
+  .withGap(8)
+  .withDivider(true)
+  .withDividerColor(theme.border);
+
+let overlayDemo = ui.Overlay([
+  ui.Panel(theme.surface, 12, ui.Text("Base layer", 13).withColor(theme.text)),
+]).add(ui.Badge("Overlay").withStyle(theme.accent, theme.onAccent), 150, 12);
+
+let cards = [
+  demoCard("FlexLayout", flexDemo),
+  demoCard("GridLayout", gridDemo),
+  demoCard("StackLayout", stackDemo),
+  demoCard("CenterLayout", centerDemo),
+  demoCard("SplitLayout", splitDemo),
+  demoCard("Overlay", overlayDemo),
+];
+
+let root = ui.Window("Oskel layouts", WIDTH, HEIGHT,
+  ui.Padding(24, ui.FlexLayout(layout.Direction.COLUMN, [
+    ui.Text("Layout containers", theme.fontHeading),
+    ui.Text("Flex, grid, stack, center, split and overlay on one surface.",
+             theme.fontBody).withColor(theme.muted),
+    ui.GridLayout(3, cards).withGap(16),
+  ]).withGap(16)));
+root.background = theme.background;
+ui.applyTheme(root, theme);
+ui.layout(root, WIDTH, HEIGHT);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  ui_window.run("Oskel layouts", root, WIDTH, HEIGHT, 0);
+}

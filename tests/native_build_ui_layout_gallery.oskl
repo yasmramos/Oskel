@@ -1,0 +1,132 @@
+// The six layout containers composed into one page. It pins their public
+// geometry: flex growth, grid columns, stack alignment, center placement,
+// split ratio/divider and the overlay offset.
+import std.ui as ui;
+import std.ui.layout as layout;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn hasText(commands: array, text: string): bool {
+  for cmd in commands {
+    if (cmd.kind == "text" && cmd.text == text) {
+      return true;
+    }
+  }
+  return false;
+}
+
+fn hasKind(commands: array, kind: string): bool {
+  for cmd in commands {
+    if (cmd.kind == kind) {
+      return true;
+    }
+  }
+  return false;
+}
+
+var clicked = 0;
+
+fn onContinue(): void {
+  clicked = clicked + 1;
+}
+
+let theme = ui.darkTheme();
+let button = ui.Button("Continue", () => onContinue());
+
+let flex = ui.FlexLayout(layout.Direction.ROW, [
+  ui.Panel(theme.surface, 8, ui.Text("A", 13)).withFlex(1, 1, 0),
+  ui.Panel(theme.surface, 8, ui.Text("B", 13)).withFlex(2, 1, 0),
+]).withGap(10).withPadding(10);
+
+let grid = ui.GridLayout(2, [
+  ui.Text("A", 13),
+  ui.Text("B", 13),
+  ui.Text("C", 13),
+  ui.Text("D", 13),
+]).withGap(8).withPadding(8);
+
+let stack = ui.StackLayout([
+  ui.Panel(theme.surface, 10, ui.Text("Base", 13)).withSize(200, 100),
+  ui.Badge("Top"),
+]).withAlign(layout.Align.END).withPadding(6);
+
+let center = ui.CenterLayout(button)
+  .withAlignment(layout.Align.CENTER, layout.Align.CENTER)
+  .withPadding(10);
+
+let split = ui.SplitLayout(layout.Direction.ROW,
+  ui.Text("Left", 13),
+  ui.Text("Right", 13))
+  .withRatio(30)
+  .withGap(10)
+  .withDivider(true)
+  .withDividerColor(theme.border);
+
+let overlay = ui.Overlay([
+  ui.Panel(theme.surface, 10, ui.Text("Base", 13)).withSize(0, 100),
+]).add(ui.Badge("Float"), 120, 8);
+
+let root = ui.Window("Layouts", 900, 700,
+  ui.Column(10, [flex, grid, stack, center, split, overlay]));
+root.background = theme.background;
+ui.applyTheme(root, theme);
+ui.layout(root, 900, 700);
+
+assertEq(type(flex), "FlexLayout");
+assertEq(type(grid), "GridLayout");
+assertEq(type(stack), "StackLayout");
+assertEq(type(center), "CenterLayout");
+assertEq(type(split), "SplitLayout");
+assertEq(type(overlay), "Overlay");
+
+// FlexLayout: grow shares the leftover main-axis space in a 1:2 ratio.
+let flexMain = flex.children[0].w + flex.children[1].w;
+assertEq(flex.children[0].w, flexMain / 3);
+assertEq(flex.children[1].w, flexMain * 2 / 3);
+assertEq(flex.children[0].h, flex.children[1].h);
+
+// GridLayout: cells share the inner width, rows take the tallest child.
+assertEq(grid.children[0].w, grid.children[1].w);
+assertEq(grid.children[0].y, grid.children[1].y);
+assertEq(grid.children[2].y > grid.children[0].y, true);
+
+// StackLayout: END aligns the base and the badge to the inner right edge.
+assertEq(stack.children[0].x + stack.children[0].w,
+         stack.x + stack.w - stack.padding);
+assertEq(stack.children[1].x + stack.children[1].w,
+         stack.x + stack.w - stack.padding);
+
+// CenterLayout centers the one child on both axes.
+assertEq(button.x, center.x + (center.w - button.w) / 2);
+assertEq(button.y, center.y + (center.h - button.h) / 2);
+
+// SplitLayout: the first pane gets the requested ratio of the space left
+// after the gap, and the divider is painted inside that gap.
+let splitMain = split.children[0].w + split.children[1].w;
+assertEq(split.children[0].w, splitMain * 30 / 100);
+assertEq(split.children[1].w, splitMain - split.children[0].w);
+assertEq(split.children[0].x + split.children[0].w + split.gap,
+         split.children[1].x);
+
+// Overlay: the first child fills the frame and `add` places the badge at its
+// fixed offset inside the overlay.
+assertEq(overlay.children[0].x, overlay.x);
+assertEq(overlay.children[0].w, overlay.w);
+assertEq(overlay.children[1].x, overlay.x + 120);
+assertEq(overlay.children[1].y, overlay.y + 8);
+
+assertEq(type(ui.hitTest(root, button.x + 2, button.y + 2)), "Button");
+assertEq(ui.click(root, button.x + 2, button.y + 2), true);
+assertEq(clicked, 1);
+
+let commands = ui.commands(root);
+assertEq(hasText(commands, "A"), true);
+assertEq(hasText(commands, "Base"), true);
+assertEq(hasText(commands, "Top"), true);
+assertEq(hasText(commands, "Float"), true);
+assertEq(hasKind(commands, "rect"), true);
+assertEq(hasKind(commands, "focus"), true);
