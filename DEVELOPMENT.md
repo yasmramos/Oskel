@@ -1131,7 +1131,7 @@ reassignment and a class whose method is read as a value (not shared).
   ambiguity, overflow, plus the import mismatch, unknown member and
   non-exhaustive cases).
 
-### PHASE 7 — Bytecode → native backend (AOT) 🔶 in progress
+### PHASE 7 — Bytecode → native backend (AOT) ✅
 - New module `src/frontend/native/` + `include/native/`: lowering of every opcode to
   x86-64 following the bytecode → native lowering table of §3.
 - **Own machine-code and static ELF executable emitter** (~500-1000 lines:
@@ -2509,7 +2509,7 @@ and guards), following LuaJIT as the reference. Everything stays 1:1 with the
 bytecode in the sense above; the moment a design needs inline caching or
 specialization, it is out of scope (§6).
 
-### PHASE 9 — WebAssembly backend 🔶 in progress
+### PHASE 9 — WebAssembly backend ✅
 
 The same bytecode that the VM runs and the x86-64 backend compiles can also be
 emitted as a `.wasm` module. This is a **new backend behind the existing
@@ -2866,7 +2866,7 @@ linker. The core is `include/native/link.h` + `src/frontend/native/link.cpp`
   That runs on every host, so the container is checked where a Mach-O image
   cannot even run.
 
-### PHASE 11 — `async` / `await` 🔶 in progress
+### PHASE 11 — `async` / `await` ✅
 
 Design for the scheduler and suspension: `docs/phase11-async-design.md`.
 
@@ -3240,12 +3240,13 @@ Phase 6.6: ✅ completed (type vocabulary, `extern "C"` declarations + marshalli
 Phase 6.7: ✅ completed (6.7.1 `pcall`, 6.7.2 `error` type, 6.7.3 `try`/`catch`, 6.7.4 unions `T | E`, 6.7.5 `@MustUse` and 6.7.6 user-defined annotations done)
 Phase 6.8: ✅ completed (`class`: named shapes with methods, desugared by the parser into a top-level constructor function — a map plus closures capturing an explicit `self`; no `new`, no new opcode, and identical on the VM and the AOT backend; single inheritance landed in PHASE 12.3)
 Phase 6.9: ✅ completed (`enum`: a scoped set of integer constants, folded by the parser; no opcode, no engine code, and identical on the VM, the AOT backend and WASM)
-Phase 11: 🔶 in progress (11.1 `async fn`/`await`/`Future` surface done; 11.2.1 compiler-enforced `Future` opacity done; 11.2.2 pending futures, cooperative scheduler, `spawn`/`yield` and end-of-script drain done; 11.2.3a/11.2.3b state-machine splitter with real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches done; 11.2.4a top-level `await` done; 11.2.4b deadlock/unhandled-rejection diagnostics done; 11.2.5 runtime `Future` tag done; 11.2.5b cancellation and cooperative timer done; 11.2.6a async lambdas/chaining/combinators done; 11.2.6b hosted POSIX TCP sockets done; 11.2.6c parking event loop done; 11.2.6d asynchronous socket reads done on hosted POSIX; the bare-metal/wasm descriptor bindings remain optional)
+Phase 11: ✅ completed (11.1 `async fn`/`await`/`Future` surface done; 11.2.1 compiler-enforced `Future` opacity done; 11.2.2 pending futures, cooperative scheduler, `spawn`/`yield` and end-of-script drain done; 11.2.3a/11.2.3b state-machine splitter with real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches done; 11.2.4a top-level `await` done; 11.2.4b deadlock/unhandled-rejection diagnostics done; 11.2.5 runtime `Future` tag done; 11.2.5b cancellation and cooperative timer done; 11.2.6a async lambdas/chaining/combinators done; 11.2.6b hosted POSIX TCP sockets done; 11.2.6c parking event loop done; 11.2.6d asynchronous socket reads done on hosted POSIX; the bare-metal/WebAssembly descriptor bindings are optional and recorded in BACKLOG §6 item 32)
+Phase 9: ✅ completed (the scalar core, arrays/maps, the array/string/map/range methods, pointers, `pcall`, the range and pointer builtins, the full-range double formatter and the portable `std` modules, on the Node and WASI hosts; a target that cannot host a feature refuses it by name -- `std.thread`, `std.os.process`, `std.internal.net`, SQLite, a used `extern "C"` or `asm fn` -- and the shared method table stays per-instance there, BACKLOG §6)
 Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `class ... implements`, imported interfaces, and `extends`/`super`; see the sections above)
 Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF and PE images, the embedded runtime with every builtin it can back without the host, bare metal, and FFI in the hosted link mode -- scalars, `cstring`/`ptr`, a struct by value in both ABI classes, a callback with a struct parameter or return, and a C variadic, on Linux, macOS x86-64 and Windows; callback stubs are pooled in shared executable pages (7f.16); a struct in a variadic's fixed prefix is accepted by both engines, and a prefix that spills to the stack is rejected with a dedicated message, pinned by `tests/errors/variadic_prefix_spill.oskl`, BACKLOG §6 item 45)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-6 done: integer and float/double leaf protos with constant folding, strength reduction, compare-branch fusion, web-based register allocation with copy coalescing and hot-call tiering)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d done for x86-64 (`-r`, ad-hoc signature and `LC_FUNCTION_STARTS`; ARM64 has the encoder, the container and the runtime prelude/entry, and the scalar lowering remains))
-Phase 13: 🔶 in progress (13.1 done: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v9 round trip; 13.2 adds the 32-bit sub-registers, 13.3 the 16-bit and low-byte sub-registers, 13.4 the high-byte registers, 13.5 the XMM registers and scalar double arithmetic, 13.6 explicit memory widths, 13.7 floating-point parameters/returns and 13.8 struct/callback parameters plus a C variadic; labels/branches and indexed memory operands landed)
+Phase 13: ✅ completed (13.1: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v9 round trip; 13.2 adds the 32-bit sub-registers, 13.3 the 16-bit and low-byte sub-registers, 13.4 the high-byte registers, 13.5 the XMM registers and scalar double arithmetic, 13.6 explicit memory widths, 13.7 floating-point parameters/returns and 13.8 struct/callback parameters plus a C variadic; labels/branches and indexed memory operands landed)
 Phase 14: ✅ completed (14.1 `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; 14.2 `Reader`/`Writer` cursors and the `f32`/`f64` bit-cast accessors; 14.3 borrowed pointers for C writes)
 Phase 15: ✅ completed (15.1 real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; 15.2b hosted AOT `Mutex`; 15.2c hosted AOT `Channel`; 15.3 `Atomic`/`Condition`/`RwLock`/`thread.scope`; freestanding/WASM reject the module cleanly)
 Post-1.0: 🔶 generics (type erasure), package manager (`oskelp`), local registry, UI backend, linter and dynamic FFI (`dlopen`/`dlsym`/`cfn`) landed; Cosmopolitan, network registry and embedded VM pending
@@ -3343,7 +3344,7 @@ none of them.**
 
 ---
 
-### PHASE 13 — Inline assembly (`asm fn`) 🔶 in progress
+### PHASE 13 — Inline assembly (`asm fn`) ✅
 
 Oskel has no `asm` statement and no macros. PHASE 13 adds the Rust-style
 declaration without the macro layer: `asm fn name(params): ret { ... }` at

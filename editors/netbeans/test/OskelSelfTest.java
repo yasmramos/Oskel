@@ -57,10 +57,11 @@ public final class OskelSelfTest {
     }
 
     private static void resolve() {
-        File dir = new File("/tmp");
+        File dir = new File(System.getProperty("java.io.tmpdir", "/tmp")).getAbsoluteFile();
         check(new File("oskel").equals(OskelCompiler.resolve("", dir)), "an empty setting is the PATH name");
         check(new File("oskel").equals(OskelCompiler.resolve(null, dir)), "a missing setting is the PATH name");
-        check(new File("/usr/bin/oskel").equals(OskelCompiler.resolve(" /usr/bin/oskel ", dir)),
+        File absolute = new File(dir, "oskel-abs");
+        check(absolute.equals(OskelCompiler.resolve(" " + absolute.getPath() + " ", dir)),
                 "an absolute setting is trimmed and kept");
         check(new File(dir, "tools/oskel").equals(OskelCompiler.resolve("tools/oskel", dir)),
                 "a relative path resolves against the source directory");
