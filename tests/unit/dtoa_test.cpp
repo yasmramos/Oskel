@@ -6,6 +6,9 @@
 // `std::to_chars` byte for byte, including the fixed/scientific choice.
 //
 // On any platform other than Linux x86-64 the execution section is skipped.
+// The suite runs on GoogleTest, so a mismatch reports the value and its bits.
+
+#include <gtest/gtest.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -25,13 +28,8 @@
 #include <sys/mman.h>
 #endif
 
-static int g_failures = 0;
-
 [[maybe_unused]] static void check(bool condition, const std::string& what) {
-  if (!condition) {
-    std::printf("FAIL: %s\n", what.c_str());
-    ++g_failures;
-  }
+  if (!condition) ADD_FAILURE() << what;
 }
 
 #if defined(DTOA_EXEC_TESTS)
@@ -89,7 +87,7 @@ static std::string reference32(float f) {
   return std::string(buf, r.ptr);
 }
 
-static void test_random_doubles() {
+TEST(Dtoa, RandomDoubles) {
   FormatFn fn = emitFormat();
   void* scratch = allocScratch();
   std::mt19937_64 rng(20240607);
@@ -117,7 +115,7 @@ static void test_random_doubles() {
   std::free(scratch);
 }
 
-static void test_random_floats() {
+TEST(Dtoa, RandomFloats) {
   FormatFn fn = emitFormat();
   void* scratch = allocScratch();
   std::mt19937_64 rng(424242);
@@ -147,7 +145,7 @@ static void test_random_floats() {
   std::free(scratch);
 }
 
-static void test_specials() {
+TEST(Dtoa, Specials) {
   FormatFn fn = emitFormat();
   void* scratch = allocScratch();
   auto D = static_cast<std::uint64_t>(AotTag::Double);
@@ -165,18 +163,8 @@ static void test_specials() {
 
 #endif  // DTOA_EXEC_TESTS
 
-int main() {
-#if defined(DTOA_EXEC_TESTS)
-  test_specials();
-  test_random_doubles();
-  test_random_floats();
-#else
-  std::printf("dtoa execution tests skipped (not Linux x86-64)\n");
+TEST(Dtoa, ExecutionUnavailable) {
+#if !defined(DTOA_EXEC_TESTS)
+  GTEST_SKIP() << "the dtoa execution section needs Linux x86-64";
 #endif
-  if (g_failures == 0) {
-    std::printf("dtoa tests passed\n");
-    return 0;
-  }
-  std::printf("%d dtoa test(s) failed\n", g_failures);
-  return 1;
 }

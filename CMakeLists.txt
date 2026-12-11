@@ -955,6 +955,34 @@ if(BUILD_TESTING)
     add_test(NAME ${name} COMMAND ${name}
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   endfunction()
+  # --- GoogleTest unit suite (tests/unit/*.cpp) ---
+  # New C++ unit tests use GoogleTest: a failed check prints the file, the
+  # line, the expectation and both values, and nothing is compiled out in
+  # Release. The assert-based suites above stay where they are; a file moves
+  # here when it is migrated.
+  option(OSKEL_GTEST "Build the GoogleTest unit suite (fetches GoogleTest when it is missing)" ON)
+  if(OSKEL_GTEST)
+    find_package(GTest QUIET)
+    if(NOT GTest_FOUND)
+      include(FetchContent)
+      set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+      set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
+      set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+      FetchContent_Declare(googletest
+        GIT_REPOSITORY https://github.com/google/googletest.git
+        GIT_TAG v1.15.2
+        GIT_SHALLOW TRUE)
+      FetchContent_MakeAvailable(googletest)
+    endif()
+    file(GLOB OSKEL_GTEST_SOURCES CONFIGURE_DEPENDS
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/*.cpp")
+    add_executable(oskel_gtest ${OSKEL_GTEST_SOURCES})
+    target_link_libraries(oskel_gtest PRIVATE oskel_lib GTest::gtest_main)
+    target_compile_options(oskel_gtest PRIVATE ${OSKEL_WARNINGS})
+    add_test(NAME oskel.gtest COMMAND oskel_gtest
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  endif()
+
 
   # --- C++ tests (one line each) ---
   oskel_add_cpp_test(compiler_test)
@@ -1023,10 +1051,8 @@ if(BUILD_TESTING)
   oskel_add_cpp_test(jit_test)
   oskel_add_cpp_test(value_test)
   oskel_add_cpp_test(repl_test)
-  oskel_add_cpp_test(gc_test)
   oskel_add_cpp_test(liveness_test)
   oskel_add_cpp_test(codegen_test)
-  oskel_add_cpp_test(dtoa_test)
   oskel_add_cpp_test(parse_float_test)
   oskel_add_cpp_test(mathlib_test)
   oskel_add_cpp_test(arena_test)
