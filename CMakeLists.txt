@@ -995,6 +995,23 @@ if(BUILD_TESTING)
     COMMAND ${CMAKE_COMMAND} "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_test_names.cmake")
 
+  # `tests/fuzz/gen_program.py` prints well-typed programs from a grammar, so a
+  # rejection or a crash is a compiler bug rather than a bad input. Every seed
+  # must compile, run, and print the same thing under the AOT backend; the
+  # second half needs an image this host can execute.
+  set(OSKEL_GENERATED_NATIVE OFF)
+  if((WIN32 OR CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$") AND
+     NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+    set(OSKEL_GENERATED_NATIVE ON)
+  endif()
+  add_test(NAME oskel.generated_programs
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL=$<TARGET_FILE:oskel>"
+      "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+      "-DSEEDS=40"
+      "-DNATIVE=${OSKEL_GENERATED_NATIVE}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_generated_programs.cmake")
+
   # --- C++ tests (one line each) ---
   oskel_add_cpp_test(compiler_test)
   oskel_add_cpp_test(lexer_test)
