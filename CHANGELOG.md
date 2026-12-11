@@ -678,6 +678,13 @@ may change between minor versions.
 
 ### Changed
 
+- **One method vocabulary for every engine.** `include/native/methods.h` now
+  lists the 60 `(name, owner, selector)` pairs an array, a map, a string and a
+  range answer. The x86-64 backend generates its method gates and `repr` display
+  names from it (the string family used to omit `parseIntAt`/`parseDoubleAt`
+  from its gate while its display table carried them), the WebAssembly table is
+  pinned to it at compile time, and a new `method_parity` check keeps the VM's
+  four binders in step. No program-visible change.
 - **`std.log` renders Logback's default pattern.** `format` prints
   `HH:mm:ss.SSS [thread] LEVEL logger - message` with UTC time (second
   resolution), the level padded to five characters, the logger name

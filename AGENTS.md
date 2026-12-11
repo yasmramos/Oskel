@@ -381,6 +381,20 @@ what is not true rather than reporting it as a caveat:
   label". A new non-label field must trip the `static_assert`, not shift every
   handle by one. `RuntimeHandles` (`include/native/entry.h`, the prelude's
   handles) had the same hand-written list and now uses the same sweep.
+- **The bound method vocabulary has one owner: `include/native/methods.h`.**
+  It lists every `(name, owner, selector)` the four receivers answer -- array
+  24, map 10, string 24, range 2 -- and the *bodies* stay per engine, because a
+  body is emitted code. The x86-64 backend generates its `has*Methods` gates and
+  its `repr` display islands from it (so a bound method's name and its selector
+  cannot disagree), and `wasm.cpp` pins its own selector-numbered table to the
+  vocabulary with a `static_assert` on the (name, owner) set. The VM's four
+  binders are hand-written `if (name == "...")` chains that no compiler can
+  inspect, so `tests/check_method_parity.cmake` (CTest `method_parity`) reads
+  them and compares the per-owner sets: a method added to the vocabulary without
+  a VM binder, or the other way round, fails the suite. Adding a method means an
+  entry here, a body in each engine that must support it, and -- for x86-64 --
+  a `methodLabel(...)` entry in the binder table (the table's order *is* the
+  selector order).
 - The AOT arena is not a fixed region: when an allocation no longer fits,
   `oskel_alloc` calls `oskel_arena_grow`, which maps a fresh chunk
   (`mmap` freestanding Linux, `VirtualAlloc` freestanding Windows, `malloc`

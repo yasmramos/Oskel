@@ -1591,6 +1591,16 @@ if(BUILD_TESTING)
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_builtin_parity.cmake")
 
+  # --- Every bound method exists in every engine ---
+  # The vocabulary is `include/native/methods.h`; the WebAssembly table is
+  # pinned to it by a `static_assert` and the x86-64 display tables are
+  # generated from it, but the VM's four binders are code, so only a check that
+  # reads them can see a method added on one side only.
+  add_test(NAME method_parity
+    COMMAND ${CMAKE_COMMAND}
+      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_method_parity.cmake")
+
   # --- `oskelc --dump-liveness` is a front-end-only query ---
   add_test(NAME dump_liveness
     COMMAND ${CMAKE_COMMAND}

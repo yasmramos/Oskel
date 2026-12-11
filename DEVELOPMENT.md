@@ -2423,6 +2423,13 @@ reassignment and a class whose method is read as a value (not shared).
   command reports an unsupported target rather than emitting bytes for an ABI
   the backend cannot produce, and the emitted binary embeds only the runtime,
   never the compiler (DEVELOPMENT.md §3, the GraalVM pitfall).
+  **The method vocabulary has one owner too.** `include/native/methods.h` lists
+  the 60 `(name, owner, selector)` pairs an array, a map, a string and a range
+  answer. The x86-64 backend derives its family gates and its `repr` display
+  names from it, WebAssembly pins its own selector-numbered table to it with a
+  `static_assert`, and `method_parity` reads the VM's four binders so the fourth
+  engine cannot fall behind. A method body stays per engine -- only the set of
+  names is shared, because a body is emitted code.
 
 ### PHASE 8 — JIT for the development VM 🔶 in progress
 
