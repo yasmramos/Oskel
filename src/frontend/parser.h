@@ -584,6 +584,17 @@ class Parser {
   StmtPtr parseImport();
   StmtPtr parseSwitch();
   StmtPtr parseMatch();
+  // The same construct in expression position (`return match (...) { ... }`).
+  ExprPtr parseMatchExpr();
+  // The parts both forms share: `(subject) {` and `case PATTERN [| ...] [if
+  // GUARD]:`. `parseMatchArmHead` leaves the body to the caller, which decides
+  // between a block and an expression.
+  ExprPtr parseMatchHead();
+  void parseMatchArmHead(MatchArm& arm);
+  // A `{` where a value is expected starts a map literal, unless it holds a
+  // statement: a map entry has its `:` before the first `;`. Used to report the
+  // statement form when a block was written in an expression arm.
+  bool looksLikeBlock() const;
   // A `match` pattern (PHASE 6.10.1). `shorthand` is set inside a destructuring
   // pattern, where a bare name binds the value instead of naming a constant.
   PatternPtr parsePattern(bool shorthand = false);

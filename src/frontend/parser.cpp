@@ -3824,15 +3824,29 @@ bool isPatternTypeName(const std::string& name) {
 
 }  // namespace
 
-StmtPtr Parser::parseMatch() {
-  const Token& keyword = previous();
+ExprPtr Parser::parseMatchHead() {
   consume(Tok::LParen, "expected '(' after 'match'");
   auto subject = parseExpression();
   consume(Tok::RParen, "expected ')' after the match subject");
   consume(Tok::LBrace, "expected '{' to start the match body");
+  return subject;
+}
 
+void Parser::parseMatchArmHead(MatchArm& arm) {
+  if (!match(Tok::Case)) error(peek(), "expected 'case' or 'default' in the match body");
+  // `case 1 | 2:` matches either pattern; the arm body runs once.
+  while (true) {
+    arm.patterns.push_back(parsePattern());
+    if (!match(Tok::Pipe)) break;
+  }
+  if (match(Tok::If)) arm.guard = parseExpression();
+  consume(Tok::Colon, "expected ':' after the match pattern");
+}
+
+StmtPtr Parser::parseMatch() {
+  const Token& keyword = previous();
   MatchStmt stmt;
-  stmt.subject = std::move(subject);
+  stmt.subject = parseMatchHead();
   bool seenDefault = false;
 
   while (!check(Tok::RBrace)) {
@@ -3848,15 +3862,13 @@ StmtPtr Parser::parseMatch() {
       continue;
     }
 
-    if (!match(Tok::Case)) error(peek(), "expected 'case' or 'default' in the match body");
     MatchArm arm;
-    // `case 1 | 2:` matches either pattern; the arm body runs once.
-    while (true) {
-      arm.patterns.push_back(parsePattern());
-      if (!match(Tok::Pipe)) break;
+    parseMatchArmHead(arm);
+    if (!check(Tok::LBrace)) {
+      error(peek(),
+            "a match statement takes a '{ ... }' block per arm; a match used as a value "
+            "(e.g. 'return match (...)') takes an expression");
     }
-    if (match(Tok::If)) arm.guard = parseExpression();
-    consume(Tok::Colon, "expected ':' after the match pattern");
     arm.body = parseBlock();
     match(Tok::Semicolon);
     stmt.arms.push_back(std::move(arm));
@@ -3864,6 +3876,73 @@ StmtPtr Parser::parseMatch() {
   consume(Tok::RBrace, "expected '}' to close the match body");
   match(Tok::Semicolon);
   return makeStmt(std::move(stmt), keyword.line, keyword.col);
+}
+
+bool Parser::looksLikeBlock() const {
+  if (!check(Tok::LBrace)) return false;
+  int depth = 0;
+  for (int k = 0;; ++k) {
+    const Token& token = peek(k);
+    switch (token.type) {
+      case Tok::LParen:
+      case Tok::LBracket:
+      case Tok::LBrace:
+        ++depth;
+        continue;
+      case Tok::RParen:
+      case Tok::RBracket:
+      case Tok::RBrace:
+        --depth;
+        if (depth == 0) return false;  // a map literal (possibly empty)
+        continue;
+      case Tok::Eof:
+        return false;
+      default:
+        break;
+    }
+    if (depth != 1) continue;
+    if (token.type == Tok::Colon) return false;     // a map entry
+    if (token.type == Tok::Semicolon) return true;  // a statement
+  }
+}
+
+ExprPtr Parser::parseMatchExpr() {
+  const Token& keyword = previous();
+  MatchExpr expr;
+  expr.subject = parseMatchHead();
+  bool seenDefault = false;
+
+  while (!check(Tok::RBrace)) {
+    if (check(Tok::Eof)) error(peek(), "expected '}' to close the match body");
+    if (match(Tok::Semicolon)) continue;
+
+    if (match(Tok::Default)) {
+      if (seenDefault) error(previous(), "duplicate 'default' clause");
+      seenDefault = true;
+      consume(Tok::Colon, "expected ':' after 'default'");
+      if (looksLikeBlock()) {
+        error(peek(),
+              "a match used as a value takes an expression per arm; write 'default: value', or "
+              "use a match statement with '{ ... }' blocks");
+      }
+      expr.defaultValue = parseExpression();
+      match(Tok::Semicolon);
+      continue;
+    }
+
+    MatchArm arm;
+    parseMatchArmHead(arm);
+    if (looksLikeBlock()) {
+      error(peek(),
+            "a match used as a value takes an expression per arm; write 'case PATTERN: value', "
+            "or use a match statement with '{ ... }' blocks");
+    }
+    arm.value = parseExpression();
+    match(Tok::Semicolon);
+    expr.arms.push_back(std::move(arm));
+  }
+  consume(Tok::RBrace, "expected '}' to close the match body");
+  return makeExpr(std::move(expr), keyword.line, keyword.col);
 }
 
 PatternPtr Parser::parsePattern(bool shorthand) {
@@ -4417,6 +4496,10 @@ ExprPtr Parser::parsePostfix() {
 ExprPtr Parser::parsePrimary() {
   const Token& token = peek();
 
+  // `match` in expression position answers a value: each arm is an expression
+  // (`return match (v) { case int: "n"; }`). A `match` that starts a statement
+  // is the block form, parsed by `parseStatement`.
+  if (match(Tok::Match)) return parseMatchExpr();
   if (match(Tok::Int)) {
     if (token.intNeedsNegation) {
       throw CompileError{

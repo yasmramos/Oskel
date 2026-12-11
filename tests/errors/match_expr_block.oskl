@@ -1,0 +1,13 @@
+// expect-exit: 65
+// expect-message: a match used as a value takes an expression per arm
+// A `match` in expression position answers a value, so each arm is an
+// expression. A `{ ... }` block is the statement form's body; the parser says
+// so instead of letting the map-literal grammar report a confusing error.
+
+fn label(n: int): string {
+  return match (n) {
+    case 1: { return "one"; }
+    default: { return "other"; }
+  };
+}
+print(label(1));

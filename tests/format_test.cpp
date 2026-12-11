@@ -146,6 +146,40 @@ void testOptionalTypeStaysTight() {
   assertSameTokens(source, formatted);
 }
 
+void testSpreadAndVariadicStayTight() {
+  // `...` is postfix in a variadic parameter and prefix in a spread; treating
+  // it as always postfix rewrote `[first, ...rest]` to `[first,... rest]`.
+  const std::string source =
+      "fn f(rest...: int) {\n"
+      "  let xs = [1, 2, 3];\n"
+      "  match (xs) {\n"
+      "    case [first, ...rest]: { print(first); }\n"
+      "    case [...all]: { print(len(all)); }\n"
+      "    default: { print(0); }\n"
+      "  }\n"
+      "}\n";
+  const std::string formatted = format(source);
+  assert(formatted.find("[first, ...rest]") != std::string::npos);
+  assert(formatted.find("[...all]") != std::string::npos);
+  assert(formatted.find("rest...") != std::string::npos);
+  assertSameTokens(source, formatted);
+  assert(format(formatted) == formatted);
+}
+
+void testMatchExpressionKeepsArmsOnTheirLine() {
+  const std::string source =
+      "fn label(n: int): string {\n"
+      "  return match (n) {\n"
+      "    case 0: \"zero\";\n"
+      "    default: \"other\";\n"
+      "  };\n"
+      "}\n";
+  const std::string formatted = format(source);
+  assert(formatted.find("case 0: \"zero\";") != std::string::npos);
+  assertSameTokens(source, formatted);
+  assert(format(formatted) == formatted);
+}
+
 void testEmptyAndBlankSources() {
   assert(format("") == "");
   assert(format("\n\n\n") == "");
@@ -174,6 +208,8 @@ int main() {
   testGenericCallStaysTight();
   testTernarySpacing();
   testOptionalTypeStaysTight();
+  testSpreadAndVariadicStayTight();
+  testMatchExpressionKeepsArmsOnTheirLine();
   testEmptyAndBlankSources();
   testInvalidSourceThrows();
   std::puts("format tests passed");
