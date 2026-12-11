@@ -439,7 +439,7 @@ static void testProgram() {
            "the functions program calls, recurses and returns");
   runImage(capturesExecutable, "11\n12\n101\n2\n42\n",
            "the captures program shares cells and keeps a closure alive");
-  runImageFailure(arityExecutable, 70, "add() expects 2 arguments",
+  runImageFailure(arityExecutable, 70, "add() expects 2 arguments, got 1",
                   "a wrong arity exits 70 with the function's message");
 #endif
 }

@@ -57,6 +57,11 @@ may change between minor versions.
   captures fixture (a counter closure, two closures over one cell, and a
   closure that survives its frame); a variadic function and a boxed async
   upvalue are still rejected with `LoweringError`.
+- **arm64 arity message carries the count (PHASE 10.3f.3f).** A wrong-arity
+  call to an arm64 function now reports `name() expects N argument(s), got M`,
+  like the VM and the x86-64 backend: the prologue's guard tail-calls
+  `oskel_arity_fail`, which writes the fixed prefix, `, got ` and the count in
+  decimal (a small stack buffer, no libSystem formatting), and exits 70.
 - **`@Deprecated(forRemoval = true)`.** The built-in attribute takes Java's one
   field: `forRemoval` is a boolean, so a function that will disappear warns
   `function 'f' is deprecated and will be removed` instead of the plain
