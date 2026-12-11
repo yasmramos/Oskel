@@ -35,8 +35,8 @@ public final class OskelTypedBreakInterceptor implements TypedBreakInterceptor {
         int offset = context.getBreakInsertOffset();
         String before = lineBefore(document, offset);
         String after = lineAfter(document, offset);
-        OskelIndentation.Indent indent =
-                OskelIndentation.onEnter(before, after, OskelIndentation.unitFor(before));
+        OskelIndentation.Indent indent = OskelIndentation.onEnter(
+                previousLine(document, offset), before, after, OskelIndentation.unitFor(before));
         context.setText(indent.getText(), 0, indent.getCaretOffset());
     }
 
@@ -55,6 +55,23 @@ public final class OskelTypedBreakInterceptor implements TypedBreakInterceptor {
             start--;
         }
         return document.getText(start, offset - start);
+    }
+
+    /** The whole line above the one {@code offset} is on, or "" at the top. */
+    static String previousLine(Document document, int offset) throws BadLocationException {
+        int start = offset;
+        while (start > 0 && document.getText(start - 1, 1).charAt(0) != '\n') {
+            start--;
+        }
+        if (start == 0) {
+            return "";
+        }
+        int end = start - 1;
+        int begin = end;
+        while (begin > 0 && document.getText(begin - 1, 1).charAt(0) != '\n') {
+            begin--;
+        }
+        return document.getText(begin, end - begin);
     }
 
     /** The text from {@code offset} to the end of the line. */

@@ -20,10 +20,11 @@ and `oskel-lsp` for the language features.
   active NetBeans theme.
 - **Editor behaviour**: auto-closing for `()`, `[]`, `{}` and `""`, and typing
   over a closer that is already there. Enter keeps the current indentation,
-  indents one level after a line that ends with an unclosed `{`, `(` or `[`, and
+  indents one level after a line that ends with an unclosed `{`, `(` or `[`,
   splits an auto-closed pair onto three lines with the caret on the indented
-  middle one — the rules the VS Code extension declares in
-  `language-configuration.json`, minus the ones that need a language server.
+  middle one, and continues a block comment with a ` * ` under the opener — the
+  rules the VS Code extension declares in `language-configuration.json`, minus
+  the ones that need a language server.
 - **Code templates** for the constructs the language has: type the abbreviation
   (`fn`, `class`, `switch`, `forin`, `defer`, ...) and press Tab. The set
   mirrors the VS Code snippets one for one.

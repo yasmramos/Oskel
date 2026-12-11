@@ -10,6 +10,10 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **NetBeans: Enter continues a block comment.** Pressing Enter inside
+  `/* ... */` starts the next line with ` * `, aligned under the opener, the
+  way the extension's `onEnterRules` do, so a long comment no longer needs its
+  stars typed by hand.
 - **NetBeans: Run and Stop.** The module runs the focused program from the
   editor and streams what it prints into the Output window, one tab per file.
   The buffer is saved first, because the compiler reads the file, and a file
