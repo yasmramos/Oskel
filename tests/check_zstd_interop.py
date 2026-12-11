@@ -52,6 +52,7 @@ for name, payload in expected.items():
     status, value = results[name]
     assert status == "ok", (name, results[name])
     assert bytes.fromhex(value) == payload, name
-status, message = results["text"]
-assert status == "err" and "compressed blocks" in message, results["text"]
+status, value = results["text"]
+assert status == "ok", results["text"]
+assert bytes.fromhex(value) == TEXT
 print("zstd interop ok")

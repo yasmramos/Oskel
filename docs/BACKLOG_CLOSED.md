@@ -441,6 +441,26 @@ the ones that only ever had a one-line record.
     collided with the closed `str(array)` item 50; recorded as 51 so the two
     numbers stay distinct.
 
+50. **[P2]** `std.zstd` decoded the frame layer only: a compressed block
+   (type 2) was refused with `std.zstd.decode: compressed blocks are not
+   supported yet`. The block now decodes: the literals section (the Huffman
+   tree description, direct or FSE-compressed weights, and the 1- or 4-stream
+   backward bitstreams) and the sequences section (the three FSE distribution
+   tables in predefined, RLE, compressed or repeat mode, the initial states,
+   the interleaved extra bits, the repeat offsets and the sequence execution).
+   The FSE and Huffman bitstreams are read backward from the last byte, and
+   the sequence values are assembled most-significant-bit first (the
+   `BIT_readBits` order) while the Huffman codes use the reversed-code table
+   with a least-significant-bit peek; getting those two orders the wrong way
+   round decodes the first sequence of every block as a huge literal length.
+   A corrupt table, a corrupt stream, an out-of-range offset or a decoded size
+   past 100 MB is a dedicated `std.zstd.decode` message, never a guess.
+   `tests/100_std_zstd.oskl`, `tests/native_build_zstd.oskl` and
+   `oskel.zstd_interop_python` cover it: the fixtures embed a 68-byte frame
+   that decodes to the 2 700-byte text, and the interop test decodes Python's
+   compressed frames (levels 1..19, 0..100 000 bytes, checksum and content
+   size on and off) and re-encodes ours for it to read.
+
 ### 8. GC (`src/core/gc.cpp`)
 
 5. **[P2]** `gcCollectIfNeeded` under `OSKEL_GC_STRESS` collected at
@@ -655,6 +675,8 @@ numbers are stable and never reused.
 - #46 — The dynamic-FFI builtins are no longer VM-only: a hosted image seeds `dlopen`/`dlsym`, and `cfn` binds an address to a literal prototype through a per-signature thunk, so `std.ffi`'s `bind`/`bindNamed`/`resolve` work; freestanding and WebAssembly keep the loader refusal. (closed).
 
 - #51 — A PostgreSQL driver for `std.database`: `std.database.postgres` over libpq, `bindgen`-generated bindings, `?`/`$n` rewrite, SQLSTATE, hosted parity and the two exit-65 refusals; CI installs PostgreSQL on every runner. (closed).
+
+- #50 — `std.zstd` decodes compressed blocks: Huffman literals (direct and FSE-compressed weights, 1 and 4 streams) and FSE sequences (predefined/RLE/compressed/repeat tables, repeat offsets), with the frame layer and the interop test. (closed).
 
 ### 7. FFI (`src/runtime/ffi.cpp`)
 
