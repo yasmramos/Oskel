@@ -364,6 +364,34 @@ class LintWalker {
         expr->node);
   }
 
+  // Walks a `match` pattern: its fixed values are read, and every name it binds
+  // is declared in the arm's scope so a shadow is reported like any other.
+  void walkPattern(const PatternPtr& pattern) {
+    if (!pattern) return;
+    std::visit(
+        [&](const auto& node) {
+          using T = std::decay_t<decltype(node)>;
+          if constexpr (std::is_same_v<T, LiteralPattern>) {
+            walkExpr(node.value);
+          } else if constexpr (std::is_same_v<T, RangePattern>) {
+            walkExpr(node.begin);
+            walkExpr(node.end);
+          } else if constexpr (std::is_same_v<T, BindingPattern>) {
+            declare(node.name, pattern->line, pattern->col, false, false);
+          } else if constexpr (std::is_same_v<T, ErrorPattern>) {
+            if (!node.binding.empty()) {
+              declare(node.binding, pattern->line, pattern->col, false, false);
+            }
+          } else if constexpr (std::is_same_v<T, StructPattern>) {
+            for (const auto& field : node.fields) walkPattern(field.second);
+          } else if constexpr (std::is_same_v<T, ArrayPattern>) {
+            for (const PatternPtr& element : node.elements) walkPattern(element);
+            walkPattern(node.rest);
+          }
+        },
+        pattern->node);
+  }
+
   void walkStmt(const StmtPtr& stmt) {
     if (!stmt) return;
     std::visit(
@@ -440,6 +468,18 @@ class LintWalker {
             for (const SwitchCase& entry : node.cases) {
               for (const ExprPtr& value : entry.values) walkExpr(value);
               walkStmt(entry.body);
+            }
+            walkStmt(node.defaultBody);
+          } else if constexpr (std::is_same_v<T, MatchStmt>) {
+            walkExpr(node.subject);
+            for (const MatchArm& arm : node.arms) {
+              // The names a pattern binds live in the arm, so each arm is a
+              // scope of its own.
+              pushScope();
+              for (const PatternPtr& pattern : arm.patterns) walkPattern(pattern);
+              walkExpr(arm.guard);
+              walkStmt(arm.body);
+              popScope();
             }
             walkStmt(node.defaultBody);
           } else if constexpr (std::is_same_v<T, DeferStmt>) {

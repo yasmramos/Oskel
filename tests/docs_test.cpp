@@ -203,6 +203,24 @@ void testDocsJsonCarriesTheModel() {
   assert(json.find("$class$") == std::string::npos);
 }
 
+void testDocsJsonReportsForRemoval() {
+  // `@Deprecated(forRemoval = true)` is the `deprecated` modifier plus a second
+  // one, so a documentation tool can tell it from a plain deprecation.
+  const std::string source =
+      "@Deprecated(forRemoval = true)\n"
+      "fn retiring(): void {}\n"
+      "@Deprecated\n"
+      "fn soft(): void {}\n";
+  Parser parser(lex(source), "docs_test.oskl");
+  const StmtPtr program = parser.parseProgram();
+  const std::string json =
+      docsJson("docs_test.oskl", *program, parser.declaredInterfaces(), parser.moduleDoc());
+  assert(json.find("\"name\": \"retiring\"") != std::string::npos);
+  assert(json.find("\"modifiers\": [\"deprecated\",\"deprecatedForRemoval\"]") !=
+         std::string::npos);
+  assert(json.find("\"modifiers\": [\"deprecated\"]") != std::string::npos);
+}
+
 void testDocsJsonEscapesText() {
   const std::string source = "/// A \"quoted\" line.\nfn f() {}\n";
   Parser parser(lex(source), "docs_test.oskl");
@@ -268,6 +286,7 @@ int main() {
   testTrailingCommentIsNotADoc();
   testDocsAttachToDeclarations();
   testDocsJsonCarriesTheModel();
+  testDocsJsonReportsForRemoval();
   testDocsJsonEscapesText();
   testClassInheritsInterfaceMethodDocs();
   testClassInheritsParentMethodDocs();

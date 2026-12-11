@@ -35,8 +35,8 @@ fn _read64(data: array, at: int): int {
          (data[at + 4] << 32) | (data[at + 5] << 40) | (data[at + 6] << 48) | (data[at + 7] << 56);
 }
 
-fn _round(acc: int, input: int): int {
-  return _rotl(acc + input * _P2, 31) * _P1;
+fn _round(acc: int, value: int): int {
+  return _rotl(acc + value * _P2, 31) * _P1;
 }
 
 fn _mergeRound(acc: int, value: int): int {
@@ -227,6 +227,7 @@ fn _decodeFrame(data: array, start: int, out: array): int {
     pos = pos + fcsSize;
   }
   let frameStart = len(out);
+  let state = { huffman: nil, ll: nil, of: nil, ml: nil, rep1: 1, rep2: 4, rep3: 8 };
   var last = 0;
   while (last == 0) {
     if (pos + 3 > len(data)) {
@@ -259,7 +260,7 @@ fn _decodeFrame(data: array, start: int, out: array): int {
         i = i + 1;
       }
     } else if (kind == 2) {
-      panic("std.zstd.decode: compressed blocks are not supported yet");
+      pos = _decodeCompressedBlock(data, pos, size, out, state);
     } else {
       panic("std.zstd.decode: reserved block type");
     }
@@ -345,4 +346,630 @@ fn _pushBlockHeader(out: array, last: int, kind: int, size: int): void {
   out.push(value & 0xFF);
   out.push((value >> 8) & 0xFF);
   out.push((value >> 16) & 0xFF);
+}
+
+// --- Compressed blocks (RFC 8878 §3.1.1.3) ---
+//
+// The literals section is Huffman-coded (a tree description followed by 1 or
+// 4 backward bitstreams) and the sequences section is FSE-coded (three
+// distribution tables, then one backward bitstream of interleaved symbols and
+// extra bits). A block that does not decode is refused, never guessed.
+let LL_BASE = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+  16, 18, 20, 22, 24, 28, 32, 40, 48, 64, 128, 256, 512, 1024, 2048, 4096,
+  8192, 16384, 32768, 65536];
+let LL_BITS = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  1, 1, 1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+let ML_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+  19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34,
+  35, 37, 39, 41, 43, 47, 51, 59, 67, 83, 99, 131, 259, 515, 1027, 2051,
+  4099, 8195, 16387, 32771, 65539];
+let ML_BITS = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+let LL_PREDEF = [4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1,
+  2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1, -1, -1, -1, -1];
+let ML_PREDEF = [1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1,
+  -1, -1, -1, -1, -1];
+let OF_PREDEF = [1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1,
+  1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1];
+
+fn _highbit(value: int): int {
+  var v = value;
+  var n = -1;
+  while (v > 0) {
+    v = v >> 1;
+    n = n + 1;
+  }
+  return n;
+}
+
+fn _reverseBits(value: int, bits: int): int {
+  var result = 0;
+  var i = 0;
+  while (i < bits) {
+    result = (result << 1) | ((value >> i) & 1);
+    i = i + 1;
+  }
+  return result;
+}
+
+fn _fget(fr: map, count: int): int {
+  var value = 0;
+  var i = 0;
+  while (i < count) {
+    let byteIndex = fr.off >> 3;
+    let bitIndex = fr.off & 7;
+    if (byteIndex < len(fr.data)) {
+      value = value | (((fr.data[byteIndex] >> bitIndex) & 1) << i);
+    }
+    fr.off = fr.off + 1;
+    i = i + 1;
+  }
+  return value;
+}
+
+fn _fpeek(fr: map, count: int): int {
+  let saved = fr.off;
+  let value = _fget(fr, count);
+  fr.off = saved;
+  return value;
+}
+
+fn _bstart(data: array, start: int, end: int): map {
+  if (end <= start) {
+    panic("std.zstd.decode: empty bitstream");
+  }
+  let last = data[end - 1];
+  if (last == 0) {
+    panic("std.zstd.decode: bitstream has no end marker");
+  }
+  var bit = 7;
+  while (((last >> bit) & 1) == 0) {
+    bit = bit - 1;
+  }
+  return { data: data, start: start, byte: end - 1, bit: bit - 1 };
+}
+
+fn _bget(br: map, count: int): int {
+  var value = 0;
+  var i = 0;
+  while (i < count) {
+    if (br.bit < 0) {
+      br.byte = br.byte - 1;
+      br.bit = 7;
+    }
+    if (br.byte >= br.start) {
+      value = value | (((br.data[br.byte] >> br.bit) & 1) << i);
+    }
+    br.bit = br.bit - 1;
+    i = i + 1;
+  }
+  return value;
+}
+
+fn _bgetM(br: map, count: int): int {
+  var value = 0;
+  var i = 0;
+  while (i < count) {
+    if (br.bit < 0) {
+      br.byte = br.byte - 1;
+      br.bit = 7;
+    }
+    value = value << 1;
+    if (br.byte >= br.start) {
+      value = value | ((br.data[br.byte] >> br.bit) & 1);
+    }
+    br.bit = br.bit - 1;
+    i = i + 1;
+  }
+  return value;
+}
+
+fn _bpeek(br: map, count: int): int {
+  var byte = br.byte;
+  var bit = br.bit;
+  var value = 0;
+  var i = 0;
+  while (i < count) {
+    if (bit < 0) {
+      byte = byte - 1;
+      bit = 7;
+    }
+    if (byte >= br.start) {
+      value = value | (((br.data[byte] >> bit) & 1) << i);
+    }
+    bit = bit - 1;
+    i = i + 1;
+  }
+  return value;
+}
+
+fn _buildFse(counts: array, tableLog: int): map {
+  let tableSize = 1 << tableLog;
+  let symbols = [];
+  let nbBits = [];
+  let newState = [];
+  var i = 0;
+  while (i < tableSize) {
+    symbols.push(0);
+    nbBits.push(0);
+    newState.push(0);
+    i = i + 1;
+  }
+  let next = [];
+  i = 0;
+  while (i < len(counts)) {
+    next.push(counts[i] == -1 ? 1 : counts[i]);
+    i = i + 1;
+  }
+  var highThreshold = tableSize - 1;
+  var s = 0;
+  while (s < len(counts)) {
+    if (counts[s] == -1) {
+      symbols[highThreshold] = s;
+      highThreshold = highThreshold - 1;
+    }
+    s = s + 1;
+  }
+  let step = (tableSize >> 1) + (tableSize >> 3) + 3;
+  let mask = tableSize - 1;
+  var position = 0;
+  s = 0;
+  while (s < len(counts)) {
+    var count = counts[s];
+    if (count < 0) {
+      count = 0;
+    }
+    var k = 0;
+    while (k < count) {
+      symbols[position] = s;
+      position = (position + step) & mask;
+      while (position > highThreshold) {
+        position = (position + step) & mask;
+      }
+      k = k + 1;
+    }
+    s = s + 1;
+  }
+  i = 0;
+  while (i < tableSize) {
+    let symbol = symbols[i];
+    let nextState = next[symbol];
+    next[symbol] = nextState + 1;
+    let bits = tableLog - _highbit(nextState);
+    nbBits[i] = bits;
+    newState[i] = (nextState << bits) - tableSize;
+    i = i + 1;
+  }
+  return { log: tableLog, symbols: symbols, nbBits: nbBits, newState: newState, rle: -1 };
+}
+
+fn _fseTable(data: array, start: int, maxLog: int): map {
+  let fr = { data: data, off: start * 8 };
+  let tableLog = _fget(fr, 4) + 5;
+  if (tableLog > maxLog) {
+    panic("std.zstd.decode: fse accuracy log is too large");
+  }
+  let counts = [];
+  var remaining = (1 << tableLog) + 1;
+  var threshold = 1 << tableLog;
+  var nbBits = tableLog + 1;
+  var symbol = 0;
+  var previous0 = false;
+  while (remaining > 1) {
+    if (previous0) {
+      var n0 = symbol;
+      while (_fpeek(fr, 16) == 0xFFFF) {
+        n0 = n0 + 24;
+        _fget(fr, 16);
+      }
+      while (_fpeek(fr, 2) == 3) {
+        n0 = n0 + 3;
+        _fget(fr, 2);
+      }
+      n0 = n0 + _fget(fr, 2);
+      while (symbol < n0) {
+        counts.push(0);
+        symbol = symbol + 1;
+      }
+    }
+    if (symbol > 300) {
+      panic("std.zstd.decode: corrupt fse table");
+    }
+    let max = (2 * threshold - 1) - remaining;
+    let peek = _fpeek(fr, nbBits);
+    var count = 0;
+    if ((peek & (threshold - 1)) < max) {
+      count = peek & (threshold - 1);
+      _fget(fr, nbBits - 1);
+    } else {
+      count = peek & (2 * threshold - 1);
+      if (count >= threshold) {
+        count = count - max;
+      }
+      _fget(fr, nbBits);
+    }
+    count = count - 1;
+    remaining = remaining - (count < 0 ? -count : count);
+    counts.push(count);
+    symbol = symbol + 1;
+    previous0 = count == 0;
+    while (remaining < threshold) {
+      nbBits = nbBits - 1;
+      threshold = threshold >> 1;
+    }
+  }
+  return { table: _buildFse(counts, tableLog), next: (fr.off + 7) >> 3 };
+}
+
+fn _readHuffman(data: array, start: int, end: int): map {
+  let header = data[start];
+  var pos = start + 1;
+  let weights = [];
+  if (header >= 128) {
+    let count = header - 127;
+    let bytes = (count + 1) >> 1;
+    if (pos + bytes > end) {
+      panic("std.zstd.decode: truncated huffman weights");
+    }
+    var i = 0;
+    while (i < count) {
+      let byte = data[pos + (i >> 1)];
+      weights.push((i & 1) == 0 ? (byte >> 4) : (byte & 0xF));
+      i = i + 1;
+    }
+    pos = pos + bytes;
+  } else {
+    let compressed = header;
+    if (compressed == 0 || pos + compressed > end) {
+      panic("std.zstd.decode: truncated huffman weights");
+    }
+    let streamEnd = pos + compressed;
+    let parsed = _fseTable(data, pos, 6);
+    let table = parsed.table;
+    let br = _bstart(data, parsed.next, streamEnd);
+    var state1 = _bget(br, table.log);
+    var state2 = _bget(br, table.log);
+    while (len(weights) < 255) {
+      weights.push(table.symbols[state1]);
+      state1 = table.newState[state1] + _bget(br, table.nbBits[state1]);
+      if (br.byte < br.start) {
+        weights.push(table.symbols[state2]);
+        break;
+      }
+      weights.push(table.symbols[state2]);
+      state2 = table.newState[state2] + _bget(br, table.nbBits[state2]);
+      if (br.byte < br.start) {
+        weights.push(table.symbols[state1]);
+        break;
+      }
+    }
+    pos = streamEnd;
+  }
+  if (len(weights) == 0) {
+    panic("std.zstd.decode: empty huffman tree");
+  }
+  var sum = 0;
+  var maxWeight = 0;
+  var i = 0;
+  while (i < len(weights)) {
+    let weight = weights[i];
+    if (weight > 0) {
+      sum = sum + (1 << (weight - 1));
+      if (weight > maxWeight) {
+        maxWeight = weight;
+      }
+    }
+    i = i + 1;
+  }
+  let total = 1 << maxWeight;
+  let rest = total - sum;
+  if (rest <= 0 || (rest & (rest - 1)) != 0) {
+    panic("std.zstd.decode: corrupt huffman tree");
+  }
+  weights.push(_highbit(rest) + 1);
+  if (weights[len(weights) - 1] > maxWeight) {
+    maxWeight = weights[len(weights) - 1];
+  }
+  let size = 1 << maxWeight;
+  let symbols = [];
+  let lengths = [];
+  i = 0;
+  while (i < size) {
+    symbols.push(0);
+    lengths.push(0);
+    i = i + 1;
+  }
+  var code = 0;
+  var weight = 1;
+  while (weight <= maxWeight) {
+    var symbol = 0;
+    while (symbol < len(weights)) {
+      if (weights[symbol] == weight) {
+        let codeLength = maxWeight + 1 - weight;
+        let reversed = _reverseBits(code, codeLength);
+        var x = 0;
+        while (x < (1 << (maxWeight - codeLength))) {
+          symbols[reversed | (x << codeLength)] = symbol;
+          lengths[reversed | (x << codeLength)] = codeLength;
+          x = x + 1;
+        }
+        code = code + 1;
+      }
+      symbol = symbol + 1;
+    }
+    code = code >> 1;
+    weight = weight + 1;
+  }
+  return { maxBits: maxWeight, symbols: symbols, lengths: lengths, next: pos };
+}
+
+fn _huffmanDecode(data: array, start: int, end: int, table: map, count: int, out: array): void {
+  let br = _bstart(data, start, end);
+  var i = 0;
+  while (i < count) {
+    let index = _bpeek(br, table.maxBits);
+    let codeLength = table.lengths[index];
+    if (codeLength == 0) {
+      panic("std.zstd.decode: corrupt huffman stream");
+    }
+    out.push(table.symbols[index]);
+    _bget(br, codeLength);
+    i = i + 1;
+  }
+}
+
+fn _decodeLiterals(data: array, start: int, end: int, state: map): map {
+  let first = data[start];
+  let kind = first & 3;
+  let format = (first >> 2) & 3;
+  let literals = [];
+  var pos = start;
+  if (kind == 0 || kind == 1) {
+    var regen = 0;
+    if (format == 0 || format == 2) {
+      regen = first >> 3;
+      pos = pos + 1;
+    } else if (format == 1) {
+      regen = (first >> 4) + (data[pos + 1] << 4);
+      pos = pos + 2;
+    } else {
+      regen = (first >> 4) + (data[pos + 1] << 4) + (data[pos + 2] << 12);
+      pos = pos + 3;
+    }
+    if (kind == 0) {
+      var i = 0;
+      while (i < regen) {
+        literals.push(data[pos + i]);
+        i = i + 1;
+      }
+      pos = pos + regen;
+    } else {
+      let value = data[pos];
+      pos = pos + 1;
+      var i = 0;
+      while (i < regen) {
+        literals.push(value);
+        i = i + 1;
+      }
+    }
+    return { literals: literals, next: pos };
+  }
+  var streams = 1;
+  var regen = 0;
+  var compressed = 0;
+  if (format == 0 || format == 1) {
+    let header = first | (data[pos + 1] << 8) | (data[pos + 2] << 16);
+    regen = (header >> 4) & 0x3FF;
+    compressed = (header >> 14) & 0x3FF;
+    streams = format == 0 ? 1 : 4;
+    pos = pos + 3;
+  } else if (format == 2) {
+    let header = first | (data[pos + 1] << 8) | (data[pos + 2] << 16) | (data[pos + 3] << 24);
+    regen = (header >> 4) & 0x3FFF;
+    compressed = (header >> 18) & 0x3FFF;
+    streams = 4;
+    pos = pos + 4;
+  } else {
+    let header = first | (data[pos + 1] << 8) | (data[pos + 2] << 16) | (data[pos + 3] << 24) |
+                 (data[pos + 4] << 32);
+    regen = (header >> 4) & 0x3FFFF;
+    compressed = (header >> 22) & 0x3FFFF;
+    streams = 4;
+    pos = pos + 5;
+  }
+  let streamEnd = pos + compressed;
+  if (streamEnd > end) {
+    panic("std.zstd.decode: truncated literals");
+  }
+  var table = state.huffman;
+  if (kind == 2) {
+    let parsed = _readHuffman(data, pos, streamEnd);
+    table = parsed;
+    state.huffman = table;
+    pos = parsed.next;
+  }
+  if (table == nil) {
+    panic("std.zstd.decode: treeless literals without a previous table");
+  }
+  if (streams == 1) {
+    _huffmanDecode(data, pos, streamEnd, table, regen, literals);
+  } else {
+    if (pos + 6 > streamEnd) {
+      panic("std.zstd.decode: truncated jump table");
+    }
+    let size1 = data[pos] | (data[pos + 1] << 8);
+    let size2 = data[pos + 2] | (data[pos + 3] << 8);
+    let size3 = data[pos + 4] | (data[pos + 5] << 8);
+    let start1 = pos + 6;
+    let start2 = start1 + size1;
+    let start3 = start2 + size2;
+    let start4 = start3 + size3;
+    if (start4 > streamEnd) {
+      panic("std.zstd.decode: truncated huffman streams");
+    }
+    let per = (regen + 3) >> 2;
+    let last = regen - 3 * per;
+    _huffmanDecode(data, start1, start2, table, per, literals);
+    _huffmanDecode(data, start2, start3, table, per, literals);
+    _huffmanDecode(data, start3, start4, table, per, literals);
+    _huffmanDecode(data, start4, streamEnd, table, last, literals);
+  }
+  return { literals: literals, next: streamEnd };
+}
+
+fn _sequenceTable(data: array, pos: int, end: int, mode: int, maxLog: int,
+                  predefined: array, previous: map): map {
+  if (mode == 0) {
+    return { table: _buildFse(predefined, maxLog == 8 ? 5 : 6), next: pos };
+  }
+  if (mode == 1) {
+    if (pos >= end) {
+      panic("std.zstd.decode: truncated rle table");
+    }
+    return { table: { log: 0, symbols: [data[pos]], nbBits: [0], newState: [0],
+                      rle: data[pos] }, next: pos + 1 };
+  }
+  if (mode == 2) {
+    let parsed = _fseTable(data, pos, maxLog);
+    return { table: parsed.table, next: parsed.next };
+  }
+  if (previous == nil) {
+    panic("std.zstd.decode: repeat mode without a previous table");
+  }
+  return { table: previous, next: pos };
+}
+
+fn _decodeCompressedBlock(data: array, start: int, size: int, out: array, state: map): int {
+  let end = start + size;
+  let decoded = _decodeLiterals(data, start, end, state);
+  let literals = decoded.literals;
+  var pos = decoded.next;
+  if (pos >= end) {
+    panic("std.zstd.decode: missing sequences section");
+  }
+  let first = data[pos];
+  var sequences = 0;
+  if (first == 0) {
+    var i = 0;
+    while (i < len(literals)) {
+      out.push(literals[i]);
+      i = i + 1;
+    }
+    return end;
+  } else if (first < 128) {
+    sequences = first;
+    pos = pos + 1;
+  } else if (first < 255) {
+    sequences = ((first - 128) << 8) + data[pos + 1];
+    pos = pos + 2;
+  } else {
+    sequences = data[pos + 1] + (data[pos + 2] << 8) + 0x7F00;
+    pos = pos + 3;
+  }
+  if (pos >= end || sequences > size * 8) {
+    panic("std.zstd.decode: corrupt sequences header");
+  }
+  let modes = data[pos];
+  pos = pos + 1;
+  let llParsed = _sequenceTable(data, pos, end, (modes >> 6) & 3, 9, LL_PREDEF, state.ll);
+  pos = llParsed.next;
+  let ofParsed = _sequenceTable(data, pos, end, (modes >> 4) & 3, 8, OF_PREDEF, state.of);
+  pos = ofParsed.next;
+  let mlParsed = _sequenceTable(data, pos, end, (modes >> 2) & 3, 9, ML_PREDEF, state.ml);
+  pos = mlParsed.next;
+  let llTable = llParsed.table;
+  let ofTable = ofParsed.table;
+  let mlTable = mlParsed.table;
+  state.ll = llTable;
+  state.of = ofTable;
+  state.ml = mlTable;
+  let br = _bstart(data, pos, end);
+  var llState = 0;
+  var ofState = 0;
+  var mlState = 0;
+  if (llTable.rle < 0) {
+    llState = _bgetM(br, llTable.log);
+  }
+  if (ofTable.rle < 0) {
+    ofState = _bgetM(br, ofTable.log);
+  }
+  if (mlTable.rle < 0) {
+    mlState = _bgetM(br, mlTable.log);
+  }
+  var literalPos = 0;
+  var index = 0;
+  while (index < sequences) {
+    let llCode = llTable.rle >= 0 ? llTable.rle : llTable.symbols[llState];
+    let mlCode = mlTable.rle >= 0 ? mlTable.rle : mlTable.symbols[mlState];
+    let ofCode = ofTable.rle >= 0 ? ofTable.rle : ofTable.symbols[ofState];
+    let offsetValue = (1 << ofCode) + _bgetM(br, ofCode);
+    let matchLength = ML_BASE[mlCode] + _bgetM(br, ML_BITS[mlCode]);
+    let literalLength = LL_BASE[llCode] + _bgetM(br, LL_BITS[llCode]);
+    var i = 0;
+    while (i < literalLength) {
+      out.push(literals[literalPos]);
+      literalPos = literalPos + 1;
+      i = i + 1;
+    }
+    var offset = 0;
+    if (offsetValue > 3) {
+      offset = offsetValue - 3;
+      state.rep3 = state.rep2;
+      state.rep2 = state.rep1;
+      state.rep1 = offset;
+    } else {
+      var code = offsetValue;
+      if (literalLength == 0) {
+        code = code + 1;
+      }
+      if (code == 1) {
+        offset = state.rep1;
+      } else if (code == 2) {
+        offset = state.rep2;
+        state.rep2 = state.rep1;
+        state.rep1 = offset;
+      } else if (code == 3) {
+        offset = state.rep3;
+        state.rep3 = state.rep2;
+        state.rep2 = state.rep1;
+        state.rep1 = offset;
+      } else {
+        offset = state.rep1 - 1;
+        state.rep3 = state.rep2;
+        state.rep2 = state.rep1;
+        state.rep1 = offset;
+      }
+    }
+    if (offset <= 0 || offset > len(out)) {
+      panic("std.zstd.decode: offset is out of range");
+    }
+    if (len(out) + matchLength > 100000000) {
+      panic("std.zstd.decode: decoded size is out of range");
+    }
+    i = 0;
+    while (i < matchLength) {
+      out.push(out[len(out) - offset]);
+      i = i + 1;
+    }
+    if (index < sequences - 1) {
+      if (llTable.rle < 0) {
+        llState = llTable.newState[llState] + _bgetM(br, llTable.nbBits[llState]);
+      }
+      if (mlTable.rle < 0) {
+        mlState = mlTable.newState[mlState] + _bgetM(br, mlTable.nbBits[mlState]);
+      }
+      if (ofTable.rle < 0) {
+        ofState = ofTable.newState[ofState] + _bgetM(br, ofTable.nbBits[ofState]);
+      }
+    }
+    index = index + 1;
+  }
+  while (literalPos < len(literals)) {
+    out.push(literals[literalPos]);
+    literalPos = literalPos + 1;
+  }
+  return end;
 }

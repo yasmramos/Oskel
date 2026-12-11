@@ -11,7 +11,7 @@ The language surface this reference documents is implemented on the development 
 | Area | Development engine (`oskel`) | AOT backend (`oskelc` / `oskel build`) |
 | --- | --- | --- |
 | Language core: functions, closures, control flow, collections | ✅ | ✅ (subset the lowerer covers) |
-| Types, nullability, `struct`, `class`, `enum`, variadics, `import`, `switch`, `defer` (PHASE 6.5/6.8/6.9) | ✅ | ✅ (all are compile-time; `struct`/`class` are erased, `enum` members fold to `LOADK`, `switch`/`defer` lower to existing opcodes) |
+| Types, nullability, `struct`, `class`, `enum`, variadics, `import`, `switch`, `match`, `defer` (PHASE 6.5/6.8/6.9/6.10.1) | ✅ | ✅ (all are compile-time; `struct`/`class` are erased, `enum` members fold to `LOADK`, `switch`/`defer` lower to existing opcodes) |
 | Generic functions and structs (post-1.0, type erasure) | ✅ explicit and inferred type arguments, substituted signature checks | ✅ erased before lowering; no new opcode |
 | `async fn` / `await` / `spawn` / `yield` / `cancel` / `sleep` / `awaitReady` (PHASE 11.2.6d) | 🔶 real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches; cancellation, a parking timer, descriptor readiness and asynchronous socket reads | 🔶 same surface (future and task frames are maps built with existing opcodes; the drain loop parks in the `entry.wait` hook, `poll(2)` on Linux/macOS, `WSAPoll` on Windows; `std.internal.net_async` is hosted) |
 | `native fn` (PHASE 6.5) | ✅ | 🔶 only for the curated stubs the backend seeds; anything else fails the build (PHASE 7f) |
@@ -73,6 +73,7 @@ The language surface this reference documents is implemented on the development 
    - [6.8 `return`](#68-return)
    - [6.9 Function declarations](#69-function-declarations)
    - [6.10 `switch`](#610-switch)
+   - [6.10.1 `match`](#6101-match)
    - [6.11 `defer`](#611-defer)
 7. [Functions and closures](#7-functions-and-closures)
    - [7.1 Declarations and calls](#71-declarations-and-calls)
@@ -1156,8 +1157,9 @@ the declared types). An assignment to the variable
 replaces the narrowed type with the assigned value's, while a compound or
 logical assignment (`+=`, `&&=`) drops it. A function call is not assumed to
 mutate a captured variable, so narrowing a variable a call can change is a
-hint, not a proof; check again after the call when it matters. There is still
-no `match` over the alternatives; use the checks above.
+hint, not a proof; check again after the call when it matters. A `match`
+(§6.10.1) dispatches over the alternatives and narrows the subject in each arm;
+the checks above remain the way to branch without one.
 
 Use a union when the two alternatives share the operations the caller performs;
 when the caller must branch on the alternative, the checks above or an `error`
@@ -2629,6 +2631,97 @@ fn classify(n) {
 }
 ```
 
+### 6.10.1 `match`
+
+```oskel
+enum Color { RED, GREEN, BLUE }
+
+fn describe(v: int | string | error): string {
+  var out = "";
+  match (v) {
+    case 0:                    { out = "zero"; }
+    case 1 | 2:                { out = "small"; }
+    case 3..=5:                { out = "a few"; }
+    case int:                  { out = "int " + str(v); }  // v is an int here
+    case string if len(v) > 3: { out = "long text"; }      // a guard
+    case string:               { out = "text"; }
+    case error(e):             { out = "error: " + e.message; }
+  }
+  return out;
+}
+```
+
+`match` dispatches on the **shape** of a value instead of on one equality test.
+The subject is evaluated once and the arms are tested in order; the first pattern
+that matches (and whose guard is true) runs, and control leaves the `match`.
+There is no fallthrough, exactly like `switch`. A `match` is a **statement**, not
+an expression: it has no value.
+
+| Pattern | Matches |
+| --- | --- |
+| `1`, `-2`, `"a"`, `true`, `nil`, `Color.RED`, `LIMIT` | that fixed value (`EQ`) |
+| `1..5`, `1..=5` | an `int` in the range (`IN`) |
+| `int`, `float`, `double`, `bool`, `string`, `error`, `array`, `map`, `function`, `range` | a value whose `type()` is that name |
+| `error(e)` | an error, binding it to `e` |
+| `Point { x, y }` | a struct or class value, binding the fields |
+| `[a, b]`, `[first, ...rest]` | an array of that length, binding the elements |
+| `let name` | anything, binding the subject |
+| `_` | anything, binding nothing |
+
+Several patterns may share one arm (`case 1 | 2:`); an arm with more than one
+pattern cannot bind names, because the body would see a name only one of the
+alternatives produced. A **guard** (`case string if len(v) > 0:`) runs after the
+pattern matched and before the body; when it is false the next arm is tried. The
+body is a `{ ... }` block with its own scope, and the names a pattern binds live
+in that scope. Inside a destructuring pattern a bare name **binds** the value
+(`Point { x, y }`, `[a, b]`), while at the top of an arm a bare name is a
+constant or an enum member, because `let name` is the explicit binding spelling
+there.
+
+A **type pattern narrows** the subject inside its arm (§4.5), so `v + 1` is an
+`int` addition in `case int:` above and `e.message` reads an error field in
+`case error(e):`. That is what finally makes a union useful at a call site:
+
+```oskel
+match (result) {          // result: int | error
+  case int:      { print(result + 1); }
+  case error(e): { print(e.message); }
+}
+```
+
+The match must be **exhaustive**, and that is checked at compile time: a
+`default` arm, a `let`/`_` pattern, every member of an enum subject, both `true`
+and `false` for a `bool`, or every alternative of a union (plus `nil` when it is
+nullable) covers it. Anything else is a compile error naming what is missing, so
+a value can never fall through silently. A pattern after a catch-all that has no
+guard is unreachable and is rejected too.
+
+A **struct pattern** can only prove "is a map", because a struct is erased at run
+time (§4.6): `case Point { x, y }` matches any map with those fields (a missing
+field binds `nil`). A **class pattern** proves the class name, because a class
+instance reports it (`type(p) == "Point"`); a subclass instance reports its own
+class, so a match on a class still needs a `default`. A range pattern only tests
+an integer (the compiler emits the type test), so `case 1..5` never raises on a
+string.
+
+The subject's own type is not changed by a `match`: if a value does not fit its
+declared type at run time, no arm matches and the statement does nothing, the
+same rule `switch` follows. Because the tests are built from `EQ`, `IN`,
+`GETTABLE`, `LT`, `JMP` and the `type`/`len`/`$slice` builtins, `match` adds no
+opcode and runs identically on the VM, a compiled binary and WebAssembly.
+
+```oskel
+match (value) {
+  case Point { x, y }:   { print(x + y); }
+  case [a, b]:           { print(a + b); }
+  case [first, ...rest]: { print(first, len(rest)); }
+  default:               { print("something else"); }
+}
+```
+
+`match` is a keyword, so the standard library's glob and regex matchers are
+spelled `std.glob.matches` and `std.regex.matches`.
+
 ### 6.11 `defer`
 
 ```oskel
@@ -3094,10 +3187,46 @@ The same warning reaches a wildcard (`import legacy.*;`) or selective
 (`import { connect } from legacy;`) import, and follows a name that is read
 before the import statement because functions are hoisted.
 
+**`forRemoval`.** `@Deprecated` takes one named field, `forRemoval` — the flag
+Java's annotation carries — so a function that will disappear says so:
+
+```oskel
+@Deprecated(forRemoval = true)
+fn legacyLogin(user: string): bool { ... }
+
+legacyLogin("ana");   // warning: function 'legacyLogin' is deprecated and will be removed
+```
+
+`forRemoval = false`, and the empty argument list `@Deprecated()`, are the bare
+form spelled out: the warning keeps the plain wording. Nothing else changes. It
+is still a **warning**, never an error, so the program compiles, runs and keeps
+its exit code; the flag adds no bytecode; and it travels with a public export
+across a module boundary exactly like the bare form, so the use site in the
+importing program reports the stronger wording.
+
+The field is validated, because an attribute that silently degrades is worse
+than none. A name that is not `forRemoval` is a compile error, and so is giving
+the field twice or a value that is not `true`/`false`:
+
+```oskel
+@Deprecated(since = "1.2")   // error: unknown '@Deprecated' field 'since'
+fn f(): void {}
+
+@Deprecated(forRemoval = 1)  // error: 'forRemoval' needs 'true' or 'false'
+fn g(): void {}
+```
+
+There is deliberately no `since` field: the version a deprecation starts at is
+prose, and the doc comment's `@since` tag already carries it (§2.6). Tooling
+reads the flag from the model instead: a function declared `forRemoval = true`
+reports `["deprecated", "deprecatedForRemoval"]` in `--docs-json` and in
+`--annotations-json`, so an editor or a processor can treat it differently from
+a plain deprecation.
+
 `@Deprecated` applies to a function only: writing it before a `struct`, `class`,
-`enum` or `let` is a compile error, as is repeating it or giving it arguments.
-Like `@MustUse` and `@Test`, the name `Deprecated` is reserved and cannot be
-declared as an `@interface`.
+`enum` or `let` is a compile error, as is repeating it. Like `@MustUse` and
+`@Test`, the name `Deprecated` is reserved and cannot be declared as an
+`@interface`.
 
 ### 7.7.2 `@Public`
 
@@ -5754,7 +5883,7 @@ groups (`(?i)`) are not implemented. Flags are the second argument of
 | `isValid(pattern)` / `isValidWith(pattern, flags)` | Whether the pattern compiles. |
 | `test(pattern, text)` | Whether the pattern occurs anywhere. |
 | `find(pattern, text)` / `search(pattern, text)` | The first match anywhere, or `nil`. |
-| `match(pattern, text)` | The first match at the start; it need not cover the text. |
+| `matches(pattern, text)` | The first match at the start; it need not cover the text. |
 | `fullMatch(pattern, text)` | The match that covers all of the text, or `nil`. |
 | `findAll(pattern, text)` | Every non-overlapping match, in order. |
 | `replace(pattern, text, replacement)` | Replace the first match. |
@@ -6020,13 +6149,13 @@ same way everywhere.
 | `compile(pattern)` | The compiled glob, or a runtime error `std.glob: reason`. |
 | `tryCompile(pattern)` | `{ok, value, error}` instead of raising. |
 | `isValid(pattern)` | Whether the pattern compiles. |
-| `match(pattern, path)` | Whether the whole path matches. |
+| `matches(pattern, path)` | Whether the whole path matches. |
 | `filter(pattern, paths)` | The entries of `paths` that match, in their order. |
 | `hasMatch(pattern, paths)` | Whether any entry matches, stopping at the first. |
 | `isPattern(text)` | Whether `text` holds a metacharacter. |
 | `escape(text)` | `text` quoted so the result matches it literally. |
 
-`match`, `filter` and `hasMatch` accept either a compiled glob or a pattern
+`matches`, `filter` and `hasMatch` accept either a compiled glob or a pattern
 string, so a loop that tests many paths compiles once.
 
 | Form | Matches |
@@ -6048,10 +6177,10 @@ separator, so normalize a Windows path before matching it.
 ```oskl
 import std.glob.*;
 
-print(match("*.{png,jpg}", "logo.png"));             // true
-print(match("src/**/*.oskl", "src/net/http.oskl")); // true
+print(matches("*.{png,jpg}", "logo.png"));             // true
+print(matches("src/**/*.oskl", "src/net/http.oskl")); // true
 print(filter("*.md", ["README.md", "main.oskl"]));  // ["README.md"]
-print(match(escape("a[1].txt"), "a[1].txt"));       // true
+print(matches(escape("a[1].txt"), "a[1].txt"));       // true
 ```
 
 `{a}` with no comma is literal text, as in a shell, and so is an escaped
@@ -6091,7 +6220,7 @@ two.
 | `parameterCount(text)` | The highest index SQLite would assign. |
 | `bindNamed(text, values)` / `tryBindNamed(text, values)` | `{sql, params}` with every parameter rewritten to `?N`. |
 | `splitQualified(name)` / `quoteName(name)` | `["main", "people"]`; `"main"."people"`. |
-| `table(name)` | A fluent builder: `table("t").select([...]).where("x").eq(1).build()` answers `{sql, params}`. |
+| `table(name)` | A fluent builder: `table("t").select("a", "b").where("x").eq(1).build()` answers `{sql, params}`; the column methods (`select`, `groupBy`, `returning`) are variadic. |
 | `case_(alias)` | A searched `CASE` column: `case_("g").when("age").lt(18).then("minor").build()`. |
 | `select(options)` | `SELECT` from `{table, alias, join, with, columns, where, groupBy, having, orderBy, limit, offset, distinct}`. |
 | `insert({table, row})` / `insertMany({table, columns, rows})` | `INSERT` for one row or many. |
@@ -6127,7 +6256,7 @@ A statement is built from a fluent chain, and the code reads as the SQL it
 writes:
 
 ```oskl
-let q = table("people").select(["id", "name"])
+let q = table("people").select("id", "name")
   .where("active").eq(true)
   .where("age").ge(18)
   .orderDesc("name")
@@ -6308,10 +6437,13 @@ one.
 
 `std.zstd` reads and writes the Zstandard frame format (RFC 8878): `decode`
 walks a frame, concatenated frames and skippable frames, verifies the XXH64
-content checksum and expands raw and RLE blocks; `encode` writes a valid frame
-of raw/RLE blocks; `checksum` is the XXH64 value and `isZstd` recognises the
-magic. Compressed blocks are the remaining piece: `decode` refuses one with a
-dedicated message instead of guessing (BACKLOG §6 item 50).
+content checksum, expands raw and RLE blocks and decodes a compressed block
+(Huffman literals with direct or FSE-compressed weights and 1 or 4 streams,
+and FSE sequences with predefined, RLE, compressed or repeated tables, the
+repeat offsets and the match execution); `encode` writes a valid frame of
+raw/RLE blocks; `checksum` is the XXH64 value and `isZstd` recognises the
+magic. A corrupt block is a dedicated `std.zstd.decode` message, never a
+guess.
 
 | Function | Description |
 | --- | --- |
@@ -6801,7 +6933,7 @@ future work. `-c` is implemented; the `.oskc` format is specified in §19.1.
 - Classes are supported (see §4.7): a `class` declares a named shape with methods, desugared by the parser into a top-level constructor function (a map plus closures capturing an explicit `self`), so it needs no new opcode. A class may extend one parent with `extends` and use `super`/`super.method` (see §4.7.1); the hierarchy is compile-time metadata over the same map shape, so it also needs no new opcode. `interface`/`trait` declarations (see §4.7.2) are compile-time contracts checked by `implements`, with optional default method bodies but no runtime interface value. A `struct` (data only, no methods) is the method-less form (see §4.6). All are named map shapes checked at compile time.
 - No `try`/`catch` *statement* and no catchable exceptions. Error handling is value-based: `nil` (not found), `pcall(fn, ...)` to turn a raised runtime error into a `{ok, value, error}` map (see §13.1), and the error-value operators `try expr` (propagate, Rust's `?`) and `expr catch default` (recover locally, Zig's `catch`, see §13.3). `panic()` is for unrecoverable errors. A raised runtime error is not a value and is not caught by `catch`; use `pcall` for that.
 - Modules use Java-style `import` (see §18). `import` is only allowed at the top level of a module: nesting an import inside a function or block is a compile error. `require` (Lua-style) is dropped — `import` is the only module form. A module is loaded once, eagerly, when the program is compiled, and a cyclic import is a compile error rather than a crash.
-- No default parameters. A trailing `rest...` parameter makes a function variadic (see §7.1). `switch` on literals and ranges is supported (see §6.10), and so is the post-test loop `do { ... } while (cond);` (see §6.4).
+- No default parameters. A trailing `rest...` parameter makes a function variadic (see §7.1). `switch` on literals and ranges is supported (see §6.10), `match` dispatches on types, ranges and destructured shapes (see §6.10.1), and so is the post-test loop `do { ... } while (cond);` (see §6.4).
 - Optional types and nullability are implemented for declarations and expressions (PHASE 6.5). Type annotations (`let x: int = 5`), local inference, the nullable `T?` annotation, and the null-safe expressions `?.`, `??` and `!!` are checked at compile time. `struct` is implemented (see §4.6) and so is `native fn` (see §7.6), the typed declaration of a host-provided function.
 - FFI with C is implemented for the development engine (PHASE 6.6). C functions are declared with `extern "C" { ... }` blocks or the single-line `extern fn ...;` form (implicit `"C"` ABI); both desugar to the same representation. The FFI type vocabulary is documented in §4.5: the compiler validates each signature, records it on the proto, and the engine resolves the symbol through `Platform::lookupSymbol` and binds it to a marshalling native. The call marshals its arguments and result across the host C ABI without a host FFI library for scalars and register structs; a class-MEMORY struct, a C variadic and a callback go through a small x86-64 descriptor/closure stub emitted by the engine. A `fn(P...): R` parameter is a callback: the development engine builds a closure stub that re-enters the VM (each `P` and `R` may be a scalar or a struct by value); it is available on x86-64 (System V on Linux and x86-64 macOS, Microsoft x64 on Windows), not on arm64. A trailing bare `...` declares a C variadic (`fn printf(fmt: cstring, ...): int`), which applies the C default argument promotions and goes through the descriptor stub on either x86-64 ABI (System V AMD64 or Microsoft x64); it is rejected at compile time on a non-x86-64 host.
 - FFI in the AOT backend is hosted-only (PHASE 7f, slices 7f.1-7f.16 done). A scalar `extern "C"` call resolves in the **hosted** link mode (`oskel build --mode hosted`, Linux, Windows and macOS x86-64), where the program is linked against the host C library; the freestanding mode, which is the default on Linux and Windows, still reports the unresolved symbol and exits 65. This is the intended design, not a defect: FFI is **hosted-only** under `oskel build` (see §4.5), because a freestanding image has no host to resolve a symbol against. Pointers, `cstring` returns and structs by value — register-class on System V and by-reference on Win64 — are lowered on all three hosted x86-64 targets (7f.6, 7f.7); the Windows backend supports the same scalar, `cstring`, `ptr`, struct and C variadic classes, plus a callback (7f.15). A C variadic is lowered on all three hosted targets: System V continues the independent GPR/SSE counters, Win64 continues the argument positions (a floating value in a register position goes in both its SSE and integer register, and position four onward spills to the outgoing stack area past the shadow space). `native fn` declarations the backend has no stub for fail the build with a dedicated message. Callbacks are lowered on both x86-64 ABIs (7f.8, 7f.15, 7f.16): a scalar or struct parameter crosses through a generated stub in a shared 512-byte slot, and a struct return by value is rebuilt into the C return registers or the hidden `sret` buffer (7f.11); a struct parameter by value is rebuilt from the register file or the incoming stack area (7f.13). Win64 assigns parameters by position, reads a struct return's hidden pointer from `rcx`, and reserves 32 bytes of shadow space. A struct field may itself be a struct (PHASE 7f.18): the recursive layout is flattened to the C bytes and rebuilt into nested maps, for arguments, returns and callbacks alike.

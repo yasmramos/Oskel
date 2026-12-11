@@ -1,0 +1,14 @@
+// expect-exit: 65
+// expect-message: cannot bind names
+// An arm with several patterns cannot bind: the body would see a name only one
+// alternative produced.
+
+fn describe(v: int | string): string {
+  var out = "";
+  match (v) {
+    case int | let other: { out = "x"; }
+    case string: { out = "s"; }
+  }
+  return out;
+}
+print(describe(1));

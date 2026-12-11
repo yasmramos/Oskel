@@ -59,6 +59,14 @@ bool stmtAlwaysExits(const Stmt& stmt) {
             if (clause.body == nullptr || !stmtAlwaysExits(*clause.body)) return false;
           }
           return true;
+        } else if constexpr (std::is_same_v<T, MatchStmt>) {
+          // The match is exhaustive, so one of the arms or the `default` always
+          // runs; every one of them must leave the statement.
+          if (node.defaultBody == nullptr || !stmtAlwaysExits(*node.defaultBody)) return false;
+          for (const MatchArm& arm : node.arms) {
+            if (arm.body == nullptr || !stmtAlwaysExits(*arm.body)) return false;
+          }
+          return true;
         }
         return false;
       },
@@ -294,6 +302,15 @@ bool stmtContainsAsync(const Stmt& stmt) {
             if (entry.body && stmtContainsAsync(*entry.body)) return true;
           }
           return node.defaultBody && stmtContainsAsync(*node.defaultBody);
+        } else if constexpr (std::is_same_v<T, MatchStmt>) {
+          if (node.subject && exprContainsAsync(*node.subject)) return true;
+          for (const MatchArm& arm : node.arms) {
+            // A pattern value is a constant (the parser admits no call there),
+            // so only the guard and the body can contain an `async` form.
+            if (arm.guard && exprContainsAsync(*arm.guard)) return true;
+            if (arm.body && stmtContainsAsync(*arm.body)) return true;
+          }
+          return node.defaultBody && stmtContainsAsync(*node.defaultBody);
         } else if constexpr (std::is_same_v<T, DeferStmt>) {
           return node.body && stmtContainsAsync(*node.body);
         } else if constexpr (std::is_same_v<T, ExternBlockStmt>) {
@@ -426,6 +443,13 @@ bool stmtContainsSuspension(const Stmt& stmt) {
               if (value && exprContainsSuspension(*value)) return true;
             }
             if (entry.body && stmtContainsSuspension(*entry.body)) return true;
+          }
+          return node.defaultBody && stmtContainsSuspension(*node.defaultBody);
+        } else if constexpr (std::is_same_v<T, MatchStmt>) {
+          if (node.subject && exprContainsSuspension(*node.subject)) return true;
+          for (const MatchArm& arm : node.arms) {
+            if (arm.guard && exprContainsSuspension(*arm.guard)) return true;
+            if (arm.body && stmtContainsSuspension(*arm.body)) return true;
           }
           return node.defaultBody && stmtContainsSuspension(*node.defaultBody);
         } else if constexpr (std::is_same_v<T, DeferStmt>) {
@@ -1934,8 +1958,9 @@ void Compiler::flushModuleNativeUses() {
     if (!moduleExportOf(use.root, use.members, path, member)) continue;
     auto module = loadedModules_.find(path);
     if (module == loadedModules_.end()) continue;
-    if (module->second.deprecated.count(member) == 0) continue;
-    warnDeprecated(member, use.line, use.col);
+    auto deprecation = module->second.deprecated.find(member);
+    if (deprecation == module->second.deprecated.end()) continue;
+    warnDeprecated(member, use.line, use.col, deprecation->second);
   }
   pendingModuleUses_.clear();
 }
@@ -1952,8 +1977,9 @@ void Compiler::flushDeferredDeprecations() {
     }
     auto module = loadedModules_.find(binding->second.module);
     if (module == loadedModules_.end()) continue;
-    if (module->second.deprecated.count(use.name) == 0) continue;
-    warnDeprecated(use.name, use.line, use.col);
+    auto deprecation = module->second.deprecated.find(use.name);
+    if (deprecation == module->second.deprecated.end()) continue;
+    warnDeprecated(use.name, use.line, use.col, deprecation->second);
   }
   pendingGlobalReads_.clear();
 }
@@ -1991,26 +2017,31 @@ void Compiler::checkDiscardedCall(const Expr& expr) {
        expr.line, expr.col);
 }
 
-// Whether a read of `name` names a `@Deprecated` binding. Mirrors `mustUseFor`:
-// a local or upvalue that shadows the name is a different function and carries
-// its own flag, so the check is skipped for it. A native is in
-// `deprecatedGlobals_` too, so it needs no separate signature lookup.
-bool Compiler::deprecatedFor(const std::string& name) const {
+// The `@Deprecated` state of a read of `name`. Mirrors `mustUseFor`: a local or
+// upvalue that shadows the name is a different function and carries its own
+// flag, so the check is skipped for it. A native is in `deprecatedGlobals_`
+// too, so it needs no separate signature lookup.
+Deprecation Compiler::deprecationFor(const std::string& name) const {
   LocalVar local;
-  if (resolveLocalIn(scopes_, name, local)) return local.isDeprecated;
+  if (resolveLocalIn(scopes_, name, local)) return local.deprecation;
   for (auto frame = funcStack_.rbegin(); frame != funcStack_.rend(); ++frame) {
-    if (resolveLocalIn(frame->scopes, name, local)) return local.isDeprecated;
+    if (resolveLocalIn(frame->scopes, name, local)) return local.deprecation;
   }
-  return deprecatedGlobals_.count(name) != 0;
+  auto found = deprecatedGlobals_.find(name);
+  return found == deprecatedGlobals_.end() ? Deprecation{} : found->second;
 }
 
 // A use of a `@Deprecated` function is a warning, never an error, so a program
 // that would have run still runs and keeps its exit code (docs/language.md
 // §4.6). The body of a deprecated function reading its own name is recursion,
 // not a use the author can remove, so it is skipped.
-void Compiler::warnDeprecated(const std::string& name, int line, int col) {
+void Compiler::warnDeprecated(const std::string& name, int line, int col, Deprecation deprecation) {
   for (const std::string& compiling : deprecatedBodies_) {
     if (compiling == name) return;
+  }
+  if (deprecation.forRemoval) {
+    warn("function '" + name + "' is deprecated and will be removed", line, col);
+    return;
   }
   warn("function '" + name + "' is deprecated", line, col);
 }
@@ -2021,7 +2052,7 @@ void Compiler::clearFunctionFlags(const std::string& name) {
       auto binding = scope->vars.find(name);
       if (binding == scope->vars.end()) continue;
       binding->second.isMustUse = false;
-      binding->second.isDeprecated = false;
+      binding->second.deprecation = Deprecation{};
       return true;
     }
     return false;
@@ -2814,7 +2845,7 @@ void Compiler::hoistBlockFunctions(const BlockStmt& block) {
     std::unordered_map<std::string, TypeRef> blockTypes;
     std::unordered_map<std::string, bool> blockNatives;
     std::unordered_map<std::string, bool> blockMustUse;
-    std::unordered_map<std::string, bool> blockDeprecated;
+    std::unordered_map<std::string, Deprecation> blockDeprecated;
     std::unordered_map<std::string, bool> blockImmutable;
     for (const auto& [name, local] : scopes_.back().vars) {
       blockSlots[name] = local.slot;
@@ -2870,7 +2901,7 @@ void Compiler::hoistBlockFunctions(const BlockStmt& block) {
         blockTypes[fn->name] = TypeRef{"function", false};
         blockNatives[fn->name] = fn->isNative;
         blockMustUse[fn->name] = fn->mustUse;
-        blockDeprecated[fn->name] = fn->deprecated;
+        blockDeprecated[fn->name] = fn->deprecation;
         auto found = blockSlots.find(fn->name);
         int slot;
         if (found != blockSlots.end()) {
@@ -2902,7 +2933,7 @@ void Compiler::hoistBlockFunctions(const BlockStmt& block) {
                    blockTypes[name],
                    blockNatives[name],
                    blockMustUse[name]};
-      var.isDeprecated = blockDeprecated[name];
+      var.deprecation = blockDeprecated[name];
       var.boxed = boxLocals_;
       scopes_.back().vars[name] = var;
     }
@@ -2921,7 +2952,7 @@ void Compiler::hoistBlockFunctions(const BlockStmt& block) {
       if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
         int slot = fn->predeclaredSlot;
         LocalVar var{fn->name, slot, false, TypeRef{"function", false}, fn->isNative, fn->mustUse};
-        var.isDeprecated = fn->deprecated;
+        var.deprecation = fn->deprecation;
         var.boxed = boxLocals_;
         scopes_.back().vars[fn->name] = var;
       }
@@ -2993,6 +3024,7 @@ void Compiler::compileStmt(const Stmt& stmt) {
                  [&](const ForStmt& s) { compileFor(s); },
                  [&](const ForInStmt& s) { compileForIn(s); },
                  [&](const SwitchStmt& s) { compileSwitch(s); },
+                 [&](const MatchStmt& s) { compileMatch(s); },
                  [&](const BreakStmt&) { compileBreak(stmt); },
                  [&](const ContinueStmt&) { compileContinue(stmt); },
                  [&](const DeferStmt& s) { compileDefer(s); },
@@ -3263,9 +3295,9 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
     for (const auto& child : block->stmts) {
       if (!child) continue;
       const auto* decl = std::get_if<FnDeclStmt>(&child->node);
-      if (!decl || !decl->deprecated) continue;
+      if (!decl || !decl->deprecation.present) continue;
       if (decl->name.empty() || (decl->name[0] == '_' && !decl->isPublic)) continue;
-      module.deprecated.insert(decl->name);
+      module.deprecated[decl->name] = decl->deprecation;
     }
   }
   // Enums are compile-time metadata, so they are not in `symbols`; carry the
@@ -4031,7 +4063,7 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
   // The body of a deprecated function may call itself (directly, or through a
   // closure it creates); that is recursion, not a use the author can remove, so
   // the warning is suppressed while it is compiled.
-  if (fn.deprecated) deprecatedBodies_.push_back(fn.name);
+  if (fn.deprecation.present) deprecatedBodies_.push_back(fn.name);
   if (fn.isNative) {
     // A `native fn` has no body: it binds the name to the function the host
     // registered under the same name (the registry `registerBuiltins` fills).
@@ -4060,7 +4092,7 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
                                      std::string(), false);
     emit(OpCode::CLOSURE, reg, child);
   }
-  if (fn.deprecated) deprecatedBodies_.pop_back();
+  if (fn.deprecation.present) deprecatedBodies_.pop_back();
 
   if (inGlobalScope()) {
     // Top-level functions are globals; the interpreter hoists them in the global
@@ -4120,8 +4152,8 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
     }
     // `@Deprecated` is tracked for every global function, natives included.
     // The binding that wins is the one whose declaration was compiled last.
-    if (fn.deprecated) {
-      deprecatedGlobals_.insert(fn.name);
+    if (fn.deprecation.present) {
+      deprecatedGlobals_[fn.name] = fn.deprecation;
     } else {
       deprecatedGlobals_.erase(fn.name);
     }
@@ -4137,7 +4169,7 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
         emit(OpCode::SETLOCAL, reg, slot);
       }
       LocalVar var{fn.name, slot, false, TypeRef{"function", false}, fn.isNative, fn.mustUse};
-      var.isDeprecated = fn.deprecated;
+      var.deprecation = fn.deprecation;
       var.boxed = boxLocals_;
       scopes_.back().vars[fn.name] = var;
     } else {
@@ -4150,7 +4182,7 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
         }
         existing->second.isNative = fn.isNative;
         existing->second.isMustUse = fn.mustUse;
-        existing->second.isDeprecated = fn.deprecated;
+        existing->second.deprecation = fn.deprecation;
       } else {
         int slot = declareLocal(fn.name, false, TypeRef{"function", false});
         if (boxLocals_) {
@@ -4162,7 +4194,7 @@ void Compiler::compileFnDecl(const FnDeclStmt& fn, int line, int col) {
         }
         scopes_.back().vars[fn.name].isNative = fn.isNative;
         scopes_.back().vars[fn.name].isMustUse = fn.mustUse;
-        scopes_.back().vars[fn.name].isDeprecated = fn.deprecated;
+        scopes_.back().vars[fn.name].deprecation = fn.deprecation;
       }
     }
   }
@@ -4444,7 +4476,7 @@ void Compiler::registerDeprecatedDecls(const BlockStmt& block) {
   for (const auto& child : block.stmts) {
     if (!child) continue;
     if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
-      if (fn->deprecated) deprecatedGlobals_.insert(fn->name);
+      if (fn->deprecation.present) deprecatedGlobals_[fn->name] = fn->deprecation;
     }
   }
 }
@@ -5595,6 +5627,13 @@ bool Compiler::arenaStmtIsClean(const Stmt& stmt) const {
             if (entry.body != nullptr && !arenaStmtIsClean(*entry.body)) return false;
           }
           return node.defaultBody == nullptr || arenaStmtIsClean(*node.defaultBody);
+        } else if constexpr (std::is_same_v<T, MatchStmt>) {
+          if (node.subject == nullptr || !arenaExprIsClean(*node.subject)) return false;
+          for (const MatchArm& arm : node.arms) {
+            if (arm.guard != nullptr && !arenaExprIsClean(*arm.guard)) return false;
+            if (arm.body != nullptr && !arenaStmtIsClean(*arm.body)) return false;
+          }
+          return node.defaultBody == nullptr || arenaStmtIsClean(*node.defaultBody);
         } else if constexpr (std::is_same_v<T, ReturnStmt>) {
           // A `return` leaves the region without running the release, so a
           // returned arena value stays alive with the frame that owns it.
@@ -5779,7 +5818,24 @@ void Compiler::compileForIn(const ForInStmt& s) {
   // Each turn gets a fresh cell for the loop variable, so closures created in
   // the body capture the value of their own iteration (interpreter parity).
   pushScope();
-  int slot = declareLocal(s.var, false);
+  // The loop variable takes the iterable's element type when it is known: an
+  // `int` from a range, the character of a `string`, the key of a `map` and the
+  // argument of an `array<T>`. A `match` on the variable then has a subject
+  // type to check exhaustiveness against.
+  TypeRef itemType;
+  if (std::holds_alternative<RangeExpr>(s.iterable->node)) {
+    itemType = TypeRef{"int"};
+  } else {
+    const TypeRef iterableType = inferExprType(*s.iterable);
+    if (iterableType.isPresent() && !iterableType.isUnion()) {
+      if (iterableType.name == "string" || iterableType.name == "map") {
+        itemType = TypeRef{"string"};
+      } else if (iterableType.name == "array" && !iterableType.typeArgs.empty()) {
+        itemType = iterableType.typeArgs.front();
+      }
+    }
+  }
+  int slot = declareLocal(s.var, false, itemType);
   if (boxLocals_) {
     int box = emitBoxNew(item, currentLine_, currentCol_);
     emit(OpCode::DECLLOCAL, box, slot);
@@ -6029,6 +6085,484 @@ void Compiler::compileSwitch(const SwitchStmt& s) {
   freeReg();  // release the subject register
 }
 
+// ------------------------------------------------------------------ match (6.10.1)
+//
+// `match` is sugar over opcodes that already exist: `EQ`, `IN`, `GETTABLE`, `LT`
+// and a call to a builtin every backend seeds (`type`, `len`, `$slice`). No
+// opcode, no runtime type and no VM change are involved, so the VM, the AOT
+// backend and WebAssembly agree by construction.
+
+namespace {
+
+bool patternIsCatchAll(const Pattern& pattern) {
+  return std::holds_alternative<WildcardPattern>(pattern.node) ||
+         std::holds_alternative<BindingPattern>(pattern.node);
+}
+
+bool patternBinds(const Pattern& pattern) {
+  if (std::holds_alternative<BindingPattern>(pattern.node)) return true;
+  if (const auto* error = std::get_if<ErrorPattern>(&pattern.node)) return !error->binding.empty();
+  if (const auto* structure = std::get_if<StructPattern>(&pattern.node)) {
+    for (const auto& field : structure->fields) {
+      if (field.second && patternBinds(*field.second)) return true;
+    }
+  }
+  if (const auto* array = std::get_if<ArrayPattern>(&pattern.node)) {
+    for (const PatternPtr& element : array->elements) {
+      if (element && patternBinds(*element)) return true;
+    }
+    if (array->rest && patternBinds(*array->rest)) return true;
+  }
+  return false;
+}
+
+bool literalIsNil(const Expr& value) {
+  const auto* literal = std::get_if<LiteralExpr>(&value.node);
+  return literal != nullptr && literal->value.isNil();
+}
+
+bool literalIsBool(const Expr& value, bool expected) {
+  const auto* literal = std::get_if<LiteralExpr>(&value.node);
+  return literal != nullptr && literal->value.isBool() && literal->value.asBool() == expected;
+}
+
+}  // namespace
+
+void Compiler::requirePatternBuiltin(const std::string& name, int line, int col) {
+  LocalVar local;
+  if (resolveLocal(name, local) || currentUpvalueNames_.count(name) != 0 ||
+      declaredGlobals_.count(name) != 0) {
+    fail("a pattern needs the builtin '" + name + "', which this program shadows", line, col);
+  }
+}
+
+int Compiler::compilePatternValue(const Expr& value, int line, int col) {
+  if (const auto* variable = std::get_if<VariableExpr>(&value.node)) {
+    LocalVar local;
+    bool immutable = false;
+    if (resolveLocal(variable->name, local)) {
+      if (!local.isImmutable) {
+        fail("a pattern value must be constant; '" + variable->name + "' is mutable", line, col);
+      }
+      immutable = true;
+    } else {
+      for (FuncState* frame = funcStack_.empty() ? nullptr : &funcStack_.back(); frame != nullptr;
+           frame = frame->enclosing) {
+        if (resolveLocalIn(frame->scopes, variable->name, local)) {
+          if (!local.isImmutable) {
+            fail("a pattern value must be constant; '" + variable->name + "' is mutable", line,
+                 col);
+          }
+          immutable = true;
+          break;
+        }
+      }
+    }
+    if (!immutable && globalConsts_.find(variable->name) == globalConsts_.end()) {
+      // A bare enum member is a fixed value that is not a runtime binding.
+      std::string reason;
+      if (const EnumMember* member = lookupBareEnumMember(variable->name, reason)) {
+        int reg = allocReg();
+        emit(OpCode::LOADK, reg, addConstant(Value(member->value)));
+        return reg;
+      }
+      if (!reason.empty()) fail(reason, line, col);
+      fail("a pattern value must be a literal, a constant name or an enum member; write 'let " +
+               variable->name + "' to bind the subject",
+           line, col);
+    }
+    return compileExpr(value);
+  }
+  if (const auto* member = std::get_if<MemberExpr>(&value.node)) {
+    std::string enumName;
+    if (const EnumMember* found = resolveEnumMemberPath(*member, enumName)) {
+      int reg = allocReg();
+      emit(OpCode::LOADK, reg, addConstant(Value(found->value)));
+      return reg;
+    }
+    if (!enumName.empty()) {
+      fail("enum '" + enumName + "' has no member '" + member->name + "'", line, col);
+    }
+    fail("a pattern value must be a literal, a constant name or an enum member", line, col);
+  }
+  if (const auto* unary = std::get_if<UnaryExpr>(&value.node)) {
+    if ((unary->op == Tok::Minus || unary->op == Tok::Plus) && unary->operand &&
+        std::holds_alternative<LiteralExpr>(unary->operand->node)) {
+      return compileExpr(value);
+    }
+  }
+  if (!std::holds_alternative<LiteralExpr>(value.node)) {
+    fail("a pattern value must be a literal, a constant name or an enum member", line, col);
+  }
+  return compileExpr(value);
+}
+
+bool Compiler::emitPatternTest(const Pattern& pattern, int subject, const TypeRef& valueType,
+                               std::vector<PatternBinding>& bindings, std::vector<int>& failJumps) {
+  const int line = pattern.line;
+  const int col = pattern.col;
+  // A refutable test emits `JMP_IF_FALSE -> failJumps` and falls through on a
+  // match, so a nested pattern that fails never reaches the next test.
+  auto typeTest = [&](const std::string& expectedType) {
+    requirePatternBuiltin("type", line, col);
+    int actual = compileHelperCall("type", {subject}, line, col);
+    int expected = allocReg();
+    emit(OpCode::LOADK, expected, addConstant(Value(expectedType)));
+    emit(OpCode::EQ, expected, actual, expected);
+    failJumps.push_back(emitJump(OpCode::JMP_IF_FALSE, expected));
+    freeReg(nextReg_ - actual);
+  };
+
+  return std::visit(
+      [&](const auto& node) -> bool {
+        using T = std::decay_t<decltype(node)>;
+        if constexpr (std::is_same_v<T, WildcardPattern>) {
+          return true;
+        } else if constexpr (std::is_same_v<T, BindingPattern>) {
+          bindings.push_back(PatternBinding{node.name, valueType, subject, line, col});
+          return true;
+        } else if constexpr (std::is_same_v<T, LiteralPattern>) {
+          int value = compilePatternValue(*node.value, line, col);
+          emit(OpCode::EQ, value, subject, value);
+          failJumps.push_back(emitJump(OpCode::JMP_IF_FALSE, value));
+          freeReg();
+          return false;
+        } else if constexpr (std::is_same_v<T, RangePattern>) {
+          // `IN` raises on a non-integer, so the range is only tested on an
+          // integer subject; the type test keeps the pattern total.
+          typeTest("int");
+          RangeExpr range;
+          range.start = node.begin;
+          range.end = node.end;
+          range.inclusive = node.inclusive;
+          int result = compileRange(range, line, col);
+          emit(OpCode::IN, result, subject, result);
+          failJumps.push_back(emitJump(OpCode::JMP_IF_FALSE, result));
+          freeReg();
+          return false;
+        } else if constexpr (std::is_same_v<T, TypePattern>) {
+          typeTest(node.name);
+          return false;
+        } else if constexpr (std::is_same_v<T, ErrorPattern>) {
+          typeTest("error");
+          if (!node.binding.empty()) {
+            bindings.push_back(PatternBinding{node.binding, TypeRef{"error"}, subject, line, col});
+          }
+          return false;
+        } else if constexpr (std::is_same_v<T, StructPattern>) {
+          const bool isClass = classNames_.count(node.typeName) != 0;
+          const auto definition = structDefs_.find(node.typeName);
+          if (!isClass && definition == structDefs_.end()) {
+            fail("unknown type '" + node.typeName + "' in a struct pattern", line, col);
+          }
+          // A struct is erased to a map, so the runtime can only prove "is a
+          // map"; a class instance carries its class name.
+          typeTest(isClass ? node.typeName : std::string("map"));
+          const std::vector<StructField>* fields =
+              definition == structDefs_.end() ? nullptr : &definition->second;
+          for (const auto& field : node.fields) {
+            TypeRef fieldType;
+            if (fields != nullptr) {
+              for (const StructField& declared : *fields) {
+                if (declared.name == field.first) {
+                  fieldType = declared.type;
+                  break;
+                }
+              }
+            }
+            // A member read: the negative key is the name's constant index,
+            // which is what tells the VM to use `memberGet` (a class instance
+            // rejects `indexGet`).
+            int value = allocReg();
+            emit(OpCode::GETTABLE, value, subject, -addString(field.first) - 1);
+            if (field.second) {
+              emitPatternTest(*field.second, value, fieldType, bindings, failJumps);
+            }
+          }
+          return false;
+        } else if constexpr (std::is_same_v<T, ArrayPattern>) {
+          typeTest("array");
+          requirePatternBuiltin("len", line, col);
+          int length = compileHelperCall("len", {subject}, line, col);
+          int wanted = allocReg();
+          emit(OpCode::LOADK, wanted,
+               addConstant(Value(static_cast<int64_t>(node.elements.size()))));
+          if (node.rest) {
+            int tooShort = allocReg();
+            emit(OpCode::LT, tooShort, length, wanted);
+            failJumps.push_back(emitJump(OpCode::JMP_IF_TRUE, tooShort));
+          } else {
+            emit(OpCode::EQ, wanted, length, wanted);
+            failJumps.push_back(emitJump(OpCode::JMP_IF_FALSE, wanted));
+          }
+          freeReg(nextReg_ - length);
+          for (size_t i = 0; i < node.elements.size(); ++i) {
+            // `value` is allocated below the index so `freeReg()` can pop the
+            // index and leave the element alive for a nested binding.
+            int value = allocReg();
+            int index = allocReg();
+            emit(OpCode::LOADK, index, addConstant(Value(static_cast<int64_t>(i))));
+            emit(OpCode::GETTABLE, value, subject, index);
+            freeReg();
+            emitPatternTest(*node.elements[i], value, TypeRef{}, bindings, failJumps);
+          }
+          if (node.rest) {
+            int start = allocReg();
+            emit(OpCode::LOADK, start,
+                 addConstant(Value(static_cast<int64_t>(node.elements.size()))));
+            int end = allocReg();
+            emit(OpCode::LOADK, end, addConstant(Value()));
+            int step = allocReg();
+            emit(OpCode::LOADK, step, addConstant(Value()));
+            int rest = compileHelperCall("$slice", {subject, start, end, step}, line, col);
+            emit(OpCode::MOVE, start, rest);
+            freeReg(nextReg_ - start - 1);  // keep `start`, now holding the rest
+            emitPatternTest(*node.rest, start, TypeRef{"array"}, bindings, failJumps);
+          }
+          return false;
+        }
+        return false;
+      },
+      pattern.node);
+}
+
+TypeRef Compiler::patternNarrowType(const Pattern& pattern) const {
+  if (const auto* type = std::get_if<TypePattern>(&pattern.node)) return TypeRef{type->name};
+  if (std::holds_alternative<ErrorPattern>(pattern.node)) return TypeRef{"error"};
+  if (const auto* structure = std::get_if<StructPattern>(&pattern.node)) {
+    // A class pattern proves the class; a struct pattern only proves "is a map",
+    // which narrows nothing.
+    if (classNames_.count(structure->typeName) != 0) return TypeRef{structure->typeName};
+  }
+  if (const auto* literal = std::get_if<LiteralPattern>(&pattern.node)) {
+    if (literalIsNil(*literal->value)) return TypeRef{"nil"};
+  }
+  return TypeRef{};
+}
+
+void Compiler::checkMatchExhaustive(const MatchStmt& s, const TypeRef& subjectType) {
+  // A catch-all without a guard makes the match exhaustive whatever the subject
+  // is; a guarded one can fall through, so it proves nothing.
+  bool catchAll = false;
+  std::unordered_set<std::string> coveredTypes;
+  std::unordered_set<std::string> coveredMembers;
+  bool coveredNil = false;
+  bool coveredTrue = false;
+  bool coveredFalse = false;
+
+  for (const MatchArm& arm : s.arms) {
+    const bool guarded = arm.guard != nullptr;
+    for (const PatternPtr& pattern : arm.patterns) {
+      if (!pattern) continue;
+      if (patternIsCatchAll(*pattern) && !guarded) catchAll = true;
+      if (guarded) continue;  // a guard can fail, so it covers nothing
+      std::visit(
+          [&](const auto& node) {
+            using T = std::decay_t<decltype(node)>;
+            if constexpr (std::is_same_v<T, TypePattern>) {
+              // A class pattern is a runtime type test, but a subclass instance
+              // reports its own class name, so it cannot prove the alternative
+              // is gone; only the builtin runtime types count.
+              if (classNames_.count(node.name) == 0) coveredTypes.insert(node.name);
+            } else if constexpr (std::is_same_v<T, ErrorPattern>) {
+              coveredTypes.insert("error");
+            } else if constexpr (std::is_same_v<T, LiteralPattern>) {
+              if (literalIsNil(*node.value)) {
+                coveredNil = true;
+              } else if (literalIsBool(*node.value, true)) {
+                coveredTrue = true;
+              } else if (literalIsBool(*node.value, false)) {
+                coveredFalse = true;
+              } else if (const auto* member = std::get_if<MemberExpr>(&node.value->node)) {
+                std::string enumName;
+                if (const EnumMember* found = resolveEnumMemberPath(*member, enumName)) {
+                  coveredMembers.insert(found->name);
+                }
+              } else if (const auto* variable = std::get_if<VariableExpr>(&node.value->node)) {
+                std::string reason;
+                if (const EnumMember* found = lookupBareEnumMember(variable->name, reason)) {
+                  coveredMembers.insert(found->name);
+                }
+              }
+            }
+          },
+          pattern->node);
+    }
+  }
+  if (catchAll || s.defaultBody) return;
+
+  const int line = s.subject->line;
+  const int col = s.subject->col;
+  const std::string subjectName = subjectType.isPresent() ? subjectType.name : std::string();
+
+  auto missingMessage = [&](const std::vector<std::string>& missing) {
+    std::string message = "match on ";
+    message += subjectName.empty() ? "the subject" : "'" + subjectName + "'";
+    message += " is not exhaustive; missing ";
+    for (size_t i = 0; i < missing.size(); ++i) {
+      if (i != 0) message += ", ";
+      message += "'" + missing[i] + "'";
+    }
+    return message;
+  };
+
+  // `bool` has two values, so the two literals cover it.
+  if (subjectType.isPresent() && !subjectType.isUnion() && !subjectType.nullable &&
+      subjectType.name == "bool") {
+    if (coveredTrue && coveredFalse) return;
+    fail("match on 'bool' is not exhaustive; add 'case false' or a 'default' arm", line, col);
+  }
+
+  // An enum subject must cover every member, plus `nil` when it is nullable.
+  if (subjectType.isPresent() && !subjectType.isUnion() && subjectType.name != "any" &&
+      isEnumTypeName(subjectType.name)) {
+    std::vector<std::string> missing;
+    if (const std::vector<EnumMember>* members = lookupEnumMembers(subjectType.name)) {
+      for (const EnumMember& member : *members) {
+        if (coveredMembers.count(member.name) == 0) {
+          missing.push_back(subjectType.name + "." + member.name);
+        }
+      }
+    }
+    if (subjectType.nullable && !coveredNil) missing.push_back("nil");
+    if (missing.empty()) return;
+    fail(missingMessage(missing), line, col);
+  }
+
+  // A union (or a nullable type) is exhaustive when every alternative has a
+  // type pattern.
+  std::vector<std::string> alternatives;
+  if (subjectType.isPresent() && subjectType.name != "any") {
+    alternatives = subjectType.members();
+  }
+  const bool needsNil = subjectType.nullable;
+  if (!alternatives.empty() || needsNil) {
+    std::vector<std::string> missing;
+    for (const std::string& alternative : alternatives) {
+      if (coveredTypes.count(alternative) == 0) missing.push_back(alternative);
+    }
+    if (needsNil && !coveredNil) missing.push_back("nil");
+    if (missing.empty()) return;
+    // A single runtime type has no alternatives to list; the fix is a catch-all
+    // (or the type pattern that matches every value of it).
+    if (!subjectType.isUnion() && !needsNil) {
+      fail("match on '" + subjectName + "' is not exhaustive; add a 'default' arm", line, col);
+    }
+    fail(missingMessage(missing), line, col);
+  }
+
+  fail("match on " + (subjectName.empty() ? std::string("the subject") : "'" + subjectName + "'") +
+           " is not exhaustive; add a 'default' arm",
+       line, col);
+}
+
+void Compiler::compileMatch(const MatchStmt& s) {
+  const TypeRef subjectType = inferExprType(*s.subject);
+  checkMatchExhaustive(s, subjectType);
+
+  // An or-pattern cannot bind: the arm body would see a name only one of the
+  // alternatives produced. A catch-all makes every later pattern and arm
+  // unreachable unless a guard can still fail.
+  for (size_t i = 0; i < s.arms.size(); ++i) {
+    const MatchArm& arm = s.arms[i];
+    for (size_t k = 0; k < arm.patterns.size(); ++k) {
+      const PatternPtr& pattern = arm.patterns[k];
+      if (!pattern) continue;
+      if (arm.patterns.size() > 1 && patternBinds(*pattern)) {
+        fail("an arm with several patterns cannot bind names; split it into one arm per pattern",
+             pattern->line, pattern->col);
+      }
+      if (patternIsCatchAll(*pattern) && arm.guard == nullptr &&
+          (k + 1 < arm.patterns.size() || i + 1 < s.arms.size())) {
+        fail("unreachable pattern after a catch-all; a 'let'/'_' pattern must be the last one",
+             pattern->line, pattern->col);
+      }
+    }
+  }
+
+  const int subject = compileExpr(*s.subject);
+  const int base = nextReg_;
+  const NarrowingState saved = narrowing_;
+
+  const size_t armCount = s.arms.size();
+  std::vector<int> testStart(armCount, 0);
+  std::vector<int> bodyStart(armCount, 0);
+  std::vector<std::vector<int>> matchJumps(armCount);
+  std::vector<std::vector<int>> guardJumps(armCount);
+  std::vector<int> noMatch(armCount, -1);
+  std::vector<int> endJumps;
+
+  for (size_t i = 0; i < armCount; ++i) {
+    const MatchArm& arm = s.arms[i];
+    testStart[i] = currentOffset();
+    std::vector<PatternBinding> bindings;
+    std::vector<int> pendingFails;
+    for (const PatternPtr& pattern : arm.patterns) {
+      const int patternStart = currentOffset();
+      for (int jump : pendingFails) patchJump(jump, patternStart);
+      pendingFails.clear();
+      emitPatternTest(*pattern, subject, subjectType, bindings, pendingFails);
+      // A matching pattern falls through to here; the body start is patched
+      // once every pattern of the arm has been emitted.
+      matchJumps[i].push_back(emitJump(OpCode::JMP));
+    }
+    const int fallThrough = currentOffset();
+    for (int jump : pendingFails) patchJump(jump, fallThrough);
+    noMatch[i] = emitJump(OpCode::JMP);
+
+    bodyStart[i] = currentOffset();
+    for (int jump : matchJumps[i]) patchJump(jump, bodyStart[i]);
+
+    // The pattern test proves the type, so the arm body sees the subject
+    // narrowed (PHASE 6.7.4's narrowing, reused).
+    narrowing_ = saved;
+    if (arm.patterns.size() == 1) {
+      const TypeRef narrowed = patternNarrowType(*arm.patterns.front());
+      if (narrowed.isPresent()) narrowTo(narrowing_, *s.subject, narrowed);
+    }
+    pushScope();
+    for (const PatternBinding& binding : bindings) {
+      const int slot = declareLocal(binding.name, true, binding.type);
+      if (boxLocals_) {
+        int box = emitBoxNew(binding.reg, binding.line, binding.col);
+        emit(OpCode::DECLLOCAL, box, slot);
+        freeReg();
+      } else {
+        emit(OpCode::DECLLOCAL, binding.reg, slot);
+      }
+    }
+    // The bound values live in locals now, so the test registers are dead.
+    if (nextReg_ > base) freeReg(nextReg_ - base);
+    if (arm.guard) {
+      int guard = compileExpr(*arm.guard);
+      guardJumps[i].push_back(emitJump(OpCode::JMP_IF_FALSE, guard));
+      freeReg();
+    }
+    if (const auto* block = std::get_if<BlockStmt>(&arm.body->node)) {
+      compileBlockBody(*block);
+    } else {
+      compileStmt(*arm.body);
+    }
+    emitDeferredBlocks(scopes_.size());
+    endJumps.push_back(emitJump(OpCode::JMP));
+    popScope();
+    if (nextReg_ > base) freeReg(nextReg_ - base);
+  }
+
+  narrowing_ = saved;
+  const int defaultStart = currentOffset();
+  if (s.defaultBody) compileScopedBlock(*s.defaultBody);
+  const int end = currentOffset();
+
+  for (size_t i = 0; i < armCount; ++i) {
+    const int target = (i + 1 < armCount) ? testStart[i + 1] : defaultStart;
+    patchJump(noMatch[i], target);
+    for (int jump : guardJumps[i]) patchJump(jump, target);
+  }
+  for (int jump : endJumps) patchJump(jump, end);
+  freeReg();  // the subject
+}
+
 size_t Compiler::loopTarget(const std::string& label) const {
   if (label.empty()) return loops_.empty() ? 0 : loops_.size() - 1;
   for (size_t i = loops_.size(); i-- > 0;) {
@@ -6124,9 +6658,9 @@ int Compiler::compileVariable(const std::string& name, int line, int col) {
   // all name the deprecated function. The check must run before the branches
   // below because `resolveUpvalue` records a capture and cannot be called
   // twice.
-  const bool deprecated = deprecatedFor(name);
+  const Deprecation deprecation = deprecationFor(name);
   if (resolveLocal(name, local)) {
-    if (deprecated) warnDeprecated(name, line, col);
+    if (deprecation.present) warnDeprecated(name, line, col, deprecation);
     if (local.boxed) {
       int box = allocReg();
       emit(OpCode::GETLOCAL, box, local.slot);
@@ -6137,7 +6671,7 @@ int Compiler::compileVariable(const std::string& name, int line, int col) {
       emit(OpCode::GETLOCAL, reg, local.slot);
     }
   } else if (int upvalue = resolveUpvalue(name); upvalue >= 0) {
-    if (deprecated) warnDeprecated(name, line, col);
+    if (deprecation.present) warnDeprecated(name, line, col, deprecation);
     // Captured by an enclosing function: a shared cell reached through the
     // closure's upvalue list (PHASE 6b). A boxed capture is read through its
     // one-element array (PHASE 11.2.3).
@@ -6154,8 +6688,8 @@ int Compiler::compileVariable(const std::string& name, int line, int col) {
     // A global that is not deprecated yet may become one through an import
     // compiled later in the file (a hoisted function runs before its `import`
     // statement), so the read is queued and resolved at chunk end.
-    if (deprecated) {
-      warnDeprecated(name, line, col);
+    if (deprecation.present) {
+      warnDeprecated(name, line, col, deprecation);
     } else {
       pendingGlobalReads_.push_back(PendingGlobalRead{name, line, col});
     }

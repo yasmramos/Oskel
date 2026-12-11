@@ -572,6 +572,15 @@ struct AsmInstruction {
   int col = 1;
 };
 
+// The `@Deprecated` state of a declaration or of a binding: absent, a plain
+// deprecation, or one marked `forRemoval = true` (Java's flag). A use of a
+// `forRemoval` function warns with a stronger wording. Compile-time metadata
+// only; it never reaches the bytecode.
+struct Deprecation {
+  bool present = false;
+  bool forRemoval = false;
+};
+
 struct FnDeclStmt {
   // `body` follows the same convention as LambdaExpr::body: always a
   // BlockStmt. A function whose body has no ReturnStmt (or a bare `return;`)
@@ -593,9 +602,10 @@ struct FnDeclStmt {
   bool mustUse = false;
   // `@Deprecated fn f() ...`: every read of the name is a compile-time warning,
   // not an error. The warning is emitted at the use site, so a call, a callback
-  // reference and an assignment of the function all report it once. Compile-time
-  // metadata only; never reaches the bytecode.
-  bool deprecated = false;
+  // reference and an assignment of the function all report it once. A
+  // `forRemoval = true` argument strengthens the wording. Compile-time metadata
+  // only; never reaches the bytecode.
+  Deprecation deprecation;
   // `@Test fn name() ...`: a test entry point for `oskelp test`. The function
   // is ordinary code; the flag only lets the compiler list it for the test
   // harness. Compile-time metadata, never emitted.
@@ -839,6 +849,89 @@ struct SwitchStmt {
   StmtPtr defaultBody;  // may be null
 };
 
+// A `match` pattern (PHASE 6.10.1). A pattern is a compile-time description of
+// one test plus the names it binds; it adds no opcode and no runtime type, so
+// the VM, the AOT backend and WebAssembly agree by construction.
+struct Pattern;
+using PatternPtr = std::shared_ptr<Pattern>;
+
+// `1`, `-2`, `"a"`, `true`, `nil`, `Color.RED`, `LIMIT`: a fixed value,
+// compared with `EQ`.
+struct LiteralPattern {
+  ExprPtr value;
+};
+
+// `1..5`, `0..=10`: an integer range, tested with `IN`.
+struct RangePattern {
+  ExprPtr begin;
+  ExprPtr end;
+  bool inclusive = false;
+};
+
+// `int`, `string`, `bool`, `double`, `float`, `error`, `array`, `map`,
+// `function`, `range` or a class name: a runtime type test (`type(v) == T`).
+// Refutable, and it narrows the subject inside the arm.
+struct TypePattern {
+  std::string name;
+};
+
+// `error(e)`: tests `type(v) == "error"` and binds the error to `e`. The
+// binding is empty for the bare `error` pattern.
+struct ErrorPattern {
+  std::string binding;
+};
+
+// `let name`: an irrefutable catch-all that binds the subject.
+struct BindingPattern {
+  std::string name;
+};
+
+// `_`: an irrefutable catch-all that binds nothing.
+struct WildcardPattern {};
+
+// `Point { x, y: int }`: destructure a map by field. A struct is erased to a
+// map, so a struct pattern can only check "is a map"; a class name is checked
+// exactly (`type(v) == "Point"`).
+struct StructPattern {
+  std::string typeName;
+  std::vector<std::pair<std::string, PatternPtr>> fields;
+};
+
+// `[a, b]`, `[first, ...rest]`: destructure an array. `rest` is null when the
+// pattern has no `...rest` part.
+struct ArrayPattern {
+  std::vector<PatternPtr> elements;
+  PatternPtr rest;
+};
+
+using PatternNode = std::variant<LiteralPattern, RangePattern, TypePattern, ErrorPattern,
+                                 BindingPattern, WildcardPattern, StructPattern, ArrayPattern>;
+
+struct Pattern {
+  PatternNode node;
+  int line = 0;
+  int col = 0;
+};
+
+// One `case` of a `match`: one or more patterns (an or-pattern, like a
+// `switch` label list), an optional guard and the block to run.
+struct MatchArm {
+  std::vector<PatternPtr> patterns;
+  ExprPtr guard;  // may be null
+  StmtPtr body;   // BlockStmt
+};
+
+// `match (subject) { case PATTERN: { ... } default: { ... } }` (PHASE 6.10.1).
+// The subject is evaluated once, the arms are tested in order, and the first
+// pattern that matches (with a true guard) runs. The match must be exhaustive:
+// a `default`, a `let`/`_` pattern, every member of an enum subject, or every
+// alternative of a union subject. Patterns lower to existing opcodes.
+struct MatchStmt {
+  ExprPtr subject;
+  std::vector<MatchArm> arms;
+  StmtPtr defaultBody;  // may be null
+};
+
 // `extern "C" { fn name(params): ret; ... }` or `extern fn name(params): ret;`
 // (PHASE 6.6). A declaration of C functions: the ABI string (`"C"` is the only
 // one supported) plus the functions it declares. The single-line form is sugar
@@ -859,10 +952,10 @@ struct ExternBlockStmt {
   DocComment doc{};
 };
 
-using StmtNode =
-    std::variant<ExprStmt, LetStmt, FnDeclStmt, StructDeclStmt, EnumDeclStmt, AnnotationDeclStmt,
-                 BlockStmt, IfStmt, WhileStmt, DoWhileStmt, ForStmt, ForInStmt, BreakStmt,
-                 ContinueStmt, ReturnStmt, ImportStmt, SwitchStmt, DeferStmt, ExternBlockStmt>;
+using StmtNode = std::variant<ExprStmt, LetStmt, FnDeclStmt, StructDeclStmt, EnumDeclStmt,
+                              AnnotationDeclStmt, BlockStmt, IfStmt, WhileStmt, DoWhileStmt,
+                              ForStmt, ForInStmt, BreakStmt, ContinueStmt, ReturnStmt, ImportStmt,
+                              SwitchStmt, MatchStmt, DeferStmt, ExternBlockStmt>;
 
 struct Stmt {
   StmtNode node;
@@ -882,6 +975,32 @@ inline void pushChild(std::vector<ExprPtr>& exprs, ExprPtr& child) {
 }
 inline void pushChild(std::vector<StmtPtr>& stmts, StmtPtr& child) {
   if (child) stmts.push_back(std::move(child));
+}
+
+// A pattern owns its value expressions and, for a destructuring pattern, its
+// nested patterns. `collectNodeChildren` moves them out through here so the
+// teardown stays iterative like the rest of the tree.
+inline void collectPatternChildren(Pattern& pattern, std::vector<ExprPtr>& exprs) {
+  std::visit(
+      [&](auto& node) {
+        using T = std::decay_t<decltype(node)>;
+        if constexpr (std::is_same_v<T, LiteralPattern>) {
+          pushChild(exprs, node.value);
+        } else if constexpr (std::is_same_v<T, RangePattern>) {
+          pushChild(exprs, node.begin);
+          pushChild(exprs, node.end);
+        } else if constexpr (std::is_same_v<T, StructPattern>) {
+          for (auto& field : node.fields) {
+            if (field.second) collectPatternChildren(*field.second, exprs);
+          }
+        } else if constexpr (std::is_same_v<T, ArrayPattern>) {
+          for (PatternPtr& element : node.elements) {
+            if (element) collectPatternChildren(*element, exprs);
+          }
+          if (node.rest) collectPatternChildren(*node.rest, exprs);
+        }
+      },
+      pattern.node);
 }
 
 // Every AST node names its children here, in one place. `collectChildren`
@@ -994,6 +1113,16 @@ inline void collectNodeChildren(Node& node, std::vector<ExprPtr>& exprs,
     for (SwitchCase& entry : node.cases) {
       for (ExprPtr& value : entry.values) pushChild(exprs, value);
       pushChild(stmts, entry.body);
+    }
+    pushChild(stmts, node.defaultBody);
+  } else if constexpr (std::is_same_v<T, MatchStmt>) {
+    pushChild(exprs, node.subject);
+    for (MatchArm& arm : node.arms) {
+      for (PatternPtr& pattern : arm.patterns) {
+        if (pattern) collectPatternChildren(*pattern, exprs);
+      }
+      pushChild(exprs, arm.guard);
+      pushChild(stmts, arm.body);
     }
     pushChild(stmts, node.defaultBody);
   } else if constexpr (std::is_same_v<T, DeferStmt>) {

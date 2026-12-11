@@ -955,6 +955,7 @@ StmtPtr Parser::parseStatement() {
   if (match(Tok::Defer)) return parseDefer();
   if (match(Tok::Import)) return parseImport();
   if (match(Tok::Switch)) return parseSwitch();
+  if (match(Tok::Match)) return parseMatch();
   if (check(Tok::Case) || check(Tok::Default)) {
     // Thrown directly, not through `error`, so the message matches the other
     // "only allowed here" diagnostics without the trailing ", found ...".
@@ -1481,7 +1482,7 @@ StmtPtr Parser::parseAttributedDecl() {
             "'enum' declaration");
     }
     if (attributes.mustUse) error(at, "'@MustUse' applies only to a function");
-    if (attributes.deprecated) {
+    if (attributes.deprecation.present) {
       throw CompileError{"'@Deprecated' applies only to a function", at.line, at.col};
     }
     if (attributes.test) {
@@ -1509,7 +1510,7 @@ StmtPtr Parser::parseAttributedDecl() {
       throw CompileError{"'@Public' applies only to a top-level 'fn', 'let', 'var' or 'const'",
                          at.line, at.col};
     }
-    if (attributes.deprecated) {
+    if (attributes.deprecation.present) {
       throw CompileError{"'@Deprecated' applies only to a function", at.line, at.col};
     }
     if (attributes.test) {
@@ -1523,7 +1524,7 @@ StmtPtr Parser::parseAttributedDecl() {
       throw CompileError{"'@Public' applies only to a top-level 'fn', 'let', 'var' or 'const'",
                          at.line, at.col};
     }
-    if (attributes.deprecated) {
+    if (attributes.deprecation.present) {
       throw CompileError{"'@Deprecated' applies only to a function", at.line, at.col};
     }
     if (attributes.test) {
@@ -1537,7 +1538,7 @@ StmtPtr Parser::parseAttributedDecl() {
       throw CompileError{"'@Public' applies only to a top-level 'fn', 'let', 'var' or 'const'",
                          at.line, at.col};
     }
-    if (attributes.deprecated) {
+    if (attributes.deprecation.present) {
       throw CompileError{"'@Deprecated' applies only to a function", at.line, at.col};
     }
     if (attributes.test) {
@@ -1550,7 +1551,7 @@ StmtPtr Parser::parseAttributedDecl() {
     throw CompileError{"'@Public' applies only to a top-level 'fn', 'let', 'var' or 'const'",
                        at.line, at.col};
   }
-  if (attributes.deprecated) {
+  if (attributes.deprecation.present) {
     throw CompileError{"'@Deprecated' applies only to a function", at.line, at.col};
   }
   if (attributes.test) {
@@ -1594,13 +1595,41 @@ AttributeSet Parser::parseAttributes() {
       }
       attributes.mustUse = true;
     } else if (spelling == "Deprecated") {
-      if (check(Tok::LParen)) {
-        error(peek(), "'@Deprecated' does not take arguments");
-      }
-      if (attributes.deprecated) {
+      if (attributes.deprecation.present) {
         throw CompileError{"annotation '@Deprecated' is applied twice", name.line, name.col};
       }
-      attributes.deprecated = true;
+      attributes.deprecation.present = true;
+      // The one field is Java's `forRemoval`: a boolean, defaulting to false.
+      // A named argument keeps room for a future field, and an unknown one is
+      // an error so a typo cannot silently downgrade the warning.
+      if (match(Tok::LParen)) {
+        bool sawForRemoval = false;
+        if (!check(Tok::RParen)) {
+          for (;;) {
+            const Token& field = consume(Tok::Ident, "expected '@Deprecated' field 'forRemoval'");
+            if (field.lexeme != "forRemoval") {
+              throw CompileError{"unknown '@Deprecated' field '" + field.lexeme +
+                                     "'; the only field is 'forRemoval'",
+                                 field.line, field.col};
+            }
+            if (sawForRemoval) {
+              throw CompileError{"'@Deprecated' field 'forRemoval' is given twice", field.line,
+                                 field.col};
+            }
+            sawForRemoval = true;
+            consume(Tok::Eq, "expected '=' after 'forRemoval'");
+            if (match(Tok::True)) {
+              attributes.deprecation.forRemoval = true;
+            } else if (match(Tok::False)) {
+              attributes.deprecation.forRemoval = false;
+            } else {
+              error(peek(), "'forRemoval' needs 'true' or 'false'");
+            }
+            if (!match(Tok::Comma)) break;
+          }
+        }
+        consume(Tok::RParen, "expected ')' to close the '@Deprecated' arguments");
+      }
     } else if (spelling == "Public") {
       if (check(Tok::LParen)) {
         error(peek(), "'@Public' does not take arguments");
@@ -1892,7 +1921,7 @@ StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync, bool isExport
   decl.isExport = isExport;
   decl.isPublic = attributes.isPublic;
   decl.isTest = attributes.test;
-  decl.deprecated = attributes.deprecated;
+  decl.deprecation = attributes.deprecation;
   decl.annotations = std::move(attributes.annotations);
   decl.typeParams = std::move(typeParams);
   decl.doc = std::move(fnDoc);
@@ -1932,7 +1961,7 @@ StmtPtr Parser::parseNativeDecl(AttributeSet attributes) {
   decl.isNative = true;
   decl.mustUse = attributes.mustUse;
   decl.isPublic = attributes.isPublic;
-  decl.deprecated = attributes.deprecated;
+  decl.deprecation = attributes.deprecation;
   decl.annotations = std::move(attributes.annotations);
   decl.doc = std::move(nativeDoc);
   return makeStmt(std::move(decl), keyword.line, keyword.col);
@@ -3808,6 +3837,242 @@ StmtPtr Parser::parseSwitch() {
   consume(Tok::RBrace, "expected '}' to close the switch body");
   match(Tok::Semicolon);
   return makeStmt(std::move(stmt), keyword.line, keyword.col);
+}
+
+namespace {
+
+// The type names a pattern may test. A `match` asks the engine what a value is,
+// so only the runtime type vocabulary works; `void`, `any`, `Future` and the
+// FFI scalar spellings describe the program, not a value it can observe.
+bool isPatternTypeName(const std::string& name) {
+  return name == "int" || name == "float" || name == "double" || name == "bool" ||
+         name == "string" || name == "error" || name == "array" || name == "map" ||
+         name == "function" || name == "range";
+}
+
+}  // namespace
+
+StmtPtr Parser::parseMatch() {
+  const Token& keyword = previous();
+  consume(Tok::LParen, "expected '(' after 'match'");
+  auto subject = parseExpression();
+  consume(Tok::RParen, "expected ')' after the match subject");
+  consume(Tok::LBrace, "expected '{' to start the match body");
+
+  MatchStmt stmt;
+  stmt.subject = std::move(subject);
+  bool seenDefault = false;
+
+  while (!check(Tok::RBrace)) {
+    if (check(Tok::Eof)) error(peek(), "expected '}' to close the match body");
+    if (match(Tok::Semicolon)) continue;
+
+    if (match(Tok::Default)) {
+      if (seenDefault) error(previous(), "duplicate 'default' clause");
+      seenDefault = true;
+      consume(Tok::Colon, "expected ':' after 'default'");
+      stmt.defaultBody = parseBlock();
+      match(Tok::Semicolon);
+      continue;
+    }
+
+    if (!match(Tok::Case)) error(peek(), "expected 'case' or 'default' in the match body");
+    MatchArm arm;
+    // `case 1 | 2:` matches either pattern; the arm body runs once.
+    while (true) {
+      arm.patterns.push_back(parsePattern());
+      if (!match(Tok::Pipe)) break;
+    }
+    if (match(Tok::If)) arm.guard = parseExpression();
+    consume(Tok::Colon, "expected ':' after the match pattern");
+    arm.body = parseBlock();
+    match(Tok::Semicolon);
+    stmt.arms.push_back(std::move(arm));
+  }
+  consume(Tok::RBrace, "expected '}' to close the match body");
+  match(Tok::Semicolon);
+  return makeStmt(std::move(stmt), keyword.line, keyword.col);
+}
+
+PatternPtr Parser::parsePattern(bool shorthand) {
+  const Token& start = peek();
+  auto pattern = std::make_shared<Pattern>();
+  pattern->line = start.line;
+  pattern->col = start.col;
+
+  // `let name`: an explicit binding. `_` on its own is the wildcard.
+  if (match(Tok::Let)) {
+    const Token& name = consume(Tok::Ident, "expected a name after 'let' in a pattern");
+    if (name.lexeme == "_") error(name, "'_' is already the wildcard; drop 'let'");
+    pattern->node = BindingPattern{name.lexeme};
+    return pattern;
+  }
+  if (check(Tok::Ident) && peek().lexeme == "_") {
+    advance();
+    pattern->node = WildcardPattern{};
+    return pattern;
+  }
+
+  // `error(e)` binds the error value; `error` alone is a type pattern below.
+  if (check(Tok::Ident) && peek().lexeme == "error" && peek(1).type == Tok::LParen) {
+    advance();  // error
+    advance();  // (
+    ErrorPattern errorPattern;
+    if (check(Tok::Ident)) {
+      const Token& binding = advance();
+      if (binding.lexeme == "_") error(binding, "'_' is already the wildcard; drop the binding");
+      errorPattern.binding = binding.lexeme;
+    }
+    consume(Tok::RParen, "expected ')' to close the 'error' pattern");
+    pattern->node = std::move(errorPattern);
+    return pattern;
+  }
+
+  // `Point { x, y }` destructures a struct or a class by field.
+  if (check(Tok::Ident) && peek(1).type == Tok::LBrace) {
+    const Token& name = advance();
+    return parseStructPattern(name);
+  }
+
+  if (check(Tok::LBracket)) {
+    advance();
+    return parseArrayPattern();
+  }
+
+  if (check(Tok::Ident)) {
+    const std::string name = peek().lexeme;
+    const bool followedByDot = peek(1).type == Tok::Dot || peek(1).type == Tok::QuestionDot;
+    if (!followedByDot) {
+      if (isPatternTypeName(name)) {
+        advance();
+        pattern->node = TypePattern{name};
+        return pattern;
+      }
+      if (classNames_.count(name) != 0) {
+        advance();
+        pattern->node = TypePattern{name};
+        return pattern;
+      }
+      if (structNames_.count(name) != 0) {
+        error(peek(),
+              "a struct is erased at run time; write '" + name + " { ... }' to destructure it");
+      }
+      if (isKnownTypeName(name)) {
+        error(peek(), "'" + name + "' is not a runtime type; a pattern tests 'int', 'float', " +
+                          "'double', 'bool', 'string', 'error', 'array', 'map', 'function', " +
+                          "'range' or a class name");
+      }
+      // Inside a destructuring pattern a bare name binds the value; at the top
+      // of an arm it names a constant (or an enum member), because `let name`
+      // is the explicit binding spelling there.
+      if (shorthand) {
+        advance();
+        pattern->node = BindingPattern{name};
+        return pattern;
+      }
+    }
+  }
+
+  ExprPtr value = parsePatternValue();
+  if (check(Tok::DotDot) || check(Tok::DotDotEq)) {
+    RangePattern range;
+    range.inclusive = advance().type == Tok::DotDotEq;
+    range.begin = std::move(value);
+    range.end = parsePatternValue();
+    pattern->node = std::move(range);
+    return pattern;
+  }
+  pattern->node = LiteralPattern{std::move(value)};
+  return pattern;
+}
+
+PatternPtr Parser::parseStructPattern(const Token& name) {
+  consume(Tok::LBrace, "expected '{' to start the struct pattern");
+  StructPattern pattern;
+  pattern.typeName = name.lexeme;
+  while (!check(Tok::RBrace)) {
+    if (check(Tok::Eof)) error(peek(), "expected '}' to close the struct pattern");
+    const Token& field = consume(Tok::Ident, "expected a field name in the struct pattern");
+    if (match(Tok::Colon)) {
+      // A sub-pattern is a destructuring position too, so a bare name there
+      // binds (`Point { x: left }`); a type name and a `Color.RED` path keep
+      // their meaning.
+      pattern.fields.emplace_back(field.lexeme, parsePattern(true));
+    } else {
+      auto binding = std::make_shared<Pattern>();
+      binding->line = field.line;
+      binding->col = field.col;
+      binding->node = BindingPattern{field.lexeme};
+      pattern.fields.emplace_back(field.lexeme, std::move(binding));
+    }
+    if (!match(Tok::Comma)) break;
+  }
+  consume(Tok::RBrace, "expected '}' to close the struct pattern");
+  auto result = std::make_shared<Pattern>();
+  result->line = name.line;
+  result->col = name.col;
+  result->node = std::move(pattern);
+  return result;
+}
+
+PatternPtr Parser::parseArrayPattern() {
+  const Token& open = previous();  // '['
+  ArrayPattern pattern;
+  while (!check(Tok::RBracket)) {
+    if (check(Tok::Eof)) error(peek(), "expected ']' to close the array pattern");
+    if (match(Tok::Ellipsis)) {
+      const Token& rest = consume(Tok::Ident, "expected a name after '...' in an array pattern");
+      auto binding = std::make_shared<Pattern>();
+      binding->line = rest.line;
+      binding->col = rest.col;
+      if (rest.lexeme == "_") {
+        binding->node = WildcardPattern{};
+      } else {
+        binding->node = BindingPattern{rest.lexeme};
+      }
+      pattern.rest = std::move(binding);
+      match(Tok::Comma);
+      if (!check(Tok::RBracket)) {
+        error(peek(), "'...' must be the last element of an array pattern");
+      }
+      break;
+    }
+    pattern.elements.push_back(parsePattern(true));
+    if (!match(Tok::Comma)) break;
+  }
+  consume(Tok::RBracket, "expected ']' to close the array pattern");
+  auto result = std::make_shared<Pattern>();
+  result->line = open.line;
+  result->col = open.col;
+  result->node = std::move(pattern);
+  return result;
+}
+
+ExprPtr Parser::parsePatternValue() {
+  ExprPtr value;
+  if (check(Tok::Minus) || check(Tok::Plus)) {
+    const Token& op = advance();
+    if (!check(Tok::Int) && !check(Tok::Double) && !check(Tok::Float)) {
+      error(peek(), "expected a number after '" + op.lexeme + "' in a pattern");
+    }
+    value = makeExpr(UnaryExpr{op.type, parsePrimary()}, op.line, op.col);
+  } else if (check(Tok::Int) || check(Tok::Double) || check(Tok::Float) || check(Tok::Str) ||
+             check(Tok::True) || check(Tok::False) || check(Tok::Nil) || check(Tok::Ident)) {
+    value = parsePrimary();
+  } else {
+    error(peek(),
+          "expected a pattern: a literal, a range, a type name, 'error(...)', a "
+          "destructuring pattern, 'let name' or '_'");
+  }
+  // A constant path (`Color.RED`, `geom.Color.RED`); a call or an index is not a
+  // fixed value and is rejected when the pattern is compiled.
+  while (check(Tok::Dot) || check(Tok::QuestionDot)) {
+    const Token& dot = advance();
+    const Token& member = consume(Tok::Ident, "expected a member name after '.'");
+    value = makeExpr(MemberExpr{std::move(value), member.lexeme, dot.type == Tok::QuestionDot},
+                     dot.line, dot.col);
+  }
+  return value;
 }
 
 StmtPtr Parser::parseExpressionStatement() {
