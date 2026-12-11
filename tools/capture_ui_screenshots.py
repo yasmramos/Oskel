@@ -76,6 +76,8 @@ EXAMPLES = [
     ("widgets_batch4", ROOT / "examples/ui/widgets_batch4.oskl",
      "Oskel widget batch 4",
      ROOT / "examples/ui/screenshots/widgets_batch4.png"),
+    ("layouts", ROOT / "examples/ui/layouts.oskl", "Oskel layouts",
+     ROOT / "examples/ui/screenshots/layouts.png"),
     ("carousel", ROOT / "examples/ui/carousel.oskl",
      "Oskel carousel",
      ROOT / "examples/ui/screenshots/carousel.png"),

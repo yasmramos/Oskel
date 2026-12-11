@@ -35,6 +35,12 @@ may change between minor versions.
   a `RadioGroup`, a `Stepper`, an `Expander`, a `TreeView` and an `Image`
   placeholder share one dark surface. `tests/native_build_ui_batch4.oskl` drives
   the same widgets on the VM, `oskel build` and WebAssembly.
+- **The layout gallery example.** `examples/ui/layouts.oskl` puts all six
+  layout containers on one page: `FlexLayout` with grow, `GridLayout` with
+  equal columns, `StackLayout` with a badge over a base layer, `CenterLayout`
+  around a button, `SplitLayout` with a divider and `Overlay` with a fixed
+  badge. `tests/native_build_ui_layout_gallery.oskl` pins their geometry,
+  hit testing and click path on the VM, `oskel build` and WebAssembly.
 - **`JsonLines` in `std.json`.** A newline-framed reader over chunks:
   `feed(text)`, `hasNext()`, `next()`, `close()` and `eof()`, so JSON Lines
   (NDJSON) is parsed one value at a time; a chunk may split a line anywhere and
