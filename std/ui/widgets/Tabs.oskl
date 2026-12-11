@@ -1,13 +1,17 @@
-// `std.ui.widgets.Tabs` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Tabs` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// A horizontal tab header. `selected` is the active tab index; a click selects
-// the tab under the pointer, Left/Right move the selection while focused and
-// Home/End jump to the first or last tab. `onChange(index)` runs on every
-// change. The widget draws only the header: the caller swaps the content.
+/**
+ * A horizontal tab header. `selected` is the active tab index; a click selects
+ * the tab under the pointer, Left/Right move the selection while focused and
+ * Home/End jump to the first or last tab. `onChange(index)` runs on every
+ * change. The widget draws only the header: the caller swaps the content.
+ */
 class Tabs extends Component implements contracts.Interactive {
   labels: array;
   selected: int;

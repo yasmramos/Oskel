@@ -1,4 +1,6 @@
-// `std.ui.widgets.ColorPicker` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.ColorPicker` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
@@ -10,9 +12,11 @@ let _PALETTE = [
   0xFF8B5CF6, 0xFF6366F1, 0xFF64748B, 0xFF111827, 0xFFFFFFFF, 0xFFE5E7EB,
 ];
 
-// A grid of colour swatches. A click selects the swatch under the pointer and
-// calls `onChange(color)`; Left/Right/Up/Down move the selection while focused,
-// and Home/End jump to the first or last swatch.
+/**
+ * A grid of colour swatches. A click selects the swatch under the pointer and
+ * calls `onChange(color)`; Left/Right/Up/Down move the selection while focused,
+ * and Home/End jump to the first or last swatch.
+ */
 class ColorPicker extends Component implements contracts.Interactive {
   colors: array;
   selected: int;

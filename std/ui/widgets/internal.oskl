@@ -1,9 +1,11 @@
-// Shared primitives and tree traversal for `std.ui`.
-//
-// A class module exports only its class, so the helpers a widget and the
-// public entry points share live here. The names are public because a module
-// cannot import a `_`-prefixed name; this module is internal to `std.ui` and
-// the facade never re-exports it.
+/**
+ * Shared primitives and tree traversal for `std.ui`.
+ *
+ * A class module exports only its class, so the helpers a widget and the
+ * public entry points share live here. The names are public because a module
+ * cannot import a `_`-prefixed name; this module is internal to `std.ui` and
+ * the facade never re-exports it.
+ */
 
 fn isTextInput(node: any): bool {
   let kind = type(node);

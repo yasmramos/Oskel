@@ -1,11 +1,15 @@
-// `std.ui.widgets.NumberField` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.NumberField` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.TextField as TextField;
 import std.ui.widgets.internal as internal;
 
-// An integer `TextField` with minus/plus controls. Typing stays free-form and
-// the value is committed only when the text is an integer, so a partial edit
-// never raises; `onChange(number)` sees every committed change.
+/**
+ * An integer `TextField` with minus/plus controls. Typing stays free-form and
+ * the value is committed only when the text is an integer, so a partial edit
+ * never raises; `onChange(number)` sees every committed change.
+ */
 class NumberField extends TextField {
   current: int = 0;
   minimum: int = 0;

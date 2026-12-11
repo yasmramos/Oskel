@@ -1,11 +1,15 @@
-// `std.ui.widgets.ToggleButton` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.ToggleButton` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Button as Button;
 import std.ui.widgets.internal as internal;
 
-// A Button that keeps a checked state. A click or Space flips `checked` and
-// calls `onChange(checked)`; `withCheckedStyle` replaces the selected colours.
-// The unchecked colours are the inherited Button ones.
+/**
+ * A Button that keeps a checked state. A click or Space flips `checked` and
+ * calls `onChange(checked)`; `withCheckedStyle` replaces the selected colours.
+ * The unchecked colours are the inherited Button ones.
+ */
 class ToggleButton extends Button {
   checked: bool;
   onChange: function;

@@ -1,9 +1,13 @@
-// `std.ui.widgets.Column` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Column` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// A vertical stack. `gap` is the space between two children.
+/**
+ * A vertical stack. `gap` is the space between two children.
+ */
 class Column extends Component {
   gap: int;
   children: array;

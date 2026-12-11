@@ -1,10 +1,14 @@
-// `std.ui.widgets.EmptyState` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.EmptyState` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Column as Column;
 import std.ui.widgets.Text as Text;
 
-// A titled empty-state block: a heading, a muted explanation and an optional
-// action widget. It is a Column, so it lays out and focus-walks like one.
+/**
+ * A titled empty-state block: a heading, a muted explanation and an optional
+ * action widget. It is a Column, so it lays out and focus-walks like one.
+ */
 class EmptyState extends Column {
   title: string;
   message: string;

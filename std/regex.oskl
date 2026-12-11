@@ -1,43 +1,45 @@
-// Standard library: regular expressions.
-//
-// Imported as `import std.regex;` (qualified: `std.regex.find`),
-// `import std.regex.*;` (unqualified: `find`), `import std.regex as re;` or
-// `import { compile, findAll } from std.regex;`.
-//
-// A pattern is compiled to an ordinary map, so the engine needs no runtime
-// type, opcode or builtin. `compile`/`compileWith` build it once and the
-// operations accept either a compiled regex or a pattern string. `tryCompile`
-// and `isValid` report a malformed pattern as a value instead of aborting.
-//
-// The syntax is the portable core of the common regular-expression dialects:
-//
-//   literal       a  é  \.  \\  \n  \t  \r  \f  \v  \xHH  \uHHHH
-//   any           .
-//   class         [abc]  [^abc]  [a-z]  [\d_]  []-]
-//   escapes       \d \D \w \W \s \S
-//   anchors       ^  $  \A  \z  \Z
-//   boundaries    \b  \B
-//   groups        (abc)  (?:abc)  (?<name>abc)  (?P<name>abc)
-//   backreference \1  \k<name>
-//   alternation   a|b
-//   quantifiers   *  +  ?  {n}  {n,}  {n,m}  and a trailing ? for lazy
-//
-// `.` matches one code point except `\n` and `\r`; the `s` flag makes it
-// match those too. `^`/`$` match the whole text, or a line boundary with the
-// `m` flag. `\w` is ASCII `[A-Za-z0-9_]`, `\s` is the ASCII whitespace set
-// and `\d` is `[0-9]`, like the rest of the string helpers. The `i` flag
-// compares literals and class ranges with the Unicode simple case mapping.
-//
-// Lookaround (`(?=...)`, `(?!...)`, `(?<=...)`, `(?<!...)`) and inline flag
-// groups (`(?i)`) are not part of the syntax; pass the flags to `compileWith`.
-//
-// A match is a map `{text, start, end, groups, named}`. `groups` holds one
-// entry per capturing group in opening-parenthesis order and `named` maps a
-// named group to its entry; an unmatched group is `nil`. A replacement
-// expands `$0` (the whole match), `$1`..`$9`, `${name}` and `$$`.
-//
-// The module is plain Oskel over strings, arrays, maps, closures and integer
-// arithmetic, so the development VM, `oskel build` and WebAssembly agree.
+/**
+ * Standard library: regular expressions.
+ *
+ * Imported as `import std.regex;` (qualified: `std.regex.find`),
+ * `import std.regex.*;` (unqualified: `find`), `import std.regex as re;` or
+ * `import { compile, findAll } from std.regex;`.
+ *
+ * A pattern is compiled to an ordinary map, so the engine needs no runtime
+ * type, opcode or builtin. `compile`/`compileWith` build it once and the
+ * operations accept either a compiled regex or a pattern string. `tryCompile`
+ * and `isValid` report a malformed pattern as a value instead of aborting.
+ *
+ * The syntax is the portable core of the common regular-expression dialects:
+ *
+ *   literal       a  é  \.  \\  \n  \t  \r  \f  \v  \xHH  \uHHHH
+ *   any           .
+ *   class         [abc]  [^abc]  [a-z]  [\d_]  []-]
+ *   escapes       \d \D \w \W \s \S
+ *   anchors       ^  $  \A  \z  \Z
+ *   boundaries    \b  \B
+ *   groups        (abc)  (?:abc)  (?<name>abc)  (?P<name>abc)
+ *   backreference \1  \k<name>
+ *   alternation   a|b
+ *   quantifiers   *  +  ?  {n}  {n,}  {n,m}  and a trailing ? for lazy
+ *
+ * `.` matches one code point except `\n` and `\r`; the `s` flag makes it
+ * match those too. `^`/`$` match the whole text, or a line boundary with the
+ * `m` flag. `\w` is ASCII `[A-Za-z0-9_]`, `\s` is the ASCII whitespace set
+ * and `\d` is `[0-9]`, like the rest of the string helpers. The `i` flag
+ * compares literals and class ranges with the Unicode simple case mapping.
+ *
+ * Lookaround (`(?=...)`, `(?!...)`, `(?<=...)`, `(?<!...)`) and inline flag
+ * groups (`(?i)`) are not part of the syntax; pass the flags to `compileWith`.
+ *
+ * A match is a map `{text, start, end, groups, named}`. `groups` holds one
+ * entry per capturing group in opening-parenthesis order and `named` maps a
+ * named group to its entry; an unmatched group is `nil`. A replacement
+ * expands `$0` (the whole match), `$1`..`$9`, `${name}` and `$$`.
+ *
+ * The module is plain Oskel over strings, arrays, maps, closures and integer
+ * arithmetic, so the development VM, `oskel build` and WebAssembly agree.
+ */
 
 // --- character predicates ---------------------------------------------------
 
@@ -547,6 +549,7 @@ fn _parseAlternation(state: map): map {
 // --- compilation ------------------------------------------------------------
 
 @MustUse
+/// Compiles `pattern` with the `flags` string (`i`, `m`, `s`, `x`).
 fn compileWith(pattern: any, flags: any): map {
   if (type(pattern) != "string") {
     panic("std.regex: expected a pattern string");
@@ -587,11 +590,13 @@ fn compileWith(pattern: any, flags: any): map {
 }
 
 @MustUse
+/// Compiles `pattern` with no flags.
 fn compile(pattern: any): map {
   return compileWith(pattern, "");
 }
 
 @MustUse
+/// Returns `{ok, value, error}` instead of raising on a malformed pattern.
 fn tryCompileWith(pattern: any, flags: any): map {
   let attempt = pcall(() => compileWith(pattern, flags));
   if (attempt.ok) {
@@ -601,16 +606,19 @@ fn tryCompileWith(pattern: any, flags: any): map {
 }
 
 @MustUse
+/// Returns `{ok, value, error}` instead of raising on a malformed pattern.
 fn tryCompile(pattern: any): map {
   return tryCompileWith(pattern, "");
 }
 
 @MustUse
+/// True when `pattern` compiles with `flags`.
 fn isValidWith(pattern: any, flags: any): bool {
   return tryCompileWith(pattern, flags).ok;
 }
 
 @MustUse
+/// True when `pattern` compiles.
 fn isValid(pattern: any): bool {
   return tryCompile(pattern).ok;
 }
@@ -942,6 +950,7 @@ fn _searchFrom(regex: map, text: string, start: int): any {
 
 // True when the pattern occurs anywhere in `text`.
 @MustUse
+/// True when the pattern matches anywhere in `text`.
 fn test(pattern: any, text: any): bool {
   let regex = _regex(pattern);
   let subject = _text(text);
@@ -950,6 +959,7 @@ fn test(pattern: any, text: any): bool {
 
 // The first match anywhere in `text`, or `nil`.
 @MustUse
+/// Returns the first match anywhere in `text`, or `nil`.
 fn search(pattern: any, text: any): any {
   let regex = _regex(pattern);
   let subject = _text(text);
@@ -959,6 +969,7 @@ fn search(pattern: any, text: any): any {
 // The first match anywhere in `text`, or `nil`. `search` is the descriptive
 // name and `find` is the short one; both are the same operation.
 @MustUse
+/// Returns the first match anywhere in `text`, or `nil`.
 fn find(pattern: any, text: any): any {
   return search(pattern, text);
 }
@@ -966,6 +977,7 @@ fn find(pattern: any, text: any): any {
 // The first match at the start of `text`, or `nil`. The match need not cover
 // the whole text; `fullMatch` is the stricter operation.
 @MustUse
+/// Returns the first match at the start of `text`, or `nil`.
 fn match(pattern: any, text: any): any {
   let regex = _regex(pattern);
   let subject = _text(text);
@@ -974,6 +986,7 @@ fn match(pattern: any, text: any): any {
 
 // The match that covers all of `text`, or `nil`.
 @MustUse
+/// Returns the match that covers all of `text`, or `nil`.
 fn fullMatch(pattern: any, text: any): any {
   let regex = _regex(pattern);
   let subject = _text(text);
@@ -997,6 +1010,7 @@ fn fullMatch(pattern: any, text: any): any {
 // Every non-overlapping match, in order. A zero-length match advances by one
 // code point so the walk always terminates.
 @MustUse
+/// Returns every non-overlapping match in `text`.
 fn findAll(pattern: any, text: any): array {
   let regex = _regex(pattern);
   let subject = _text(text);
@@ -1106,6 +1120,7 @@ fn _expand(match: map, replacement: string): string {
 
 // Replaces the first match anywhere in `text`.
 @MustUse
+/// Replaces the first match anywhere in `text`.
 fn replace(pattern: any, text: any, replacement: any): string {
   let regex = _regex(pattern);
   let subject = _text(text);
@@ -1120,6 +1135,7 @@ fn replace(pattern: any, text: any, replacement: any): string {
 // Replaces every non-overlapping match. A zero-length match still inserts the
 // replacement and advances by one code point.
 @MustUse
+/// Replaces every non-overlapping match.
 fn replaceAll(pattern: any, text: any, replacement: any): string {
   let regex = _regex(pattern);
   let subject = _text(text);
@@ -1152,6 +1168,7 @@ fn replaceAll(pattern: any, text: any, replacement: any): string {
 // after the last one are kept, so an empty pattern yields an empty segment at
 // both ends and one segment per code point.
 @MustUse
+/// Splits `text` on every match of the pattern.
 fn split(pattern: any, text: any): array {
   let regex = _regex(pattern);
   let subject = _text(text);
@@ -1181,6 +1198,7 @@ fn split(pattern: any, text: any): array {
 // Escapes the characters that have a special meaning outside a class, so the
 // result matches `text` literally.
 @MustUse
+/// Escapes the regular-expression metacharacters in `text`.
 fn escape(text: any): string {
   let subject = _text(text);
   var out = "";

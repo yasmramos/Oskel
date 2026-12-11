@@ -1,11 +1,15 @@
-// `std.ui.widgets.Skeleton` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Skeleton` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// A placeholder block for content that is still loading. A zero width fills
-// the width the parent assigns, which makes a text line easy to reserve.
-// Display-only; `withSize`, `withColor` and `withRadius` adjust it.
+/**
+ * A placeholder block for content that is still loading. A zero width fills
+ * the width the parent assigns, which makes a text line easy to reserve.
+ * Display-only; `withSize`, `withColor` and `withRadius` adjust it.
+ */
 class Skeleton extends Component {
   width: int;
   height: int;

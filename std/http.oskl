@@ -1,71 +1,84 @@
-// HTTP/1.1 messages.
-//
-// `std.http` is the facade over the focused submodules: `Request` and
-// `Response` are the two class modules, `message` parses and `status` owns the
-// reason phrases. This file keeps the grouped `import std.http.*` surface
-// working.
-//
-//   let r = Request("GET", "https://example.com/a?b=1");
-//   r.setHeader("Accept", "text/plain");
-//   r.text()
-//
-// This is the *message* half of HTTP: building, parsing and serializing the
-// text a request or a response is made of. It opens no socket and does no DNS
-// lookup, so it runs on WebAssembly and on a bare-metal image alike. The
-// transport is a separate module, `std.http.client` (hosted only); importing it
-// is what makes a program need a host. TLS remains BACKLOG §6 item 40.
-//
-// Everything here is plain Oskel over strings, arrays, `std.url` and `std.net`,
-// so it runs identically on the VM, under `oskel build` and on WebAssembly.
+/**
+ * HTTP/1.1 messages.
+ *
+ * `std.http` is the facade over the focused submodules: `Request` and
+ * `Response` are the two class modules, `message` parses and `status` owns the
+ * reason phrases. This file keeps the grouped `import std.http.*` surface
+ * working.
+ *
+ *   let r = Request("GET", "https://example.com/a?b=1");
+ *   r.setHeader("Accept", "text/plain");
+ *   r.text()
+ *
+ * This is the *message* half of HTTP: building, parsing and serializing the
+ * text a request or a response is made of. It opens no socket and does no DNS
+ * lookup, so it runs on WebAssembly and on a bare-metal image alike. The
+ * transport is a separate module, `std.http.client` (hosted only); importing it
+ * is what makes a program need a host. TLS remains BACKLOG §6 item 40.
+ *
+ * Everything here is plain Oskel over strings, arrays, `std.url` and `std.net`,
+ * so it runs identically on the VM, under `oskel build` and on WebAssembly.
+ */
 import std.http.Request as request;
 import std.http.Response as response;
 import std.http.message as message;
 import std.http.status as status;
 
+/// The HTTP request class, re-exported.
 let Request = request;
+/// The HTTP response class, re-exported.
 let Response = response;
 
 @MustUse
+/// Parses an HTTP/1.1 request; malformed text raises.
 fn parseRequest(text: string): request {
   return message.parseRequest(text);
 }
 
 @MustUse
+/// Returns `{ok, value, error}` instead of raising on malformed text.
 fn tryParseRequest(text: string): request? {
   return message.tryParseRequest(text);
 }
 
 @MustUse
+/// Parses an HTTP/1.1 response; malformed text raises.
 fn parseResponse(text: string): response {
   return message.parseResponse(text);
 }
 
 @MustUse
+/// Returns `{ok, value, error}` instead of raising on malformed text.
 fn tryParseResponse(text: string): response? {
   return message.tryParseResponse(text);
 }
 
 @MustUse
+/// Returns the reason phrase of a status code.
 fn statusText(code: int): string {
   return status.statusText(code);
 }
 
 @MustUse
+/// True for a `2xx` status.
 fn isSuccess(code: int): bool {
   return status.isSuccess(code);
 }
 
 @MustUse
+/// True for a `3xx` status.
 fn isRedirect(code: int): bool {
   return status.isRedirect(code);
 }
 
 @MustUse
+/// True for a `4xx` status.
 fn isClientError(code: int): bool {
   return status.isClientError(code);
 }
 
 @MustUse
+/// True for a `5xx` status.
 fn isServerError(code: int): bool {
   return status.isServerError(code);
 }

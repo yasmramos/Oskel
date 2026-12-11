@@ -1,14 +1,18 @@
-// `std.ui.widgets.ProgressBar` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.ProgressBar` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// A progress bar. The default mode is determinate: `value` is clamped to
-// `0..max`, the fill width is the same ratio and `withLabel(true)` draws the
-// percentage below the bar. `withIndeterminate(true)` turns it into an
-// animated loading bar whose segment advances on `tick()`; the window loop
-// reaches that through `ui.tickAnimations(root)`. It is display-only and takes
-// no focus.
+/**
+ * A progress bar. The default mode is determinate: `value` is clamped to
+ * `0..max`, the fill width is the same ratio and `withLabel(true)` draws the
+ * percentage below the bar. `withIndeterminate(true)` turns it into an
+ * animated loading bar whose segment advances on `tick()`; the window loop
+ * reaches that through `ui.tickAnimations(root)`. It is display-only and takes
+ * no focus.
+ */
 class ProgressBar extends Component {
   value: int;
   max: int;

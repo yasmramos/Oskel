@@ -1,13 +1,17 @@
-// `std.ui.widgets.Slider` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Slider` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// A horizontal integer slider. `onChange` sees the new value after a pointer
-// press or drag, or after an arrow key when the slider has focus. The track,
-// filled range and thumb are rect commands; a focused slider appends a focus
-// ring. The widget is display-list only, so it never calls a backend.
+/**
+ * A horizontal integer slider. `onChange` sees the new value after a pointer
+ * press or drag, or after an arrow key when the slider has focus. The track,
+ * filled range and thumb are rect commands; a focused slider appends a focus
+ * ring. The widget is display-list only, so it never calls a backend.
+ */
 class Slider extends Component implements contracts.Interactive {
   min: int;
   max: int;

@@ -1,14 +1,18 @@
-// `std.ui.widgets.Modal` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Modal` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// A modal dialog layer: a scrim, a centered card with a title and one child,
-// and an optional close button. Place it as `Window.withOverlay(modal, 0, 0)`
-// so it covers the content; while it is visible, focus traversal is trapped in
-// the modal. `onClose` runs for the close button, a click on the scrim when
-// `dismissible` is true, and `close()`. `close()` also hides the layer.
+/**
+ * A modal dialog layer: a scrim, a centered card with a title and one child,
+ * and an optional close button. Place it as `Window.withOverlay(modal, 0, 0)`
+ * so it covers the content; while it is visible, focus traversal is trapped in
+ * the modal. `onClose` runs for the close button, a click on the scrim when
+ * `dismissible` is true, and `close()`. `close()` also hides the layer.
+ */
 class Modal extends Component implements contracts.Interactive {
   title: string;
   child;

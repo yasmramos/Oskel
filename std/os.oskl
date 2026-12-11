@@ -1,19 +1,21 @@
-// Standard library: process and host operating system.
-//
-// Imported as `import std.os;` (qualified: `std.os.cwd`),
-// `import std.os.*;` (unqualified: `cwd`), `import std.os as os;` or
-// `import { cwd, chdir } from std.os;`.
-//
-// This module is the high-level OS facade. `platform()` and `arch()` are the
-// names of the engine that is running the program (the host on the VM, the
-// compile-time target under `oskel build`); `cwd`/`chdir` sit on top of
-// `std.fs.dir`, and `exit` is the process exit builtin. The lower-level,
-// target-independent primitives live in `std.sys`.
-//
-// `std.os` needs a process and a file system, so it is not a bare-metal
-// module. `std.sys` is the portable one. The command line stays the `args()`
-// builtin rather than a re-export: a Windows freestanding image has no argv,
-// so a re-export would make every import of this module fail there.
+/**
+ * Standard library: process and host operating system.
+ *
+ * Imported as `import std.os;` (qualified: `std.os.cwd`),
+ * `import std.os.*;` (unqualified: `cwd`), `import std.os as os;` or
+ * `import { cwd, chdir } from std.os;`.
+ *
+ * This module is the high-level OS facade. `platform()` and `arch()` are the
+ * names of the engine that is running the program (the host on the VM, the
+ * compile-time target under `oskel build`); `cwd`/`chdir` sit on top of
+ * `std.fs.dir`, and `exit` is the process exit builtin. The lower-level,
+ * target-independent primitives live in `std.sys`.
+ *
+ * `std.os` needs a process and a file system, so it is not a bare-metal
+ * module. `std.sys` is the portable one. The command line stays the `args()`
+ * builtin rather than a re-export: a Windows freestanding image has no argv,
+ * so a re-export would make every import of this module fail there.
+ */
 
 import std.fs.dir as _dir;
 

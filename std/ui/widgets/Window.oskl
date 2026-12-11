@@ -1,10 +1,14 @@
-// `std.ui.widgets.Window` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Window` is a class module: one file, one public class.
+ */
 
 import std.ui.layout as layout;
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// A top-level window. `child` is usually a column or a row.
+/**
+ * A top-level window. `child` is usually a column or a row.
+ */
 class Window extends Component {
   title: string;
   width: int;

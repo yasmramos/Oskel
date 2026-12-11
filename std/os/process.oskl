@@ -1,28 +1,30 @@
-// Standard library: child processes and the environment.
-//
-// Imported as `import std.os.process;` (qualified: `std.os.process.exec`),
-// `import std.os.process.*;` (unqualified: `exec`), `import std.os.process as
-// proc;` or `import { exec, env } from std.os.process;`.
-//
-// This module is the `extern "C"` surface of the C library, so it needs a host.
-// The development VM and a hosted `oskel build` have one; a freestanding image,
-// a bare-metal image and a WASM module do not, and `oskel build` refuses a
-// program that imports it by name -- `std.os.process requires a hosted binary;
-// add '--mode hosted'`, or `std.os.process is unavailable on WebAssembly; it
-// runs the host shell` -- with exit 65, never a mis-compiled image. The
-// requirement is recorded on the module itself, so the import decides, not
-// whichever symbol the lowerer happens to reach first. That is also why `std.os`
-// stays freestanding-safe and does not re-export this module.
-//
-// `exec` runs the host shell -- `/bin/sh -c` on Linux and macOS, `cmd /c` on
-// Windows -- so its argument is a *shell command line*, not a program plus an
-// argument vector. Quote every value with `shellQuote` before joining it, or a
-// path with a space silently becomes two arguments; `execArgs` does exactly
-// that and is what a tool should call.
-//
-// The environment is read-only: `env` answers `""` for a variable that is not
-// set, `hasEnv` tells that apart from a variable set to the empty string, and
-// `envOr` takes the fallback.
+/**
+ * Standard library: child processes and the environment.
+ *
+ * Imported as `import std.os.process;` (qualified: `std.os.process.exec`),
+ * `import std.os.process.*;` (unqualified: `exec`), `import std.os.process as
+ * proc;` or `import { exec, env } from std.os.process;`.
+ *
+ * This module is the `extern "C"` surface of the C library, so it needs a host.
+ * The development VM and a hosted `oskel build` have one; a freestanding image,
+ * a bare-metal image and a WASM module do not, and `oskel build` refuses a
+ * program that imports it by name -- `std.os.process requires a hosted binary;
+ * add '--mode hosted'`, or `std.os.process is unavailable on WebAssembly; it
+ * runs the host shell` -- with exit 65, never a mis-compiled image. The
+ * requirement is recorded on the module itself, so the import decides, not
+ * whichever symbol the lowerer happens to reach first. That is also why `std.os`
+ * stays freestanding-safe and does not re-export this module.
+ *
+ * `exec` runs the host shell -- `/bin/sh -c` on Linux and macOS, `cmd /c` on
+ * Windows -- so its argument is a *shell command line*, not a program plus an
+ * argument vector. Quote every value with `shellQuote` before joining it, or a
+ * path with a space silently becomes two arguments; `execArgs` does exactly
+ * that and is what a tool should call.
+ *
+ * The environment is read-only: `env` answers `""` for a variable that is not
+ * set, `hasEnv` tells that apart from a variable set to the empty string, and
+ * `envOr` takes the fallback.
+ */
 
 extern "C" {
   // The raw bindings, in C's own terms: `getenv` answers the value as a
@@ -45,12 +47,14 @@ fn _isWindows(): bool {
 
 // True when `name` is set, even to the empty string.
 @MustUse
+/// True when the environment variable is set.
 fn hasEnv(name: string): bool {
   return getenv(name) != nil;
 }
 
 // The value of `name`, or `""` when it is not set.
 @MustUse
+/// Returns the environment variable, or `nil` when it is unset.
 fn env(name: string): string {
   let value = getenv(name);
   if (value == nil) {
@@ -61,6 +65,7 @@ fn env(name: string): string {
 
 // The value of `name`, or `fallback` when it is not set.
 @MustUse
+/// Returns the environment variable, or `fallback` when it is unset.
 fn envOr(name: string, fallback: string): string {
   let value = getenv(name);
   if (value == nil) {
@@ -72,6 +77,7 @@ fn envOr(name: string, fallback: string): string {
 // The user's home directory: `HOME` on POSIX and `USERPROFILE` (or
 // `HOMEDRIVE` + `HOMEPATH`) on Windows; `""` when none is set.
 @MustUse
+/// Returns the home directory, or `nil` when the host does not report one.
 fn homeDir(): string {
   if (_isWindows()) {
     let profile = envOr("USERPROFILE", "");
@@ -86,6 +92,7 @@ fn homeDir(): string {
 // A directory for temporary files: the first of `TMPDIR`, `TMP` and `TEMP`
 // that is set; `/tmp` on POSIX and `.` on Windows when none is.
 @MustUse
+/// Returns the temporary directory.
 fn tmpDir(): string {
   let names = ["TMPDIR", "TMP", "TEMP"];
   for name in names {
@@ -100,6 +107,7 @@ fn tmpDir(): string {
 // The current user's name: `USER` on POSIX and `USERNAME` on Windows; `""`
 // when it is not set.
 @MustUse
+/// Returns the current user name, or `nil` when the host does not report one.
 fn userName(): string {
   return _isWindows() ? envOr("USERNAME", "") : envOr("USER", "");
 }
@@ -108,6 +116,7 @@ fn userName(): string {
 // reopens them around an embedded quote; `cmd.exe` puts it in double quotes and
 // doubles an embedded one, which is what the C runtime's argument parser undoes.
 @MustUse
+/// Quotes `text` for the host shell (`sh` or `cmd.exe`).
 fn shellQuote(text: string): string {
   if (_isWindows()) {
     var out = "\"";
@@ -135,6 +144,7 @@ fn shellQuote(text: string): string {
 // C `system` status packs a signal death and an exit code, and `exec` decodes
 // both, so a killed child reads as `128 + signal` the way a shell reports it.
 // `-1` means the shell itself could not be started.
+/// Runs `command` through the shell and returns its exit code.
 fn exec(command: string): int {
   let status = system(command);
   // The ABI may hand `-1` back sign-extended or zero-extended.
@@ -153,6 +163,7 @@ fn exec(command: string): int {
 
 // Runs `program` with `args`, each argument quoted so the shell passes it
 // through unchanged, and answers its exit code.
+/// Runs `program` with `args` without a shell and returns its exit code.
 fn execArgs(program: string, args: array): int {
   let parts = [];
   parts.push(shellQuote(program));

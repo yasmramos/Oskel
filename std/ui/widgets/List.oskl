@@ -1,13 +1,17 @@
-// `std.ui.widgets.List` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.List` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// A vertical list of strings. A click selects a row, and the arrow keys move
-// the selection while the list has focus; `onSelect` sees the new index.
-// Selected and hovered rows paint a background rectangle, and the rows are text
-// commands, so a list works inside a `Scroll` without a backend change.
+/**
+ * A vertical list of strings. A click selects a row, and the arrow keys move
+ * the selection while the list has focus; `onSelect` sees the new index.
+ * Selected and hovered rows paint a background rectangle, and the rows are text
+ * commands, so a list works inside a `Scroll` without a backend change.
+ */
 class List extends Component implements contracts.Interactive {
   items: array;
   selected: int;

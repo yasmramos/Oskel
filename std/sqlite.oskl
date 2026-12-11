@@ -1,39 +1,41 @@
-// Standard library: SQLite3.
-//
-// Imported as `import std.sqlite;` (qualified: `sqlite.Database`),
-// `import std.sqlite.*;` (unqualified: `Database`), `import std.sqlite as db;`
-// or `import { Database } from std.sqlite;`.
-//
-// The low-level C declarations live in `std/internal/sqlite_bindings.oskl`,
-// which `bindgen` generates from `bindings/sqlite/sqlite3_subset.h`. This
-// module is the hand-written layer over them: a `Database` class and a
-// `Statement` class over the portable primitive surface (maps, arrays,
-// closures, `defer` and `pcall`).
-//
-//   let db = sqlite.Database(":memory:");
-//   db.exec("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT)");
-//   db.run("INSERT INTO people (name) VALUES (?)", "Ada");
-//   for row in db.query("SELECT id, name FROM people") {
-//     print(row.id, row.name);
-//   }
-//   db.close();
-//
-// A parameter is positional (`?`). The wrapper binds an `int`/`bool` as an
-// INTEGER, a `float`/`double` as a REAL, a `string` as TEXT, `nil` as NULL and
-// an array of bytes (`0..255`) as a BLOB. A column comes back as an `int`, a
-// `double`, a `string`, an array of bytes for a BLOB, or `nil`.
-//
-// `query` returns every row as a map from the column name to the value; a
-// duplicate column name keeps the last one. `run` returns
-// `{changes, lastInsertRowId}` and expects a statement that produces no rows.
-// `prepare` returns a `Statement` for a step-by-step loop; `defer` its
-// `finalize` (or use `query`/`run`, which do it for you).
-//
-// SQLite is a host library. The development engine links it when CMake finds
-// it; a native binary needs `oskel build --mode hosted --link-lib sqlite3`.
-// The freestanding image has no host, so a used `sqlite3_*` symbol is a build
-// error there, and WebAssembly has no SQLite binding at all. The module is
-// therefore VM/AOT-hosted only; it is not part of the portable surface.
+/**
+ * Standard library: SQLite3.
+ *
+ * Imported as `import std.sqlite;` (qualified: `sqlite.Database`),
+ * `import std.sqlite.*;` (unqualified: `Database`), `import std.sqlite as db;`
+ * or `import { Database } from std.sqlite;`.
+ *
+ * The low-level C declarations live in `std/internal/sqlite_bindings.oskl`,
+ * which `bindgen` generates from `bindings/sqlite/sqlite3_subset.h`. This
+ * module is the hand-written layer over them: a `Database` class and a
+ * `Statement` class over the portable primitive surface (maps, arrays,
+ * closures, `defer` and `pcall`).
+ *
+ *   let db = sqlite.Database(":memory:");
+ *   db.exec("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT)");
+ *   db.run("INSERT INTO people (name) VALUES (?)", "Ada");
+ *   for row in db.query("SELECT id, name FROM people") {
+ *     print(row.id, row.name);
+ *   }
+ *   db.close();
+ *
+ * A parameter is positional (`?`). The wrapper binds an `int`/`bool` as an
+ * INTEGER, a `float`/`double` as a REAL, a `string` as TEXT, `nil` as NULL and
+ * an array of bytes (`0..255`) as a BLOB. A column comes back as an `int`, a
+ * `double`, a `string`, an array of bytes for a BLOB, or `nil`.
+ *
+ * `query` returns every row as a map from the column name to the value; a
+ * duplicate column name keeps the last one. `run` returns
+ * `{changes, lastInsertRowId}` and expects a statement that produces no rows.
+ * `prepare` returns a `Statement` for a step-by-step loop; `defer` its
+ * `finalize` (or use `query`/`run`, which do it for you).
+ *
+ * SQLite is a host library. The development engine links it when CMake finds
+ * it; a native binary needs `oskel build --mode hosted --link-lib sqlite3`.
+ * The freestanding image has no host, so a used `sqlite3_*` symbol is a build
+ * error there, and WebAssembly has no SQLite binding at all. The module is
+ * therefore VM/AOT-hosted only; it is not part of the portable surface.
+ */
 
 import std.internal.sqlite_bindings as sqlite3;
 
@@ -45,13 +47,21 @@ extern "C" {
 }
 
 // Re-export the result and column codes a caller needs.
+/// The success result code.
 let SQLITE_OK = sqlite3.SQLITE_OK;
+/// A row is available.
 let SQLITE_ROW = sqlite3.SQLITE_ROW;
+/// The statement finished.
 let SQLITE_DONE = sqlite3.SQLITE_DONE;
+/// The INTEGER column type.
 let SQLITE_INTEGER = sqlite3.SQLITE_INTEGER;
+/// The FLOAT column type.
 let SQLITE_FLOAT = sqlite3.SQLITE_FLOAT;
+/// The TEXT column type.
 let SQLITE_TEXT = sqlite3.SQLITE_TEXT;
+/// The BLOB column type.
 let SQLITE_BLOB = sqlite3.SQLITE_BLOB;
+/// The NULL column type.
 let SQLITE_NULL = sqlite3.SQLITE_NULL;
 
 // SQLite compares the text/blob destructor against this cast; `bindgen` cannot
@@ -91,12 +101,15 @@ fn _open(path: string, flags: int): any {
   return handle;
 }
 
-// A connection. `Database(path)` opens read-write and creates the file;
-// `Database({path: path, flags: flags})` passes `sqlite3_open_v2` flags.
+/**
+ * A connection. `Database(path)` opens read-write and creates the file;
+ * `Database({path: path, flags: flags})` passes `sqlite3_open_v2` flags.
+ */
 class Database {
   handle: ptr;
   path: string;
 
+  /// Opens the database named in the options map (`path` or `:memory:`).
   fn init(options: any) {
     var path = options;
     var flags = sqlite3.SQLITE_OPEN_READWRITE | sqlite3.SQLITE_OPEN_CREATE;
@@ -114,6 +127,7 @@ class Database {
   }
 
   // The last error message, or "database is closed".
+  /// Returns the last error message.
   fn error(): string {
     if (self.handle == nil) {
       return "database is closed";
@@ -123,6 +137,7 @@ class Database {
 
   // Runs one or more statements and returns the number of changed rows. Use
   // `query` for a SELECT; `exec` discards every row.
+  /// Runs one or more statements and returns the result code.
   fn exec(sql: string): int {
     if (self.handle == nil) {
       panic("sqlite: exec on a closed database");
@@ -136,11 +151,13 @@ class Database {
   }
 
   // Prepares a statement. The caller owns it and must call `finalize`.
+  /// Prepares a statement and returns the native handle.
   fn prepare(sql: string): any {
     return Statement(self, sql);
   }
 
   // Runs a statement that produces rows and returns every row as a map.
+  /// Runs a query and returns its rows as maps.
   fn query(sql: string, params...): array {
     let stmt = Statement(self, sql);
     defer { stmt.finalize(); }
@@ -160,6 +177,7 @@ class Database {
   }
 
   // Runs a statement that produces no rows and returns the change summary.
+  /// Runs a statement and returns `{changes, lastInsertRowId}`.
   fn run(sql: string, params...): map {
     let stmt = Statement(self, sql);
     defer { stmt.finalize(); }
@@ -172,6 +190,7 @@ class Database {
   }
 
   // Runs `body` inside BEGIN/COMMIT; a panic rolls back and is re-raised.
+  /// Runs `body` inside a transaction, committing or rolling back.
   fn transaction(body: function): any {
     self.exec("BEGIN");
     let result = pcall(body);
@@ -187,37 +206,45 @@ class Database {
   }
 
   // Rows changed by the most recent INSERT/UPDATE/DELETE.
+  /// Returns the rows changed by the last statement.
   fn changes(): int {
     return sqlite3.sqlite3_changes(self.handle);
   }
 
   // Rows changed since the connection opened.
+  /// Returns the rows changed since the connection opened.
   fn totalChanges(): int {
     return sqlite3.sqlite3_total_changes(self.handle);
   }
 
   // The rowid of the most recent successful INSERT.
+  /// Returns the rowid of the last insert.
   fn lastInsertRowId(): int {
     return sqlite3.sqlite3_last_insert_rowid(self.handle);
   }
 
   // The SQLite library version, for example "3.45.1".
+  /// Returns the SQLite version text.
   fn version(): string {
     return cstr(sqlite3.sqlite3_libversion());
   }
 
+  /// Returns the SQLite version number.
   fn versionNumber(): int {
     return sqlite3.sqlite3_libversion_number();
   }
 
+  /// Sets the busy timeout in milliseconds and returns the previous one.
   fn busyTimeout(ms: int): int {
     return sqlite3.sqlite3_busy_timeout(self.handle, ms);
   }
 
+  /// True when no transaction is open.
   fn autocommit(): bool {
     return sqlite3.sqlite3_get_autocommit(self.handle) != 0;
   }
 
+  /// Returns the last extended result code.
   fn errcode(): int {
     return sqlite3.sqlite3_errcode(self.handle);
   }
@@ -244,8 +271,10 @@ class Database {
   }
 }
 
-// A prepared statement. Prefer `Database.query`/`run`; use this when the
-// rows need to be processed one at a time or the statement is reused.
+/**
+ * A prepared statement. Prefer `Database.query`/`run`; use this when the
+ * rows need to be processed one at a time or the statement is reused.
+ */
 class Statement {
   db;
   handle: ptr;

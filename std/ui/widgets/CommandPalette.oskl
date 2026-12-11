@@ -1,13 +1,17 @@
-// `std.ui.widgets.CommandPalette` is a class module: one file, one public
-// class.
+/**
+ * `std.ui.widgets.CommandPalette` is a class module: one file, one public
+ * class.
+ */
 
 import std.ui.widgets.TextField as TextField;
 import std.ui.widgets.internal as internal;
 
-// A searchable command sheet over the viewport. Put it in
-// `Window.withOverlay(palette, 0, 0)`; `show()` opens it with an empty query,
-// text input filters `commands`, and Return or a row click runs the highlighted
-// command through `onRun(command)`. Each command is `{label, hint?, disabled?}`.
+/**
+ * A searchable command sheet over the viewport. Put it in
+ * `Window.withOverlay(palette, 0, 0)`; `show()` opens it with an empty query,
+ * text input filters `commands`, and Return or a row click runs the highlighted
+ * command through `onRun(command)`. Each command is `{label, hint?, disabled?}`.
+ */
 class CommandPalette extends TextField {
   commands: array = [];
   filtered: array = [];

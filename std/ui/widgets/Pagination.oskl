@@ -1,12 +1,16 @@
-// `std.ui.widgets.Pagination` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Pagination` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// A page selector: previous, one button per page and next. A click selects the
-// page under the pointer, Left/Right (or Up/Down) move one page while focused
-// and Home/End jump to the ends. `onChange(page)` runs on every change.
+/**
+ * A page selector: previous, one button per page and next. A click selects the
+ * page under the pointer, Left/Right (or Up/Down) move one page while focused
+ * and Home/End jump to the ends. `onChange(page)` runs on every change.
+ */
 class Pagination extends Component implements contracts.Interactive {
   page: int;
   pageCount: int;

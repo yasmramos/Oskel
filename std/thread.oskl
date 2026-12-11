@@ -1,30 +1,32 @@
-// Standard library: OS threads, mutexes and channels (PHASE 15.1).
-//
-//   import std.thread;
-//
-//   let mutex = thread.Mutex();
-//   let t = thread.start(() => mutex.with(() => 1));
-//   print(t.join());          // 1
-//
-// These are real system threads, not the cooperative tasks of `async fn`.
-// Every worker shares the program's heap and global table, exactly like a
-// Java thread shares the JVM heap; there is no global interpreter lock, so
-// two workers can run at the same time.
-//
-// Sharing mutable state is the programmer's responsibility, as it is in Java:
-// a `Mutex` (or a `Channel`) is the synchronization point. The runtime makes
-// the value graph safe to move between threads (atomic reference counts) and
-// keeps the cycle collector quiescent while workers are alive, so a worker
-// can allocate freely; cycles created by workers are reclaimed after the last
-// join. An unsynchronized write to the same array, map or global from two
-// workers is a data race and remains a program error.
-//
-// The hosted AOT backend has the whole surface (PHASE 15.2a-c): `start`,
-// `startWith`, `join`, `isAlive`, `currentId`, `pause` and `yieldNow` work on a
-// real OS thread, `Mutex` is a real OS mutex and `Channel` is a real OS queue
-// behind a mutex and a condition variable, so a sender parks on a full channel
-// and a receiver on an empty one. A freestanding or WASM image rejects the
-// module with a dedicated message.
+/**
+ * Standard library: OS threads, mutexes and channels (PHASE 15.1).
+ *
+ *   import std.thread;
+ *
+ *   let mutex = thread.Mutex();
+ *   let t = thread.start(() => mutex.with(() => 1));
+ *   print(t.join());          // 1
+ *
+ * These are real system threads, not the cooperative tasks of `async fn`.
+ * Every worker shares the program's heap and global table, exactly like a
+ * Java thread shares the JVM heap; there is no global interpreter lock, so
+ * two workers can run at the same time.
+ *
+ * Sharing mutable state is the programmer's responsibility, as it is in Java:
+ * a `Mutex` (or a `Channel`) is the synchronization point. The runtime makes
+ * the value graph safe to move between threads (atomic reference counts) and
+ * keeps the cycle collector quiescent while workers are alive, so a worker
+ * can allocate freely; cycles created by workers are reclaimed after the last
+ * join. An unsynchronized write to the same array, map or global from two
+ * workers is a data race and remains a program error.
+ *
+ * The hosted AOT backend has the whole surface (PHASE 15.2a-c): `start`,
+ * `startWith`, `join`, `isAlive`, `currentId`, `pause` and `yieldNow` work on a
+ * real OS thread, `Mutex` is a real OS mutex and `Channel` is a real OS queue
+ * behind a mutex and a condition variable, so a sender parks on a full channel
+ * and a receiver on an empty one. A freestanding or WASM image rejects the
+ * module with a dedicated message.
+ */
 
 // Capture the host bindings when the module loads. A program-level global with
 // one of these names would otherwise shadow the builtin inside the module,
@@ -47,27 +49,33 @@ let _str = str;
 let _pcall = pcall;
 let _panic = panic;
 
-// A handle to a running OS thread. `join` blocks the calling thread until the
-// worker returns (or raises); the returned value is the worker's result, or an
-// error value when the worker failed.
+/**
+ * A handle to a running OS thread. `join` blocks the calling thread until the
+ * worker returns (or raises); the returned value is the worker's result, or an
+ * error value when the worker failed.
+ */
 class Thread {
   _id;
   _joined;
 
+  /// Wraps a thread id (the runtime calls this).
   fn init(id: int): void {
     self._id = id;
     self._joined = false;
   }
 
+  /// Returns the worker id.
   fn id(): int {
     return self._id;
   }
 
+  /// True while the worker runs.
   fn isAlive(): bool {
     if (self._joined) return false;
     return _threadIsAlive(self._id);
   }
 
+  /// Waits for the worker and returns its result.
   fn join(): any {
     if (self._joined) {
       return _error("thread " + _str(self._id) + " was already joined");
@@ -77,22 +85,28 @@ class Thread {
   }
 }
 
-// A mutual-exclusion lock. `with` releases it even when the body raises.
+/**
+ * A mutual-exclusion lock. `with` releases it even when the body raises.
+ */
 class Mutex {
   _id;
 
+  /// Creates an unlocked mutex.
   fn init(): void {
     self._id = _mutexCreate();
   }
 
+  /// Acquires the mutex, blocking while another thread holds it.
   fn lock(): void {
     _mutexLock(self._id);
   }
 
+  /// Releases the mutex.
   fn unlock(): void {
     _mutexUnlock(self._id);
   }
 
+  /// Runs `body` while holding the mutex and returns its result.
   fn with(body: fn(): any): any {
     self.lock();
     // `defer` runs when a `try` propagates an error value, not when a runtime
@@ -108,45 +122,56 @@ class Mutex {
   }
 }
 
-// A FIFO channel. A capacity of 0 is unbounded; a positive capacity blocks
-// `send` while the queue is full. `receive` blocks until a value is available;
-// after `close`, it returns the queued values and then an error value.
+/**
+ * A FIFO channel. A capacity of 0 is unbounded; a positive capacity blocks
+ * `send` while the queue is full. `receive` blocks until a value is available;
+ * after `close`, it returns the queued values and then an error value.
+ */
 class Channel {
   _id;
 
+  /// Creates a channel; `capacity` 0 is unbounded.
   fn init(capacity: int): void {
     self._id = _channelCreate(capacity);
   }
 
+  /// Sends `value`, parking while a bounded channel is full.
   fn send(value: any): void {
     _channelSend(self._id, value);
   }
 
+  /// Receives the next value, parking while the channel is empty.
   fn receive(): any {
     return _channelReceive(self._id);
   }
 
+  /// Closes the channel; a drained receiver gets an error value.
   fn close(): void {
     _channelClose(self._id);
   }
 }
 
-// A shared value whose read-modify-write operations are serialized. The
-// implementation uses a mutex, so the operations are atomic on both engines;
-// it is not a lock-free atomic and is not meant for a tight numeric loop.
+/**
+ * A shared value whose read-modify-write operations are serialized. The
+ * implementation uses a mutex, so the operations are atomic on both engines;
+ * it is not a lock-free atomic and is not meant for a tight numeric loop.
+ */
 class Atomic {
   _mutex: Mutex;
   _value: any;
 
+  /// Creates an atomic holding `value`.
   fn init(value: any): void {
     self._mutex = Mutex();
     self._value = value;
   }
 
+  /// Returns the current value.
   fn load(): any {
     return self._mutex.with(() => self._value);
   }
 
+  /// Replaces the value.
   fn store(value: any): void {
     self._mutex.with(() => {
       self._value = value;
@@ -154,6 +179,7 @@ class Atomic {
   }
 
   // Stores `value` and returns the previous one.
+  /// Replaces the value and returns the previous one.
   fn exchange(value: any): any {
     return self._mutex.with(() => {
       let previous = self._value;
@@ -164,6 +190,7 @@ class Atomic {
 
   // Stores `replacement` only when the current value equals `expected`, and
   // returns the value that was current before the call.
+  /// Replaces the value when it still equals `expected`; returns the previous value.
   fn compareExchange(expected: any, replacement: any): any {
     return self._mutex.with(() => {
       let previous = self._value;
@@ -174,6 +201,7 @@ class Atomic {
     });
   }
 
+  /// Adds `delta` and returns the previous value.
   fn add(delta: any): any {
     return self._mutex.with(() => {
       self._value = self._value + delta;
@@ -181,6 +209,7 @@ class Atomic {
     });
   }
 
+  /// Subtracts `delta` and returns the previous value.
   fn sub(delta: any): any {
     return self._mutex.with(() => {
       self._value = self._value - delta;
@@ -188,28 +217,33 @@ class Atomic {
     });
   }
 
+  /// Adds one and returns the previous value.
   fn increment(): any {
     return self.add(1);
   }
 
+  /// Subtracts one and returns the previous value.
   fn decrement(): any {
     return self.sub(1);
   }
 }
 
-// A condition variable over a `Mutex`. `wait(lock)` releases `lock`, parks the
-// caller until a matching `signal`/`broadcast`, and reacquires `lock` before it
-// returns. The caller must hold `lock` when it calls `wait`.
-//
-// The queue is a `Channel`: a signal posts a generation token and a waiter
-// accepts only a token newer than the generation it saw when it registered, so
-// a token left by an earlier broadcast cannot wake a later waiter spuriously.
+/**
+ * A condition variable over a `Mutex`. `wait(lock)` releases `lock`, parks the
+ * caller until a matching `signal`/`broadcast`, and reacquires `lock` before it
+ * returns. The caller must hold `lock` when it calls `wait`.
+ *
+ * The queue is a `Channel`: a signal posts a generation token and a waiter
+ * accepts only a token newer than the generation it saw when it registered, so
+ * a token left by an earlier broadcast cannot wake a later waiter spuriously.
+ */
 class Condition {
   _guard: Mutex;
   _waiters: int;
   _generation: int;
   _signals: Channel;
 
+  /// Creates a condition variable.
   fn init(): void {
     self._guard = Mutex();
     self._waiters = 0;
@@ -217,6 +251,7 @@ class Condition {
     self._signals = Channel(0);
   }
 
+  /// Releases `lock`, parks until signalled and reacquires it.
   fn wait(lock: Mutex): void {
     let generation = self._guard.with(() => {
       self._waiters = self._waiters + 1;
@@ -236,6 +271,7 @@ class Condition {
     });
   }
 
+  /// Wakes one waiter.
   fn signal(): void {
     self._guard.with(() => {
       if (self._waiters > 0) {
@@ -245,6 +281,7 @@ class Condition {
     });
   }
 
+  /// Wakes every waiter.
   fn broadcast(): void {
     self._guard.with(() => {
       var remaining = self._waiters;
@@ -257,9 +294,11 @@ class Condition {
   }
 }
 
-// A readers-writer lock. Readers run concurrently; a writer runs alone and a
-// waiting writer blocks new readers so it cannot starve. `withRead` and
-// `withWrite` release the lock even when the body raises.
+/**
+ * A readers-writer lock. Readers run concurrently; a writer runs alone and a
+ * waiting writer blocks new readers so it cannot starve. `withRead` and
+ * `withWrite` release the lock even when the body raises.
+ */
 class RwLock {
   _guard: Mutex;
   _changed: Condition;
@@ -267,6 +306,7 @@ class RwLock {
   _writer: bool;
   _waitingWriters: int;
 
+  /// Creates an unlocked reader-writer lock.
   fn init(): void {
     self._guard = Mutex();
     self._changed = Condition();
@@ -275,6 +315,7 @@ class RwLock {
     self._waitingWriters = 0;
   }
 
+  /// Acquires the lock for reading.
   fn readLock(): void {
     self._guard.lock();
     while (self._writer || self._waitingWriters > 0) {
@@ -284,6 +325,7 @@ class RwLock {
     self._guard.unlock();
   }
 
+  /// Releases a read lock.
   fn readUnlock(): void {
     self._guard.lock();
     self._readers = self._readers - 1;
@@ -293,6 +335,7 @@ class RwLock {
     self._guard.unlock();
   }
 
+  /// Acquires the lock for writing.
   fn writeLock(): void {
     self._guard.lock();
     self._waitingWriters = self._waitingWriters + 1;
@@ -304,6 +347,7 @@ class RwLock {
     self._guard.unlock();
   }
 
+  /// Releases a write lock.
   fn writeUnlock(): void {
     self._guard.lock();
     self._writer = false;
@@ -311,6 +355,7 @@ class RwLock {
     self._guard.unlock();
   }
 
+  /// Runs `body` under a read lock and returns its result.
   fn withRead(body: fn(): any): any {
     self.readLock();
     let result = _pcall(body);
@@ -321,6 +366,7 @@ class RwLock {
     return result.value;
   }
 
+  /// Runs `body` under a write lock and returns its result.
   fn withWrite(body: fn(): any): any {
     self.writeLock();
     let result = _pcall(body);
@@ -334,31 +380,37 @@ class RwLock {
 
 // Starts `body` on a new OS thread. The closure shares the program's globals
 // and heap; pass its inputs through `startWith` when they are not captured.
+/// Starts `body` on a new OS thread and returns its `Thread`.
 fn start(body: fn(): any): Thread {
   return Thread(_threadStart(body, []));
 }
 
+/// Starts `body` with `args` on a new OS thread.
 fn startWith(body: fn(): any, args: array): Thread {
   return Thread(_threadStart(body, args));
 }
 
 // Yields the CPU to another runnable thread.
+/// Yields the processor to another runnable thread.
 fn yieldNow(): void {
   _threadYield();
 }
 
 // Sleeps the calling thread for `ms` milliseconds (0 just yields).
+/// Sleeps the current thread for `ms` milliseconds.
 fn pause(ms: int): void {
   _threadSleep(ms);
 }
 
 // A stable identifier for the calling OS thread.
+/// Returns the current thread id.
 fn currentId(): int {
   return _threadCurrentId();
 }
 
 // Joins every thread in `threads` when the surrounding block exits, including
 // when it exits through a raised error, and returns the same array.
+/// Joins every thread in `threads` and returns their results.
 fn scope(threads: array): array {
   defer {
     var i = 0;

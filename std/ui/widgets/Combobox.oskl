@@ -1,13 +1,17 @@
-// `std.ui.widgets.Combobox` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Combobox` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.TextField as TextField;
 import std.ui.widgets.internal as internal;
 
-// An editable text field with a filtered suggestion list. Typing filters the
-// options; a click on a row, Return on the highlighted row or `selectOption`
-// commits it and calls `onChange(value)`. A click on the header or `activate`
-// opens and closes the list. It inherits the whole `TextField` editing,
-// selection, clipboard and IME surface.
+/**
+ * An editable text field with a filtered suggestion list. Typing filters the
+ * options; a click on a row, Return on the highlighted row or `selectOption`
+ * commits it and calls `onChange(value)`. A click on the header or `activate`
+ * opens and closes the list. It inherits the whole `TextField` editing,
+ * selection, clipboard and IME surface.
+ */
 class Combobox extends TextField {
   options: array;
   filtered: array = [];

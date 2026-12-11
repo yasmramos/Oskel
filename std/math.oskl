@@ -1,44 +1,66 @@
-// Standard library: math.
-//
-// Imported as `import std.math;` (qualified: `std.math.sqrt`),
-// `import std.math.*;` (unqualified: `sqrt`), or
-// `import { sqrt, pow } from std.math;` (selective).
-//
-// A leading underscore marks a binding private: `_helper` below is not part
-// of the module's public surface and is not exported.
-//
-// The primitives that need C++ (libm) are declared `native fn`: the name binds
-// to the host function of the same name, and the signature is checked at the
-// call site. Everything that can be written in Oskel (abs, min, max, clamp) is
-// plain Oskel, so the standard library is mostly Oskel.
+/**
+ * Standard library: math.
+ *
+ * Imported as `import std.math;` (qualified: `std.math.sqrt`),
+ * `import std.math.*;` (unqualified: `sqrt`), or
+ * `import { sqrt, pow } from std.math;` (selective).
+ *
+ * A leading underscore marks a binding private: `_helper` below is not part
+ * of the module's public surface and is not exported.
+ *
+ * The primitives that need C++ (libm) are declared `native fn`: the name binds
+ * to the host function of the same name, and the signature is checked at the
+ * call site. Everything that can be written in Oskel (abs, min, max, clamp) is
+ * plain Oskel, so the standard library is mostly Oskel.
+ */
 
 native fn sqrt(x: double): double;
+/// Raises `base` to `exponent`.
 native fn pow(base: double, exponent: double): double;
+/// Returns the sine of `x`, in radians.
 native fn sin(x: double): double;
+/// Returns the cosine of `x`, in radians.
 native fn cos(x: double): double;
+/// Returns the tangent of `x`, in radians.
 native fn tan(x: double): double;
+/// Returns the natural logarithm of `x`.
 native fn log(x: double): double;
+/// Returns `e` raised to `x`.
 native fn exp(x: double): double;
+/// Rounds `x` down to the nearest integer, as a `double`.
 native fn floor(x: double): double;
+/// Rounds `x` up to the nearest integer, as a `double`.
 native fn ceil(x: double): double;
+/// Rounds `x` to the nearest integer, as a `double` (halves away from zero).
 native fn round(x: double): double;
 
+/// The ratio of a circle circumference to its diameter.
 const PI = 3.141592653589793;
+/// Euler's number, the base of the natural logarithm.
 const E = 2.718281828459045;
+/// A full turn in radians (`2 * PI`).
 const TAU: double = 2.0 * PI;
+/// Multiplier from degrees to radians (`PI / 180`).
 const DEGREES_TO_RADIANS: double = 0.017453292519943295;
+/// Multiplier from radians to degrees (`180 / PI`).
 const RADIANS_TO_DEGREES: double = 57.29577951308232;
+/// The natural logarithm of 2.
 const LN2: double = 0.6931471805599453;
+/// The natural logarithm of 10.
 const LN10: double = 2.302585092994046;
 
 // `double("inf")`/`double("nan")` are the only spellings the language has for
 // them, so the constants are module-level values rather than `const`s.
+/// Positive infinity.
 let INFINITY: double = double("inf");
+/// A quiet NaN.
 let NAN: double = double("nan");
+/// Returns the absolute value of `x`, keeping its type (`int` or `double`).
 fn abs(x: any): any {
   return x < 0 ? -x : x;
 }
 
+/// Returns the smallest of the arguments.
 fn min(first: any, rest: any...): any {
   var best = first;
   for x in rest {
@@ -49,6 +71,7 @@ fn min(first: any, rest: any...): any {
   return best;
 }
 
+/// Returns the largest of the arguments.
 fn max(first: any, rest: any...): any {
   var best = first;
   for x in rest {
@@ -59,19 +82,23 @@ fn max(first: any, rest: any...): any {
   return best;
 }
 
+/// Limits `x` to the inclusive range `[lo, hi]`.
 fn clamp(x: any, lo: any, hi: any): any {
   return min(max(x, lo), hi);
 }
 
+/// Converts an angle in degrees to radians.
 fn toRadians(angdeg: double): double {
   return angdeg * DEGREES_TO_RADIANS;
 }
 
+/// Converts an angle in radians to degrees.
 fn toDegrees(angrad: double) : double{
     return angrad * RADIANS_TO_DEGREES;
 }
 
 // The sign of `x`: -1, 0 or 1.
+/// Returns `-1`, `0` or `1` for a negative, zero or positive `x`.
 @MustUse
 fn sign(x: any): int {
   if (x > 0) {
@@ -84,30 +111,35 @@ fn sign(x: any): int {
 }
 
 // Base-2 logarithm; a non-positive value is the same error as `log`.
+/// Returns the base-2 logarithm of `x`.
 @MustUse
 fn log2(x: double): double {
   return log(x) / LN2;
 }
 
 // Base-10 logarithm; a non-positive value is the same error as `log`.
+/// Returns the base-10 logarithm of `x`.
 @MustUse
 fn log10(x: double): double {
   return log(x) / LN10;
 }
 
 // The length of the hypotenuse, `sqrt(x*x + y*y)`.
+/// Returns `sqrt(x * x + y * y)` without intermediate overflow.
 @MustUse
 fn hypot(x: double, y: double): double {
   return sqrt(x * x + y * y);
 }
 
 // Linear interpolation: `a` at `t == 0`, `b` at `t == 1`.
+/// Linearly interpolates from `a` to `b` by `t` (`t = 0` is `a`, `t = 1` is `b`).
 @MustUse
 fn lerp(a: double, b: double, t: double): double {
   return a + (b - a) * t;
 }
 
 // True when `a` and `b` are within `epsilon` of each other.
+/// True when `a` and `b` differ by at most `epsilon`.
 @MustUse
 fn approxEqual(a: double, b: double, epsilon: double): bool {
   let d = a - b;
@@ -115,24 +147,28 @@ fn approxEqual(a: double, b: double, epsilon: double): bool {
 }
 
 // True for a NaN.
+/// True when `x` is NaN.
 @MustUse
 fn isNaN(x: double): bool {
   return x != x;
 }
 
 // True for a finite number (neither NaN nor an infinity).
+/// True when `x` is neither infinite nor NaN.
 @MustUse
 fn isFinite(x: double): bool {
   return x == x && x != INFINITY && x != -INFINITY;
 }
 
 // True for `+inf` or `-inf`.
+/// True when `x` is positive or negative infinity.
 @MustUse
 fn isInfinite(x: double): bool {
   return x == INFINITY || x == -INFINITY;
 }
 
 // `x` rounded to `digits` decimal places.
+/// Rounds `x` to `digits` decimal places.
 @MustUse
 fn roundTo(x: double, digits: int): double {
   if (digits < 0) {
@@ -143,6 +179,7 @@ fn roundTo(x: double, digits: int): double {
 }
 
 // The greatest common divisor of two integers (always non-negative).
+/// Returns the greatest common divisor of `a` and `b`.
 @MustUse
 fn gcd(a: int, b: int): int {
   var x = a < 0 ? -a : a;
@@ -157,6 +194,7 @@ fn gcd(a: int, b: int): int {
 
 // The least common multiple of two integers (non-negative; `0` when either is
 // zero).
+/// Returns the least common multiple of `a` and `b`.
 @MustUse
 fn lcm(a: int, b: int): int {
   if (a == 0 || b == 0) {

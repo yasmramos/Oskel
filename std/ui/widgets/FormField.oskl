@@ -1,10 +1,14 @@
-// `std.ui.widgets.FormField` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.FormField` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Column as Column;
 import std.ui.widgets.Text as Text;
 
-// A labelled form row: a 12 px label above its child with a 6 px gap.
-// `withGap` changes the gap; it is a plain container and takes no focus.
+/**
+ * A labelled form row: a 12 px label above its child with a 6 px gap.
+ * `withGap` changes the gap; it is a plain container and takes no focus.
+ */
 class FormField extends Column {
   label: string;
   content;
