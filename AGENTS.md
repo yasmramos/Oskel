@@ -798,6 +798,18 @@ what is not true rather than reporting it as a caveat:
   the counts are the metric of record here.
   `tests/native_build_int_const_operand.oskl` pins both operand positions, the
   imm32 and register forms, the refusals, the slow path and the carry.
+  The fold reaches **every scalar type** (`int`, `bool`, `nil`, `float`,
+  `double`) and the consumers that read one value rather than a pair: `RETURN`,
+  `SETTABLE` (both the index and the member form), `SETGLOBAL` and `MOVE`, which
+  is where most of it lands -- 108 633 `LOADK`+`RETURN` and 60 928
+  `LOADK`+`SETTABLE` in the fixture corpus. A string keeps its `LOADK` (its
+  bytes are a label the definition emits), and a constant in an argument window
+  or an interpolation keeps its slot (the window and the concat chain read
+  slots). Measured over the 218 AOT fixtures against `main`: 375 050
+  instructions and 1 019 536 bytes of `.text` fewer, no image larger. The
+  consumer checks the folded register (`foldedOperand(folded, instr.a)`), which
+  is what caught a `memberSet` branch that skipped the `LOADK` without
+  consuming it. Fixture: `tests/native_build_typed_constants.oskl`.
 - `ADD`/`SUB`/`MUL` leave their result in **rdi:rsi**, the pair every binary
   helper takes its left operand in, and `lowerInstruction` carries the slot it
   wrote to the next instruction when the instructions in between are

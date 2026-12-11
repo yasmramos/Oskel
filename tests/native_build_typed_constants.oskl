@@ -1,0 +1,119 @@
+// `LOADK` of a scalar constant immediately before its only consumer folds the
+// constant into the consumer, for every type the emitter can materialize as an
+// immediate: `return <const>`, `map.key = <const>`, `arr[i] = <const>`, a
+// constant moved into a local and a global initializer. The VM and the AOT
+// image must print the same text, so a wrong tag or payload shows up here.
+//
+// A constant in an argument window or an interpolation stays in its slot (the
+// window and the concat chain read slots), which is why the prints below use
+// both shapes: the fold must not disturb them.
+
+fn retInt(): int {
+  return 42;
+}
+
+fn retNegative(): int {
+  return -7;
+}
+
+fn retWide(): int {
+  return 5000000000;
+}
+
+fn retBool(): bool {
+  return true;
+}
+
+fn retFalse(): bool {
+  return false;
+}
+
+fn retNil(): any {
+  return nil;
+}
+
+fn retDouble(): double {
+  return 2.5;
+}
+
+fn retTinyDouble(): double {
+  return 1.0e-300;
+}
+
+fn retHugeDouble(): double {
+  return 1.0e300;
+}
+
+fn retNegativeZero(): double {
+  return -0.0;
+}
+
+fn fieldSet(): map {
+  let m = {};
+  m.count = 3;
+  m.flag = true;
+  m.empty = nil;
+  m.ratio = 0.5;
+  m.big = 4000000000;
+  return m;
+}
+
+fn indexSet(): array {
+  let xs = [0, 0, 0, 0];
+  xs[0] = 11;
+  xs[1] = -12;
+  xs[3] = 13;
+  return xs;
+}
+
+fn localCopy(): int {
+  let x = 5;
+  let y = x;
+  return y;
+}
+
+fn mapThroughCopy(): map {
+  let m = {};
+  m.a = 1;
+  let n = m;
+  n.b = 2;
+  return n;
+}
+
+var gInt = 3;
+var gBool = false;
+var gDouble = 0.25;
+
+print("int ${retInt()}");
+print("negative ${retNegative()}");
+print("wide ${retWide()}");
+print("bool ${retBool()}");
+print("false ${retFalse()}");
+print("nil ${retNil()}");
+print("double ${retDouble()}");
+print("tiny ${retTinyDouble()}");
+print("huge ${retHugeDouble()}");
+print("negzero ${retNegativeZero()}");
+
+let m = fieldSet();
+print("field int ${m.count}");
+print("field bool ${m.flag}");
+print("field nil ${m.empty}");
+print("field double ${m.ratio}");
+print("field wide ${m.big}");
+
+let xs = indexSet();
+print("index ${xs[0]} ${xs[1]} ${xs[2]} ${xs[3]}");
+
+print("copy ${localCopy()}");
+let n = mapThroughCopy();
+print("copy map ${n.a} ${n.b}");
+
+print("global int ${gInt}");
+print("global bool ${gBool}");
+print("global double ${gDouble}");
+
+// The argument window and the interpolation read slots, so these constants are
+// deliberately *not* folded: the reference shape the fold must leave alone.
+print(1, true, nil, 2.5);
+print("args ${1} ${true} ${nil} ${2.5}");
