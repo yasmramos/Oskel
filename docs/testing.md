@@ -11,8 +11,9 @@ change is expected to extend the layer that owns the behaviour it touches.
 | C++ unit tests | `tests/*_test.cpp`, `tests/unit/*.cpp` | Does a component behave at its edges? |
 | FileCheck | `tests/filecheck/*.oskl` | Is the compiler's own output (messages, JSON, formatting) stable? |
 
-Fuzzing (`tests/fuzz/`) and the benchmark regression (`tests/bench_regression.py`)
-are developer and scheduled tools, not gates on a pull request.
+The libFuzzer harnesses and the benchmark regression are developer and
+scheduled tools, not gates on a pull request; the grammar generator's check
+(`oskel.generated_programs`) is a gate, because it only needs an interpreter.
 
 ## Running
 
@@ -88,6 +89,32 @@ the same translation units build as standalone drivers that execute the corpus
 still run on Linux, Windows and macOS. A crash input belongs in
 `tests/fuzz/corpus/` once it is fixed: `frontend_corpus_test` then keeps it from
 coming back.
+
+## Generated programs (`tests/fuzz/gen_program.py`)
+
+Byte mutation reaches the parser, but it almost never reaches a *valid*
+program: the first mutated byte usually breaks the syntax, so the compiler's
+later stages stay unexercised. `tests/fuzz/gen_program.py` walks a grammar
+instead and prints a well-typed program from a seed:
+
+```sh
+python3 tests/fuzz/gen_program.py --seed 7 > /tmp/seed7.oskl
+```
+
+The vocabulary is the portable primitive surface -- ints, doubles, bools,
+strings, arrays, annotated functions, `if`/`else` and a `for` over a bounded
+range -- so every program terminates and the AOT backend can build it. The
+check `oskel.generated_programs` (`tests/check_generated_programs.cmake`) walks
+40 seeds and requires each program to be accepted by `oskel -c`, to run to exit
+0, and to print exactly what the compiled image prints. A failure names the
+seed, so the input is reproducible with `--seed <n>`. The weekly fuzzing
+workflow walks 200 seeds with the same script.
+
+The generator keeps a small type model of its own scope, which is what makes a
+rejection meaningful: it only emits an assignment to a mutable binding, only
+composes two operands of the same type, and divides only by a positive literal.
+A construct it cannot type is simply not generated, so the grammar grows as the
+language does rather than producing noise.
 
 ## Benchmark regression (`tests/bench_regression.py`)
 
