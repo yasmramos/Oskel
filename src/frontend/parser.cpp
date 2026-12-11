@@ -1278,8 +1278,8 @@ bool Parser::foldConstant(const Expr& expr, Value& out, std::string& reason) con
           if (operand.isInt()) {
             const int64_t value = operand.asInt();
             if (value == INT64_MIN) {
-              warn("integer overflow in a constant expression; the value wraps around", expr.line,
-                   expr.col);
+              warn("integer overflow in a constant expression; the value wraps around", u->opLine,
+                   u->opCol);
             }
             out = Value(static_cast<int64_t>(0ULL - static_cast<uint64_t>(value)));
             return true;
@@ -4109,7 +4109,7 @@ ExprPtr Parser::parseUnary() {
       return makeExpr(LiteralExpr{Value(number.intValue)}, op.line, op.col);
     }
     auto operand = parseUnary();
-    return makeExpr(UnaryExpr{op.type, std::move(operand)}, op.line, op.col);
+    return makeExpr(UnaryExpr{op.type, std::move(operand), op.line, op.col}, op.line, op.col);
   }
   return parsePower();
 }

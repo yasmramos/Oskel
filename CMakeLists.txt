@@ -1933,6 +1933,25 @@ if(BUILD_TESTING)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
     set_tests_properties(oskel.build_hosted_thread PROPERTIES TIMEOUT 60)
 
+    # A fatal error inside a function, in a hosted image. The trace walk reads
+    # the frame chain from rbp, and the root chunk's prologue saves its
+    # callee-saved registers before it establishes rbp: in a hosted image the
+    # word it leaves at `[rbp]` is the loader's r15, so the walk used to
+    # dereference a data address and fault (exit 139) instead of reporting the
+    # position and the trace with exit 70. The freestanding image hid it
+    # because its r15 is zero on entry.
+    add_test(NAME oskel.build_runtime_error_hosted
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_runtime_error_hosted"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error_in_function.oskl"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EXPECTED_EXIT=70"
+        "-DOSKEL_EXPECTED_MESSAGE=array index 5 out of range"
+        "-DOSKEL_EXPECTED_TRACE=pick"
+        "-DOSKEL_CHECK_NO_POSITIONS=1"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
+
     # `Mutex` (PHASE 15.2b) is a real OS mutex: four workers contend for one
     # critical section and the total is exact, which a lost update would break.
     add_test(NAME oskel.build_hosted_thread_mutex
@@ -4224,7 +4243,7 @@ if(BUILD_TESTING)
       85_std_http 139_std_mem 92_generics 93_std_regex 99_bound_method_cache 100_map_index_threshold 101_std_sql 104_std_sql_builder 102_shared_method_table native_build_cli native_build_hash native_build_http native_build_log native_build_log_file
       native_build_net native_build_regex native_build_semver native_build_shared_methods native_build_string_iteration native_build_terminal native_build_url native_build_uuid
       103_lambda_inference native_build_concat_chain 105_language_features 106_labeled_loops
-      109_annotations_import 110_union_narrowing 111_module_public
+      109_annotations_import 110_union_narrowing 145_module_public
     )
     foreach(oskel_parity_fixture IN LISTS oskel_aot_parity_fixtures)
       add_test(NAME oskel.build_binary_${oskel_parity_fixture}

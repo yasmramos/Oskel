@@ -274,6 +274,8 @@ struct StructLitExpr {
 struct UnaryExpr {
   Tok op = Tok::Nil;
   ExprPtr operand;
+  int opLine = 1;
+  int opCol = 1;
 };
 
 struct BinaryExpr {
@@ -437,7 +439,9 @@ struct Expr {
   // Position convention: every Expr/Stmt carries the line/col of the token
   // that starts (or, for operator nodes, produces) the node. Leaf nodes such
   // as LiteralExpr or BreakStmt deliberately have no extra position fields;
-  // operator positions live as opLine/opCol on BinaryExpr and AssignExpr only.
+  // operator positions live as opLine/opCol on UnaryExpr, BinaryExpr and
+  // AssignExpr only, so a diagnostic about an operator never depends on the
+  // wrapper's position happening to match it.
   ExprNode node;
   int line = 1;
   int col = 1;
