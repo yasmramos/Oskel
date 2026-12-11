@@ -6079,6 +6079,26 @@ endif()
       PROPERTIES TIMEOUT 120)
   endif()
 
+  # --- FileCheck-style front-end tests ---
+  # Each case carries `// RUN:` and `// CHECK:` directives; the runner feeds the
+  # command's combined output to the matcher, so a diagnostic's wording is
+  # pinned where it is produced. Python is the only dependency; the family is
+  # skipped where it is absent.
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_Interpreter_FOUND)
+    file(GLOB OSKEL_FILECHECK_CASES CONFIGURE_DEPENDS
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/filecheck/*.oskl")
+    foreach(case IN LISTS OSKEL_FILECHECK_CASES)
+      get_filename_component(name "${case}" NAME_WE)
+      add_test(NAME "filecheck.${name}"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/filecheck/filecheck.py"
+          --oskel "$<TARGET_FILE:oskel>"
+          --oskelc "$<TARGET_FILE:oskelc>"
+          "${case}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    endforeach()
+  endif()
+
   # --- .oskl script tests (auto-detected) ---
   file(GLOB oskel_tests CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.oskl"
