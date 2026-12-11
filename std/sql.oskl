@@ -2331,10 +2331,11 @@ class _Builder {
     self.pendingCondition = false;
   }
 
-  fn select(columns: array): any {
+  fn select(columns: any...): any {
+    let list = _columnList(columns, "std.sql.table", "select");
     let b = self._clone();
     b.verb = "select";
-    b.columnsList = columns;
+    b.columnsList = list;
     return b;
   }
 
@@ -2403,12 +2404,8 @@ class _Builder {
     return self;
   }
 
-  fn returning(columns: any): any {
-    if (type(columns) == "array") {
-      self.returningCols = columns;
-    } else {
-      self.returningCols = [columns];
-    }
+  fn returning(columns: any...): any {
+    self.returningCols = _columnList(columns, "std.sql.table", "returning");
     return self;
   }
 
@@ -2476,8 +2473,8 @@ class _Builder {
     return self;
   }
 
-  fn groupBy(columns: array): any {
-    self.groupBys = columns;
+  fn groupBy(columns: any...): any {
+    self.groupBys = _columnList(columns, "std.sql.table", "groupBy");
     return self;
   }
 
@@ -2774,6 +2771,31 @@ class _Union {
   fn _append(query: map): void {
     self.queries[len(self.queries)] = _asBuilt(query, "std.sql.union");
   }
+}
+
+// The columns of a clause: each argument is one column and an array argument is
+// flattened, so `select("a", "b")` and `select(["a", "b"])` agree.
+@MustUse
+fn _columnList(given: array, who: string, key: string): array {
+  let out = [];
+  var i = 0;
+  while (i < len(given)) {
+    let arg = given[i];
+    if (type(arg) == "array") {
+      var k = 0;
+      while (k < len(arg)) {
+        out[len(out)] = arg[k];
+        k = k + 1;
+      }
+    } else {
+      out[len(out)] = arg;
+    }
+    i = i + 1;
+  }
+  if (len(out) == 0) {
+    panic(who + ": '" + key + "' needs at least one column");
+  }
+  return out;
 }
 
 // A table-scoped builder: `table("people")` starts a statement on `people`.
