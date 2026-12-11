@@ -1441,6 +1441,17 @@ if(BUILD_TESTING)
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_docs_sections.cmake")
 
+  # The encoder's streams are decoded by Python's gzip/zlib, an independent
+  # implementation: a round trip through our own decoder cannot see a bitstream
+  # that is valid only to us.
+  add_test(NAME oskel.compress_interop_python
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/compress_interop.oskl"
+      "-DOSKEL_CHECK=${CMAKE_CURRENT_SOURCE_DIR}/tests/check_compress_interop.py"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_compress_interop.cmake")
+
   # --- The icons match their generator, and every package ships them ---
   # `assets/make-icons.py` renders the PNGs, the Windows `.ico`, the macOS
   # `.icns` and the editor's SVGs from one piece of geometry. An asset edited by

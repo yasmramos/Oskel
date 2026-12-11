@@ -6163,9 +6163,10 @@ driver-writing guide.
 
 `std.compress` reads and writes the DEFLATE formats: `inflate` is the raw
 RFC 1951 payload, `zlibDecode`/`gzipDecode` add the RFC 1950 / RFC 1952
-framing and verify the checksum, and `zlibEncode`/`gzipEncode` write a stream
-of stored (uncompressed) blocks — valid and deterministic, with no match
-finder. `adler32` is the zlib checksum; the gzip CRC-32 is `std.hash.crc32`.
+framing and verify the checksum, and `zlibEncode`/`gzipEncode` compress with
+greedy LZ77 matches over the fixed Huffman tree, falling back to stored blocks
+when that is smaller, so the output is never larger than the plain encoding.
+`adler32` is the zlib checksum; the gzip CRC-32 is `std.hash.crc32`.
 
 | Function | Description |
 | --- | --- |
