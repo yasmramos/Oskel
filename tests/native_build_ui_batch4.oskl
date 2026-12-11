@@ -1,0 +1,210 @@
+// The fourth widget batch: the controls that had no example yet. It covers
+// `MenuBar`, `Slider`, `DoubleSlider`, `Rating`, `RadioGroup`, `Stepper`,
+// `Tabs`, `Pagination`, `Expander`, `TreeView`, `Alert`, `FormField`, `Image`
+// and `Radio` (through `RadioGroup`).
+import std.ui as ui;
+
+fn assertEq(actual: any, expected: any): void {
+  if (actual != expected) {
+    panic("expected " + str(expected) + ", got " + str(actual));
+  }
+}
+
+fn hasText(commands: array, text: string): bool {
+  for cmd in commands {
+    if (cmd.kind == "text" && cmd.text == text) {
+      return true;
+    }
+  }
+  return false;
+}
+
+fn hasImage(commands: array, source: string): bool {
+  for cmd in commands {
+    if (cmd.kind == "image" && cmd.text == source) {
+      return true;
+    }
+  }
+  return false;
+}
+
+var sliderValue = 0;
+var balanceValue = 0.0;
+var ratingValue = 0;
+var radioPicked = -1;
+var stepperValue = 0;
+var tabPicked = -1;
+var pagePicked = -1;
+var alertClosed = 0;
+var treePicked = "";
+
+fn onSlider(value: int): void {
+  sliderValue = value;
+}
+
+fn onBalance(value: double): void {
+  balanceValue = value;
+}
+
+fn onRating(value: int): void {
+  ratingValue = value;
+}
+
+fn onRadio(index: int): void {
+  radioPicked = index;
+}
+
+fn onStepper(value: int): void {
+  stepperValue = value;
+}
+
+fn onTab(index: int): void {
+  tabPicked = index;
+}
+
+fn onPage(page: int): void {
+  pagePicked = page;
+}
+
+fn onAlert(): void {
+  alertClosed = alertClosed + 1;
+}
+
+fn onTree(node: any): void {
+  treePicked = node["label"];
+}
+
+let slider = ui.Slider(0, 100, 64, (value: int) => onSlider(value))
+  .withStep(1);
+let balance = ui.DoubleSlider(0.0, 1.0, 0.35,
+                              (value: double) => onBalance(value))
+  .withStep(0.05);
+let rating = ui.Rating(4, 5, (value: int) => onRating(value));
+let radios = ui.RadioGroup(["Compact", "Comfortable", "Spacious"], 1,
+                           (index: int) => onRadio(index));
+let stepper = ui.Stepper(3, 1, 12, 1, (value: int) => onStepper(value));
+let tabs = ui.Tabs(["Overview", "Activity", "Settings"], 0,
+                   (index: int) => onTab(index));
+let pages = ui.Pagination(2, 6, (page: int) => onPage(page));
+let expander = ui.Expander("Advanced options", true,
+                           ui.Text("Cache size, diagnostics and logs.", 13));
+let tree = ui.TreeView([
+  {label: "src", expanded: true, children: [
+    {label: "main.oskl"},
+    {label: "ui.oskl"},
+    {label: "widgets", expanded: true, children: [
+      {label: "Button.oskl"},
+      {label: "TreeView.oskl"},
+    ]},
+  ]},
+  {label: "README.md"},
+], (node: any) => onTree(node)).withPreferredWidth(190);
+let alert = ui.Alert("Your workspace is up to date.",
+                     () => onAlert()).withTitle("All good")
+  .withKind("success");
+let image = ui.Image("preview.png", 190, 200)
+  .withFit("cover")
+  .withPlaceholder("preview.png", 0xFF334155, 0xFF94A3B8);
+
+let fileMenu = ui.Menu(["New file", "Open...", "Save"], (index: int) => nil);
+let editMenu = ui.Menu(["Undo", "Redo"], (index: int) => nil);
+let viewMenu = ui.Menu(["Zoom in", "Zoom out"], (index: int) => nil);
+let bar = ui.MenuBar(["File", "Edit", "View"],
+                     [fileMenu, editMenu, viewMenu]);
+
+let root = ui.Window("Widget batch 4", 960, 700,
+  ui.Padding(24, ui.Column(16, [
+    ui.Text("Controls and navigation", 26),
+    ui.FormField("Volume", slider),
+    ui.FormField("Balance", balance),
+    ui.FormField("Rating", rating),
+    tabs,
+    alert,
+    pages,
+    radios,
+    ui.FormField("Guests", stepper),
+    expander,
+    tree,
+    image,
+  ]))).withMenuBar(bar);
+
+ui.layout(root, 960, 700);
+
+assertEq(type(bar), "MenuBar");
+assertEq(type(slider), "Slider");
+assertEq(type(balance), "DoubleSlider");
+assertEq(type(rating), "Rating");
+assertEq(type(radios), "RadioGroup");
+assertEq(type(stepper), "Stepper");
+assertEq(type(tabs), "Tabs");
+assertEq(type(pages), "Pagination");
+assertEq(type(expander), "Expander");
+assertEq(type(tree), "TreeView");
+assertEq(type(alert), "Alert");
+assertEq(type(image), "Image");
+
+assertEq(bar.y, 0);
+assertEq(bar.h, 28);
+assertEq(bar.openMenu(0), true);
+assertEq(bar.openIndex, 0);
+assertEq(bar.closeMenu(), true);
+assertEq(bar.openIndex, -1);
+
+assertEq(slider.adjust(1), true);
+assertEq(slider.value, 65);
+assertEq(sliderValue, 65);
+assertEq(balance.adjust(1), true);
+assertEq(balance.value > 0.35, true);
+assertEq(balance.value <= 0.4, true);
+assertEq(rating.adjust(1), true);
+assertEq(rating.value, 5);
+assertEq(ratingValue, 5);
+
+assertEq(radios.select(2), true);
+assertEq(radios.selected, 2);
+assertEq(radioPicked, 2);
+assertEq(stepper.adjust(1), true);
+assertEq(stepper.value, 4);
+assertEq(stepperValue, 4);
+
+assertEq(tabs.select(2), true);
+assertEq(tabs.selected, 2);
+assertEq(tabPicked, 2);
+assertEq(pages.select(4), true);
+assertEq(pages.page, 4);
+assertEq(pagePicked, 4);
+
+assertEq(expander.expanded, true);
+assertEq(expander.toggle(), true);
+assertEq(expander.expanded, false);
+assertEq(expander.toggle(), true);
+assertEq(expander.expanded, true);
+
+assertEq(tree.visibleCount(), 7);
+assertEq(tree.select(1), true);
+assertEq(tree.selectedNode()["label"], "main.oskl");
+assertEq(treePicked, "main.oskl");
+assertEq(tree.select(0), true);
+assertEq(tree.collapse(), true);
+assertEq(tree.visibleCount(), 2);
+
+assertEq(alert.activate(), true);
+assertEq(alertClosed, 1);
+assertEq(image.source, "preview.png");
+assertEq(image.fit, "cover");
+
+let commands = ui.commands(root);
+assertEq(hasText(commands, "Controls and navigation"), true);
+assertEq(hasText(commands, "Volume"), true);
+assertEq(hasText(commands, "Balance"), true);
+assertEq(hasText(commands, "Rating"), true);
+assertEq(hasText(commands, "Compact"), true);
+assertEq(hasText(commands, "Comfortable"), true);
+assertEq(hasText(commands, "Spacious"), true);
+assertEq(hasText(commands, "Overview"), true);
+assertEq(hasText(commands, "All good"), true);
+assertEq(hasText(commands, "Advanced options"), true);
+assertEq(hasText(commands, "src"), true);
+assertEq(hasText(commands, "README.md"), true);
+assertEq(hasText(commands, "File"), true);
+assertEq(hasImage(commands, "preview.png"), true);

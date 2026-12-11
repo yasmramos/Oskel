@@ -10,7 +10,12 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
-
+- **The fourth widget batch example.** `examples/ui/widgets_batch4.oskl` closes
+  the visual coverage of the widget set: a `MenuBar`, a `Slider` and a
+  `DoubleSlider`, a `Rating`, a `Tabs` strip, a success `Alert`, a `Pagination`,
+  a `RadioGroup`, a `Stepper`, an `Expander`, a `TreeView` and an `Image`
+  placeholder share one dark surface. `tests/native_build_ui_batch4.oskl` drives
+  the same widgets on the VM, `oskel build` and WebAssembly.
 - **`JsonLines` in `std.json`.** A newline-framed reader over chunks:
   `feed(text)`, `hasNext()`, `next()`, `close()` and `eof()`, so JSON Lines
   (NDJSON) is parsed one value at a time; a chunk may split a line anywhere and

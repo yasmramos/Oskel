@@ -1,0 +1,99 @@
+// The fourth application-widget batch: the controls that had no example yet.
+// A `MenuBar`, sliders, a rating, tabs, an alert, pagination, a radio group, a
+// stepper, an expander, a tree and an image placeholder share one dark surface.
+//
+//   oskel examples/ui/widgets_batch4.oskl
+//   oskel examples/ui/widgets_batch4.oskl --dump
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.window as ui_window;
+
+const WIDTH = 960;
+const HEIGHT = 700;
+
+let theme = ui.darkTheme();
+
+let slider = ui.Slider(0, 100, 64, (value: int) => nil).withStep(1);
+let balance = ui.DoubleSlider(0.0, 1.0, 0.35,
+                              (value: double) => nil).withStep(0.05);
+let rating = ui.Rating(4, 5, (value: int) => nil);
+let radios = ui.RadioGroup(["Compact", "Comfortable", "Spacious"], 1,
+                           (index: int) => nil);
+let stepper = ui.Stepper(3, 1, 12, 1, (value: int) => nil);
+let tabs = ui.Tabs(["Overview", "Activity", "Settings"], 0,
+                   (index: int) => nil);
+let pages = ui.Pagination(2, 6, (page: int) => nil);
+let expander = ui.Expander("Advanced options", true,
+                           ui.Text("Cache size, diagnostics and logs.", 13));
+let tree = ui.TreeView([
+  {label: "src", expanded: true, children: [
+    {label: "main.oskl"},
+    {label: "ui.oskl"},
+    {label: "widgets", expanded: true, children: [
+      {label: "Button.oskl"},
+      {label: "TreeView.oskl"},
+    ]},
+  ]},
+  {label: "README.md"},
+], (node: any) => nil).withPreferredWidth(190);
+let alert = ui.Alert("Your workspace is up to date.", nil)
+  .withTitle("All good")
+  .withKind("success");
+let image = ui.Image("preview.png", 190, 200)
+  .withFit("cover")
+  .withPlaceholder("preview.png", theme.border, theme.muted);
+
+let fileMenu = ui.Menu(["New file", "Open...", "Save"], (index: int) => nil);
+let editMenu = ui.Menu(["Undo", "Redo"], (index: int) => nil);
+let viewMenu = ui.Menu(["Zoom in", "Zoom out"], (index: int) => nil);
+let menuBar = ui.MenuBar(["File", "Edit", "View"],
+                         [fileMenu, editMenu, viewMenu]);
+
+let root = ui.Window("Oskel widget batch 4", WIDTH, HEIGHT,
+  ui.Padding(24, ui.Column(16, [
+    ui.Text("Controls and navigation", theme.fontHeading),
+    ui.Text("Sliders, choices, menus and a tree.", theme.fontBody)
+      .withColor(theme.muted),
+    ui.Row(16, [
+      ui.Panel(theme.surfaceAlt, 14, ui.Column(14, [
+        ui.FormField("Volume", slider).withLabelColor(theme.muted),
+        ui.FormField("Balance", balance).withLabelColor(theme.muted),
+        ui.FormField("Rating", rating).withLabelColor(theme.muted),
+      ])).withSize(440, 220),
+      ui.Panel(theme.surfaceAlt, 14, ui.Column(12, [
+        tabs,
+        alert,
+        pages,
+      ])).withSize(440, 220),
+    ]),
+    ui.Row(16, [
+      ui.Panel(theme.surfaceAlt, 14, ui.Column(14, [
+        radios,
+        ui.FormField("Guests", stepper).withLabelColor(theme.muted),
+        expander,
+      ])).withSize(440, 300),
+      ui.Panel(theme.surfaceAlt, 14, ui.Row(12, [
+        tree,
+        ui.Column(8, [
+          image,
+          ui.Text("Image placeholder", 12).withColor(theme.muted),
+        ]),
+      ])).withSize(440, 300),
+    ]),
+  ]))).withMenuBar(menuBar);
+root.background = theme.background;
+ui.applyTheme(root, theme);
+ui.layout(root, WIDTH, HEIGHT);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  ui_window.run("Oskel widget batch 4", root, WIDTH, HEIGHT, 0);
+}
