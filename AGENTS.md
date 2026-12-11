@@ -4,6 +4,10 @@ Instructions for AI agents working on Oskel. The project conventions (the
 language specification, the architecture rules and the development phases) live
 in `DEVELOPMENT.md`; this file records how to deliver work and how to behave.
 
+The system-level description -- the value model, the runtime contract, the
+module ABI and the portability strategy -- is `docs/architecture.md`.
+Read it before changing the engine; `DEVELOPMENT.md` is the phase plan.
+
 Open backlog items are in `docs/BACKLOG.md`; a finished one moves to
 `docs/BACKLOG_CLOSED.md`, which keeps its full text and an index of every closed
 item. Item numbers are stable and never reused, so a `§N #M` reference that is

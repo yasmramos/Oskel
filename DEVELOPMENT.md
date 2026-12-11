@@ -4,6 +4,11 @@ Development guide for **Oskel**, a compiled programming language with a
 Lua-style internal architecture: the language specification, the
 architecture rules and the development phases.
 
+The system-level description -- the value model, the runtime contract, the
+module ABI and the portability strategy -- is
+[`docs/architecture.md`](docs/architecture.md). This file is the phase plan and
+the conventions that go with it.
+
 ---
 
 ## 1. Project identity
@@ -36,7 +41,7 @@ oskelc produces a self-contained native binary (freestanding by default:
 no libc and no runtime to install, or hosted when FFI/UI needs the host); end users never install Oskel or any runtime.
 
 The bytecode is designed from day one to be compiled to native. It is
-low-level (39 active opcodes under a hard ceiling of 40, 1:1 or 1:2 lowering to
+low-level (41 active opcodes under a hard ceiling of 50, 1:1 or 1:2 lowering to
 x86-64) so the AOT backend can generate efficient native code. Do NOT repeat Java's mistake (high-level
 bytecode that later turns out to be impossible to compile efficiently).
 
@@ -221,15 +226,15 @@ runtime source that nobody listed silently defaulted to the front end.
    | 3 | `BAND` `BOR` `BXOR` `SHL` `SHR` → `BITOP` | -4 |
    | 4 | `ADD` `SUB` `MUL` `DIV` `MOD` `POW` → `ARITH` | -5 |
 
-   **`PRINT` deletion (6f) frees one slot (39/40).** It does not postpone
-   rung 1.
+   **`PRINT` deletion (6f) freed one slot, and the arena scope took two back:**
+   the set is 41 of 50 today. That does not postpone rung 1.
 
 ### 3.4 Forbidden instructions
 
 4. **Forbidden**: `OP_EVAL_EXPR`, `OP_EXECUTE_STATEMENT`,
    `OP_CALL_METHOD_DYNAMIC`, `OP_IF`, `OP_WHILE`.
 
-### 3.5 Allowed instructions (the complete 40)
+### 3.5 Allowed instructions (the complete set)
 
 5. **Allowed**:
    - Load: `LOADK`, `MOVE`
@@ -242,7 +247,6 @@ runtime source that nobody listed silently defaulted to the front end.
    - Arena scope: `ARENA_MARK`, `ARENA_RELEASE`
    - Collections: `NEWTABLE`, `GETTABLE`, `SETTABLE`, `IN`
    - Iteration: `ITER`
-   - I/O: `PRINT` (**temporary**, see §3.6)
    - End: `HALT`
 
 ### 3.6 `PRINT` is retired
@@ -252,8 +256,9 @@ PHASE 6f: every `print` arity (including the single-argument form) compiles to
 `CALL` to the `print` builtin. The opcode is gone from the enum, the VM and the
 compiler.
 
-Removing `PRINT` freed one slot (39/40). The next opcode request (if any) starts
-at rung 1 of the §3.3 ladder.
+Removing `PRINT` freed one slot, and the arena scope took two back, so the set
+is 41 of 50 today. The next opcode request (if any) still starts at rung 1 of
+the §3.3 ladder.
 
 ### Explicit anti-goal
 
@@ -320,7 +325,7 @@ You cannot move on to the next phase without completing and testing the
 previous one.
 
 ### PHASE 1 — `include/bytecode.h` ✅
-- Define `enum class OpCode` with the 40 opcodes listed in §3.5
+- Define `enum class OpCode` with the opcodes listed in §3.5
 - Define `struct Instruction { OpCode op; int a, b, c; int jump; int line, col; }`
 - Define `struct Bytecode` with `code`, a tagged `constants` pool and `numRegisters`
 - `constants` is a `std::vector<Value>` so `int`, `float`, strings, booleans and
@@ -420,7 +425,7 @@ previous one.
 - Already in the tree: the shared `Value` (`value.cpp`) plus the cycle collector in `gc.cpp`. Slice 6a is done: top-level `fn` declarations, parameters, `return`, recursion and general calls compile and run on the VM. Slice 6b is done: `GETUPVAL`/`SETUPVAL`, upvalue descriptors, lambdas and closures that escape their defining scope (verified by `examples/closures.oskl` and `tests/09_lambdas.oskl`). The compiler still rejects collections and `for-in` with a `(Phase 6)` message; those land in 6c.
 - Memory in the VM: closures that capture each other's variables, and tables that contain themselves (directly or through a closure stored in them), form cycles that reference counting cannot free. A `Cell` registers with the cycle collector when a closure captures it, and `Function` must report its `upvalues` (the captured cells) as well as `capturedGcNodes` from `visit`; a missing edge makes every cycle through a cell immortal. The VM runs `gcCollectIfNeeded()` at `CLOSURE` and `NEWTABLE`, the instructions that create the objects cycles are made of, so a program that never creates a closure is still collected. Regression tests: `testCapturedCellsAreNotRetainedByTheVM`, `testClosureCyclesAreCollected`, `testTableCyclesAreCollectedWithoutClosures` and `testClosureStoredInTheTableItCapturesIsCollected` in `tests/vm_test.cpp`; build it with `-DOSKEL_GC_STRESS` to collect at every safe point.
 - **6f done**: `PRINT` retired. Every `print` arity compiles to `CALL`. The
-  opcode count is now 39/40.
+  opcode count was 39 of 40 then (41 of 50 today).
 
 ### PHASE 6.5 — Types and nullability (1.0)
 
@@ -534,7 +539,7 @@ previous one.
   `...` follows the optional element type (`rest...` or `parts: int...`) and
   must be the last parameter. A variadic function accepts `n - 1` or more
   arguments; the VM packs the extras into an array, so no opcode is added and
-  the bytecode count stays 39/40. The same rule applies to `native fn`
+  the bytecode count stays unchanged. The same rule applies to `native fn`
   signatures. See `docs/language.md` §7.1 and `tests/20_variadic.oskl`.
 - **Standard library: `std.math`** — **done**: the primitives that need C++
   (`sqrt`, `pow`, `sin`, `cos`, `tan`, `log`, `exp`, `floor`, `ceil`, `round`)
@@ -3353,7 +3358,7 @@ and is no longer in the tree.
 | Adding features without testing the previous one | Breaks incremental development |
 | Skipping the 7-point checklist | Creates architectural debt |
 | **External libraries beyond the standard library** | none; the FFI stubs, the emitter and the JIT are the project's own |
-| Superinstructions | Violate the 40-opcode ceiling |
+| Superinstructions | Violate the 50-opcode ceiling |
 | Inline caching | Changes the bytecode contract |
 | Runtime specialization | Changes the bytecode contract |
 | Full pattern matching, generators, transactions | Out of scope (2.0 may monomorphize concrete, annotated types on top of the post-1.0 erased generics). `async`/`await` has the PHASE 11.2.3a/11.2.3b state-machine splitter (real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches), the PHASE 11.2.4a top-level `await`, the PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag, the PHASE 11.2.5b cancellation and cooperative timer, the PHASE 11.2.6a async lambdas/chaining/combinators, and the PHASE 11.2.6d asynchronous socket reads on hosted POSIX; the bare-metal/wasm descriptor bindings remain optional. |
