@@ -1,5 +1,7 @@
+import std.fs;
 import std.internal.skia as skia;
 import std.internal.skia_ui as skia_ui;
+import std.os;
 import std.ui as ui;
 import std.ui.widgets.Component as Component;
 
@@ -425,7 +427,26 @@ overlaySurface.close();
 
 // A custom family measures through the same Skia font manager, and a missing
 // family or file falls back to the default face instead of failing a frame.
-assert(skia.measureTextFamily("A", 24.0, "DejaVu Sans", "") > 0.0);
+// Name a face every runner installs so the success path is asserted too.
+var installedFamily = "DejaVu Sans";
+var fontFile = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+if (std.os.platform() == "windows") {
+  installedFamily = "Arial";
+  fontFile = "C:\\Windows\\Fonts\\arial.ttf";
+} else if (std.os.platform() == "macos") {
+  installedFamily = "Helvetica";
+  fontFile = "/System/Library/Fonts/Helvetica.ttc";
+}
+assert(skia.measureTextFamily("A", 24.0, installedFamily, "") > 0.0);
+let selectedFont = skia.Font();
+assert(selectedFont.setFamily(installedFamily));
+selectedFont.setSize(24.0);
+selectedFont.close();
+if (std.fs.exists(fontFile)) {
+  let fileFont = skia.Font();
+  assert(fileFont.setFile(fontFile));
+  fileFont.close();
+}
 assert(skia.measureTextFamily("A", 24.0, "NoSuchFamilyForOskel", "") > 0.0);
 let fallbackFont = skia.Font();
 assert(!fallbackFont.setFamily("NoSuchFamilyForOskel"));
