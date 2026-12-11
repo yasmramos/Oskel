@@ -609,6 +609,23 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     for the whole program, so ~50 ns per append. The next target is the method
     dispatch: `xs.push(i)` resolves the name at run time on every call.
 
+    PHASE 14.12c: handing `rbx`/`r12` to values that cross **no** call was
+    written, measured and reverted. The plan already keys by value, so the
+    change was small -- append the non-crossing ranges whose life is longer than
+    one instruction to the candidate list, after the crossing ones, and replace
+    the `savesRegsAlready` gate with "assign when at least two values survive
+    the filters". It costs nothing per value on paper (the store disappears and
+    the read moves from a slot to a register), and the offline count agreed: on
+    the 196 fixtures 332 466 values would take a free register. Measured over
+    the same fixtures it is **+535 302 instructions and +1 792 216 bytes of
+    `.text`**, with 133 images larger and 18 smaller. The reason is in the gate
+    this replaces: a body that did not save `rbx`/`r12` now pays two pushes, two
+    pops and two frame slots, and the two extra slots push `[rbp-N]` past the
+    128-byte displacement boundary, so **every** slot access in that frame grows
+    by three bytes. Two registers per proto cannot amortise that. A future
+    attempt has to keep the frame under the boundary (or move the file to
+    `rsp`-relative addressing) before the assignment is worth anything.
+
     PHASE 14.9 sized the remaining gap before touching it, and the numbers move
     the target. A 200 000-iteration append loop is ~85 machine instructions per
     turn, of which ~25 are pure virtual-register-file copies (`mov -0x10(%rbp),
