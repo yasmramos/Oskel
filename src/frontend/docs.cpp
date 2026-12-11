@@ -536,6 +536,10 @@ std::string annotationUseJson(const AnnotationUse& use, const std::string& targe
   std::string out = "{";
   addString(out, "annotation", use.name);
   out += ',';
+  // The module that declares the annotation, empty for a local declaration.
+  // A processor uses it to find the fields of an imported annotation.
+  addString(out, "module", use.module);
+  out += ',';
   out += "\"target\": {";
   addString(out, "kind", targetKind);
   out += ',';

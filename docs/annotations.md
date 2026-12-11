@@ -65,6 +65,7 @@ annotations.
   "uses": [
     {
       "annotation": "Route",
+      "module": "",
       "target": {
         "kind": "function",
         "name": "handler",
@@ -88,12 +89,19 @@ pretty-printed here for reading.
 
 - `path` is the file the model came from, as it was named on the command line.
 - `annotations` lists every `@interface` **this module declared**, whether or
-  not it is used. A declaration imported from another module is not included
-  (see the limits).
+  not it is used. A declaration imported from another module is not repeated
+  here: the use names its module instead, and that module's own model carries
+  the declaration.
 - `uses` lists every `@Name(...)` applied to a top-level declaration, in source
   order. A use carries the annotation name, the target and the resolved
   arguments; a declaration with two annotations contributes two entries, and a
   declaration without one contributes none.
+- A use carries `annotation`, the spelling written in the source, and `module`,
+  the dotted path of the module that declares it. `module` is empty for a
+  declaration in this module; for an imported one the spelling is either the
+  imported name (`Route`) or the alias-qualified form (`routes.Route`), and
+  `module` is what identifies the declaration (`lib.routes`). A processor that
+  needs the imported fields reads that module's model.
 - Positions are `1`-based line and column. For a use, `line`/`col` point at the
   annotation name (the identifier after `@`); an argument's position is its
   field name; the target's position is the declaration's keyword.
@@ -162,10 +170,15 @@ running the processor out of process is what keeps that boundary.
 
 These are current, deliberate and do not weaken the metadata contract:
 
-- **A use stays in the module that declares the annotation.** `@interface` is
-  not importable yet, so `@Route` in a module that did not declare `Route` is
-  `unknown attribute '@Route'` (exit 65). A processor reads one model per
-  module.
+- **The model follows imports; it does not inline them.** A use names the
+  module that declares its annotation, and that module answers its own model.
+  The imported declaration is not copied into `annotations`, so a processor
+  builds the graph from the models it needs.
+- **A plain spelling has one owner.** A local declaration wins over an imported
+  binding of the same name, and two imports binding one plain name to different
+  modules make the use an ambiguity error (exit 65); the qualified spelling
+  (`@alias.Name`) is the way to say which one is meant. Reflection could not
+  resolve it later, so the compiler refuses instead of guessing.
 - **No runtime reflection.** There is no `annotationsOf(...)`: the bytecode
   does not carry the metadata, including in a compiled binary and a `.oskc`
   image. Making it readable at run time would change the image and needs an

@@ -33,12 +33,23 @@ foreach(needle
     "\"kind\": \"function\",\"name\": \"c_call\",\"modifiers\": [\"native\"]"
     "\"kind\": \"function\",\"name\": \"orders\",\"modifiers\": [\"async\"]"
     "\"name\": \"path\",\"type\": \"string\",\"value\": \"/users\""
-    "\"name\": \"color\",\"type\": \"int\",\"value\": 1")
+    "\"name\": \"color\",\"type\": \"int\",\"value\": 1"
+    # A use of an annotation another module declares names that module, so a
+    # processor can find the fields of a declaration it does not own.
+    "\"annotation\": \"Remote\",\"module\": \"remote\""
+    "\"name\": \"note\",\"type\": \"string\",\"value\": \"imported\"")
   string(FIND "${out}" "${needle}" pos)
   if(pos EQUAL -1)
     message(FATAL_ERROR "annotations JSON is missing ${needle}")
   endif()
 endforeach()
+
+# An imported annotation is declared by its own module, so it is not part of
+# this module's `annotations` array (the use says where it came from instead).
+string(FIND "${out}" "\"name\": \"Remote\",\"doc\"" importedDecl)
+if(NOT importedDecl EQUAL -1)
+  message(FATAL_ERROR "annotations JSON lists an imported annotation as a local declaration")
+endif()
 
 # A class expands into hidden builders plus its constructor; the builders are
 # not declarations a user wrote, so they must not reach the model.

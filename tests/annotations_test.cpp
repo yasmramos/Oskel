@@ -28,6 +28,45 @@ bool has(const std::string& json, const std::string& needle) {
   return json.find(needle) != std::string::npos;
 }
 
+// The declarations a module owns, read by a real parser so the fixture's
+// provider has the same shape an imported file would.
+std::unordered_map<std::string, AnnotationDeclStmt> parseProvider(const std::string& source) {
+  Parser provider(lex(source), "provider.oskl");
+  const StmtPtr program = provider.parseProgram();
+  std::unordered_map<std::string, AnnotationDeclStmt> decls;
+  const auto* block = std::get_if<BlockStmt>(&program->node);
+  assert(block != nullptr);
+  for (const StmtPtr& child : block->stmts) {
+    if (!child) continue;
+    if (const auto* decl = std::get_if<AnnotationDeclStmt>(&child->node)) decls[decl->name] = *decl;
+  }
+  return decls;
+}
+
+// The model of a module that imports annotation providers. `providers` maps a
+// module path to its source, which is what the CLI's resolver-backed scanner
+// answers with.
+std::string modelImporting(const std::string& source,
+                           const std::unordered_map<std::string, std::string>& providers,
+                           const char* expectError = nullptr) {
+  Parser parser(lex(source), "annotations_test.oskl");
+  parser.setAnnotationScanner([providers](const std::string& path) {
+    auto found = providers.find(path);
+    if (found == providers.end()) return std::unordered_map<std::string, AnnotationDeclStmt>{};
+    return parseProvider(found->second);
+  });
+  try {
+    const StmtPtr program = parser.parseProgram();
+    assert(program);
+    assert(expectError == nullptr);
+    return annotationsJson("annotations_test.oskl", *program, parser);
+  } catch (const CompileError& error) {
+    assert(expectError != nullptr);
+    assert(error.message.find(expectError) != std::string::npos);
+    return {};
+  }
+}
+
 void testDeclarationsCarryResolvedDefaults() {
   const std::string json = model(
       "/// Routing.\n"
@@ -165,6 +204,85 @@ void testUsesComeInSourceOrder() {
   assert(json.find("\"name\": \"first\"") == std::string::npos);
 }
 
+void testWildcardImportResolvesAnImportedAnnotation() {
+  const std::string provider =
+      "@interface Route {\n"
+      "  path: string;\n"
+      "  level: int = 1;\n"
+      "}\n";
+  // `level` is omitted: the use is validated against the provider's defaults.
+  const std::string json = modelImporting(
+      "import lib.*;\n"
+      "@Route(path = \"/x\")\n"
+      "fn handler(): void {}\n",
+      {{"lib", provider}});
+  assert(has(json, "\"annotation\": \"Route\",\"module\": \"lib\""));
+  assert(has(json, "\"name\": \"path\",\"type\": \"string\",\"value\": \"/x\""));
+  // The declaration belongs to the provider, not to this module.
+  assert(has(json, "\"annotations\": []"));
+}
+
+void testQualifiedImportBindsTheAnnotationUnderTheAlias() {
+  const std::string provider = "@interface Route { path: string; }\n";
+  const std::string json = modelImporting(
+      "import lib as routes;\n"
+      "@routes.Route(path = \"/y\")\n"
+      "fn handler(): void {}\n",
+      {{"lib", provider}});
+  assert(has(json, "\"annotation\": \"routes.Route\",\"module\": \"lib\""));
+}
+
+void testSelectiveImportBindsOnlyTheNamedAnnotation() {
+  const std::string provider =
+      "@interface Route { path: string; }\n"
+      "@interface Tag {}\n";
+  const std::string json = modelImporting(
+      "import { Route } from lib;\n"
+      "@Route(path = \"/z\")\n"
+      "fn handler(): void {}\n",
+      {{"lib", provider}});
+  assert(has(json, "\"annotation\": \"Route\",\"module\": \"lib\""));
+  // `Tag` was not selected, so it is not an attribute here.
+  modelImporting(
+      "import { Route } from lib;\n"
+      "@Tag\n"
+      "fn handler(): void {}\n",
+      {{"lib", provider}}, "unknown attribute '@Tag'");
+}
+
+void testAmbiguousImportIsReported() {
+  modelImporting(
+      "import a.*;\n"
+      "import b.*;\n"
+      "@Tag\n"
+      "fn handler(): void {}\n",
+      {{"a", "@interface Tag {}\n"}, {"b", "@interface Tag {}\n"}},
+      "ambiguous annotation '@Tag'");
+}
+
+void testLocalAnnotationOwnsItsPlainName() {
+  const std::string json = modelImporting(
+      "import lib.*;\n"
+      "@interface Route { path: string = \"/local\"; }\n"
+      "@Route\n"
+      "fn handler(): void {}\n",
+      {{"lib", "@interface Route { path: string; }\n"}});
+  // A local declaration wins over the imported binding of the same name.
+  assert(has(json, "\"annotation\": \"Route\",\"module\": \"\""));
+  assert(has(json, "\"name\": \"Route\",\"doc\": \"\""));
+}
+
+void testTwoSpellingsOfOneImportedAnnotationAreRejected() {
+  const std::string provider = "@interface Route { path: string; }\n";
+  modelImporting(
+      "import lib.*;\n"
+      "import lib as routes;\n"
+      "@Route(path = \"/a\")\n"
+      "@routes.Route(path = \"/b\")\n"
+      "fn handler(): void {}\n",
+      {{"lib", provider}}, "annotation '@Route' is applied twice");
+}
+
 }  // namespace
 
 int main() {
@@ -177,5 +295,11 @@ int main() {
   testProgramWithoutAnnotationsHasAnEmptyModel();
   testValuesAreEscaped();
   testUsesComeInSourceOrder();
+  testWildcardImportResolvesAnImportedAnnotation();
+  testQualifiedImportBindsTheAnnotationUnderTheAlias();
+  testSelectiveImportBindsOnlyTheNamedAnnotation();
+  testAmbiguousImportIsReported();
+  testLocalAnnotationOwnsItsPlainName();
+  testTwoSpellingsOfOneImportedAnnotationAreRejected();
   return 0;
 }

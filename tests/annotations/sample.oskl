@@ -1,5 +1,7 @@
 // The annotations model: declarations, uses, resolved defaults and values.
 
+import { Remote } from remote;
+
 /// Routing metadata.
 @interface Route {
   /// The URL path.
@@ -48,5 +50,10 @@ enum Status { OK, FAILED }
 fn painted(): Color {
   return Color.GREEN;
 }
+
+// An imported annotation: the provider declares it, so it is not part of this
+// module's `annotations` and the use names the module that owns it.
+@Remote(note = "imported")
+fn remote(): void {}
 
 print("annotations ok");
