@@ -109,7 +109,8 @@ within `--max-regression` percent (25 by default).
 
 A `tests/NN_topic.oskl` number identifies one topic. CTest names the test after
 the whole stem, so a shared number is invisible to it; `oskel.test_names`
-(`tests/check_test_names.cmake`) fails when a new file reuses a number, and it
-carries the list of the collisions that predate the check. The list shrinks as
-files are renamed and must never grow; an entry that stops colliding is a
-failure too, so the list cannot go stale.
+(`tests/check_test_names.cmake`) fails when two files share one. The collisions
+that predated the check were renumbered into `111`..`144`, and the list of
+exceptions the script carries is empty now: it stays there so a temporary
+exception cannot go stale, but a new fixture picks a number no file uses rather
+than being listed.

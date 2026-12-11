@@ -450,7 +450,7 @@ what is not true rather than reporting it as a caveat:
   surface; `tests/native_build_ui.oskl` is its VM/AOT fixture.
 - `std.io` is **in-memory text streams, not file I/O**. `StringReader` and
   `StringWriter` are classes (maps with closures), and `splitLines`/`joinLines`
-  are free functions. `tests/62_std_io.oskl` is the VM test and
+  are free functions. `tests/116_std_io.oskl` is the VM test and
   `tests/native_build_io.oskl` the VM/AOT/WASM parity fixture.
 - `std.os.process` is the one standard-library module that is **hosted-only by
   import**. It declares the C library's `getenv` and `system`, so the compiler
@@ -494,7 +494,7 @@ what is not true rather than reporting it as a caveat:
   "needs a file system" message, never a mis-compiled image. `listDir` sorts
   in `std.fs.dir`, so the host order does not reach the program. Fixtures:
   `tests/native_build_fs.oskl` (both halves, freestanding parity),
-  `oskel.build_fs_hosted` (hosted parity) and `tests/64_std_fs.oskl` (VM
+  `oskel.build_fs_hosted` (hosted parity) and `tests/118_std_fs.oskl` (VM
   directory/error paths). The `fsClose` emitter saves only `rbx`, so it
   reserves 8 extra bytes before
   calling the close thunk: Windows C APIs require `rsp` 16-byte aligned at the
@@ -517,7 +517,7 @@ what is not true rather than reporting it as a caveat:
   lines and the file's CRLF survive an edit, which is what `oskelp add` and
   `oskelp remove` need. Multi-line strings and the date/time types are out of
   scope on purpose: a manifest uses neither, and a date is kept as the text it
-  was written as. Fixtures: `tests/93_std_toml.oskl` (VM),
+  was written as. Fixtures: `tests/141_std_toml.oskl` (VM),
   `tests/native_build_toml.oskl` (the same file built by
   `oskel.build_binary_toml` and `oskel.build_wasm_toml`, so the module stays on
   the portable primitive surface).
@@ -1996,7 +1996,7 @@ corpus are clean.
   program-level `let buffer = ...` shadows the builtin inside `std.mem` (it did,
   in the first test run). A new builtin the module uses needs the same
   treatment.
-- Tests: `tests/85_std_mem.oskl` is the VM fixture (including the error paths
+- Tests: `tests/139_std_mem.oskl` is the VM fixture (including the error paths
   through `pcall`); `tests/native_build_mem.oskl` is shared by
   `oskel.build_binary_mem` and `oskel.build_wasm_mem`, which compare it with the
   VM byte for byte. `tests/native_build_mem_ptr_at.oskl` proves a hosted
@@ -2072,7 +2072,7 @@ corpus are clean.
   answer `nil`/`false`, so a version probe costs no `pcall`. `pointer(0)` is
   `nil` because `intToPtr(0)` is `nil` in this engine, which is why `isNull`
   takes `ptr?` rather than `ptr`.
-- Tests: `tests/91_std_ffi.oskl` is the VM fixture (calls, probes, both failure
+- Tests: `tests/140_std_ffi.oskl` is the VM fixture (calls, probes, both failure
   policies, the pointer round trip); `tests/native_build_std_ffi.oskl` is
   registered for the freestanding, hosted and WASM destinations through
   `tests/build_error.cmake` (hosted rejects the module's `cfn` capture), and the
@@ -2552,8 +2552,8 @@ corpus are clean.
   obj.m()` would otherwise await a payload. An async method is still a factory
   closure in the instance map.
 - Tests: `tests/65_async.oskl` (payloads, recursion, values, methods, error
-  values), `tests/65_async_modules.oskl` (imported async functions),
-  `tests/71_async_scheduler.oskl` (spawn, yield, order, async main) and
+  values), `tests/119_async_modules.oskl` (imported async functions),
+  `tests/125_async_scheduler.oskl` (spawn, yield, order, async main) and
   `tests/72_async_top_level.oskl` (top-level await in a `let`, `if` and loop)
   run on the VM; `oskel.build_binary_async*` and `oskel.build_wasm_async*`
   compare them byte for byte, and
@@ -3450,8 +3450,8 @@ and a feature that works only in AOT is a bug. Concretely:
   payload and the trailers are ordinary fields; `receive` returns UTF-8 text,
   not raw bytes. The building blocks (`open`/`sendRequest`/`receive`/`readResponse`/`close`)
   exist because `request`/`get` block until the peer answers: one thread cannot
-  play both ends, so `tests/72_http_client.oskl` interleaves the server side
-  (VM and hosted AOT parity) while `tests/72_http_client_roundtrip.oskl` puts
+  play both ends, so `tests/132_http_client.oskl` interleaves the server side
+  (VM and hosted AOT parity) while `tests/133_http_client_roundtrip.oskl` puts
   the server in a `std.thread` worker and covers the composed path (VM only,
   because `std.thread` is). `host` is resolved with `getaddrinfo`
   (`std.internal.net.resolveIPv4`), and there is no TLS: the scheme is `http`.

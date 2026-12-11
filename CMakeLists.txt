@@ -1656,7 +1656,7 @@ if(BUILD_TESTING)
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_hosted_net_sockets"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/71_net_sockets.oskl"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/131_net_sockets.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
     set_tests_properties(oskel.build_hosted_net_sockets PROPERTIES TIMEOUT 60)
   endif()
@@ -1669,7 +1669,7 @@ if(BUILD_TESTING)
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_hosted_net_async"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/72_net_async.oskl"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/134_net_async.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
     set_tests_properties(oskel.build_hosted_net_async PROPERTIES TIMEOUT 60)
   endif()
@@ -1696,7 +1696,7 @@ if(BUILD_TESTING)
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_hosted_http_client"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/72_http_client.oskl"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/132_http_client.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
     # The ASan build compiles the fixture and runs both engines; measured at
     # about 50 s on a warm local cache, so 60 s is too close to the wall.
@@ -2113,7 +2113,7 @@ if(BUILD_TESTING)
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/72_http_client.oskl"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/132_http_client.oskl"
         "-DOSKEL_BUILD_MODE=freestanding"
         "-DEXPECTED_MESSAGE=std\\.internal\\.net requires a hosted binary"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/oskc_requirement.cmake")
@@ -3820,7 +3820,7 @@ if(BUILD_TESTING)
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_TEST_NAME=oskel.build_binary_async_modules"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/65_async_modules.oskl"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/119_async_modules.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
     # The scheduler (PHASE 11.2.2) is ordinary Oskel over maps and arrays, so
@@ -3848,7 +3848,7 @@ if(BUILD_TESTING)
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_TEST_NAME=oskel.build_binary_async_suspend"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/71_async_suspend.oskl"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/129_async_suspend.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
     # PHASE 11.2.3b: the shapes the continuation splitter rejected (loops,
@@ -3858,13 +3858,13 @@ if(BUILD_TESTING)
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_TEST_NAME=oskel.build_binary_async_suspend_b"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/71_async_suspend_b.oskl"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/130_async_suspend_b.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
     # PHASE 11.2.5b: cancellation and the cooperative timer. Both live in the
     # generated scheduler prelude, so the binary and the module must agree with
     # the VM line for line; `native_build_async_cancel.oskl` prints every
-    # cancellation shape and `71_async_sleep.oskl` the timer's ordering.
+    # cancellation shape and `126_async_sleep.oskl` the timer's ordering.
     add_test(NAME oskel.build_binary_async_cancel
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
@@ -3876,7 +3876,7 @@ if(BUILD_TESTING)
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_TEST_NAME=oskel.build_binary_async_sleep"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/71_async_sleep.oskl"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/126_async_sleep.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
     # PHASE 11.2.6: async lambdas, Future chaining and the join/all/race
@@ -3886,7 +3886,7 @@ if(BUILD_TESTING)
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_TEST_NAME=oskel.build_binary_async_surface"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/71_async_surface.oskl"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/127_async_surface.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
     # PHASE 11.2.6c: the drain loop parks in the `entry.wait` handle instead of
@@ -4186,18 +4186,18 @@ if(BUILD_TESTING)
       08_constants 09_lambdas 10_closure_scopes 11_cycles 12_float_map_keys 13_modules
       14_switch 15_defer 16_types 17_nullability 18_structs 19_native_fn
       20_variadic 22_slicing 24_error_type 25_try_catch 27_void 28_ffi_types
-      30_ffi_ptr 34_unions 35_must_use 36_deprecated 36_deprecated_modules 36_logical_assign 37_do_while 37_slice_step
+      30_ffi_ptr 34_unions 35_must_use 36_deprecated 111_deprecated_modules 112_logical_assign 37_do_while 113_slice_step
       38_braceless_bodies 39_for_in_parens 40_for_in_key_value 41_float_literal_range 42_double_format 43_cyclic_equality
       44_range_length 45_int_conversion 46_string_pad 47_deep_container_teardown 48_int64_min 49_const_overflow
       50_path_nul 51_int_string_bases 52_unicode_case 55_std_json 56_std_datetime 57_std_path
-      58_classes 58_std_collections 59_std_strings 61_class_field_typo 62_std_io 63_enum_switch
-      64_std_fs 66_std_os_sys 67_std_bytes 68_std_decimal 69_interfaces 69_interfaces_modules
-      69_interfaces_modules_namespace 69_interfaces_modules_qualified 69_interfaces_modules_wildcard 70_try_defer 71_async_cancel 71_async_errors
-      71_async_scheduler 71_async_surface_names 72_async_top_level 72_std_csv
-      73_async_event_loop 73_std_hash
+      58_classes 115_std_collections 59_std_strings 61_class_field_typo 116_std_io 117_enum_switch
+      118_std_fs 66_std_os_sys 67_std_bytes 68_std_decimal 69_interfaces 120_interfaces_modules
+      121_interfaces_modules_namespace 122_interfaces_modules_qualified 123_interfaces_modules_wildcard 70_try_defer 71_async_cancel 124_async_errors
+      125_async_scheduler 128_async_surface_names 72_async_top_level 135_std_csv
+      73_async_event_loop 136_std_hash
       74_std_uuid 75_std_url 76_std_cli 77_std_log 78_std_semver 79_std_terminal
-      81_incdec 82_deep_recursion 83_annotations 84_class_inheritance 84_class_inheritance_modules 84_std_net
-      85_std_http 85_std_mem 92_generics 93_std_regex 99_bound_method_cache 100_map_index_threshold 101_std_sql 104_std_sql_builder 102_shared_method_table native_build_cli native_build_hash native_build_http native_build_log native_build_log_file
+      81_incdec 82_deep_recursion 83_annotations 84_class_inheritance 137_class_inheritance_modules 138_std_net
+      85_std_http 139_std_mem 92_generics 93_std_regex 99_bound_method_cache 100_map_index_threshold 101_std_sql 104_std_sql_builder 102_shared_method_table native_build_cli native_build_hash native_build_http native_build_log native_build_log_file
       native_build_net native_build_regex native_build_semver native_build_shared_methods native_build_string_iteration native_build_terminal native_build_url native_build_uuid
       103_lambda_inference native_build_concat_chain 105_language_features 106_labeled_loops
       109_annotations_import 110_union_narrowing
@@ -4304,7 +4304,7 @@ if(BUILD_TESTING)
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_http_client_freestanding_error"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/72_http_client.oskl"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/132_http_client.oskl"
         "-DOSKEL_BUILD_MODE=freestanding"
         "-DEXPECTED_MESSAGE=std\\.internal\\.net requires a hosted binary"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
@@ -4312,7 +4312,7 @@ if(BUILD_TESTING)
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_http_client_wasm_error"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/72_http_client.oskl"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/132_http_client.oskl"
         "-DOSKEL_TARGET=wasm32-freestanding-wasm"
         "-DEXPECTED_MESSAGE=std\\.internal\\.net is unavailable on WebAssembly"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
@@ -5114,7 +5114,7 @@ endif()
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_wasm_async_modules"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/65_async_modules.oskl"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/119_async_modules.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
@@ -5169,7 +5169,7 @@ endif()
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_wasm_async_suspend"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/71_async_suspend.oskl"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/129_async_suspend.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
@@ -5179,7 +5179,7 @@ endif()
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_wasm_async_suspend_b"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/71_async_suspend_b.oskl"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/130_async_suspend_b.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
@@ -5199,7 +5199,7 @@ endif()
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_wasm_async_sleep"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/71_async_sleep.oskl"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/126_async_sleep.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
@@ -5209,7 +5209,7 @@ endif()
       COMMAND ${CMAKE_COMMAND}
         "-DOSKEL_TEST_NAME=oskel.build_wasm_async_surface"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/71_async_surface.oskl"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/127_async_surface.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
@@ -6381,7 +6381,7 @@ endif()
     endif()
     # Win32 `extern "C"` symbols live in kernel32.dll, which only exists on
     # Windows; elsewhere `lookupSymbol` cannot resolve them, so skip.
-    if(name STREQUAL "54_ffi_win32" AND NOT WIN32)
+    if(name STREQUAL "114_ffi_win32" AND NOT WIN32)
       continue()
     endif()
     # The unset-global fixtures are inputs for the AOT runtime-error harness:
@@ -6408,11 +6408,11 @@ endif()
   # socket call. The hosted parity test has the same cap. Windows does not
   # register the fixture at all (the POSIX binding is not available there).
   if(NOT WIN32)
-    set_tests_properties(oskel.71_net_sockets PROPERTIES TIMEOUT 60)
-    set_tests_properties(oskel.72_net_async PROPERTIES TIMEOUT 60)
+    set_tests_properties(oskel.131_net_sockets PROPERTIES TIMEOUT 60)
+    set_tests_properties(oskel.134_net_async PROPERTIES TIMEOUT 60)
     # The round-trip fixture blocks a worker and the main thread on each other
     # by design; a hang must fail the suite, not stall it.
-    set_tests_properties(oskel.72_http_client_roundtrip PROPERTIES TIMEOUT 60)
+    set_tests_properties(oskel.133_http_client_roundtrip PROPERTIES TIMEOUT 60)
   endif()
 
   # --- Script arguments (`args()`) ---

@@ -5409,7 +5409,7 @@ with the pointer builtins, so no C struct crosses the FFI boundary. The
 `ai_canonname` comes before `ai_addr`. A name and a dotted quad both work;
 `std.net` stays the pure text module and does no DNS.
 
-`tests/71_net_sockets.oskl` drives a loopback server and client in one process
+`tests/131_net_sockets.oskl` drives a loopback server and client in one process
 on the VM and as a hosted AOT binary; no external network or thread is needed.
 `connect` completes against the listen backlog before `accept`, so the fixture
 is deterministic. It also resolves `localhost`, a dotted quad and an invalid
@@ -5462,7 +5462,7 @@ async fn main(): void {
 main();
 ```
 
-`tests/72_net_async.oskl` waits on an idle socket until the timeout, then a
+`tests/134_net_async.oskl` waits on an idle socket until the timeout, then a
 spawned sender writes the reply in two pieces while `recvExact` awaits each
 piece, and finally checks EOF. It runs on the VM and as a hosted AOT binary on
 all three platforms; freestanding and WebAssembly are refused by name.
@@ -5666,8 +5666,8 @@ implemented, so this speaks `http://`, not `https://`.
 The building blocks exist because `request` and `get` block until the peer
 answers: a single-threaded program that plays both ends of a loopback connection
 uses `open`/`sendRequest`/`readResponse` directly and interleaves the server
-side, which is what `tests/72_http_client.oskl` does. The composed path is
-covered by `tests/72_http_client_roundtrip.oskl`, with the server in a
+side, which is what `tests/132_http_client.oskl` does. The composed path is
+covered by `tests/133_http_client_roundtrip.oskl`, with the server in a
 `std.thread` worker.
 
 ### 12.32 Regular expressions
