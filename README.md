@@ -966,9 +966,9 @@ Ideas for future versions:
 Editor support: a VS Code extension lives in [`editors/vscode`](editors/vscode)
 and a NetBeans module in [`editors/netbeans`](editors/netbeans). Both use the
 same TextMate grammar, so the two editors highlight the language identically,
-both run `oskel-lsp` for completion, live diagnostics and navigation, and both
+both run `oskel-lsp` for completion, live diagnostics and navigation, both
 format with the engine's own `oskel fmt` rather than with a formatter of their
-own.
+own, and both run the focused program in the editor and show what it prints.
 
 ## Releases
 

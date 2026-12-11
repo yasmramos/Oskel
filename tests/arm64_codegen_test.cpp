@@ -72,6 +72,18 @@ static void testInstructions() {
              [](arm64::Encoder& e) { e.cmpReg(0, 1); });
   expectWord("cmp x0, #5", 0xF100141Fu,
              [](arm64::Encoder& e) { e.cmpImm(0, 5); });
+  expectWord("fadd d0, d0, d1", 0x1E612800u, [](arm64::Encoder& e) { e.fadd(0, 0, 1); });
+  expectWord("fsub d0, d0, d1", 0x1E613800u, [](arm64::Encoder& e) { e.fsub(0, 0, 1); });
+  expectWord("fmul d0, d0, d1", 0x1E610800u, [](arm64::Encoder& e) { e.fmul(0, 0, 1); });
+  expectWord("fdiv d0, d0, d1", 0x1E611800u, [](arm64::Encoder& e) { e.fdiv(0, 0, 1); });
+  expectWord("fneg d0, d0", 0x1E614000u, [](arm64::Encoder& e) { e.fneg(0, 0); });
+  expectWord("fcmp d0, d1", 0x1E612000u, [](arm64::Encoder& e) { e.fcmp(0, 1); });
+  expectWord("fcmp d1, #0.0", 0x1E602028u, [](arm64::Encoder& e) { e.fcmpZero(1); });
+  expectWord("fmov d0, x1", 0x9E670020u, [](arm64::Encoder& e) { e.fmovToFp(0, 1); });
+  expectWord("fmov x1, d0", 0x9E660001u, [](arm64::Encoder& e) { e.fmovFromFp(1, 0); });
+  expectWord("scvtf d0, x1", 0x9E620020u, [](arm64::Encoder& e) { e.scvtf(0, 1); });
+  expectWord("fcvt d0, s0", 0x1E22C000u, [](arm64::Encoder& e) { e.fcvtToDouble(0, 0); });
+  expectWord("fcvt s0, d0", 0x1E624000u, [](arm64::Encoder& e) { e.fcvtToSingle(0, 0); });
   expectWord("mul x0, x1, x2", 0x9B027C20u,
              [](arm64::Encoder& e) { e.mul(0, 1, 2); });
   expectWord("udiv x0, x1, x2", 0x9AC20820u,

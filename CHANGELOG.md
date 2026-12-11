@@ -10,6 +10,18 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **NetBeans: Run and Stop.** The module runs the focused program from the
+  editor and streams what it prints into the Output window, one tab per file.
+  The buffer is saved first, because the compiler reads the file, and a file
+  under an `oskel.toml` goes through `oskelp run` so the project's own build and
+  its `target/` binary are what run; a loose script goes through the
+  interpreter. `Stop Program` ends it, and starting a second run stops the
+  first, so the single tab always shows the program that is actually going. The
+  shortcut is `Shift-Alt-F6` (plain `Shift-F6` is the project system's own
+  "Run File"), and the action also sits in the *Run* menu and the editor popup.
+  `netbeans_module` asserts the three registration paths and the shortcut;
+  `OskelSelfTest` pins the runner — the command line, the working directory and
+  the captured output — against the real compiler.
 - **NetBeans: Format Document.** The module registers a `ReformatTask` for
   `text/x-oskel`, so `Alt-Shift-F` formats the buffer with the compiler's own
   `oskel fmt` instead of a second formatter written in Java. The text travels
@@ -680,6 +692,14 @@ may change between minor versions.
   renders `<fn name>` in `print`, like the VM: `oskel_closure` now takes the
   display string the lowering builds per proto and stores it at `+24`, and the
   print helper reads it (falling back to `<fn>` for the seeded `print`).
+- **arm64 float/double arithmetic (PHASE 10.3f.4a).** `+ - * / %`, the
+  comparisons and unary `-` accept `float` and `double`: an `int` widens with
+  `scvtf`, a `Float`/`Double` already carries the binary64 payload, a `Float`
+  result rounds back through `fcvt s0, d0`/`fcvt d0, s0`, and `%` calls
+  libSystem's `fmod`. `==`/`!=` compare numerically across `int`/`float`/
+  `double`, and the comparisons follow the VM's `lessThan` rules (`<=`/`>=`
+  answer true for an unordered pair, as the x86-64 backend does). The print
+  helper still cannot render a float/double; that half is the next slice.
 
 ### Changed
 

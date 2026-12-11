@@ -354,10 +354,11 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `return`s and captures (a nested function reading and writing a parent's
     local through a shared cell) work. `==`/`!=` are total over int, bool, nil,
     string and function identity, a wrong-arity call appends `, got N` to the
-    function's message, and a function value prints `<fn name>`. Still open:
-    the variadic tail, collections, and float/double arithmetic and printing,
-    so the `aarch64-macos-aapcs64` target still fails with a dedicated message
-    (exit 65, no output).
+    function's message, a function value prints `<fn name>`, and the arithmetic
+    (`+ - * / %`, comparisons, unary `-`) and `==`/`!=` work on `int`, `float`
+    and `double`. Still open: the variadic tail, collections, and float/double
+    printing, so the `aarch64-macos-aapcs64` target still fails with a dedicated
+    message (exit 65, no output).
 
 32. **[P1]** `async`/`await` has a scheduler (PHASE 11.2.2), a resumable
     state-machine splitter (PHASE 11.2.3a/11.2.3b) and a top-level `await`
