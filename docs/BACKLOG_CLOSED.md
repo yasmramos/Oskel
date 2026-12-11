@@ -16,6 +16,25 @@ the ones that only ever had a one-line record.
 
 ### 1. VM (`src/runtime/vm.cpp`)
 
+3. **[P2]** `namespaceHint` walked every global, and descended into every map
+   it reached, on each failed `GETGLOBAL`, so a typo repeated in a loop or a
+   REPL re-ran the whole walk on every turn. The answer is now cached per
+   queried name in `VM::hintCache_`, keyed by a `VMShared::globalsGeneration`
+   counter that `defineGlobal`, `clearGlobals` and `SETGLOBAL` bump, so a
+   repeated typo costs a hash lookup and any new global invalidates the answers
+   that could name it. A map write (`m[k] = v`, `m.field = v` and the
+   `map.set`/`delete`/`clear`/`merge` builtins) invalidates them too, because a
+   namespace member can appear or disappear without a `SETGLOBAL`: the hook is
+   `Runtime::noteMapMutation`, which the VM answers with one relaxed load until
+   the first hint is built, so a program that never hits a typo pays nothing.
+   The cache stores the empty "no hint" answer too and is bounded at 256 names
+   so a long session cannot grow it without limit. The walk itself is unchanged:
+   breadth-first, sorted roots, depth cap 8. `VM::hintWalkCount()` exposes the
+   number of walks the cache did not serve, and
+   `tests/vm_test.cpp::testNamespaceHintIsCachedAndInvalidated` pins a repeated
+   hit, a different name, invalidation by both `defineGlobal` and a program
+   `SETGLOBAL`, and the three map-write paths.
+
 4. **[P2]** `callNative` always copied the arguments for reentrancy safety,
    even when the native never reenters. `CALL` now fills one argument vector per
    native call depth (`VM::nativeArgsSlot`, a `std::deque` so a growing depth

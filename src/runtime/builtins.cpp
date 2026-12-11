@@ -1075,6 +1075,7 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
       need(in, "set", args, 2);
       std::string key = wantString(in, "set", args[0], "key");
       self->set(key, args[1]);
+      in.noteMapMutation();
       return Value(self);
     });
     trackNativeCapture(out, map);
@@ -1085,7 +1086,9 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
       MapPtr self = map;
       need(in, "delete", args, 1);
       std::string key = wantString(in, "delete", args[0], "key");
-      return Value(self->erase(key));
+      bool removed = self->erase(key);
+      in.noteMapMutation();
+      return Value(removed);
     });
     trackNativeCapture(out, map);
     return true;
@@ -1095,6 +1098,7 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
       MapPtr self = map;
       need(in, "clear", args, 0);
       self->clear();
+      in.noteMapMutation();
       return Value(self);
     });
     trackNativeCapture(out, map);
@@ -1107,6 +1111,7 @@ bool bindMap(Runtime&, const MapPtr& strongMap, const std::string& name, Value& 
       if (!args[0].isMap()) in.fail("merge() expects a map");
       MapPtr other = args[0].mapPtr();
       for (const auto& entry : other->entries) self->set(entry.first, entry.second);
+      in.noteMapMutation();
       return Value(self);
     });
     trackNativeCapture(out, map);

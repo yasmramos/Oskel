@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <memory>
 #include <string>
@@ -74,6 +75,11 @@ class VM : public Runtime {
   bool jitEnabled() const { return jitEnabled_; }
   // Number of protos compiled so far (0 when the JIT is disabled).
   std::size_t jitCompiledCount() const { return jit_.compiledCount(); }
+
+  // Number of "did you mean" namespace walks. The hint cache is otherwise
+  // transparent; this is the hook the tests use to prove a repeat is answered
+  // without walking the globals again.
+  std::size_t hintWalkCount() const { return hintWalks_; }
 
   Value call(const Value& callee, std::vector<Value> args, int line, int col) override;
   void defineGlobal(const std::string& name, Value value, bool isImmutable = false) override;
@@ -183,6 +189,15 @@ class VM : public Runtime {
   // (`$module$...`) are skipped, and a table that contains itself terminates.
   std::string namespaceHint(const std::string& name) const;
 
+  // The hint depends on the whole globals table, so its answer is cached per
+  // queried name and dropped when `VMShared::globalsGeneration` moves. A
+  // repeated typo in a loop or a REPL then costs a hash lookup instead of a
+  // walk over every namespace.
+  mutable std::unordered_map<std::string, std::string> hintCache_;
+  mutable std::uint64_t hintCacheGeneration_ = 0;
+  mutable std::size_t hintWalks_ = 0;
+  static constexpr std::size_t kMaxHintCacheEntries = 256;
+
   Value& getReg(int index) {
     if (frames_.empty()) regFail(index);
     const std::size_t absolute = frames_.back().regBase + static_cast<std::size_t>(index);
@@ -239,6 +254,10 @@ class VM : public Runtime {
     lastBoundName_.clear();
     lastBoundMethod_ = Value();
   }
+  // Drops the namespace-hint cache only once a hint has been asked for: a
+  // program that never hits an undefined global pays one relaxed load per map
+  // write, and the index is only built by the diagnostic that needs it.
+  void noteMapMutation() override;
   // One shared class method table per builder, indexed by `sharedMethodSlot`.
   std::vector<MapPtr> sharedMethodTables_;
 

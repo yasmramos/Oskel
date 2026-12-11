@@ -521,6 +521,78 @@ void testUndefinedGlobalSuggestsNamespace() {
          "undefined variable 'dup' (did you mean 'aaa.dup'?)");
 }
 
+void testNamespaceHintIsCachedAndInvalidated() {
+  TEST_SCOPE();
+  Bytecode hidden = compileSource("let x = hidden;\n");
+  Bytecode alphaName = compileSource("let y = alpha;\n");
+  VM vm;
+  MapPtr math = makeMap();
+  math->set("hidden", Value(int64_t{0}));
+  math->set("alpha", Value(int64_t{0}));
+  MapPtr std = makeMap();
+  std->set("math", Value(math));
+  vm.defineGlobal("std", Value(std), false);
+
+  auto fails = [&](const Bytecode& chunk) {
+    try {
+      vm.run(chunk);
+    } catch (const RuntimeError&) {
+      return;
+    }
+    assert(false && "the undefined global must fail");
+  };
+
+  fails(hidden);
+  assert(vm.hintWalkCount() == 1);
+  // The same name with no globals write in between is served from the cache:
+  // a typo repeated in a loop must not walk every namespace on each turn.
+  fails(hidden);
+  assert(vm.hintWalkCount() == 1);
+  // The cache is per name, so a different typo still walks.
+  fails(alphaName);
+  assert(vm.hintWalkCount() == 2);
+  fails(alphaName);
+  assert(vm.hintWalkCount() == 2);
+  // Any write to the globals table invalidates the cached answers, so a new
+  // module or variable is seen by the next hint.
+  vm.defineGlobal("extra", Value(makeMap()), false);
+  fails(hidden);
+  assert(vm.hintWalkCount() == 3);
+  // A `SETGLOBAL` from the program invalidates it too, not just `defineGlobal`.
+  vm.run(compileSource("var z = 1;\n"));
+  fails(hidden);
+  assert(vm.hintWalkCount() == 4);
+  // The hint itself still names the path after the invalidation.
+  bool threw = false;
+  try {
+    vm.run(hidden);
+  } catch (const RuntimeError& error) {
+    threw = true;
+    assert(error.message == "undefined variable 'hidden' (did you mean 'std.math.hidden'?)");
+  }
+  assert(threw);
+  // A map write is a globals-shape change too: a member added between two
+  // failures must be suggested by the second one, through the index, the field
+  // and the `map.set` builtin paths.
+  auto hintAfterWrite = [&](const std::string& setup, const std::string& member) {
+    vm.run(compileSource(setup));
+    const std::size_t before = vm.hintWalkCount();
+    bool failed = false;
+    try {
+      vm.run(compileSource("let z = " + member + ";\n"));
+    } catch (const RuntimeError& error) {
+      failed = true;
+      assert(error.message ==
+             "undefined variable '" + member + "' (did you mean 'std.math." + member + "'?)");
+    }
+    assert(failed);
+    assert(vm.hintWalkCount() == before + 1);
+  };
+  hintAfterWrite("std.math[\"gamma\"] = 1;\n", "gamma");
+  hintAfterWrite("std.math.delta = 2;\n", "delta");
+  hintAfterWrite("std.math.set(\"epsilon\", 3);\n", "epsilon");
+}
+
 void testInvalidComparison() {
   TEST_SCOPE();
   assert(runtimeError("let x = 1 < \"a\";\n").find("cannot compare") != std::string::npos);
@@ -2832,6 +2904,7 @@ int main() {
   testModuloByZero();
   testUndefinedGlobal();
   testUndefinedGlobalSuggestsNamespace();
+  testNamespaceHintIsCachedAndInvalidated();
   testInvalidComparison();
   testGlobalsPersistBetweenRuns();
   testRuntimeEnforcesGlobalImmutability();
