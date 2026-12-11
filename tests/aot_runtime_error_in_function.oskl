@@ -1,0 +1,16 @@
+// expect-exit: 70
+// A fatal error inside a called function must report the position, the stack
+// trace and exit 70, exactly like the VM -- in a hosted image too.
+//
+// The trace is rebuilt by walking the frame chain at fatal time. The root
+// chunk's prologue saves rbx/r12-r15 *before* it establishes rbp, so its
+// `[rbp]` word is the saved r15 (the global table), not a frame pointer. A
+// freestanding image enters the chunk with r15 holding zero and the walk stops
+// there by accident; a hosted image enters it with r15 holding the loader's
+// value, and the walk dereferenced that data address and faulted (exit 139
+// instead of 70). The walk now stops at the last real frame link.
+fn pick(x: int): int {
+  let values = [1, 2, 3];
+  return values[x];
+}
+print(pick(5));

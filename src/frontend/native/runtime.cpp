@@ -14285,7 +14285,15 @@ void emitBuildTrace(CodeGen& cg, const DebugSink& debug) {
   cg.jcc(Jcc::Eq, countNext);
   cg.addImm32(Rbx, 1);
   cg.bind(countNext);
-  cg.movFromMem(R14, R14, 0);
+  // A frame link always points at a caller further up the stack. The root
+  // chunk's prologue saves rbx/r12-r15 before it establishes rbp, so its
+  // `[rbp]` word is the saved r15 (the global table), not a frame pointer:
+  // walking it dereferences a data address and faults. Stop at the last real
+  // link instead; the root frame is not named anyway.
+  cg.movFromMem(R12, R14, 0);
+  cg.cmpReg(R12, R14);
+  cg.jcc(Jcc::Be, countDone);
+  cg.movReg(R14, R12);
   cg.subRegImm32(R13, 1);
   cg.jcc(Jcc::Ne, countLoop);
   cg.bind(countDone);
@@ -14360,7 +14368,10 @@ void emitBuildTrace(CodeGen& cg, const DebugSink& debug) {
   cg.movToMem(kAotGlobalBase, 16LL * debug.traceTopSlot + 8, R8);
   cg.movToMem(kAotGlobalBase, 16LL * debug.traceRingSlot + 8, R12);
   cg.bind(fillNext);
-  cg.movFromMem(R14, R14, 0);
+  cg.movFromMem(R12, R14, 0);
+  cg.cmpReg(R12, R14);
+  cg.jcc(Jcc::Be, fillDone);
+  cg.movReg(R14, R12);
   cg.subRegImm32(R13, 1);
   cg.jcc(Jcc::Ne, fillLoop);
   cg.bind(fillDone);
