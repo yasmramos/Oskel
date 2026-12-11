@@ -88,10 +88,21 @@ def parse_case(path):
     return run, expected_exit, directives
 
 
+def shell_word(value):
+    """Quote one shell word for the host the tests run on."""
+    if os.name == "nt":
+        return subprocess.list2cmdline([value])
+    return shlex.quote(value)
+
+
 def run_command(run, path, oskel, oskelc, temp_path):
     command = run
     for token, value in (("%oskelc", oskelc), ("%oskel", oskel), ("%s", path), ("%t", temp_path)):
-        command = command.replace(token, shlex.quote(value))
+        command = command.replace(token, shell_word(value))
+    if os.name == "nt":
+        # `cmd.exe /c` strips the first and last quote of its command, so a
+        # command that starts with a quoted path needs the extra pair.
+        command = '"' + command + '"'
     completed = subprocess.run(command, shell=True, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True)
     return completed.returncode, completed.stdout
