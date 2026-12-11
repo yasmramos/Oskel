@@ -493,7 +493,7 @@ void Parser::prescanImportedEnums() {
           seedImportedEnums(path, {}, shortName, false);
           seedImportedInterfaces(path, {}, shortName, false);
           seedImportedClasses(path, {}, shortName, false);
-        seedImportedAnnotations(path, {}, shortName, false);
+          seedImportedAnnotations(path, {}, shortName, false);
         }
       }
     }

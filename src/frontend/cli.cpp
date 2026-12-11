@@ -383,8 +383,7 @@ ModuleScanners makeModuleScanners(ModuleResolver resolver) {
   std::weak_ptr<AnnotationScannerImpl> weakAnnotations = annotations;
   auto annotationProbe = [weakAnnotations](const std::string& path) {
     auto scanner = weakAnnotations.lock();
-    return scanner ? scanner->scan(path)
-                   : std::unordered_map<std::string, AnnotationDeclStmt>{};
+    return scanner ? scanner->scan(path) : std::unordered_map<std::string, AnnotationDeclStmt>{};
   };
   enums->setInterfaceScanner([weakInterfaces](const std::string& path) {
     auto scanner = weakInterfaces.lock();

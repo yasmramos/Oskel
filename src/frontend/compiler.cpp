@@ -3430,7 +3430,8 @@ void Compiler::compileImport(const ImportStmt& import, int line, int col) {
       const bool isValue = std::find(module.symbols.begin(), module.symbols.end(), name) !=
                            module.symbols.end();
       if (!isValue && module.enums.find(name) == module.enums.end() &&
-          interfaces.find(name) == interfaces.end() && annotations.find(name) == annotations.end()) {
+          interfaces.find(name) == interfaces.end() &&
+          annotations.find(name) == annotations.end()) {
         fail("module '" + import.module + "' has no export named '" + name + "'", line, col);
       }
     }

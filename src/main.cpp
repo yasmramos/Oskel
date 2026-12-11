@@ -272,7 +272,7 @@ bool handleCommand(VM& vm, Compiler& compiler, const std::string& command, const
       } guard{compiler, replScanner};
       compiler.setEnumScanner(fileScanners.enums);
       struct AnnotationScannerGuard {
-        Compiler &compiler;
+        Compiler& compiler;
         Parser::AnnotationScanner saved;
         ~AnnotationScannerGuard() { compiler.setAnnotationScanner(std::move(saved)); }
       } annotationGuard{compiler, replAnnotationScanner};
@@ -365,8 +365,7 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
     }
     if (buffer.empty() && !trimmed.empty() && trimmed[0] == ':') {
       if (handleCommand(vm, compiler, trimmed, argv0, scanners.enums, scanners.interfaces,
-                        scanners.annotations,
-                        replInterfaces, typeRule))
+                        scanners.annotations, replInterfaces, typeRule))
         break;
       continue;
     }

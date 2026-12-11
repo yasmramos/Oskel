@@ -256,8 +256,7 @@ void testAmbiguousImportIsReported() {
       "import b.*;\n"
       "@Tag\n"
       "fn handler(): void {}\n",
-      {{"a", "@interface Tag {}\n"}, {"b", "@interface Tag {}\n"}},
-      "ambiguous annotation '@Tag'");
+      {{"a", "@interface Tag {}\n"}, {"b", "@interface Tag {}\n"}}, "ambiguous annotation '@Tag'");
 }
 
 void testLocalAnnotationOwnsItsPlainName() {

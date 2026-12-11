@@ -170,9 +170,8 @@ class Parser {
   // scanner, so `@Route` is recognized when `Route` comes from an import, and
   // the use is validated against the provider's fields and defaults. The map is
   // keyed by the module's own annotation names.
-  using AnnotationScanner =
-      std::function<std::unordered_map<std::string, AnnotationDeclStmt>(
-          const std::string& modulePath)>;
+  using AnnotationScanner = std::function<std::unordered_map<std::string, AnnotationDeclStmt>(
+      const std::string& modulePath)>;
   void setAnnotationScanner(AnnotationScanner scanner) { annotationScanner_ = std::move(scanner); }
 
   // The failures the probes above recorded, as "<path>:<line>: <error>". A
@@ -426,8 +425,7 @@ class Parser {
   // Seeds the annotations an import makes visible. The binding rules match
   // `seedImportedEnums`: selective and wildcard imports expose the annotation
   // by its own name, a qualified import as `alias.Annotation`.
-  void seedImportedAnnotations(const std::string& module,
-                               const std::vector<std::string>& selected,
+  void seedImportedAnnotations(const std::string& module, const std::vector<std::string>& selected,
                                const std::string& alias, bool wildcard);
   // Resolves a use to its declaration, local first and then an imported
   // binding. Throws on an ambiguous spelling. Answers null when nothing
