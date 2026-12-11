@@ -2390,9 +2390,34 @@ void testDeepAstDestructionDoesNotRecurse() {
   assert(root == nullptr);
 }
 
+void testFrameWindowsComeFromOneDerivation() {
+  // The VM and the JIT size a frame from `frameRegisters`/`frameLocals`, so a
+  // hand-built proto that under-reports its registers still gets one slot per
+  // parameter (the caller copies the arguments into R0..R(n-1)).
+  Bytecode hand;
+  hand.numParams = 3;
+  hand.numRegisters = 0;
+  assert(hand.frameRegisters() == 3);
+  hand.numRegisters = 5;
+  assert(hand.frameRegisters() == 5);
+  hand.numLocals = -1;  // a corrupt image
+  assert(hand.frameLocals() == 0);
+  hand.numLocals = 4;
+  assert(hand.frameLocals() == 4);
+
+  // The compiler never reports fewer registers than parameters, so for a
+  // compiled proto the derivation is just the high-water mark.
+  Bytecode bc = compileSource("fn f(a, b, c) { }\n");
+  const Bytecode* f = findProto(bc, "f");
+  assert(f != nullptr);
+  assert(f->numRegisters >= f->numParams);
+  assert(f->frameRegisters() == f->numRegisters);
+}
+
 }  // namespace
 
 int main() {
+  testFrameWindowsComeFromOneDerivation();
   testCaptureLivesInTheFunctionThatUsesTheVariable();
   testNestedCaptureIsReexportedByTheMiddleFunction();
   testCapturesFollowOrderOfFirstUse();
