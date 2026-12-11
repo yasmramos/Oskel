@@ -4880,8 +4880,8 @@ int Compiler::compileAsyncFunctionValue(const std::string& name, const std::vect
     ExprPtr value =
         makeExpr(IndexExpr{std::move(args), literal(Value(static_cast<int64_t>(i)))}, line, col);
     TypeRef type = param.variadic ? TypeRef{"array", false} : param.type;
-    bodyStatements.push_back(
-        makeStmt(LetStmt{param.name, type, std::move(value), Tok::Let}, line, col));
+    bodyStatements.push_back(makeStmt(
+        LetStmt{param.name, type, std::move(value), Tok::Let, -1, DocComment{}}, line, col));
   }
   if (const auto* block = std::get_if<BlockStmt>(&body->node)) {
     for (const StmtPtr& statement : block->stmts) bodyStatements.push_back(statement);
@@ -4934,11 +4934,12 @@ int Compiler::compileAsyncFunctionValue(const std::string& name, const std::vect
   std::vector<StmtPtr> factoryStatements;
   factoryStatements.push_back(
       makeStmt(LetStmt{"$future", TypeRef{}, makeExpr(MapExpr{std::move(futureEntries)}, line, col),
-                       Tok::Let},
+                       Tok::Let, -1, DocComment{}},
                line, col));
-  factoryStatements.push_back(makeStmt(
-      LetStmt{"$task", TypeRef{}, makeExpr(MapExpr{std::move(taskEntries)}, line, col), Tok::Let},
-      line, col));
+  factoryStatements.push_back(
+      makeStmt(LetStmt{"$task", TypeRef{}, makeExpr(MapExpr{std::move(taskEntries)}, line, col),
+                       Tok::Let, -1, DocComment{}},
+               line, col));
   ExprPtr taskId =
       makeExpr(IndexExpr{variable("$task"), literal(Value(std::string("id")))}, line, col);
   factoryStatements.push_back(makeStmt(
