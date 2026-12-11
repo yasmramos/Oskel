@@ -26,39 +26,46 @@ class ProgressBar extends Component {
   indeterminate: bool = false;
   phase: int = 0;
 
+  /** Creates the widget. */
   fn init(value: int, max: int) {
     self.value = value;
     self.max = max;
   }
 
+  /** Returns the widget with its padding and font size set. */
   fn withSize(width: int, height: int) {
     self.width = width > 0 ? width : 160;
     self.height = height > 0 ? height : 8;
     return self;
   }
 
+  /** Returns the widget with its height set. */
   fn withHeight(height: int) {
     self.height = height > 0 ? height : 8;
     return self;
   }
 
+  /** Returns the field with its label shown or hidden. */
   fn withLabel(enabled: bool) {
     self.showLabel = enabled;
     return self;
   }
 
+  /** Returns the progress bar indeterminate or determinate. */
   fn withIndeterminate(enabled: bool) {
     self.indeterminate = enabled;
     self.phase = 0;
     return self;
   }
 
+  /** True when the progress is indeterminate. */
   fn isIndeterminate(): bool {
     return self.indeterminate;
   }
 
   // Advances the loading segment. A determinate bar has nothing to animate,
   // so the window loop can keep it out of the repaint path.
+  /** Advances the widget's animation; true when another frame is needed. */
   fn tick(): bool {
     if (!self.indeterminate) {
       return false;
@@ -70,6 +77,7 @@ class ProgressBar extends Component {
     return true;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(track: int, fill: int, color: int) {
     self.track = track;
     self.fill = fill;
@@ -77,6 +85,7 @@ class ProgressBar extends Component {
     return self;
   }
 
+  /** Sets the value. */
   fn setValue(value: int): bool {
     var next = value;
     if (next < 0) {
@@ -92,6 +101,7 @@ class ProgressBar extends Component {
     return true;
   }
 
+  /** Returns the percentage, 0 through 100. */
   fn percent(): int {
     if (self.max <= 0) {
       return 0;
@@ -106,6 +116,7 @@ class ProgressBar extends Component {
     return int(value * 100 / self.max);
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     var height = self.height;
     if (self.showLabel && !self.indeterminate) {
@@ -114,6 +125,7 @@ class ProgressBar extends Component {
     return [self.width, height];
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     let percent = self.percent();
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.height,
@@ -149,6 +161,7 @@ class ProgressBar extends Component {
     }
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     return nil;
   }

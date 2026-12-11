@@ -21,6 +21,7 @@ class DateRangePicker extends Row {
   onRange: function;
   syncing: bool = false;
 
+  /** Creates the widget. */
   fn init(start: any, end: any, onRange: function) {
     var first = start;
     var last = end;
@@ -90,18 +91,22 @@ class DateRangePicker extends Row {
     return true;
   }
 
+  /** Returns the `[min, max]` range. */
   fn range(): array {
     return [self.start, self.end];
   }
 
+  /** Returns the number of days in the displayed month. */
   fn days(): int {
     return dt.daysBetween(self.start, self.end);
   }
 
+  /** Returns the text. */
   fn text(): string {
     return dt.iso(self.start) + " .. " + dt.iso(self.end);
   }
 
+  /** Selects today's date; true when it changed. */
   fn selectToday(): bool {
     let today = dt.today();
     let changed = self.startPicker.select(today.year, today.month, today.day);

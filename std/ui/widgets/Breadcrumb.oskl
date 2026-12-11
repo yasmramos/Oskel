@@ -44,6 +44,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
   visibleLabels: array = [];
   visibleIndexes: array = [];
 
+  /** Creates the widget. */
   fn init(labels: array, selected: int, onSelect: function) {
     self.labels = labels;
     self.selected = selected;
@@ -57,6 +58,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
     }
   }
 
+  /** Returns the widget with its padding and font size set. */
   fn withSize(paddingX: int, paddingY: int, size: int) {
     self.paddingX = paddingX > 0 ? paddingX : 0;
     self.paddingY = paddingY > 0 ? paddingY : 0;
@@ -64,16 +66,19 @@ class Breadcrumb extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the widget with `gap` pixels between children. */
   fn withGap(gap: int) {
     self.gap = gap > 0 ? gap : 0;
     return self;
   }
 
+  /** Returns the widget with `separator` between items. */
   fn withSeparator(separator: string) {
     self.separator = separator;
     return self;
   }
 
+  /** Returns the widget with `color` separator colour. */
   fn withSeparatorColor(color: int) {
     self.separatorColor = color;
     return self;
@@ -82,6 +87,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
   // Collapse a long trail to the root, an ellipsis and the last items. The
   // ellipsis opens a menu with the hidden entries. `maxItems` counts the
   // visible labels and the ellipsis; values below three disable the collapse.
+  /** Returns the widget collapsing items beyond `maxItems` into an overflow menu. */
   fn withOverflow(maxItems: int) {
     self.maxItems = maxItems;
     self.overflowOpen = false;
@@ -158,6 +164,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
     return -1;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(background: int, hoverBackground: int, selectedBackground: int,
   color: int, selectedColor: int) {
     self.background = background;
@@ -168,6 +175,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the widget with its `disabled` flag set from `enabled`. */
   fn withDisabled(enabled: bool) {
     super.withDisabled(enabled);
     if (enabled) {
@@ -178,6 +186,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the list with item `index` disabled. */
   fn withDisabledItem(index: int, disabled: bool) {
     if (index < 0 || index >= len(self.labels)) {
       return self;
@@ -194,6 +203,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the list with `indexes` disabled. */
   fn withDisabledItems(indexes: array) {
     for index in indexes {
       _ = self.withDisabledItem(index, true);
@@ -201,6 +211,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** True when item `index` is disabled. */
   fn isItemDisabled(index: int): bool {
     if (index < 0 || index >= len(self.labels)) {
       return false;
@@ -235,11 +246,13 @@ class Breadcrumb extends Component implements contracts.Interactive {
     return width;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     let widths = self._measureItems(measure);
     return [self._totalWidth(widths), int(self.size * 1.4) + self.paddingY * 2];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     _ = self._measureItems(measure);
@@ -257,6 +270,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
     return x;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     let background = self.disabled ? self.disabledBackground : self.background;
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, background,
@@ -380,6 +394,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
     self.overflowOpen = false;
   }
 
+  /** Closes the overflow menu; true when one was open. */
   fn closeOverflow(): bool {
     if (!self.overflowOpen) {
       return false;
@@ -388,6 +403,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (self.disabled) {
       return nil;
@@ -417,6 +433,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
     return -1;
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     if (self.overflowOpen && self.overflowMenu != nil &&
         self.overflowMenu.hitTest(x, y) != nil) {
@@ -439,6 +456,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     if (self.overflowOpen && self.overflowMenu != nil) {
       if (self.overflowMenu.hitTest(x, y) != nil) {
@@ -462,6 +480,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     var changed = super.clearPressed();
     if (self.overflowMenu != nil && self.overflowMenu.clearPressed()) {
@@ -470,6 +489,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     let index = self.pressedIndex;
     self.pressedIndex = -1;
@@ -490,6 +510,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Selects item `index`; true when it changed. */
   fn select(index: int): bool {
     if (self.disabled || index < 0 || index >= len(self.labels) ||
     index == self.selected || self.isItemDisabled(index)) {
@@ -502,6 +523,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Adjusts the value by `delta`; true when it changed. */
   fn adjust(delta: int): bool {
     if (self.disabled || len(self.labels) == 0 || delta == 0) {
       return false;
@@ -532,6 +554,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
     return self.select(next);
   }
 
+  /** Selects the first item; true when it changed. */
   fn selectFirst(): bool {
     var index = 0;
     while (index < len(self.labels) && self.isItemDisabled(index)) {
@@ -543,6 +566,7 @@ class Breadcrumb extends Component implements contracts.Interactive {
     return self.select(index);
   }
 
+  /** Selects the last item; true when it changed. */
   fn selectLast(): bool {
     var index = len(self.labels) - 1;
     while (index >= 0 && self.isItemDisabled(index)) {

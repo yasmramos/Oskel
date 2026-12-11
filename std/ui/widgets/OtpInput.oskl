@@ -21,6 +21,7 @@ class OtpInput extends TextField {
   boxFocusColor: int = 0xFF111827;
   boxRadius: int = 8;
 
+  /** Creates the widget. */
   fn init(digits: int, onChange: function) {
     super("", "", onChange);
     self.digits = digits > 0 ? digits : 6;
@@ -28,6 +29,7 @@ class OtpInput extends TextField {
     self.padding = 0;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     var width = self.digits * 46 + (self.digits - 1) * 6;
     if (width > maxWidth) {
@@ -36,15 +38,18 @@ class OtpInput extends TextField {
     return [width, int(self.size * 1.8) + 16];
   }
 
+  /** Registers the completion callback. */
   fn withComplete(callback: function) {
     self.onComplete = callback;
     return self;
   }
 
+  /** Returns the editor's text. */
   fn code(): string {
     return self.value;
   }
 
+  /** Sets the editor's text. */
   fn setCode(code: string): bool {
     var next = "";
     var i = 0;
@@ -69,6 +74,7 @@ class OtpInput extends TextField {
     return changed;
   }
 
+  /** Clears the widget's content; true when it changed. */
   fn clear(): bool {
     if (self.value == "") {
       return false;
@@ -83,6 +89,7 @@ class OtpInput extends TextField {
     return true;
   }
 
+  /** Inserts `text` at the caret; true when handled. */
   fn insert(text: string): bool {
     var next = "";
     var i = 0;
@@ -116,11 +123,13 @@ class OtpInput extends TextField {
     return true;
   }
 
+  /** Deletes the character before the caret; true when handled. */
   fn backspace(): bool {
     self.completed = false;
     return super.backspace();
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     let value = self.value;
     let gap = 6;

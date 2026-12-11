@@ -233,6 +233,29 @@ void testClassInheritsInterfaceMethodDocs() {
   assert(json.find("\"doc\": \"Returns the area.\"") != std::string::npos);
 }
 
+void testClassInheritsParentMethodDocs() {
+  const std::string source =
+      "class Base {\n"
+      "  /** The base doc. */\n"
+      "  fn f(): int { return 1; }\n"
+      "}\n"
+      "class Derived extends Base {\n"
+      "  fn f(): int { return 2; }\n"
+      "}\n";
+  Parser parser(lex(source), "docs_test.oskl");
+  const StmtPtr program = parser.parseProgram();
+  const std::string json =
+      docsJson("docs_test.oskl", *program, parser.declaredInterfaces(), parser.moduleDoc());
+  // The override carries no doc of its own, so a second copy proves the
+  // parent's text was inherited.
+  std::size_t count = 0;
+  for (std::size_t pos = json.find("\"doc\": \"The base doc.\""); pos != std::string::npos;
+       pos = json.find("\"doc\": \"The base doc.\"", pos + 1)) {
+    ++count;
+  }
+  assert(count == 2);
+}
+
 }  // namespace
 
 int main() {
@@ -247,6 +270,7 @@ int main() {
   testDocsJsonCarriesTheModel();
   testDocsJsonEscapesText();
   testClassInheritsInterfaceMethodDocs();
+  testClassInheritsParentMethodDocs();
   std::puts("docs tests passed");
   return 0;
 }

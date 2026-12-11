@@ -50,6 +50,7 @@ class Select extends Component implements contracts.Interactive {
   pressedIndex: int = -1;
   widths: array = [];
 
+  /** Creates the widget. */
   fn init(options: array, selected: int, onChange: function) {
     self.options = options;
     self.selected = selected;
@@ -141,6 +142,7 @@ class Select extends Component implements contracts.Interactive {
     return row;
   }
 
+  /** Returns the label. */
   fn label(): string {
     if (self.multiple) {
       if (len(self.selectedItems) == 0) {
@@ -157,10 +159,12 @@ class Select extends Component implements contracts.Interactive {
     return self.options[self.selected];
   }
 
+  /** Returns the number of selected items. */
   fn selectedCount(): int {
     return len(self.selectedItems);
   }
 
+  /** Returns the labels of the selected items. */
   fn selectedLabels(): string {
     var text = "";
     for index in self.selectedItems {
@@ -174,6 +178,7 @@ class Select extends Component implements contracts.Interactive {
     return text;
   }
 
+  /** True when item `index` is selected. */
   fn isSelected(index: int): bool {
     if (self.multiple) {
       return self._hasSelected(index);
@@ -181,6 +186,7 @@ class Select extends Component implements contracts.Interactive {
     return index == self.selected;
   }
 
+  /** Returns the widget with `options`. */
   fn withOptions(options: array) {
     self.options = options;
     self._clamp();
@@ -188,6 +194,7 @@ class Select extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the widget accepting multiple selections. */
   fn withMultiple(onSelectionChange: function) {
     self.multiple = true;
     self.onSelectionChange = onSelectionChange;
@@ -198,6 +205,7 @@ class Select extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the widget with search on or off. */
   fn withSearchable(enabled: bool) {
     self.searchable = enabled;
     if (!enabled) {
@@ -207,6 +215,7 @@ class Select extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(background: int, borderColor: int, hoverBackground: int,
                activeBackground: int, color: int, activeColor: int) {
     self.background = background;
@@ -218,6 +227,7 @@ class Select extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the widget with its padding and font size set. */
   fn withSize(paddingX: int, paddingY: int, size: int, rowHeight: int) {
     self.paddingX = paddingX > 0 ? paddingX : 0;
     self.paddingY = paddingY > 0 ? paddingY : 0;
@@ -226,6 +236,7 @@ class Select extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the widget with its `disabled` flag set from `enabled`. */
   fn withDisabled(enabled: bool) {
     _ = super.withDisabled(enabled);
     self.expanded = false;
@@ -234,6 +245,7 @@ class Select extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Filters the items by `text`; true when the filter changed. */
   fn search(text: string): bool {
     if (!self.searchable || self.disabled) {
       return false;
@@ -245,6 +257,7 @@ class Select extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Removes the last search character; true when handled. */
   fn searchBackspace(): bool {
     if (!self.searchable || self.disabled || self.query == "") {
       return false;
@@ -255,6 +268,7 @@ class Select extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Clears the search text; true when it changed. */
   fn clearSearch(): bool {
     if (self.query == "") {
       return false;
@@ -265,6 +279,7 @@ class Select extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Collapses the focused node; true when it was expanded. */
   fn collapse(): bool {
     if (!self.expanded) {
       return false;
@@ -275,6 +290,7 @@ class Select extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Returns the header height. */
   fn headerHeight(): int {
     return int(float(self.size) * 1.4) + self.paddingY * 2;
   }
@@ -294,6 +310,7 @@ class Select extends Component implements contracts.Interactive {
     return self.searchable ? self.searchHeight : 0;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     let widths = self._measureOptions(measure);
     var width = measure(self.label(), self.size) + self.paddingX * 2 + 20;
@@ -313,6 +330,7 @@ class Select extends Component implements contracts.Interactive {
     return [width, height];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     _ = self._measureOptions(measure);
@@ -354,6 +372,7 @@ class Select extends Component implements contracts.Interactive {
     return self.isSelected(index) ? "[x] " : "[ ] ";
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     let headerH = self.headerHeight();
     var fill = self.background;
@@ -430,6 +449,7 @@ class Select extends Component implements contracts.Interactive {
     }
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (self.disabled || !internal.contains(self, x, y)) {
       return nil;
@@ -437,6 +457,7 @@ class Select extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     var changed = super.setHover(x, y);
     let next = (self.disabled || !self.contains(x, y)) ? -2 : self._rowAt(y);
@@ -447,6 +468,7 @@ class Select extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     var changed = super.setPressed(x, y);
     let next = (self.disabled || !self.contains(x, y)) ? -2 : self._rowAt(y);
@@ -457,6 +479,7 @@ class Select extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     let row = self.pressedIndex;
     self.pressedIndex = -1;
@@ -489,6 +512,7 @@ class Select extends Component implements contracts.Interactive {
     return self.select(index);
   }
 
+  /** Submits the current value; true when handled. */
   fn submit(): bool {
     if (self.expanded && self.searchable) {
       if (self.hoverIndex < 0 && self._rowCount() > 0) {
@@ -502,6 +526,7 @@ class Select extends Component implements contracts.Interactive {
     return self.activate();
   }
 
+  /** Selects item `index`; true when it changed. */
   fn select(index: int): bool {
     if (self.disabled || !self._valid(index)) {
       return false;
@@ -519,6 +544,7 @@ class Select extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Toggles item `index`; true when it changed. */
   fn toggle(index: int): bool {
     if (self.disabled || !self._valid(index)) {
       return false;
@@ -541,6 +567,7 @@ class Select extends Component implements contracts.Interactive {
     return self.setSelection(next);
   }
 
+  /** Selects `indexes`. */
   fn setSelection(indexes: array): bool {
     if (self.disabled || !self.multiple) {
       return false;
@@ -580,6 +607,7 @@ class Select extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Clears the selection; true when it changed. */
   fn clearSelection(): bool {
     if (!self.multiple) {
       return false;
@@ -587,6 +615,7 @@ class Select extends Component implements contracts.Interactive {
     return self.setSelection([]);
   }
 
+  /** Adjusts the value by `delta`; true when it changed. */
   fn adjust(delta: int): bool {
     if (self.disabled || delta == 0 || len(self.options) == 0) {
       return false;
@@ -624,10 +653,12 @@ class Select extends Component implements contracts.Interactive {
     return self.select(next);
   }
 
+  /** Selects the first item; true when it changed. */
   fn selectFirst(): bool {
     return self.select(0);
   }
 
+  /** Selects the last item; true when it changed. */
   fn selectLast(): bool {
     return self.select(len(self.options) - 1);
   }

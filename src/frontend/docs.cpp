@@ -151,8 +151,11 @@ std::string fieldsJson(const std::vector<StructField>& fields) {
   return out;
 }
 
+using ClassMap = std::unordered_map<std::string, const ClassInfo*>;
+
 std::string inheritedDoc(const ClassMethodInfo& method, const ClassInfo& info,
-                         const std::unordered_map<std::string, Parser::InterfaceInfo>& interfaces) {
+                         const std::unordered_map<std::string, Parser::InterfaceInfo>& interfaces,
+                         const ClassMap& classes) {
   if (!method.doc.text.empty()) return method.doc.text;
   for (const std::string& name : info.interfaces) {
     auto it = interfaces.find(name);
@@ -162,11 +165,19 @@ std::string inheritedDoc(const ClassMethodInfo& method, const ClassInfo& info,
       return methodIt->second.doc.text;
     }
   }
+  for (const std::string& name : info.ancestors) {
+    auto it = classes.find(name);
+    if (it == classes.end()) continue;
+    for (const ClassMethodInfo& base : it->second->methods) {
+      if (base.name == method.name && !base.doc.text.empty()) return base.doc.text;
+    }
+  }
   return {};
 }
 
 std::string methodsJson(const std::vector<ClassMethodInfo>& methods, const ClassInfo& info,
-                        const std::unordered_map<std::string, Parser::InterfaceInfo>& interfaces) {
+                        const std::unordered_map<std::string, Parser::InterfaceInfo>& interfaces,
+                        const ClassMap& classes) {
   std::string out = "[";
   for (std::size_t i = 0; i < methods.size(); ++i) {
     if (i != 0) out += ',';
@@ -174,7 +185,7 @@ std::string methodsJson(const std::vector<ClassMethodInfo>& methods, const Class
     out += '{';
     addString(out, "name", method.name);
     out += ',';
-    addString(out, "doc", inheritedDoc(method, info, interfaces));
+    addString(out, "doc", inheritedDoc(method, info, interfaces, classes));
     out += ',';
     out += "\"params\": ";
     out += paramsJson(method.params);
@@ -229,7 +240,8 @@ std::string functionJson(const FnDeclStmt& fn, int line, int col) {
 }
 
 std::string classJson(const FnDeclStmt& ctor, int line, int col,
-                      const std::unordered_map<std::string, Parser::InterfaceInfo>& interfaces) {
+                      const std::unordered_map<std::string, Parser::InterfaceInfo>& interfaces,
+                      const ClassMap& classes) {
   const ClassInfo& info = *ctor.classInfo;
   std::string out = "{";
   addString(out, "kind", "class");
@@ -246,7 +258,7 @@ std::string classJson(const FnDeclStmt& ctor, int line, int col,
   out += fieldsJson(info.fields);
   out += ',';
   out += "\"methods\": ";
-  out += methodsJson(info.methods, info, interfaces);
+  out += methodsJson(info.methods, info, interfaces, classes);
   out += ',';
   addNumber(out, "line", line);
   out += ',';
@@ -592,7 +604,15 @@ std::string docsJson(const std::string& path, const Stmt& program,
   std::string moduleDocText = moduleDoc.text;
   int moduleDocLine = moduleDocText.empty() ? 0 : moduleDoc.line;
   const auto* block = std::get_if<BlockStmt>(&program.node);
+  ClassMap classes;
   if (block != nullptr) {
+    for (const StmtPtr& child : block->stmts) {
+      if (!child) continue;
+      const auto* fn = std::get_if<FnDeclStmt>(&child->node);
+      if (fn != nullptr && fn->isClassConstructor && fn->classInfo) {
+        classes[fn->classInfo->name] = &*fn->classInfo;
+      }
+    }
     for (const StmtPtr& child : block->stmts) {
       if (!child) continue;
       if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
@@ -601,7 +621,8 @@ std::string docsJson(const std::string& path, const Stmt& program,
         if (fn->name.rfind("$class$", 0) == 0) continue;
         if (fn->isClassConstructor && fn->classInfo) {
           entries.push_back(
-              {child->line, child->col, classJson(*fn, child->line, child->col, interfaces)});
+              {child->line, child->col,
+               classJson(*fn, child->line, child->col, interfaces, classes)});
         } else {
           entries.push_back({child->line, child->col, functionJson(*fn, child->line, child->col)});
         }

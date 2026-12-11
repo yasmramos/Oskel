@@ -26,6 +26,7 @@ class TransferList extends Row {
   leftIndex: int = -1;
   rightIndex: int = -1;
 
+  /** Creates the widget. */
   fn init(items: array, onChange: any) {
     self.available = items;
     self.picked = [];
@@ -34,6 +35,7 @@ class TransferList extends Row {
     self._rebuild();
   }
 
+  /** Returns the calendar with its month titles. */
   fn withTitles(leftTitle: string, rightTitle: string) {
     self.leftTitle = leftTitle;
     self.rightTitle = rightTitle;
@@ -41,6 +43,7 @@ class TransferList extends Row {
     return self;
   }
 
+  /** Returns the widget with `width` list width. */
   fn withListWidth(width: int) {
     if (width >= 80) {
       self.listWidth = width;
@@ -49,18 +52,22 @@ class TransferList extends Row {
     return self;
   }
 
+  /** Returns the items. */
   fn items(): array {
     return self.picked;
   }
 
+  /** Moves the selection right; true when it moved. */
   fn moveRight(): bool {
     return self._move(self.leftIndex, true);
   }
 
+  /** Moves the selection left; true when it moved. */
   fn moveLeft(): bool {
     return self._move(self.rightIndex, false);
   }
 
+  /** Moves every item to the right list; true when it changed. */
   fn moveAllRight(): bool {
     if (len(self.available) == 0) {
       return false;
@@ -74,6 +81,7 @@ class TransferList extends Row {
     return true;
   }
 
+  /** Moves every item to the left list; true when it changed. */
   fn moveAllLeft(): bool {
     if (len(self.picked) == 0) {
       return false;

@@ -17,31 +17,37 @@ class StatusBar extends Row {
   borderColor: int = 0xFFE5E7EB;
   borderWidth: int = 1;
 
+  /** Creates the widget. */
   fn init(children: array) {
     super(12, children);
   }
 
+  /** Returns the widget with `padding` pixels of inner space. */
   fn withPadding(padding: int) {
     self.padding = padding > 0 ? padding : 0;
     return self;
   }
 
+  /** Returns the widget with its height set. */
   fn withHeight(height: int) {
     self.height = height > 0 ? height : 0;
     return self;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(background: int, borderColor: int) {
     self.background = background;
     self.borderColor = borderColor;
     return self;
   }
 
+  /** Returns the widget with `gap` pixels between children. */
   fn withGap(gap: int) {
     self.gap = gap > 0 ? gap : 0;
     return self;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     var innerWidth = maxWidth - self.padding * 2;
     if (innerWidth < 0) {
@@ -66,6 +72,7 @@ class StatusBar extends Row {
     return [width + self.padding * 2, height + self.padding * 2];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     self.x = x;
     self.y = y;
@@ -88,6 +95,7 @@ class StatusBar extends Row {
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
           self.background, "", 0, self.radius);

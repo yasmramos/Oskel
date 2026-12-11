@@ -26,6 +26,7 @@ class Input extends TextField {
   lastCaret: int = 0;
   lastValue: string = "";
 
+  /** Creates the widget. */
   fn init(value: string, placeholder: string, onChange: function) {
     super(value, placeholder, onChange);
     self.rows = 4;
@@ -35,6 +36,7 @@ class Input extends TextField {
     self.lastValue = value;
   }
 
+  /** Returns the widget with `rows` rows. */
   fn withRows(rows: int) {
     self.rows = rows;
     if (self.rows < 1) {
@@ -43,11 +45,13 @@ class Input extends TextField {
     return self;
   }
 
+  /** Returns the widget with its preferred width. */
   fn withPreferredWidth(width: int) {
     self.preferredWidth = width;
     return self;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     self.lineHeight = int(self.size * 1.4);
     var width = maxWidth;
@@ -142,6 +146,7 @@ class Input extends TextField {
     return internal.fixedAdvance(text, self.size);
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     self.x = x;
     self.y = y;
@@ -315,6 +320,7 @@ class Input extends TextField {
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     var fill = self.background;
     if (self.disabled) {
@@ -387,6 +393,7 @@ class Input extends TextField {
     }
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     if (self.disabled) {
       return false;
@@ -423,6 +430,7 @@ class Input extends TextField {
     return changed;
   }
 
+  /** Drags to `x, y`; true when the drag continued. */
   fn dragTo(x: int, y: int): bool {
     if (self.disabled || !self.dragging) {
       return false;
@@ -461,24 +469,28 @@ class Input extends TextField {
     return info.start + best;
   }
 
+  /** Moves the caret to the start of the line; true when it moved. */
   fn home(): bool {
     let lines = self._lines(self.value);
     let index = self._lineIndex(lines, self.caret);
     return self.caretTo(lines[index].start);
   }
 
+  /** Moves the caret to the end of the line; true when it moved. */
   fn end(): bool {
     let lines = self._lines(self.value);
     let index = self._lineIndex(lines, self.caret);
     return self.caretTo(lines[index].end);
   }
 
+  /** Extends the selection to the start of the line; true when it moved. */
   fn selectHome(): bool {
     let lines = self._lines(self.value);
     let index = self._lineIndex(lines, self.caret);
     return self.selectTo(lines[index].start);
   }
 
+  /** Extends the selection to the end of the line; true when it moved. */
   fn selectEnd(): bool {
     let lines = self._lines(self.value);
     let index = self._lineIndex(lines, self.caret);
@@ -530,6 +542,7 @@ class Input extends TextField {
     return targetInfo.start + best;
   }
 
+  /** Adjusts the value by `delta`; true when it changed. */
   fn adjust(delta: int): bool {
     let target = self._rowTarget(delta);
     if (target < 0) {
@@ -538,6 +551,7 @@ class Input extends TextField {
     return self.caretTo(target);
   }
 
+  /** Adjusts the selection by `delta`; true when it changed. */
   fn adjustSelect(delta: int): bool {
     let target = self._rowTarget(delta);
     if (target < 0) {
@@ -546,10 +560,12 @@ class Input extends TextField {
     return self.selectTo(target);
   }
 
+  /** Moves the caret by `delta` pages; true when it moved. */
   fn page(delta: int): bool {
     return self.adjust(delta * self.rows);
   }
 
+  /** Extends the selection by `delta` pages; true when it moved. */
   fn pageSelect(delta: int): bool {
     let target = self._rowTarget(delta * self.rows);
     if (target < 0) {
@@ -561,6 +577,7 @@ class Input extends TextField {
   // Wheel scrolling moves the viewport without moving the caret. The next
   // caret or value change clears the pin, so typing and keyboard navigation
   // bring the caret back into view.
+  /** Scrolls vertically by `delta`; true when it moved. */
   fn scrollBy(delta: int): bool {
     if (self.disabled || delta == 0) {
       return false;
@@ -589,6 +606,7 @@ class Input extends TextField {
   }
 
   // Return inserts a newline unless an `onSubmit` callback was installed.
+  /** Submits the current value; true when handled. */
   fn submit(): bool {
     if (self.disabled) {
       return false;

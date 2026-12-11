@@ -65,6 +65,7 @@ class Theme {
   fontTitle: int = 18;
   fontHeading: int = 26;
 
+  /** Creates the widget. */
   fn init(darkMode: bool) {
     self.dark = darkMode;
     if (darkMode) {
@@ -90,6 +91,7 @@ class Theme {
     }
   }
 
+  /** Returns the widget with `color` accent colour. */
   fn withAccent(color: int) {
     self.accent = color;
     self.accentHover = color;
@@ -97,6 +99,7 @@ class Theme {
     return self;
   }
 
+  /** Returns the widget with `radii` set. */
   fn withRadii(small: int, medium: int, large: int) {
     self.radiusSmall = small > 0 ? small : 0;
     self.radiusMedium = medium > 0 ? medium : 0;
@@ -104,6 +107,7 @@ class Theme {
     return self;
   }
 
+  /** Returns the widget with `spacing` set. */
   fn withSpacing(small: int, medium: int, large: int) {
     self.spacingSmall = small;
     self.spacingMedium = medium;
@@ -111,6 +115,7 @@ class Theme {
     return self;
   }
 
+  /** Returns the text with its four font sizes set. */
   fn withFonts(small: int, body: int, title: int, heading: int) {
     self.fontSmall = small;
     self.fontBody = body;

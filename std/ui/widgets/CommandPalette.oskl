@@ -43,32 +43,38 @@ class CommandPalette extends TextField {
   pressedRow: int = -1;
   pressedScrim: bool = false;
 
+  /** Creates the widget. */
   fn init(commands: array, onRun: any) {
     self.commands = commands;
     self.onRun = onRun;
     super("", "Type a command...", (value: string) => self._filter());
   }
 
+  /** Returns the widget with its width set. */
   fn withWidth(width: int) {
     self.width = width > 0 ? width : 520;
     return self;
   }
 
+  /** Returns the widget showing at most `rows` rows. */
   fn withMaxRows(rows: int) {
     self.maxRows = rows > 1 ? rows : 8;
     return self;
   }
 
+  /** Returns the widget dismissing on an outside click or not. */
   fn withDismissible(dismissible: bool) {
     self.dismissible = dismissible;
     return self;
   }
 
+  /** Registers the close callback. */
   fn withOnClose(callback: any) {
     self.onClose = callback;
     return self;
   }
 
+  /** Returns the panel with its colours set. */
   fn withPanelStyle(background: int, borderColor: int, rowHover: int,
                     rowActive: int, rowColor: int, rowActiveColor: int) {
     self.panelBackground = background;
@@ -80,6 +86,7 @@ class CommandPalette extends TextField {
     return self;
   }
 
+  /** Shows the widget. */
   fn show() {
     self.open = true;
     self.value = "";
@@ -94,6 +101,7 @@ class CommandPalette extends TextField {
     return self;
   }
 
+  /** Hides the widget. */
   fn hide() {
     self.open = false;
     self.hoverRow = -1;
@@ -102,6 +110,7 @@ class CommandPalette extends TextField {
     return self;
   }
 
+  /** Closes the widget. */
   fn close() {
     if (!self.open) {
       return self;
@@ -113,6 +122,7 @@ class CommandPalette extends TextField {
     return self;
   }
 
+  /** Dismisses the widget. */
   fn dismiss(): bool {
     if (!self.open || !self.dismissible) {
       return false;
@@ -178,6 +188,7 @@ class CommandPalette extends TextField {
            y >= self.panelY && y < self.panelY + self.panelH;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     if (!self.open) {
       return [0, 0];
@@ -189,6 +200,7 @@ class CommandPalette extends TextField {
             self.panelPadding * 2];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     if (!self.open) {
@@ -212,6 +224,7 @@ class CommandPalette extends TextField {
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     if (!self.open) {
       return;
@@ -266,6 +279,7 @@ class CommandPalette extends TextField {
     }
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (!self.open || self.disabled || !internal.contains(self, x, y)) {
       return nil;
@@ -279,6 +293,7 @@ class CommandPalette extends TextField {
     return nil;
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     let next = self._rowAt(x, y);
     var changed = false;
@@ -292,6 +307,7 @@ class CommandPalette extends TextField {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     let next = self._rowAt(x, y);
     var changed = false;
@@ -306,6 +322,7 @@ class CommandPalette extends TextField {
     return changed;
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     var changed = false;
     if (super.clearPressed()) {
@@ -326,6 +343,7 @@ class CommandPalette extends TextField {
     return true;
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     if (!self.open) {
       return false;
@@ -342,6 +360,7 @@ class CommandPalette extends TextField {
     return false;
   }
 
+  /** Adjusts the value by `delta`; true when it changed. */
   fn adjust(delta: int): bool {
     if (!self.open || delta == 0 || len(self.filtered) == 0) {
       return false;
@@ -366,6 +385,7 @@ class CommandPalette extends TextField {
     return true;
   }
 
+  /** Selects the first item; true when it changed. */
   fn selectFirst(): bool {
     if (!self.open || len(self.filtered) == 0) {
       return false;
@@ -375,6 +395,7 @@ class CommandPalette extends TextField {
     return true;
   }
 
+  /** Selects the last item; true when it changed. */
   fn selectLast(): bool {
     if (!self.open || len(self.filtered) == 0) {
       return false;
@@ -386,14 +407,17 @@ class CommandPalette extends TextField {
     return true;
   }
 
+  /** Moves the caret to the start of the line; true when it moved. */
   fn home(): bool {
     return self.selectFirst();
   }
 
+  /** Moves the caret to the end of the line; true when it moved. */
   fn end(): bool {
     return self.selectLast();
   }
 
+  /** Submits the current value; true when handled. */
   fn submit(): bool {
     if (!self.open) {
       return false;

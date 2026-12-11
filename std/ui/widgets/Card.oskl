@@ -23,17 +23,20 @@ class Card extends Panel {
   titleInset: int = 12;
   titleSize: int = 16;
 
+  /** Creates the widget. */
   fn init(title: string, child) {
     self.title = title;
     self.content = child;
     super(0xFFFFFFFF, 12, Column(0, [child]));
   }
 
+  /** Returns the widget with `padding` pixels of inner space. */
   fn withPadding(padding: int) {
     self.padding = padding > 0 ? padding : 0;
     return self;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(background: int, borderColor: int, titleColor: int,
                titleBackground: int) {
     self.background = background;
@@ -43,6 +46,7 @@ class Card extends Panel {
     return self;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     let inner = self.child.measure(maxWidth - self.padding * 2, measure);
     let titleWidth = measure(self.title, self.titleSize) + self.titleInset * 2;
@@ -53,6 +57,7 @@ class Card extends Panel {
     return [width, self.titleHeight + inner[1] + self.padding * 2];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     var innerWidth = w - self.padding * 2;
@@ -68,6 +73,7 @@ class Card extends Panel {
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     let width = self.borderWidth;
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
