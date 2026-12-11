@@ -184,6 +184,9 @@ fn _windowsWord(text: string): string {
   // `cmd.exe` reads `"/c"` as an ordinary word rather than the switch, and a
   // quoted `cmd` as a file name; only a word with whitespace or a shell
   // metacharacter needs the quotes.
+  if (len(text) == 0) {
+    return shellQuote(text);
+  }
   for c in text {
     if (c == " " || c == "\t" || c == "\"" || c == "&" || c == "|" || c == "<"
         || c == ">" || c == "^" || c == "(" || c == ")") {
