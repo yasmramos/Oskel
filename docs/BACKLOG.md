@@ -759,8 +759,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     process. Closing this needs an ownership distinction on the handle
     (borrowed vs owned) or a `cstrFree` that carries the source address, in the
 
-28. **[P2] The library surface is emitted; a generated header and the arm64
-    block are not.** `oskel
+28. **[P2] The library surface is emitted; the arm64 block is not.** `oskel
     build --mode hosted --emit-object` now turns a module with `export fn` into a
     library object: one C entry point per export, `oskel_module_init`, and no
     `main` (`tests/hosted/export_fn_caller.c` calls every class, driven by
@@ -782,9 +781,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     linker has no `ET_DYN`, `SONAME` or GOT-based PIC yet; the Windows link
     names each export (a COFF object marks none) and the Linux link writes the
     soname. `oskel.build_library_shared{,_macos,_windows}` run the C caller
-    against the library. What remains: a generated header (the inverse of
-    `bindgen`), the arm64 Mach-O writer's ADRP/PAGEOFF12 pair for the state
-    block, and the Mach-O `-r` merge renaming each object's `oskel_data`.
+    against the library. `--emit-header <file>` writes the C header from the
+    chunk's own export list (the inverse of `bindgen`), so a caller does not
+    restate the prototypes; `oskel.build_library_header{,_macos,_windows}`
+    compile the caller from it. What remains: the arm64 Mach-O writer's
+    ADRP/PAGEOFF12 pair for the state block, and the Mach-O `-r` merge renaming
+    each object's `oskel_data`.
     Nothing here
     is VM-visible: `export fn` is an AOT build directive, and the VM runs such a
     function as an ordinary one.
