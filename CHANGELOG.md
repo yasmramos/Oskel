@@ -10,6 +10,20 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`@Deprecated(forRemoval = true)`.** The built-in attribute takes Java's one
+  field: `forRemoval` is a boolean, so a function that will disappear warns
+  `function 'f' is deprecated and will be removed` instead of the plain
+  wording. `forRemoval = false` and the empty argument list `@Deprecated()` are
+  the bare form spelled out. It is still a warning, never an error, and adds no
+  bytecode (the image is byte for byte the same), and the flag travels with a
+  public export across a module boundary like the bare form. The field is
+  validated: an unknown name, a duplicate field and a non-boolean value are
+  compile errors, so a typo cannot silently drop the annotation. `--docs-json`
+  and `--annotations-json` report `deprecatedForRemoval` beside `deprecated`, so
+  a tool can tell the two apart. `36_deprecated` and `111_deprecated_modules`
+  cover the shapes, four `tests/errors/deprecated_*` fixtures the rejections,
+  and `compiler_test`, `docs_test` and `annotations_test` the wording and the
+  model.
 - **arm64 scalar lowering, globals, calls and `print` (PHASE 10.3f.3c).**
   `arm64::lowerArm64Program` emits a complete image: `oskel_fail`, the integer
   arithmetic and comparison helpers, `oskel_call`, a `print` over

@@ -1,0 +1,4 @@
+// expect-exit: 65
+// `forRemoval` is a boolean: `true` or `false`, never a number or a string.
+@Deprecated(forRemoval = 1)
+fn f(): int { return 1; }

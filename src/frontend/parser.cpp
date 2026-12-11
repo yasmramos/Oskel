@@ -1481,7 +1481,7 @@ StmtPtr Parser::parseAttributedDecl() {
             "'enum' declaration");
     }
     if (attributes.mustUse) error(at, "'@MustUse' applies only to a function");
-    if (attributes.deprecated) {
+    if (attributes.deprecation.present) {
       throw CompileError{"'@Deprecated' applies only to a function", at.line, at.col};
     }
     if (attributes.test) {
@@ -1509,7 +1509,7 @@ StmtPtr Parser::parseAttributedDecl() {
       throw CompileError{"'@Public' applies only to a top-level 'fn', 'let', 'var' or 'const'",
                          at.line, at.col};
     }
-    if (attributes.deprecated) {
+    if (attributes.deprecation.present) {
       throw CompileError{"'@Deprecated' applies only to a function", at.line, at.col};
     }
     if (attributes.test) {
@@ -1523,7 +1523,7 @@ StmtPtr Parser::parseAttributedDecl() {
       throw CompileError{"'@Public' applies only to a top-level 'fn', 'let', 'var' or 'const'",
                          at.line, at.col};
     }
-    if (attributes.deprecated) {
+    if (attributes.deprecation.present) {
       throw CompileError{"'@Deprecated' applies only to a function", at.line, at.col};
     }
     if (attributes.test) {
@@ -1537,7 +1537,7 @@ StmtPtr Parser::parseAttributedDecl() {
       throw CompileError{"'@Public' applies only to a top-level 'fn', 'let', 'var' or 'const'",
                          at.line, at.col};
     }
-    if (attributes.deprecated) {
+    if (attributes.deprecation.present) {
       throw CompileError{"'@Deprecated' applies only to a function", at.line, at.col};
     }
     if (attributes.test) {
@@ -1550,7 +1550,7 @@ StmtPtr Parser::parseAttributedDecl() {
     throw CompileError{"'@Public' applies only to a top-level 'fn', 'let', 'var' or 'const'",
                        at.line, at.col};
   }
-  if (attributes.deprecated) {
+  if (attributes.deprecation.present) {
     throw CompileError{"'@Deprecated' applies only to a function", at.line, at.col};
   }
   if (attributes.test) {
@@ -1594,13 +1594,41 @@ AttributeSet Parser::parseAttributes() {
       }
       attributes.mustUse = true;
     } else if (spelling == "Deprecated") {
-      if (check(Tok::LParen)) {
-        error(peek(), "'@Deprecated' does not take arguments");
-      }
-      if (attributes.deprecated) {
+      if (attributes.deprecation.present) {
         throw CompileError{"annotation '@Deprecated' is applied twice", name.line, name.col};
       }
-      attributes.deprecated = true;
+      attributes.deprecation.present = true;
+      // The one field is Java's `forRemoval`: a boolean, defaulting to false.
+      // A named argument keeps room for a future field, and an unknown one is
+      // an error so a typo cannot silently downgrade the warning.
+      if (match(Tok::LParen)) {
+        bool sawForRemoval = false;
+        if (!check(Tok::RParen)) {
+          for (;;) {
+            const Token& field = consume(Tok::Ident, "expected '@Deprecated' field 'forRemoval'");
+            if (field.lexeme != "forRemoval") {
+              throw CompileError{"unknown '@Deprecated' field '" + field.lexeme +
+                                     "'; the only field is 'forRemoval'",
+                                 field.line, field.col};
+            }
+            if (sawForRemoval) {
+              throw CompileError{"'@Deprecated' field 'forRemoval' is given twice", field.line,
+                                 field.col};
+            }
+            sawForRemoval = true;
+            consume(Tok::Eq, "expected '=' after 'forRemoval'");
+            if (match(Tok::True)) {
+              attributes.deprecation.forRemoval = true;
+            } else if (match(Tok::False)) {
+              attributes.deprecation.forRemoval = false;
+            } else {
+              error(peek(), "'forRemoval' needs 'true' or 'false'");
+            }
+            if (!match(Tok::Comma)) break;
+          }
+        }
+        consume(Tok::RParen, "expected ')' to close the '@Deprecated' arguments");
+      }
     } else if (spelling == "Public") {
       if (check(Tok::LParen)) {
         error(peek(), "'@Public' does not take arguments");
@@ -1892,7 +1920,7 @@ StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync, bool isExport
   decl.isExport = isExport;
   decl.isPublic = attributes.isPublic;
   decl.isTest = attributes.test;
-  decl.deprecated = attributes.deprecated;
+  decl.deprecation = attributes.deprecation;
   decl.annotations = std::move(attributes.annotations);
   decl.typeParams = std::move(typeParams);
   decl.doc = std::move(fnDoc);
@@ -1932,7 +1960,7 @@ StmtPtr Parser::parseNativeDecl(AttributeSet attributes) {
   decl.isNative = true;
   decl.mustUse = attributes.mustUse;
   decl.isPublic = attributes.isPublic;
-  decl.deprecated = attributes.deprecated;
+  decl.deprecation = attributes.deprecation;
   decl.annotations = std::move(attributes.annotations);
   decl.doc = std::move(nativeDoc);
   return makeStmt(std::move(decl), keyword.line, keyword.col);

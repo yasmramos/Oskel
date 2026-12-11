@@ -213,7 +213,12 @@ std::vector<std::string> fnModifiers(const FnDeclStmt& fn) {
   if (fn.isAsync) modifiers.emplace_back("async");
   if (fn.isTest) modifiers.emplace_back("test");
   if (fn.mustUse) modifiers.emplace_back("mustUse");
-  if (fn.deprecated) modifiers.emplace_back("deprecated");
+  if (fn.deprecation.present) {
+    modifiers.emplace_back("deprecated");
+    // Java's `forRemoval`: a tool can tell a deprecation that will disappear
+    // from one that merely points at a replacement.
+    if (fn.deprecation.forRemoval) modifiers.emplace_back("deprecatedForRemoval");
+  }
   return modifiers;
 }
 

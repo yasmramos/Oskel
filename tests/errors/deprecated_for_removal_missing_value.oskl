@@ -1,0 +1,4 @@
+// expect-exit: 65
+// `forRemoval` needs an explicit boolean; there is no bare form.
+@Deprecated(forRemoval)
+fn f(): int { return 1; }

@@ -568,6 +568,15 @@ struct AsmInstruction {
   int col = 1;
 };
 
+// The `@Deprecated` state of a declaration or of a binding: absent, a plain
+// deprecation, or one marked `forRemoval = true` (Java's flag). A use of a
+// `forRemoval` function warns with a stronger wording. Compile-time metadata
+// only; it never reaches the bytecode.
+struct Deprecation {
+  bool present = false;
+  bool forRemoval = false;
+};
+
 struct FnDeclStmt {
   // `body` follows the same convention as LambdaExpr::body: always a
   // BlockStmt. A function whose body has no ReturnStmt (or a bare `return;`)
@@ -589,9 +598,10 @@ struct FnDeclStmt {
   bool mustUse = false;
   // `@Deprecated fn f() ...`: every read of the name is a compile-time warning,
   // not an error. The warning is emitted at the use site, so a call, a callback
-  // reference and an assignment of the function all report it once. Compile-time
-  // metadata only; never reaches the bytecode.
-  bool deprecated = false;
+  // reference and an assignment of the function all report it once. A
+  // `forRemoval = true` argument strengthens the wording. Compile-time metadata
+  // only; never reaches the bytecode.
+  Deprecation deprecation;
   // `@Test fn name() ...`: a test entry point for `oskelp test`. The function
   // is ordinary code; the flag only lets the compiler list it for the test
   // harness. Compile-time metadata, never emitted.
