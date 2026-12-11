@@ -78,37 +78,46 @@ constexpr std::uint64_t kArray = static_cast<std::uint64_t>(AotTag::Array);
 constexpr std::uint64_t kMap = static_cast<std::uint64_t>(AotTag::Map);
 constexpr std::uint64_t kPtr = static_cast<std::uint64_t>(AotTag::Ptr);
 
-// On-image layouts, shared with `include/native/value.h`. An array is
-// {length, capacity, items}; a map is {length, capacity, entries}, where an
-// entry is {key AotString*, value tag, value payload} (24 bytes).
-constexpr std::uint32_t kArrayLengthOffset = 0;
-constexpr std::uint32_t kArrayCapacityOffset = 8;
-constexpr std::uint32_t kArrayItemsOffset = 16;
-constexpr std::uint32_t kMapLengthOffset = 0;
-constexpr std::uint32_t kMapCapacityOffset = 8;
-constexpr std::uint32_t kMapEntriesOffset = 16;
+// On-image layouts, derived from `include/native/value.h` -- never written by
+// hand. An array is {length, capacity, items}; a map is {length, capacity,
+// entries, the lazy hash index, class name, methods}, one shape for every
+// backend; an entry is {key AotString*, value tag, value payload}.
+constexpr std::uint32_t kArrayLengthOffset = static_cast<std::uint32_t>(kAotArrayLengthOffset);
+constexpr std::uint32_t kArrayCapacityOffset = static_cast<std::uint32_t>(kAotArrayCapacityOffset);
+constexpr std::uint32_t kArrayItemsOffset = static_cast<std::uint32_t>(kAotArrayItemsOffset);
+constexpr std::uint32_t kMapLengthOffset = static_cast<std::uint32_t>(kAotMapLengthOffset);
+constexpr std::uint32_t kMapCapacityOffset = static_cast<std::uint32_t>(kAotMapCapacityOffset);
+constexpr std::uint32_t kMapEntriesOffset = static_cast<std::uint32_t>(kAotMapEntriesOffset);
+// The lazy hash index. This backend scans its entries and never builds one, so
+// the words stay zero; they exist because the header is shared, not because
+// WebAssembly indexes.
+constexpr std::uint32_t kMapHashCapacityOffset =
+    static_cast<std::uint32_t>(kAotMapHashCapacityOffset);
+constexpr std::uint32_t kMapHashTableOffset = static_cast<std::uint32_t>(kAotMapHashTableOffset);
 // Class identity (PHASE 12): the class-name string address, or 0 for a plain
 // map, and the method-table map address, or 0.
-constexpr std::uint32_t kMapClassNameOffset = 24;
-constexpr std::uint32_t kMapMethodsOffset = 32;
-constexpr std::uint32_t kMapHeaderSize = 40;
-constexpr std::uint32_t kMapEntryKeyOffset = 0;
-constexpr std::uint32_t kMapEntryTagOffset = 8;
-constexpr std::uint32_t kMapEntryPayloadOffset = 16;
-constexpr std::uint32_t kMapEntrySize = 24;
+constexpr std::uint32_t kMapClassNameOffset = static_cast<std::uint32_t>(kAotMapClassNameOffset);
+constexpr std::uint32_t kMapMethodsOffset = static_cast<std::uint32_t>(kAotMapMethodsOffset);
+constexpr std::uint32_t kMapHeaderSize = static_cast<std::uint32_t>(kAotMapHeaderSize);
+constexpr std::uint32_t kMapEntryKeyOffset = static_cast<std::uint32_t>(kAotMapEntryKeyOffset);
+constexpr std::uint32_t kMapEntryTagOffset =
+    static_cast<std::uint32_t>(kAotMapEntryValueOffset + kAotValueTagOffset);
+constexpr std::uint32_t kMapEntryPayloadOffset =
+    static_cast<std::uint32_t>(kAotMapEntryValueOffset + kAotValuePayloadOffset);
+constexpr std::uint32_t kMapEntrySize = static_cast<std::uint32_t>(kAotMapEntrySize);
 
 // A pointer handle is {kind, data, length, released}, the `AotPtr` layout in
 // `include/native/value.h`. `data` owns the bytes for a `cstring`/`buffer` and
 // is the opaque token for a `void *`; `free` only marks the handle released,
 // because the arena never reclaims.
-constexpr std::uint32_t kPtrKindOffset = 0;
-constexpr std::uint32_t kPtrDataOffset = 8;
-constexpr std::uint32_t kPtrLengthOffset = 16;
-constexpr std::uint32_t kPtrReleasedOffset = 24;
-constexpr std::uint32_t kPtrHeaderSize = 32;
-constexpr std::uint64_t kPtrKindVoid = 0;
-constexpr std::uint64_t kPtrKindCString = 1;
-constexpr std::uint64_t kPtrKindBuffer = 2;
+constexpr std::uint32_t kPtrKindOffset = static_cast<std::uint32_t>(kAotPtrKindOffset);
+constexpr std::uint32_t kPtrDataOffset = static_cast<std::uint32_t>(kAotPtrDataOffset);
+constexpr std::uint32_t kPtrLengthOffset = static_cast<std::uint32_t>(kAotPtrLengthOffset);
+constexpr std::uint32_t kPtrReleasedOffset = static_cast<std::uint32_t>(kAotPtrReleasedOffset);
+constexpr std::uint32_t kPtrHeaderSize = static_cast<std::uint32_t>(kAotPtrHeaderSize);
+constexpr std::uint64_t kPtrKindVoid = static_cast<std::uint64_t>(AotPtrKind::Void);
+constexpr std::uint64_t kPtrKindCString = static_cast<std::uint64_t>(AotPtrKind::CString);
+constexpr std::uint64_t kPtrKindBuffer = static_cast<std::uint64_t>(AotPtrKind::Buffer);
 
 // A bound method is a closure whose `flags` word holds one of these selectors;
 // the shared dispatcher reads it and calls the matching helper.
@@ -11019,6 +11028,12 @@ std::uint32_t Runtime::emitNewMap() {
   f.lget(entries);
   f.i64ExtendI32U();
   f.i64Store(kMapEntriesOffset);
+  f.lget(header);
+  f.i64c(0);
+  f.i64Store(kMapHashCapacityOffset);
+  f.lget(header);
+  f.i64c(0);
+  f.i64Store(kMapHashTableOffset);
   f.lget(header);
   f.i64c(0);
   f.i64Store(kMapClassNameOffset);

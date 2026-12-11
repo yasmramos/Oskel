@@ -203,6 +203,46 @@ else()
   endif()
 endif()
 
+# Run File runs the program the way the project is meant to be run: `oskelp run`
+# under a manifest, the interpreter for a loose script. The action has to be on
+# the loader (the file's node menu) as well as in the editor popup, and the
+# output window is what `org.openide.io` provides.
+set(run_action "${module}/src/org/netbeans/modules/oskel/OskelRunAction.java")
+set(runner "${module}/src/org/netbeans/modules/oskel/OskelRunner.java")
+foreach(required "${run_action}" "${runner}")
+  if(NOT EXISTS "${required}")
+    list(APPEND problems "  Run File is missing ${required}")
+  endif()
+endforeach()
+if(EXISTS "${run_action}" AND EXISTS "${runner}")
+  file(READ "${run_action}" run_text)
+  file(READ "${runner}" runner_text)
+  if(NOT run_text MATCHES "@ActionReference\\(path = \"Loaders/text/x-oskel/Actions\"")
+    list(APPEND problems
+      "  Run File is not registered on the loader, so the file's node menu has no Run")
+  endif()
+  if(NOT run_text MATCHES "path = \"Shortcuts\", name = \"S-A-F6\"")
+    list(APPEND problems "  Run File is not bound to Shift+Alt+F6")
+  endif()
+  if(NOT run_text MATCHES "path = \"Menu/RunProject\"")
+    list(APPEND problems "  Run File is not in the Run menu")
+  endif()
+  if(NOT run_text MATCHES "IOProvider\\.getDefault\\(\\)\\.getIO\\(")
+    list(APPEND problems "  Run File does not stream its output to an Output window")
+  endif()
+  if(NOT runner_text MATCHES "\"oskel\\.toml\"")
+    list(APPEND problems "  OskelRunner does not look for a project manifest")
+  endif()
+  if(NOT runner_text MATCHES "PROJECT_TOOL = \"oskelp\"")
+    list(APPEND problems
+      "  OskelRunner never uses oskelp, so a project's own build and target/"
+      "  binary are bypassed")
+  endif()
+  if(NOT project_text MATCHES "<code-name-base>org\\.openide\\.io</code-name-base>")
+    list(APPEND problems "  the module does not declare the org.openide.io dependency")
+  endif()
+endif()
+
 # --- 4. The code templates compile -----------------------------------------
 # A `;` is CMake's list separator and every template has one, so semicolons are
 # swapped for a placeholder before any list operation and restored afterwards.
@@ -341,6 +381,7 @@ else()
     COMMAND "${OSKEL_JAVAC}" -encoding UTF-8 -d "${classes}"
             "${module}/src/org/netbeans/modules/oskel/OskelCompiler.java"
             "${module}/src/org/netbeans/modules/oskel/OskelFormatter.java"
+            "${module}/src/org/netbeans/modules/oskel/OskelRunner.java"
             "${module}/src/org/netbeans/modules/oskel/OskelLanguageServer.java"
             "${module}/src/org/netbeans/modules/oskel/OskelDiagnostics.java"
             "${module}/src/org/netbeans/modules/oskel/OskelPairing.java"
@@ -424,9 +465,12 @@ if(NOT netbeans_home)
 elseif(NOT OSKEL_ANT OR NOT java_home)
   message(STATUS "check_netbeans_module: no ant or no JDK, the module build is skipped")
 else()
+  # `clean` first: ant packs every class under `build/classes`, so a source
+  # deleted from the tree would still reach the jar and the layer would describe
+  # an action whose class is gone.
   execute_process(
     COMMAND "${CMAKE_COMMAND}" -E env "JAVA_HOME=${java_home}" "NETBEANS_HOME=${netbeans_home}"
-            "${OSKEL_ANT}" -f "${module}/build.xml" netbeans
+            "${OSKEL_ANT}" -f "${module}/build.xml" clean netbeans
     WORKING_DIRECTORY "${module}"
     RESULT_VARIABLE ant_exit
     OUTPUT_VARIABLE ant_out

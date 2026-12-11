@@ -13,8 +13,9 @@ import java.util.List;
  * {@code nbjunit} module, which a binary distribution does not ship. The classes
  * this drives ({@code OskelCompiler}, {@code OskelLanguageServer},
  * {@code OskelDiagnostics}, {@code OskelPairing}, {@code OskelIndentation},
- * {@code OskelComments}, {@code OskelFolding} and {@code OskelFormatter})
- * import nothing from NetBeans on purpose, so plain {@code javac} and
+ * {@code OskelComments}, {@code OskelFolding}, {@code OskelFormatter} and
+ * {@code OskelRunner}) import nothing from NetBeans on purpose, so plain
+ * {@code javac} and
  * {@code java} exercise them; {@code tests/check_netbeans_module.cmake}
  * compiles this file against the real compiler and runs it.
  *
@@ -48,6 +49,7 @@ public final class OskelSelfTest {
         comments();
         folding();
         format(compiler);
+        run(compiler);
         diagnosticsOf(compiler, "plain",
                 "fn main(): void {\n  let x: int = 1;\n  x = \"no\";\n}\n");
         diagnosticsOf(compiler, "multibyte",
@@ -226,6 +228,65 @@ public final class OskelSelfTest {
         check(astral.getStart() == 1 && astral.getRemoved() == 2,
                 "a change inside a surrogate pair replaces the whole pair");
         check(after.equals(applyEdit(before, astral)), "the edit reproduces the new text");
+    }
+
+    /**
+     * Run File picks the project tool or the interpreter from the manifest above
+     * the file, and the run itself is the program's: its output and its exit
+     * code come back unchanged.
+     */
+    private static void run(File compiler) throws IOException {
+        File project = Files.createTempDirectory("oskel-project").toFile();
+        try {
+            Files.write(new File(project, OskelRunner.MANIFEST).toPath(),
+                    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n".getBytes(StandardCharsets.UTF_8));
+            File inProject = new File(project, "hello.oskl");
+            Files.write(inProject.toPath(), "print(\"hello\");\n".getBytes(StandardCharsets.UTF_8));
+            check(project.getCanonicalFile().equals(canonical(OskelRunner.projectRoot(inProject))),
+                    "the manifest above the file is the project root");
+            List<String> command = OskelRunner.command(compiler, inProject);
+            check(command.size() == 2 && command.get(0).endsWith("oskelp") && command.get(1).equals("run"),
+                    "a file in a project runs through `oskelp run`, got " + command);
+            check(project.getCanonicalFile().equals(canonical(OskelRunner.workingDirectory(inProject))),
+                    "a project run starts in the project root");
+
+            File loose = File.createTempFile("oskel-loose", ".oskl");
+            try {
+                Files.write(loose.toPath(), "print(\"hello\");\n".getBytes(StandardCharsets.UTF_8));
+                check(OskelRunner.projectRoot(loose) == null, "a file with no manifest has no project");
+                List<String> looseCommand = OskelRunner.command(compiler, loose);
+                check(looseCommand.size() == 2 && looseCommand.get(0).equals(compiler.getPath())
+                                && looseCommand.get(1).equals(loose.getAbsolutePath()),
+                        "a loose file runs on the interpreter, got " + looseCommand);
+                OskelRunner.Result hello = OskelRunner.run(compiler, loose);
+                check(hello.started(), "the program started: " + hello.getOutput());
+                check(hello.getExitCode() == 0, "a program that returns exits 0, got " + hello.getExitCode());
+                check(hello.getOutput().equals("hello" + System.lineSeparator())
+                                || hello.getOutput().equals("hello\n"),
+                        "the program's output comes back, got [" + hello.getOutput() + "]");
+
+                Files.write(loose.toPath(), "fn main(): void {\n  let x: int = \"no\";\n}\n"
+                        .getBytes(StandardCharsets.UTF_8));
+                OskelRunner.Result broken = OskelRunner.run(compiler, loose);
+                check(broken.getExitCode() == 65,
+                        "a file that does not compile exits 65, got " + broken.getExitCode());
+                check(!broken.getOutput().isEmpty(), "the compiler's diagnostic is in the output");
+            } finally {
+                loose.delete();
+            }
+        } finally {
+            File[] files = project.listFiles();
+            if (files != null) {
+                for (File file : files) {
+                    file.delete();
+                }
+            }
+            project.delete();
+        }
+    }
+
+    private static File canonical(File file) throws IOException {
+        return file == null ? null : file.getCanonicalFile();
     }
 
     private static String applyEdit(String text, OskelFormatter.Edit edit) {

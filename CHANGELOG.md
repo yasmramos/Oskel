@@ -10,6 +10,18 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **NetBeans: Run and Stop.** The module runs the focused program from the
+  editor and streams what it prints into the Output window, one tab per file.
+  The buffer is saved first, because the compiler reads the file, and a file
+  under an `oskel.toml` goes through `oskelp run` so the project's own build and
+  its `target/` binary are what run; a loose script goes through the
+  interpreter. `Stop Program` ends it, and starting a second run stops the
+  first, so the single tab always shows the program that is actually going. The
+  shortcut is `Shift-Alt-F6` (plain `Shift-F6` is the project system's own
+  "Run File"), and the action also sits in the *Run* menu and the editor popup.
+  `netbeans_module` asserts the three registration paths and the shortcut;
+  `OskelSelfTest` pins the runner — the command line, the working directory and
+  the captured output — against the real compiler.
 - **NetBeans: Format Document.** The module registers a `ReformatTask` for
   `text/x-oskel`, so `Alt-Shift-F` formats the buffer with the compiler's own
   `oskel fmt` instead of a second formatter written in Java. The text travels
@@ -676,6 +688,15 @@ may change between minor versions.
   and the path header no longer claims the AOT backend lacks the collection
   methods.
 
+- **arm64 float/double arithmetic (PHASE 10.3f.4a).** `+ - * / %`, the
+  comparisons and unary `-` accept `float` and `double`: an `int` widens with
+  `scvtf`, a `Float`/`Double` already carries the binary64 payload, a `Float`
+  result rounds back through `fcvt s0, d0`/`fcvt d0, s0`, and `%` calls
+  libSystem's `fmod`. `==`/`!=` compare numerically across `int`/`float`/
+  `double`, and the comparisons follow the VM's `lessThan` rules (`<=`/`>=`
+  answer true for an unordered pair, as the x86-64 backend does). The print
+  helper still cannot render a float/double; that half is the next slice.
+
 ### Changed
 
 - **One method vocabulary for every engine.** `include/native/methods.h` now
@@ -685,6 +706,14 @@ may change between minor versions.
   from its gate while its display table carried them), the WebAssembly table is
   pinned to it at compile time, and a new `method_parity` check keeps the VM's
   four binders in step. No program-visible change.
+- **One layout for the boxed value.** The x86-64 lowering and runtime, the
+  arm64 lowering and the WebAssembly backend now derive every field offset and
+  header size from `include/native/value.h` (and the JIT from `src/core/value.h`)
+  instead of repeating the numbers, and the header's `static_assert`s pin the
+  ABI. The WebAssembly map header becomes the x86-64 one (56 bytes, class name
+  at 40, methods at 48); it never builds the lazy hash index, so those two words
+  stay zero. No program observes the change — the three engines still agree
+  byte for byte.
 - **`std.log` renders Logback's default pattern.** `format` prints
   `HH:mm:ss.SSS [thread] LEVEL logger - message` with UTC time (second
   resolution), the level padded to five characters, the logger name
