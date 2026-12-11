@@ -1,0 +1,348 @@
+// Standard library: the Zstandard frame format (RFC 8878).
+//
+// Imported as `import std.zstd;` (qualified: `std.zstd.decode`),
+// `import std.zstd.*;` or `import { decode } from std.zstd;`.
+//
+// `decode` reads a frame, a sequence of frames and skippable frames; `encode`
+// writes a valid frame whose blocks are stored raw, or run-length when a block
+// is one repeated byte. The content checksum is XXH64 (its low 32 bits), so
+// `decode` verifies a frame that carries one.
+//
+// Compressed blocks are the remaining piece: `decode` reports them with a
+// dedicated message instead of guessing (BACKLOG §6). The module is pure
+// Oskel over the portable primitive surface, so the VM, a native binary and
+// WebAssembly agree.
+let _P1 = -7046029288634856825;
+let _P2 = -4417276706812531889;
+let _P3 = 1609587929392839161;
+let _P4 = -8796714831421723037;
+let _P5 = 2870177450012600261;
+
+fn _lsr(value: int, count: int): int {
+  return (value >> count) & ((1 << (64 - count)) - 1);
+}
+
+fn _rotl(value: int, count: int): int {
+  return (value << count) | _lsr(value, 64 - count);
+}
+
+fn _read32(data: array, at: int): int {
+  return data[at] | (data[at + 1] << 8) | (data[at + 2] << 16) | (data[at + 3] << 24);
+}
+
+fn _read64(data: array, at: int): int {
+  return data[at] | (data[at + 1] << 8) | (data[at + 2] << 16) | (data[at + 3] << 24) |
+         (data[at + 4] << 32) | (data[at + 5] << 40) | (data[at + 6] << 48) | (data[at + 7] << 56);
+}
+
+fn _round(acc: int, input: int): int {
+  return _rotl(acc + input * _P2, 31) * _P1;
+}
+
+fn _mergeRound(acc: int, value: int): int {
+  return (acc ^ _round(0, value)) * _P1 + _P4;
+}
+
+// XXH64 with seed 0, the zstd content checksum.
+fn _xxh64(data: array): int {
+  let size = len(data);
+  var at = 0;
+  var h = 0;
+  if (size >= 32) {
+    var v1 = _P1 + _P2;
+    var v2 = _P2;
+    var v3 = 0;
+    var v4 = 0 - _P1;
+    while (at + 32 <= size) {
+      v1 = _round(v1, _read64(data, at));
+      v2 = _round(v2, _read64(data, at + 8));
+      v3 = _round(v3, _read64(data, at + 16));
+      v4 = _round(v4, _read64(data, at + 24));
+      at = at + 32;
+    }
+    h = _rotl(v1, 1) + _rotl(v2, 7) + _rotl(v3, 12) + _rotl(v4, 18);
+    h = _mergeRound(h, v1);
+    h = _mergeRound(h, v2);
+    h = _mergeRound(h, v3);
+    h = _mergeRound(h, v4);
+  } else {
+    h = _P5;
+  }
+  h = h + size;
+  while (at + 8 <= size) {
+    h = (h ^ _round(0, _read64(data, at)));
+    h = _rotl(h, 27) * _P1 + _P4;
+    at = at + 8;
+  }
+  if (at + 4 <= size) {
+    h = h ^ (_read32(data, at) * _P1);
+    h = _rotl(h, 23) * _P2 + _P3;
+    at = at + 4;
+  }
+  while (at < size) {
+    h = h ^ (data[at] * _P5);
+    h = _rotl(h, 11) * _P1;
+    at = at + 1;
+  }
+  h = h ^ _lsr(h, 33);
+  h = h * _P2;
+  h = h ^ _lsr(h, 29);
+  h = h * _P3;
+  return h ^ _lsr(h, 32);
+}
+
+const MAGIC = 0xFD2FB528;
+const SKIPPABLE_MASK = 0xFFFFFFF0;
+const SKIPPABLE_MAGIC = 0x184D2A50;
+
+// The XXH64 checksum (seed 0) of `data`: the value a zstd frame carries in
+// its low 32 bits.
+@MustUse
+fn checksum(data: array): int {
+  return _xxh64(data);
+}
+
+// Whether `data` starts with the zstd magic number.
+@MustUse
+fn isZstd(data: array): bool {
+  return len(data) >= 4 && _read32(data, 0) == MAGIC;
+}
+
+fn _push16(out: array, value: int): void {
+  out.push(value & 0xFF);
+  out.push((value >> 8) & 0xFF);
+}
+
+fn _push32(out: array, value: int): void {
+  out.push(value & 0xFF);
+  out.push((value >> 8) & 0xFF);
+  out.push((value >> 16) & 0xFF);
+  out.push((value >> 24) & 0xFF);
+}
+
+fn _push64(out: array, value: int): void {
+  var i = 0;
+  while (i < 8) {
+    out.push((value >> (8 * i)) & 0xFF);
+    i = i + 1;
+  }
+}
+
+// The payload of a frame, of several concatenated frames, skipping the
+// skippable ones. Compressed blocks are refused with a dedicated message.
+@MustUse
+fn decode(data: array): array {
+  let out = [];
+  var pos = 0;
+  while (pos < len(data)) {
+    if (pos + 4 > len(data)) {
+      panic("std.zstd.decode: truncated frame");
+    }
+    let magic = _read32(data, pos);
+    if ((magic & SKIPPABLE_MASK) == SKIPPABLE_MAGIC) {
+      if (pos + 8 > len(data)) {
+        panic("std.zstd.decode: truncated skippable frame");
+      }
+      let size = _read32(data, pos + 4);
+      pos = pos + 8 + size;
+      if (pos > len(data)) {
+        panic("std.zstd.decode: truncated skippable frame");
+      }
+    } else if (magic == MAGIC) {
+      pos = _decodeFrame(data, pos, out);
+    } else {
+      panic("std.zstd.decode: not a zstd frame");
+    }
+  }
+  return out;
+}
+
+fn _decodeFrame(data: array, start: int, out: array): int {
+  var pos = start + 4;
+  if (pos >= len(data)) {
+    panic("std.zstd.decode: truncated frame header");
+  }
+  let descriptor = data[pos];
+  pos = pos + 1;
+  if (((descriptor >> 3) & 1) != 0 || ((descriptor >> 4) & 1) != 0) {
+    panic("std.zstd.decode: reserved frame header bits are set");
+  }
+  let fcsFlag = (descriptor >> 6) & 3;
+  let single = (descriptor >> 5) & 1;
+  let checksum = (descriptor >> 2) & 1;
+  let dictFlag = descriptor & 3;
+  if (single == 0) {
+    if (pos >= len(data)) {
+      panic("std.zstd.decode: truncated window descriptor");
+    }
+    pos = pos + 1;
+  }
+  var dictSize = 0;
+  if (dictFlag == 1) {
+    dictSize = 1;
+  } else if (dictFlag == 2) {
+    dictSize = 2;
+  } else if (dictFlag == 3) {
+    dictSize = 4;
+  }
+  if (dictSize > 0) {
+    if (pos + dictSize > len(data)) {
+      panic("std.zstd.decode: truncated dictionary id");
+    }
+    var dictId = 0;
+    var i = 0;
+    while (i < dictSize) {
+      dictId = dictId | (data[pos + i] << (8 * i));
+      i = i + 1;
+    }
+    if (dictId != 0) {
+      panic("std.zstd.decode: dictionaries are not supported");
+    }
+    pos = pos + dictSize;
+  }
+  var fcsSize = 0;
+  if (fcsFlag == 0) {
+    fcsSize = single == 1 ? 1 : 0;
+  } else if (fcsFlag == 1) {
+    fcsSize = 2;
+  } else if (fcsFlag == 2) {
+    fcsSize = 4;
+  } else {
+    fcsSize = 8;
+  }
+  var contentSize = -1;
+  if (fcsSize > 0) {
+    if (pos + fcsSize > len(data)) {
+      panic("std.zstd.decode: truncated content size");
+    }
+    contentSize = 0;
+    var i = 0;
+    while (i < fcsSize) {
+      contentSize = contentSize | (data[pos + i] << (8 * i));
+      i = i + 1;
+    }
+    if (fcsFlag == 1) {
+      contentSize = contentSize + 256;
+    }
+    pos = pos + fcsSize;
+  }
+  let frameStart = len(out);
+  var last = 0;
+  while (last == 0) {
+    if (pos + 3 > len(data)) {
+      panic("std.zstd.decode: truncated block header");
+    }
+    let header = data[pos] | (data[pos + 1] << 8) | (data[pos + 2] << 16);
+    pos = pos + 3;
+    last = header & 1;
+    let kind = (header >> 1) & 3;
+    let size = header >> 3;
+    if (kind == 0) {
+      if (pos + size > len(data)) {
+        panic("std.zstd.decode: truncated raw block");
+      }
+      var i = 0;
+      while (i < size) {
+        out.push(data[pos + i]);
+        i = i + 1;
+      }
+      pos = pos + size;
+    } else if (kind == 1) {
+      if (pos >= len(data)) {
+        panic("std.zstd.decode: truncated rle block");
+      }
+      let value = data[pos];
+      pos = pos + 1;
+      var i = 0;
+      while (i < size) {
+        out.push(value);
+        i = i + 1;
+      }
+    } else if (kind == 2) {
+      panic("std.zstd.decode: compressed blocks are not supported yet");
+    } else {
+      panic("std.zstd.decode: reserved block type");
+    }
+  }
+  if (contentSize >= 0 && len(out) - frameStart != contentSize) {
+    panic("std.zstd.decode: content size mismatch");
+  }
+  if (checksum == 1) {
+    if (pos + 4 > len(data)) {
+      panic("std.zstd.decode: truncated checksum");
+    }
+    let expected = _read32(data, pos);
+    pos = pos + 4;
+    if ((_xxh64(out[frameStart:len(out)]) & 0xFFFFFFFF) != expected) {
+      panic("std.zstd.decode: checksum mismatch");
+    }
+  }
+  return pos;
+}
+
+// A valid frame for `data`: raw blocks, or a run-length block when a chunk is
+// one repeated byte, with the XXH64 content checksum.
+@MustUse
+fn encode(data: array): array {
+  let out = [0x28, 0xB5, 0x2F, 0xFD];
+  let size = len(data);
+  var fcsFlag = 0;
+  if (size > 0xFFFFFFFF) {
+    fcsFlag = 3;
+  } else if (size > 0xFFFF + 256) {
+    fcsFlag = 2;
+  } else if (size > 0xFF) {
+    fcsFlag = 1;
+  }
+  out.push((fcsFlag << 6) | 0x20 | 0x04);
+  if (fcsFlag == 0) {
+    out.push(size & 0xFF);
+  } else if (fcsFlag == 1) {
+    _push16(out, size - 256);
+  } else if (fcsFlag == 2) {
+    _push32(out, size);
+  } else {
+    _push64(out, size);
+  }
+  if (size == 0) {
+    _pushBlockHeader(out, 1, 0, 0);
+  }
+  var pos = 0;
+  while (pos < size) {
+    var chunk = size - pos;
+    if (chunk > 131072) {
+      chunk = 131072;
+    }
+    let last = pos + chunk == size ? 1 : 0;
+    var same = chunk >= 2;
+    var i = 1;
+    while (i < chunk) {
+      if (data[pos + i] != data[pos]) {
+        same = false;
+        break;
+      }
+      i = i + 1;
+    }
+    if (same) {
+      _pushBlockHeader(out, last, 1, chunk);
+      out.push(data[pos]);
+    } else {
+      _pushBlockHeader(out, last, 0, chunk);
+      var i = 0;
+      while (i < chunk) {
+        out.push(data[pos + i]);
+        i = i + 1;
+      }
+    }
+    pos = pos + chunk;
+  }
+  _push32(out, _xxh64(data) & 0xFFFFFFFF);
+  return out;
+}
+
+fn _pushBlockHeader(out: array, last: int, kind: int, size: int): void {
+  let value = (last & 1) | ((kind & 3) << 1) | (size << 3);
+  out.push(value & 0xFF);
+  out.push((value >> 8) & 0xFF);
+  out.push((value >> 16) & 0xFF);
+}

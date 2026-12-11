@@ -1065,6 +1065,20 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
     A native JSON scanner would only move the allocation.
 
+50. **[P2] `std.zstd` decodes the frame layer, not compressed blocks.**
+    `std/zstd.oskl` reads the frame header (content size, checksum, window,
+    dictionary id), raw and RLE blocks, skippable frames and concatenated
+    frames, and verifies the XXH64 checksum; `encode` writes raw/RLE blocks.
+    A block of type 2 is refused with `std.zstd.decode: compressed blocks are
+    not supported yet` (exit 70) instead of being guessed. What is missing is
+    the compressed block: the literals section (Huffman weights, the 1- and
+    4-stream backward bitstreams) and the sequences section (FSE table
+    descriptions, the predefined LL/ML/OF distributions, the repeat offsets
+    and the sequence execution). The reference implementation is already
+    wired in `tests/check_zstd_interop.py` (Python's `zstandard`), so the
+    fixture flips from "expect the refusal" to "expect the payload" as the
+    decoder lands.
+
 ---
 
 ## 9. Value (`src/core/value.cpp`, `src/core/value.h`)
