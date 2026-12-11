@@ -975,3 +975,81 @@ class JsonReader {
     return self.state.pos;
   }
 }
+
+// --- public: JsonLines ------------------------------------------------------
+
+// Reads newline-framed JSON (JSON Lines): `feed` appends a chunk, `hasNext`
+// says whether a complete line is buffered, and `next` parses it. A chunk may
+// split a line anywhere; blank lines are skipped.
+//
+//   let lines = JsonLines();
+//   lines.feed("{\"a\": 1}\n");
+//   lines.next().a // 1
+class JsonLines {
+  buffer: string;
+  closed: bool;
+
+  fn init(): void {
+    self.buffer = "";
+    self.closed = false;
+  }
+
+  // Appends a chunk; it may split a line anywhere.
+  fn feed(text: string): void {
+    self.buffer = self.buffer + text;
+  }
+
+  // Declares the input complete, so a final line without a newline is readable.
+  fn close(): void {
+    self.closed = true;
+  }
+
+  // True when a non-blank line is buffered (or the final one after `close`).
+  fn hasNext(): bool {
+    var start = 0;
+    while (start < len(self.buffer)) {
+      let newline = self.buffer[start:len(self.buffer)].indexOf("\n");
+      if (newline < 0) {
+        if (!self.closed) {
+          return false;
+        }
+        return self.buffer[start:len(self.buffer)].trim() != "";
+      }
+      let line = self.buffer[start:start + newline];
+      if (line.trim() != "") {
+        return true;
+      }
+      start = start + newline + 1;
+    }
+    return false;
+  }
+
+  // The next value. A missing line and a malformed line are runtime errors
+  // (`json.lines` and `json.parse` respectively).
+  fn next(): any {
+    while (true) {
+      let newline = self.buffer.indexOf("\n");
+      if (newline < 0) {
+        if (!self.closed) {
+          panic("json.lines: no complete value is buffered");
+        }
+        let line = self.buffer;
+        self.buffer = "";
+        if (line.trim() == "") {
+          panic("json.lines: no complete value is buffered");
+        }
+        return parse(line);
+      }
+      let line = self.buffer[0:newline];
+      self.buffer = self.buffer[newline + 1:len(self.buffer)];
+      if (line.trim() != "") {
+        return parse(line);
+      }
+    }
+  }
+
+  // True when nothing is left.
+  fn eof(): bool {
+    return !self.hasNext();
+  }
+}
