@@ -360,16 +360,16 @@ the first candidate is a retirement, not a 41st opcode.
 |-------|-------|----------------|
 | 11.2.1 | ✅ Compiler-enforced `Future` opacity; no scheduler yet | Direct indexing/slicing/iteration/member access on a `Future` is rejected; `tests/errors/async_future_*.oskl` |
 | 11.2.2 | ✅ Task frame, factory/body split, `spawn`, `yield`, ready queue | A spawned task runs after the spawner reaches `await`; VM/AOT/WASM order matches |
-| 11.2.3a | ✅ State-machine splitter: straight-line, `if`, `let`/`return`/expression awaits, `yield` | A task suspends at a pending future and resumes after it settles; interleaving order is asserted (`tests/71_async_suspend.oskl`) |
-| 11.2.3b | ✅ Loops (`while`/`for`/`for-in`/`do-while`), `switch`, `defer`/`try` and ternary branches across a suspension | A loop may await and resume per iteration; `break`/`continue`/`return` work across it (`tests/71_async_suspend_b.oskl`) |
+| 11.2.3a | ✅ State-machine splitter: straight-line, `if`, `let`/`return`/expression awaits, `yield` | A task suspends at a pending future and resumes after it settles; interleaving order is asserted (`tests/129_async_suspend.oskl`) |
+| 11.2.3b | ✅ Loops (`while`/`for`/`for-in`/`do-while`), `switch`, `defer`/`try` and ternary branches across a suspension | A loop may await and resume per iteration; `break`/`continue`/`return` work across it (`tests/130_async_suspend_b.oskl`) |
 | 11.2.4a | ✅ Top-level `await` | A script or module may await at its top level; VM/AOT/WASM agree |
 | 11.2.4b | ✅ Unhandled rejection, deadlock diagnostics | Stuck and unhandled cases have tests (`tests/errors/async_{unhandled_rejection,deadlock}.oskl`) |
 | 11.2.5a | ✅ Runtime `Future` tag | `type(f) == "Future"` after an `any` erasure; indexing is rejected on VM/AOT/WASM |
-| 11.2.5b | ✅ Cancellation (`cancel(f)`, `f.cancel()`) and the cooperative `sleep(ms)` | A cancelled task never runs, a waiter resumes with the cancellation value, and the timer keeps the queue turning on all three engines (`tests/71_async_cancel.oskl`, `tests/71_async_sleep.oskl`, `tests/native_build_async_cancel.oskl`) |
-| 11.2.6a | ✅ Async lambdas, `then`/`catch` chaining, `joinAll`/`allFutures`/`race` | An async lambda may await; a chain flattens an async callback; join and race return the expected values on VM/AOT/WASM (`tests/71_async_surface.oskl`) |
-| 11.2.6b | ✅ (foundation) Hosted POSIX TCP sockets in `std.internal.net` | The synchronous binding works on a hosted POSIX host (`tests/71_net_sockets.oskl`); driving it from the loop is 11.2.6d's read |
+| 11.2.5b | ✅ Cancellation (`cancel(f)`, `f.cancel()`) and the cooperative `sleep(ms)` | A cancelled task never runs, a waiter resumes with the cancellation value, and the timer keeps the queue turning on all three engines (`tests/71_async_cancel.oskl`, `tests/126_async_sleep.oskl`, `tests/native_build_async_cancel.oskl`) |
+| 11.2.6a | ✅ Async lambdas, `then`/`catch` chaining, `joinAll`/`allFutures`/`race` | An async lambda may await; a chain flattens an async callback; join and race return the expected values on VM/AOT/WASM (`tests/127_async_surface.oskl`) |
+| 11.2.6b | ✅ (foundation) Hosted POSIX TCP sockets in `std.internal.net` | The synchronous binding works on a hosted POSIX host (`tests/131_net_sockets.oskl`); driving it from the loop is 11.2.6d's read |
 | 11.2.6c | ✅ Event loop: the drain loop parks in the host hook; `$wait(fds, timeoutMs)` covers the timer and descriptor readiness; `awaitReady(f, timeoutMs)` | A sleeping task costs no CPU (the step count proves it), a regular file reports readable, and VM/AOT agree (`tests/73_async_event_loop.oskl`, `tests/native_build_async_event_loop.oskl`); Windows waits on kernel handles and the WASM host parks the timer in `oskel.sleep` (`tests/native_build_async_event_loop_wasm.oskl`) |
-| 11.2.6d | ✅ Asynchronous I/O: a socket read awaits instead of blocking | `std.internal.net_async.recvSome`/`recvExact` await `awaitReady` on the raw descriptor; the timeout, a two-piece reply and EOF pass on the VM and the hosted binary (`tests/72_net_async.oskl`); the bare-metal/wasm descriptor bindings remain open (BACKLOG §6 item 32) |
+| 11.2.6d | ✅ Asynchronous I/O: a socket read awaits instead of blocking | `std.internal.net_async.recvSome`/`recvExact` await `awaitReady` on the raw descriptor; the timeout, a two-piece reply and EOF pass on the VM and the hosted binary (`tests/134_net_async.oskl`); the bare-metal/wasm descriptor bindings remain open (BACKLOG §6 item 32) |
 
 11.2.1 is deliberately separate: it fixes the opaque-value contract and gives
 the scheduler a real `pending` state without requiring the control-flow
@@ -406,8 +406,8 @@ jumps over the body to a `pc` dispatch:
 The cost is one box per local in a suspending body and a spill of the live
 register range at each suspension. In exchange there is no closure per
 `await`, no AST rewriting and no evaluation-order hoisting, and every shape the
-language accepts suspends. `tests/71_async_suspend.oskl` pins the straight-line
-and `if` shapes; `tests/71_async_suspend_b.oskl` pins loops (including a
+language accepts suspends. `tests/129_async_suspend.oskl` pins the straight-line
+and `if` shapes; `tests/130_async_suspend_b.oskl` pins loops (including a
 `continue`), `switch`, `defer`, `try`, a ternary and a closure per loop
 iteration.
 
@@ -491,7 +491,7 @@ hook (and an event loop) on each engine, which is the I/O slice.
 
 The wait is bounded by the resolution of `clock()`, not by the request: on
 Windows the AOT handle is `QueryPerformanceCounter`, whose tick is precise, so
-the park and the deadline comparison read the same clock. `tests/71_async_sleep.oskl`
+the park and the deadline comparison read the same clock. `tests/126_async_sleep.oskl`
 still asserts that both sleepers wake, never which one wakes first.
 
 ### 9.4 11.2.6a implementation: async lambdas, chaining and combinators
@@ -579,23 +579,23 @@ descriptor as its hint and yields, so several readers share one `poll`. `f` is
 a file handle or a raw descriptor (`int`); the latter is what lets a socket use
 the same hook. A regular file is always readable, which is what made the path
 testable before 11.2.6d; `std.internal.net_async` now awaits a socket and
-`tests/72_net_async.oskl` exercises the timeout, a partial reply and EOF on the
+`tests/134_net_async.oskl` exercises the timeout, a partial reply and EOF on the
 VM and the hosted binary.
 
 ## 10. Tests
 
-- `tests/71_async_scheduler.oskl` — `spawn`, `yield`, ready order, `await` on a
+- `tests/125_async_scheduler.oskl` — `spawn`, `yield`, ready order, `await` on a
   settled future and an async `main`.
-- `tests/71_async_suspend.oskl` — nested awaits in one expression, an await in
+- `tests/129_async_suspend.oskl` — nested awaits in one expression, an await in
   an `if` branch, an await of an await, a local captured by a closure before
   the await and read after it, two waiters on one future, `yield` resuming
   with nil, awaits in a map and an array, side-effect order across a
   suspension, and the FIFO interleaving order.
-- `tests/71_async_suspend_b.oskl` — the 11.2.3b shapes: `for`/`for-in`/
+- `tests/130_async_suspend_b.oskl` — the 11.2.3b shapes: `for`/`for-in`/
   `while`, a `continue` across a suspension, `switch`, `defer`, `try`, a
   ternary branch, two awaits in one expression, a method, and a closure per
   loop iteration.
-- `tests/71_async_errors.oskl` — a rejected future, `isError(await f())`, a
+- `tests/124_async_errors.oskl` — a rejected future, `isError(await f())`, a
   handled rejection, and the 11.2.5 `type(f) == "Future"` tag after an `any`
   erasure.
 - `tests/71_async_cancel.oskl` — every row of the cancellation table: a future
@@ -603,7 +603,7 @@ VM and the hosted binary.
   observes the value), a settled one, the member read as a value through an
   `any` erasure, cancelling in a loop, `spawn` after a cancellation and a
   self-cancelling task.
-- `tests/71_async_sleep.oskl` — a zero-length sleep, a cancelled sleeper, two
+- `tests/126_async_sleep.oskl` — a zero-length sleep, a cancelled sleeper, two
   sleepers keeping their own deadlines, and a spawned sleep.
 - `tests/native_build_async_cancel.oskl` — the same surface without a clock
   reading, so the VM, the binary and the module must print identical lines.
@@ -617,7 +617,7 @@ VM and the hosted binary.
   `oskel build`, plus `awaitReady` on a real file handle: a regular file is
   always readable, so the descriptor marshalling is exercised without a device
   that is not ready yet.
-- `tests/72_net_async.oskl` — the 11.2.6d socket half: `recvSome` times out on an
+- `tests/134_net_async.oskl` — the 11.2.6d socket half: `recvSome` times out on an
   idle descriptor, `recvExact` collects a reply written in two pieces, and EOF
   is a closed result; the VM and the hosted binary agree.
 - `tests/native_build_async_event_loop_wasm.oskl` — the same deadline order in
@@ -628,8 +628,8 @@ VM and the hosted binary.
   loop, with the scheduler order asserted.
 - `tests/native_build_async_top_level.oskl` — the 11.2.4a VM/AOT/WASM parity
   fixture.
-- `tests/native_build_async_scheduler.oskl`, `tests/71_async_suspend.oskl` and
-  `tests/71_async_suspend_b.oskl` (the `build_binary`/`build_wasm` cases) — the
+- `tests/native_build_async_scheduler.oskl`, `tests/129_async_suspend.oskl` and
+  `tests/130_async_suspend_b.oskl` (the `build_binary`/`build_wasm` cases) — the
   VM/AOT/WASM parity fixtures.
 - `tests/errors/async_spawn_outside.oskl`, `async_yield_outside.oskl`,
   `async_spawn_non_future.oskl` — the 11.2.2 compile diagnostics;
@@ -638,7 +638,7 @@ VM and the hosted binary.
   accepting `await`. `async_unhandled_rejection.oskl` and
   `async_deadlock.oskl` pin the 11.2.4b diagnostics;
   `async_future_any_index.oskl` pins the 11.2.5 tag against indexing an
-  `any`-erased future. `tests/71_async_surface.oskl` covers the 11.2.6a async
+  `any`-erased future. `tests/127_async_surface.oskl` covers the 11.2.6a async
   lambda and combinators.
 
 Each parity fixture runs the same `-DOSKEL_ARGS` vector on the VM and the
@@ -657,7 +657,7 @@ compiled binary, as `tests/build_binary.cmake` already does.
 - **`defer` and `try` across a suspension.** The defer stack and the `try`
   frame are per-call compiler state, so a suspension inside them resumes with
   the same stack; `try`'s error path returns a `done` status so the scheduler
-  settles the future with the error. `tests/71_async_suspend_b.oskl` covers
+  settles the future with the error. `tests/130_async_suspend_b.oskl` covers
   both.
 - **Code size.** Every async body gets a dispatch prologue and a spill/restore
   path. A program with no async must not pay for it; the prelude is emitted

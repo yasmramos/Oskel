@@ -140,6 +140,28 @@ if(NOT project_text MATCHES "<code-name-base>org\\.netbeans\\.modules\\.editor\\
   list(APPEND problems "  the module does not declare the editor.fold dependency")
 endif()
 
+# The language server is the other MIME-registered feature. A provider that is
+# not registered in the MIME lookup is never started, and one whose module
+# dependency is missing does not compile, so both are checked here rather than
+# discovered as an editor that silently offers no completion.
+set(server_provider "${module}/src/org/netbeans/modules/oskel/OskelLanguageServerProvider.java")
+if(NOT EXISTS "${server_provider}")
+  list(APPEND problems "  the language server provider is missing")
+else()
+  file(READ "${server_provider}" server_provider_text)
+  if(NOT server_provider_text MATCHES "@MimeRegistration\\(mimeType = OskelDataObject\\.MIME_TYPE, service = LanguageServerProvider\\.class\\)")
+    list(APPEND problems
+      "  OskelLanguageServerProvider is not registered for the module's MIME type,"
+      "  so the IDE never starts oskel-lsp")
+  endif()
+  if(NOT project_text MATCHES "<code-name-base>org\\.netbeans\\.modules\\.lsp\\.client</code-name-base>")
+    list(APPEND problems "  the module does not declare the lsp.client dependency")
+  endif()
+  if(NOT project_text MATCHES "<code-name-base>org\\.netbeans\\.modules\\.projectapi</code-name-base>")
+    list(APPEND problems "  the module does not declare the projectapi dependency")
+  endif()
+endif()
+
 # --- 4. The code templates compile -----------------------------------------
 # A `;` is CMake's list separator and every template has one, so semicolons are
 # swapped for a placeholder before any list operation and restored afterwards.
@@ -276,6 +298,7 @@ else()
   execute_process(
     COMMAND "${OSKEL_JAVAC}" -encoding UTF-8 -d "${classes}"
             "${module}/src/org/netbeans/modules/oskel/OskelCompiler.java"
+            "${module}/src/org/netbeans/modules/oskel/OskelLanguageServer.java"
             "${module}/src/org/netbeans/modules/oskel/OskelDiagnostics.java"
             "${module}/src/org/netbeans/modules/oskel/OskelPairing.java"
             "${module}/src/org/netbeans/modules/oskel/OskelIndentation.java"
@@ -370,6 +393,31 @@ else()
     list(APPEND problems "  the module does not build:\n${message}")
   else()
     message(STATUS "check_netbeans_module: the module builds against ${netbeans_home}")
+    # The annotation alone proves nothing: the provider reaches the IDE only
+    # through the layer `mimelookup` generates at build time, so the built jar
+    # is what says whether the editor will start the server.
+    set(jar "${module}/build/cluster/modules/org-netbeans-modules-oskel.jar")
+    set(unpacked "${module}/build/layer-check")
+    file(REMOVE_RECURSE "${unpacked}")
+    file(MAKE_DIRECTORY "${unpacked}")
+    execute_process(
+      COMMAND "${CMAKE_COMMAND}" -E tar xf "${jar}" META-INF/generated-layer.xml
+      WORKING_DIRECTORY "${unpacked}"
+      RESULT_VARIABLE untar_exit
+      OUTPUT_QUIET ERROR_QUIET)
+    if(NOT EXISTS "${unpacked}/META-INF/generated-layer.xml")
+      list(APPEND problems
+        "  the built module carries no META-INF/generated-layer.xml"
+        "  (${jar}), so no annotation registration reaches the IDE")
+    else()
+      file(READ "${unpacked}/META-INF/generated-layer.xml" generated_layer)
+      if(NOT generated_layer MATCHES "instanceOf\" stringvalue=\"org\\.netbeans\\.modules\\.lsp\\.client\\.spi\\.LanguageServerProvider\"")
+        list(APPEND problems
+          "  the built module registers no LanguageServerProvider, so the IDE"
+          "  never starts oskel-lsp and the editor offers no completion")
+      endif()
+    endif()
+    file(REMOVE_RECURSE "${unpacked}")
   endif()
 endif()
 

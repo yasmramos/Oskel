@@ -1,8 +1,11 @@
 # PHASE 10.3f — the arm64 macOS slice (design)
 
-**Status: design only.** The native backend emits x86-64 machine code. The
-`aarch64-macos-aapcs64` target is named so a request fails with a dedicated
-message and exit 65, and never emits an x86-64 image under an arm64 name.
+**Status: in progress.** The native backend emits x86-64 machine code. The
+arm64 slice has the encoder, the Mach-O container, a structural lowering and
+the runtime prelude and entry; the scalar lowering and `print` are the next
+piece. The `aarch64-macos-aapcs64` target is still named so a request fails with
+a dedicated message and exit 65, and never emits an x86-64 image under an arm64
+name, until the lowering covers a real program.
 
 ## Why a slice is a backend, not a container flag
 
@@ -29,10 +32,22 @@ model and standard library are unchanged.
   a frame record, a zero return value and `ret`. `arm64_lower_test` wraps it in
   an `MH_OBJECT` and links a structural `MH_EXECUTE`, fixing the entry
   convention before any opcode is ported.
-- `arm64::lowerArm64Chunk` lowers `LOADK` (nil/bool/int), `MOVE`, `RETURN` and
-  `HALT` over a 16-byte register file based at x19; any other opcode throws
-  `LoweringError`. The first runnable hello-world still needs `print` and the
-  runtime.
+- `arm64::lowerArm64Chunk` lowers the scalar surface over a 16-byte register
+  file based at x19: `LOADK` (nil/bool/int/float/double/string), `MOVE`, the
+  integer arithmetic and comparison opcodes, `UNOP`, the branches,
+  `GETGLOBAL`/`SETGLOBAL`, `DECLLOCAL`/`SETLOCAL`/`GETLOCAL`,
+  `ARENA_MARK`/`ARENA_RELEASE`, `CALL`, `RETURN` and `HALT`; any other opcode
+  throws `LoweringError`.
+- The runtime prelude and entry are done (`arm64::emitRuntimePrelude`):
+  `oskel_write` and `oskel_exit` call libSystem's `write`/`exit` through
+  `BRANCH26` relocations. `arm64::lowerArm64Program` composes a whole image:
+  `oskel_fail`, the integer arithmetic and comparison helpers, `oskel_call`, a
+  `print` over `str`/`int`/`bool`/`nil`, the globals table (seeded with
+  `print`), the locals area and a `main` that preserves the callee-saved `x22`.
+  `arm64_runtime_test` checks the words, the object and the image on every host
+  and runs a hello, an arithmetic, a loop and a bool/nil/branch fixture on an
+  arm64 macOS host. Closures/user functions, collections, float/double
+  arithmetic and printing, string equality and the rest of the runtime remain.
 - The executable half is done structurally: `linkMachOExecutable` accepts
   `aarch64-macos-aapcs64`, writes `CPU_TYPE_ARM64`, a 12-byte
   `adrp`/`ldr`/`br` stub per import, and applies `BRANCH26`/`UNSIGNED`
@@ -87,9 +102,10 @@ model and standard library are unchanged.
 
 - Structural, on every host: extend `link_macho_test` for the arm64 header, load
   commands, stubs, bind stream, `LC_FUNCTION_STARTS` and `__unwind_info`.
-- Execution, on `macos-latest` (arm64): `build_hosted_own_macos` runs the image
-  and compares it with the VM once the emitter lands. Until then it only checks
-  `file` on the arm64 runner.
+- Execution, on `macos-latest` (arm64): `arm64_runtime_test` runs the prelude
+  image and checks stdout; `build_hosted_own_macos` runs a real program and
+  compares it with the VM once the scalar lowering lands. Until then it only
+  checks `file` on the arm64 runner.
 - Parity: an AOT fixture (`tests/native_build_*.oskl`) compared with the VM,
   byte for byte, like the x86-64 ones.
 
@@ -97,9 +113,14 @@ model and standard library are unchanged.
 
 1. (done) `arm64::Encoder` plus encoding unit tests (no runtime yet).
 2. (done) arm64 Mach-O container plus structural tests (still not executable).
-3. (entry and scalar opcodes done) arm64 runtime prelude and entry;
-   hello-world end to end on `macos-latest`.
-4. Builtins/operators/collections parity fixtures.
+3. (done) The runtime prelude and entry: `arm64::emitRuntimePrelude` emits
+   `oskel_write`/`oskel_exit` over libSystem, and `arm64::lowerArm64Program`
+   composes the whole image (helpers, `oskel_call`, `print`, the globals table,
+   the locals area and `main`). `arm64_runtime_test` checks the words, the
+   object and the image on every host and runs a hello, an arithmetic, a loop
+   and a bool/nil/branch fixture on `macos-latest` (arm64).
+4. Builtins/operators/collections parity fixtures (float/double arithmetic and
+   printing, string equality, closures/user functions, collections).
 5. FFI: AAPCS64 extern thunk, callbacks and struct-by-value.
 6. Unwind and function starts for arm64.
 7. Re-enable execution on the arm64 runner.

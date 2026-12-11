@@ -1,0 +1,8 @@
+fn f(): int { return "x"; }
+
+// RUN: %oskel -c %s
+// EXIT: 65
+// CHECK: {{.*}}:1:22: error: cannot assign 'string' to 'int' in the return type
+// CHECK-NEXT:   |
+// CHECK-NEXT: 1 | fn f(): int { return "x"; }
+// CHECK-NEXT:   |                      ^

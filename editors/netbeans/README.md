@@ -3,11 +3,13 @@
 Language support for the [Oskel](../..) programming language (`.oskl`) in Apache
 NetBeans: the same syntax highlighting the VS Code extension has, plus the
 editor behaviour the language needs (indentation, auto-closing pairs, code
-templates) and the compiler's diagnostics as you save.
+templates), the compiler's diagnostics as you save, and completion, live
+diagnostics and go-to-definition through the IDE's own language server client.
 
 It is a NetBeans module, `org.netbeans.modules.oskel`, with no third-party
-dependency: the grammar is the VS Code one, and the only external program it
-ever runs is `oskel` itself, and only for diagnostics.
+dependency: the grammar is the VS Code one, and the only external programs it
+runs are the engine's own — `oskel` for the on-save check and `oskel-lsp` for
+the language features.
 
 ## What it gives you
 
@@ -40,18 +42,39 @@ ever runs is `oskel` itself, and only for diagnostics.
   compiler reports as annotations on the offending line, with the compiler's own
   message in the tooltip and in the Notifications/Problems area. Warnings are
   warnings.
+- **Live diagnostics while you type**: the language server publishes the same
+  errors as you edit, so a type error is underlined before the file is saved.
+- **Completion** (`Ctrl-Space`, and automatically after `.` and `@`) for the
+  language's keywords, types, builtins and the names in the file, with the
+  documentation pane the IDE shows beside the list.
+- **Structure breadcrumbs**: the bar under the editor names the function the
+  caret is in, from the server's document symbols, and the same list drives
+  *Navigate → Go to Symbol*.
+- **Go to definition**: `Ctrl`-hover underlines a name the server can resolve,
+  and clicking it jumps to the declaration.
 - **Tools → Oskel → Check File** runs the check without saving, and
   **Clear Diagnostics** removes the annotations.
-- **Tools → Options → Oskel** sets the compiler path and whether the check runs
-  at all and on save.
+- **Tools → Options → Oskel** sets the compiler and language server paths and
+  whether the check runs at all and on save.
 
-There is no language server, and deliberately so: the compiler already prints
-`file:line:col: severity: message` and exits 65, which is everything a
-diagnostic needs. Completion, hover and go-to-definition are not provided (the
-same scope decision the VS Code extension took).
+The language features come from `oskel-lsp`, the same server the VS Code
+extension uses, and they are bound by the IDE's own LSP client
+(`org.netbeans.modules.lsp.client`): the module only tells it which process to
+start. Nothing is lost when the server is absent — highlighting, indentation,
+templates, folding, toggle comment and the on-save check are the module's own
+code and keep working; only the four items above go away.
 
 ![Ctrl-/ on a selection: every line gets the prefix after its indentation and
 the block that is not selected keeps its code](docs/toggle-comment.png)
+
+![Completion: `pri` offers `print` with its kind and the documentation pane,
+while the incomplete line is already marked as an error](docs/completion.png)
+
+![Live diagnostics: a type error is underlined as it is typed, before the file
+is saved](docs/live-diagnostics.png)
+
+![Go to definition: Ctrl-hover underlines `square`, the name the server resolves
+to the declaration on line 3](docs/definition.png)
 
 ![Folding: the block markers in the left margin, and a function body collapsed
 to its {block} placeholder](docs/folding.png)
@@ -59,18 +82,22 @@ to its {block} placeholder](docs/folding.png)
 ![The editor after a save: the type error is underlined, marked in the left
 margin and listed in the annotation bar](docs/diagnostics-on-save.png)
 
-![The Oskel category in the Options dialog: compiler path, diagnostics and
-check-on-save](docs/options-panel.png)
+![The Oskel category in the Options dialog: compiler path, language server
+path, diagnostics and check-on-save](docs/options-panel.png)
 
 ## Requirements
 
 - A recent Apache NetBeans release and JDK 17 or newer. The `.nbm` names the
   specification versions of the platform modules it uses, so an installation
-  older than those refuses to install it.
-- The `oskel` binary, for the diagnostics only. Highlighting, indentation and
-  templates work without it. An installed engine is found on `PATH`; anything
-  else goes in the options panel (a bare name is looked up on `PATH`, a relative
-  path is resolved against the file's directory).
+  older than those refuses to install it. The language features use the IDE's
+  own `org.netbeans.modules.lsp.client`, which ships with the IDE.
+- The `oskel` binary, for the diagnostics, and `oskel-lsp` for the language
+  features. Highlighting, indentation and templates work without either. An
+  installed engine is found on `PATH`; anything else goes in the options panel
+  (a bare name is looked up on `PATH`, a relative path is resolved against the
+  file's directory). With the compiler set and the server field empty, the
+  server is taken from the compiler's directory — the release archives ship
+  `oskel`, `oskelc`, `oskelp`, `bindgen` and `oskel-lsp` side by side.
 
 ## Build
 
@@ -123,10 +150,17 @@ platform and fails when the module drifts:
 - every code template, expanded the way the editor expands it, compiles with the
   real `oskel -c`, and every VS Code snippet has a template (both directions, so
   neither editor silently loses a construct);
-- `OskelCompiler`, `OskelDiagnostics` and `OskelPairing` — the classes that
-  import nothing from NetBeans, which is why they can be tested without an IDE —
-  are compiled and run against the real compiler, and the diagnostic position is
-  compared with the caret the compiler itself prints;
+- the language server provider is `@MimeRegistration`-registered for the module's
+  own MIME type, and the module declares the `lsp.client` and `projectapi`
+  dependencies it compiles against — a provider that is not in the MIME lookup is
+  never started, and the editor then silently offers no completion. Where the
+  module build runs, the built jar's `META-INF/generated-layer.xml` is read back
+  for the provider entry, because the annotation only reaches the IDE through the
+  layer the build generates;
+- `OskelCompiler`, `OskelLanguageServer`, `OskelDiagnostics` and `OskelPairing` —
+  the classes that import nothing from NetBeans, which is why they can be tested
+  without an IDE — are compiled and run against the real compiler, and the
+  diagnostic position is compared with the caret the compiler itself prints;
 - when `NETBEANS_HOME` is set (and `ant` and a JDK are on `PATH`), the whole
   module is built with `ant netbeans`, which compiles every Java source and
   validates the layer.
@@ -150,6 +184,19 @@ NETBEANS_HOME=/path/to/netbeans cmake -DROOT=. -DOSKEL=build/oskel \
   imported module is reported under the *root* file's name with the module's
   line, which can be past the end of the open document; the position is clamped
   instead of dropped.
+- **The language server is the IDE's client, not ours.** `oskel-lsp` is started by
+  `org.netbeans.modules.lsp.client` through a `LanguageServerProvider`; the
+  module contributes the process and nothing else, so the protocol, the
+  completion popup, the breadcrumbs and the hyperlink are the platform's own
+  code and follow its behaviour. The server is started lazily — the first time
+  the editor asks for one of its features — and the IDE keeps one per project
+  (per directory, for a file outside a project).
+- **Two diagnostic sources, on purpose.** The live diagnostics come from the
+  server and the on-save ones from `oskel -c`. They are the same front end, but
+  the check is the module's own: it works with no server installed, it is what
+  `Tools → Oskel → Check File` runs without saving, and its annotations stay
+  when the server goes away. The on-save check can be turned off in the options
+  panel; the live ones cannot, because they are the client's.
 - **Templates cannot spell `${...}`.** Oskel interpolates with `${expr}`, which
   is exactly NetBeans' template parameter syntax, so the `print` template
   inserts a plain string and the user adds the interpolation.
@@ -178,6 +225,8 @@ NETBEANS_HOME=/path/to/netbeans cmake -DROOT=. -DOSKEL=build/oskel \
 | `src/.../OskelIndentation.java` | The indentation rules, free of editor APIs. |
 | `src/.../OskelCheck.java` | The on-save task and the annotation publisher. |
 | `src/.../OskelCompiler.java` | Runs `oskel -c`, resolves the binary. |
+| `src/.../OskelLanguageServer.java` | Resolves `oskel-lsp` from the setting, the compiler's directory or `PATH`. |
+| `src/.../OskelLanguageServerProvider.java` | The `LanguageServerProvider` the IDE's LSP client starts. |
 | `src/.../OskelDiagnostics.java` | Compiler output to positions (byte column to UTF-16). |
 | `src/.../OskelCheckAction.java`, `OskelClearAction.java` | Tools → Oskel menu entries. |
 | `src/.../OskelOptions*.java` | The options panel and its storage. |

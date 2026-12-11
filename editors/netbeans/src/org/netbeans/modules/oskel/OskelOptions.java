@@ -10,6 +10,7 @@ public final class OskelOptions {
     static final String COMPILER_PATH = "compilerPath";
     static final String CHECK_ENABLED = "checkEnabled";
     static final String CHECK_ON_SAVE = "checkOnSave";
+    static final String LANGUAGE_SERVER_PATH = "languageServerPath";
 
     private OskelOptions() {
     }
@@ -24,6 +25,15 @@ public final class OskelOptions {
 
     public static void setCompilerPath(String value) {
         preferences().put(COMPILER_PATH, value == null ? "" : value.trim());
+    }
+
+    /** The language server path, or empty to resolve it beside the compiler. */
+    public static String languageServerPath() {
+        return preferences().get(LANGUAGE_SERVER_PATH, "");
+    }
+
+    public static void setLanguageServerPath(String value) {
+        preferences().put(LANGUAGE_SERVER_PATH, value == null ? "" : value.trim());
     }
 
     public static boolean checkEnabled() {

@@ -1169,11 +1169,12 @@ void allocateRegisters(const Bytecode& proto, Analysis& result) {
 // rejected rather than miscompiled.
 Analysis analyze(const Bytecode& proto) {
   Analysis result;
-  // `numRegs >= numParams` by construction: the max keeps every parameter in a
-  // register slot even when the compiler under-reported `numRegisters`, so the
-  // entry-state loop below and the emitter's argument copy always find a slot.
-  result.numRegs = std::max(proto.numRegisters, proto.numParams);
-  result.numLocals = std::max(proto.numLocals, 0);
+  // Both windows come from the proto's single derivation: `frameRegisters`
+  // keeps every parameter in a slot even when a hand-built proto
+  // under-reports `numRegisters`, so the entry-state loop below and the
+  // emitter's argument copy always find one.
+  result.numRegs = proto.frameRegisters();
+  result.numLocals = proto.frameLocals();
   const int total = result.numRegs + result.numLocals;
   // `emitProto` reserves 16*(total+1) bytes with `sub rsp, imm32`; a frame past
   // the signed 32-bit immediate would wrap the displacement. Reject the proto so
@@ -2827,6 +2828,14 @@ JitFunction* Jit::get(const std::shared_ptr<const Bytecode>& proto) {
   auto it = functions_.find(key);
   if (it != functions_.end()) {
     Entry& entry = it->second;
+    if (entry.revision != proto->revision) {
+      // The caller edited the proto after this entry was compiled. Replace the
+      // body in place: the key keeps its single place in `order_`, so a stale
+      // duplicate cannot evict the fresh entry later.
+      entry.function = jitCompile(*proto);
+      entry.revision = proto->revision;
+      entry.attempted = true;
+    }
     if (!entry.attempted) {
       entry.function = jitCompile(*proto);
       entry.attempted = true;
@@ -2836,6 +2845,7 @@ JitFunction* Jit::get(const std::shared_ptr<const Bytecode>& proto) {
 
   Entry entry;
   entry.proto = proto;
+  entry.revision = proto->revision;
   entry.function = jitCompile(*proto);
   entry.attempted = true;
   JitFunction* result = entry.function.get();
@@ -2863,6 +2873,19 @@ JitFunction* Jit::getHot(const std::shared_ptr<const Bytecode>& proto) {
   auto it = functions_.find(key);
   if (it != functions_.end()) {
     Entry& entry = it->second;
+    if (entry.revision != proto->revision) {
+      // An edit makes the call count meaningless, so the tier starts over and
+      // the new body gets the same cold calls a fresh proto would.
+      entry = Entry{};
+      entry.proto = proto;
+      entry.revision = proto->revision;
+      entry.calls = 1;
+      if (protoHasLoop(*proto)) {
+        entry.function = jitCompile(*proto);
+        entry.attempted = true;
+      }
+      return entry.function.get();
+    }
     if (entry.attempted) return entry.function.get();
     if (++entry.calls < kHotThreshold) return nullptr;
     entry.function = jitCompile(*proto);
@@ -2875,6 +2898,7 @@ JitFunction* Jit::getHot(const std::shared_ptr<const Bytecode>& proto) {
   // cached, so a proto outside the subset is analyzed once.
   Entry entry;
   entry.proto = proto;
+  entry.revision = proto->revision;
   entry.calls = 1;
   if (protoHasLoop(*proto)) {
     entry.function = jitCompile(*proto);

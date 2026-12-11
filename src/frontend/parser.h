@@ -13,13 +13,15 @@
 #include "frontend/ast.h"
 #include "frontend/lexer.h"
 
-// The attributes parsed before a declaration. `@MustUse`, `@Test` and
-// `@Deprecated` have compiler semantics; the rest are user annotations
-// validated against `@interface`.
+// The attributes parsed before a declaration. `@MustUse`, `@Test`,
+// `@Deprecated` and `@Public` have compiler semantics; the rest are user
+// annotations validated against `@interface`.
 struct AttributeSet {
   bool mustUse = false;
   bool test = false;
   bool deprecated = false;
+  // `@Public`: a top-level `_`-prefixed name is exported by its own module.
+  bool isPublic = false;
   std::vector<AnnotationUse> annotations;
 };
 

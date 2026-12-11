@@ -1,0 +1,7 @@
+// expect-exit: 70
+// expect-message: assertion failed: expected 1, got 2
+//
+// The meta-test of the assertion harness: `assertEq` must abort the process
+// with a runtime error (exit 70) and name both values. A broken `assertEq`
+// that returned normally would make every other fixture pass vacuously.
+assertEq(1, 2);

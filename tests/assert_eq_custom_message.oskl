@@ -1,0 +1,5 @@
+// expect-exit: 70
+// expect-message: sums differ: expected 3, got 4
+//
+// The third argument replaces the default prefix and keeps the two values.
+assertEq(3, 4, "sums differ");

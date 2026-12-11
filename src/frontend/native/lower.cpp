@@ -363,8 +363,7 @@ void emitFunctionEpilogue(CodeGen& cg, std::int64_t markOffset = 0, int fileRegi
     cg.subRegImm32(X64Reg::Rcx, 1);
     cg.movToMem(kAotGlobalBase, 16LL * traceTopSlot + 8, X64Reg::Rcx);
   }
-  cg.movReg(X64Reg::Rsp, X64Reg::Rbp);
-  cg.pop(X64Reg::Rbp);
+  cg.leaveInsn();
   cg.retInsn();
 }
 
@@ -2095,6 +2094,13 @@ struct FrameInfo {
   int fileRegisters = 1;
   int fileLocals = 0;
   bool hasSelf = false;
+  // Whether this frame stores the closure it was entered with in the `self`
+  // slot. Only a proto with an upvalue table reads it: `GETUPVAL`/`SETUPVAL`
+  // walk the captured cells through it and a `CLOSURE` can only re-export an
+  // upvalue this frame has. An unbound method body reaches its receiver through
+  // the hidden local instead. The slot stays reserved either way (the frame has
+  // a fixed shape); a proto that cannot read it just does not write it.
+  bool writesSelf = false;
   // The root chunk's shared callback arena-state slot, or -1. A child proto
   // never runs the root epilogue, so it stays -1 there.
   int callbackStateSlot = -1;
@@ -4484,7 +4490,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
           // it is a cell slot by construction).
           cg.movFromMem(X64Reg::Rcx, kFileBase, localSlotOffset(fileRegisters, capturedIndex));
         } else {
-          if (!frame.hasSelf) {
+          if (!frame.writesSelf) {
             throw LoweringError(
                 "lowering: CLOSURE re-exports an upvalue but the frame has no self");
           }
@@ -5811,6 +5817,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     frame.fileRegisters = fnRegisters;
     frame.fileLocals = fnLocals;
     frame.hasSelf = true;
+    frame.writesSelf = !fn.upvalues.empty() && unboundSelfSlot < 0;
     frame.arenaMark = arenaMark;
     frame.sourceLineSlot = sourceLineSlot;
     frame.sourceColSlot = sourceColSlot;
@@ -5872,7 +5879,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     // the locals. `GETUPVAL`/`SETUPVAL` and a nested `CLOSURE` read the captured
     // cells through it. `self` is the callee's payload, so it is never null for
     // a well-formed call.
-    cg.movToMem(kFileBase, selfSlotOffset(fnRegisters, fnLocals), X64Reg::Rdx);
+    if (frame.writesSelf) {
+      cg.movToMem(kFileBase, selfSlotOffset(fnRegisters, fnLocals), X64Reg::Rdx);
+    }
 
     // The compiler does not check a user function's arity -- the hosted engine
     // does at run time -- so the prologue checks `argc` (rsi) against the
@@ -6095,8 +6104,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     cg.xorReg(X64Reg::Rsi, X64Reg::Rsi);
     cg.callLabel(chunkEntry);
     cg.bind(ready);
-    cg.movReg(X64Reg::Rsp, X64Reg::Rbp);
-    cg.pop(X64Reg::Rbp);
+    cg.leaveInsn();
     cg.retInsn();
     unwind.push_back({initStart, cg.code().size(), 0, 4, false, {}, {}});
     cg.exportSymbol("oskel_module_init", initStart);
@@ -6118,8 +6126,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     }
     cg.callLabel(chunkEntry);
     cg.xorReg(X64Reg::Rax, X64Reg::Rax);
-    cg.movReg(X64Reg::Rsp, X64Reg::Rbp);
-    cg.pop(X64Reg::Rbp);
+    cg.leaveInsn();
     cg.retInsn();
     // The `main` wrapper has no `sub rsp`; its prologue is `push rbp; mov rbp, rsp`.
     unwind.push_back({mainStart, cg.code().size(), 0, 4, false, {}, {}});

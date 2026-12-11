@@ -9,6 +9,7 @@ import std.path as path;
 import std.semver as semver;
 import std.toml;
 
+import oskelp.annotations as annotations;
 import oskelp.cache as cache;
 import oskelp.files as files;
 import oskelp.lockfile as lockfile;
@@ -27,6 +28,21 @@ const kTestsFailed = 101;
 /** Prints `message`. */
 fn report(message: string): void {
   eprint("oskelp: error: ${message}");
+}
+
+// `project.prepare` plus the package's annotation processors. Every command that
+// compiles goes through here; `metadata` and `annotations` report the model
+// instead of building it, so they pass `process = false`.
+fn _prepareProject(manifestPath: string, locked: bool, process: bool): map {
+  let prepared = project.prepare(manifestPath, locked, true);
+  if (!prepared.ok || !process) {
+    return prepared;
+  }
+  let processed = annotations.prepare(prepared.workspace, prepared.depsDir);
+  if (!processed.ok) {
+    return {ok: false, error: processed.error, exit: processed.exit};
+  }
+  return prepared;
 }
 
 /** Prints `warning: message`. */
@@ -494,7 +510,7 @@ fn _buildMember(ws: map, package: map, target: string, mode: string, depsDir: st
 
 /** Builds the package's entry with the compiler. */
 fn commandBuild(manifestPath: string, target: string, mode: string, locked: bool, packageName: string): int {
-  let prepared = project.prepare(manifestPath, locked, true);
+  let prepared = _prepareProject(manifestPath, locked, true);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -515,7 +531,7 @@ fn commandBuild(manifestPath: string, target: string, mode: string, locked: bool
 
 /** Runs the package's entry on the VM or as a native image. */
 fn commandRun(manifestPath: string, nativeMode: bool, target: string, mode: string, locked: bool, extra: array, packageName: string): int {
-  let prepared = project.prepare(manifestPath, locked, true);
+  let prepared = _prepareProject(manifestPath, locked, true);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -549,7 +565,7 @@ fn commandRun(manifestPath: string, nativeMode: bool, target: string, mode: stri
 
 /** Checks the package's sources. */
 fn commandCheck(manifestPath: string, locked: bool, packageName: string): int {
-  let prepared = project.prepare(manifestPath, locked, true);
+  let prepared = _prepareProject(manifestPath, locked, true);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -619,7 +635,7 @@ fn _display(ws: map, package: map, file: string): string {
 
 /** Runs the test files, one process per case. */
 fn commandTest(manifestPath: string, filter: string, nativeMode: bool, target: string, mode: string, locked: bool, packageName: string): int {
-  let prepared = project.prepare(manifestPath, locked, true);
+  let prepared = _prepareProject(manifestPath, locked, true);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -776,7 +792,7 @@ fn _millis(value: double): string {
 // time includes interpreter or binary startup, exactly as in the reference.
 /** Times the benchmark files. */
 fn commandBench(manifestPath: string, filter: string, nativeMode: bool, target: string, mode: string, locked: bool, iterations: int, packageName: string): int {
-  let prepared = project.prepare(manifestPath, locked, true);
+  let prepared = _prepareProject(manifestPath, locked, true);
   if (!prepared.ok) {
     report(prepared.error);
     return prepared.exit;
@@ -956,6 +972,13 @@ fn commandPublish(manifestPath: string, packageName: string, registryPath: strin
     return kFailure;
   }
   let package = selected.value;
+  // The generated modules are ordinary sources of the published copy, so they
+  // must be current: the processors run here exactly as a build would run them.
+  let processed = annotations.prepareMember(package, path.join(package.dir, ".oskel/deps"));
+  if (!processed.ok) {
+    report(processed.error);
+    return processed.exit;
+  }
   let published = registry.publish(package, registryPath);
   if (!published.ok) {
     report(published.error);
@@ -1205,6 +1228,36 @@ fn _include(name: string, packages: map, included: map): void {
   for dependency in manifest.dependencyNames(packages[name]) {
     _include(dependency, packages, included);
   }
+}
+
+/**
+ * Prints the project's annotation model as JSON: the merged document a
+ * processor reads. Resolves the graph like a build but runs no processor.
+ */
+fn commandAnnotations(manifestPath: string, packageName: string, output: string): int {
+  let prepared = _prepareProject(manifestPath, false, false);
+  if (!prepared.ok) {
+    report(prepared.error);
+    return prepared.exit;
+  }
+  let selected = workspace.selectOneMember(prepared.workspace, packageName);
+  if (!selected.ok) {
+    report(selected.error);
+    return kFailure;
+  }
+  let member = selected.value;
+  let modelDir = path.join(path.join(member.dir, "target"), "annotations");
+  let collected = annotations.collect(member, prepared.depsDir, modelDir);
+  if (!collected.ok) {
+    report(collected.error);
+    return collected.exit;
+  }
+  if (output == "") {
+    write(collected.value);
+  } else {
+    fs.writeText(output, collected.value);
+  }
+  return 0;
 }
 
 /** Prints the workspace graph as JSON. */
