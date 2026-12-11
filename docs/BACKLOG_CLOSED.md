@@ -216,6 +216,22 @@ the ones that only ever had a one-line record.
    `warnings_` per warning (O(n²) with many overflowing consts). A
    `warningKeys_` set now dedupes in O(log n) and the output order is unchanged.
 
+7. **[P2]** The unary overflow warning read its position off the wrapping
+   `Expr` while the binary case read the operator's (`BinaryExpr::opLine`/
+   `opCol`), so the two agreed only because `parseUnary` happened to build the
+   wrapper with the operator's position. `UnaryExpr` now carries `opLine`/
+   `opCol` like `BinaryExpr`, `parseUnary` fills them, and both warnings read
+   the node instead of the wrapper.
+   `tests/filecheck/overflow_warning.oskl` pins the operator column in both
+   shapes.
+
+8. **[P3]** `parseRange` already rejected `1..2..3` with
+   `range bounds cannot be ranges (use a variable for a chained range)`, and
+   the suggested form (`let first = 1..2; let second = first..3;`) compiles, so
+   the item was stale: the suggestion had shipped and nothing pinned it.
+   `tests/filecheck/chained_range.oskl` pins the message, the position and the
+   caret.
+
 ### 3. Compiler (`src/frontend/compiler.cpp`)
 
 16. **[P3]** `compileReplEntry` handles a comment-only entry (empty
@@ -511,6 +527,8 @@ numbers are stable and never reused.
 - #3 — `parseSwitch` accepts only literals and ranges as `case` labels; a `const` label (`case FOO:`) fails. (closed).
 - #4 — `parseImport` did not reject `from` being a user variable, so `import { x } from from;` was ambiguous, and `import m.from;` silently resolved a... (closed).
 - #5 — `parseProgram` pre-scanned `structNames_` without requiring `struct` to be followed by `{`, so a malformed declaration was either registered... (closed).
+- #7 — the unary overflow warning read the wrapper's position while the binary case read the operator's; `UnaryExpr` now carries `opLine`/`opCol` like `BinaryExpr`, and a FileCheck case pins both columns. (closed).
+- #8 — `parseRange` already suggested the alternative ("use a variable for a chained range") and the suggested form compiles; the item was stale, and `tests/filecheck/chained_range.oskl` pins the message. (closed).
 - #17 — User-defined annotations landed (`@interface`, docs/language.md §7.8): named fields with an optional type and default, validated against each use (unknown field, duplicate, missing required field, non-constant value, wrong type), compile-time metadata only so the bytecode is identical with and without them. (closed).
 
 ### 3. Compiler (`src/frontend/compiler.cpp`)

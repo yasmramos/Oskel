@@ -1933,6 +1933,25 @@ if(BUILD_TESTING)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_hosted_extern.cmake")
     set_tests_properties(oskel.build_hosted_thread PROPERTIES TIMEOUT 60)
 
+    # A fatal error inside a function, in a hosted image. The trace walk reads
+    # the frame chain from rbp, and the root chunk's prologue saves its
+    # callee-saved registers before it establishes rbp: in a hosted image the
+    # word it leaves at `[rbp]` is the loader's r15, so the walk used to
+    # dereference a data address and fault (exit 139) instead of reporting the
+    # position and the trace with exit 70. The freestanding image hid it
+    # because its r15 is zero on entry.
+    add_test(NAME oskel.build_runtime_error_hosted
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_runtime_error_hosted"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error_in_function.oskl"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EXPECTED_EXIT=70"
+        "-DOSKEL_EXPECTED_MESSAGE=array index 5 out of range"
+        "-DOSKEL_EXPECTED_TRACE=pick"
+        "-DOSKEL_CHECK_NO_POSITIONS=1"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
+
     # `Mutex` (PHASE 15.2b) is a real OS mutex: four workers contend for one
     # critical section and the total is exact, which a lost update would break.
     add_test(NAME oskel.build_hosted_thread_mutex
@@ -2762,6 +2781,17 @@ if(BUILD_TESTING)
           "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
           "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library.cmake")
+      # The same library closed into a shared library (PHASE 10.5): the object
+      # is position independent, the host compiler links it with `-shared` and
+      # the C caller reaches it through the soname. Linux is the execution gate.
+      add_test(NAME oskel.build_library_shared
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_library_shared"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
+          "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
       if(OSKEL_FFI_CALLBACKS)
         oskel_add_hosted_callback_tests()
       endif()
@@ -2952,6 +2982,18 @@ if(BUILD_TESTING)
           "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
           "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library.cmake")
+      # The DLL half of the shared-library build: `cl /LD` or a mingw `-shared`,
+      # with the exports named on the link line because a COFF object does not
+      # mark them.
+      add_test(NAME oskel.build_library_shared_windows
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_library_shared_windows"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
+          "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
     endif()
 
     # The call-site checks (arity and argument types) are compile-time metadata:
@@ -4210,7 +4252,7 @@ if(BUILD_TESTING)
       08_constants 09_lambdas 10_closure_scopes 11_cycles 12_float_map_keys 13_modules
       14_switch 15_defer 16_types 17_nullability 18_structs 19_native_fn
       20_variadic 22_slicing 24_error_type 25_try_catch 27_void 28_ffi_types
-      30_ffi_ptr 34_unions 35_must_use 36_deprecated 111_deprecated_modules 112_logical_assign 37_do_while 113_slice_step
+      30_ffi_ptr 34_unions 35_must_use 36_deprecated 145_deprecated_modules 146_logical_assign 37_do_while 113_slice_step
       38_braceless_bodies 39_for_in_parens 40_for_in_key_value 41_float_literal_range 42_double_format 43_cyclic_equality
       44_range_length 45_int_conversion 46_string_pad 47_deep_container_teardown 48_int64_min 49_const_overflow
       50_path_nul 51_int_string_bases 52_unicode_case 55_std_json 56_std_datetime 57_std_path
@@ -4224,8 +4266,7 @@ if(BUILD_TESTING)
       85_std_http 139_std_mem 92_generics 93_std_regex 99_bound_method_cache 100_map_index_threshold 101_std_sql 104_std_sql_builder 102_shared_method_table native_build_cli native_build_hash native_build_http native_build_log native_build_log_file
       native_build_net native_build_regex native_build_semver native_build_shared_methods native_build_string_iteration native_build_terminal native_build_url native_build_uuid
       103_lambda_inference native_build_concat_chain 105_language_features 106_labeled_loops
-      109_annotations_import 110_union_narrowing 111_module_public
-      149_match
+      109_annotations_import 110_union_narrowing 147_module_public 149_match
     )
     foreach(oskel_parity_fixture IN LISTS oskel_aot_parity_fixtures)
       add_test(NAME oskel.build_binary_${oskel_parity_fixture}
@@ -4769,6 +4810,18 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
       "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
       "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library.cmake")
+  # The same library as a `libexpfn.dylib`: `-dynamiclib` closes the object and
+  # the caller reaches it through an rpath. An arm64 host stops after the link.
+  add_test(NAME oskel.build_library_shared_macos
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_TEST_NAME=oskel.build_library_shared_macos"
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
+      "-DOSKEL_SKIP_RUN=${oskel_library_skip_run}"
+      "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+      "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
+      "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
 endif()
 
 # A builtin is a global, so a declaration with a builtin's name replaces it

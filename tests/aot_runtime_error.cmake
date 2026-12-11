@@ -13,6 +13,14 @@ if(NOT DEFINED OSKEL_EXE OR NOT DEFINED OSKEL_SCRIPT OR NOT DEFINED OSKEL_TEST_N
   message(FATAL_ERROR "aot_runtime_error.cmake requires OSKEL_EXE, OSKEL_SCRIPT, OSKEL_TEST_NAME and OSKEL_EXPECTED_EXIT")
 endif()
 
+# The link mode is the caller's: the default is the host's own, and a test that
+# pins the hosted image passes `-DOSKEL_BUILD_MODE=hosted`. Every build below
+# takes the same flag, so the four images stay comparable.
+set(build_mode_args "")
+if(DEFINED OSKEL_BUILD_MODE)
+  set(build_mode_args "--mode" "${OSKEL_BUILD_MODE}")
+endif()
+
 # Match the host's executable suffix, so the binary is written and launched
 # under the name the platform expects (see build_binary.cmake).
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
@@ -27,6 +35,7 @@ file(REMOVE "${out}")
 
 execute_process(
   COMMAND "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" -o "${out}" --source-snippet
+          ${build_mode_args}
   RESULT_VARIABLE build_exit
   OUTPUT_VARIABLE build_stdout
   ERROR_VARIABLE build_stderr
@@ -179,7 +188,7 @@ set(inline_out "${CMAKE_CURRENT_BINARY_DIR}/${OSKEL_TEST_NAME}-inline${exe_suffi
 file(REMOVE "${inline_out}")
 execute_process(
   COMMAND "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" -o "${inline_out}"
-          --inline-source-positions --source-snippet
+          --inline-source-positions --source-snippet ${build_mode_args}
   RESULT_VARIABLE inline_build_exit
   OUTPUT_VARIABLE inline_build_stdout
   ERROR_VARIABLE inline_build_stderr
@@ -218,7 +227,7 @@ if(DEFINED OSKEL_CHECK_NO_SNIPPET)
   set(plain "${CMAKE_CURRENT_BINARY_DIR}/${OSKEL_TEST_NAME}-plain${exe_suffix}")
   file(REMOVE "${plain}")
   execute_process(
-    COMMAND "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" -o "${plain}"
+    COMMAND "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" -o "${plain}" ${build_mode_args}
     RESULT_VARIABLE plain_build_exit
     OUTPUT_VARIABLE plain_build_stdout
     ERROR_VARIABLE plain_build_stderr
@@ -271,7 +280,7 @@ if(DEFINED OSKEL_CHECK_NO_POSITIONS)
   file(REMOVE "${frozen}")
   execute_process(
     COMMAND "${OSKEL_EXE}" build "${OSKEL_SCRIPT}" -o "${frozen}"
-            --no-source-positions
+            --no-source-positions ${build_mode_args}
     RESULT_VARIABLE frozen_build_exit
     OUTPUT_VARIABLE frozen_build_stdout
     ERROR_VARIABLE frozen_build_stderr
