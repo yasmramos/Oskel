@@ -188,7 +188,7 @@ code reads as the SQL it writes:
 import std.sql;
 
 let q = table("people")
-  .select(["id", "name"])
+  .select("id", "name")
   .where("active").eq(true)
   .where("age").ge(18)
   .or("role").eq("admin")
@@ -210,13 +210,19 @@ starts several statements and `build()` never changes what the caller named.
 
 | Method | Statement |
 | --- | --- |
-| `.select(columns)` | `SELECT`; a column is a name, `"*"`, `{sql, as}` or a CASE map. |
+| `.select(column, ...)` | `SELECT`; a column is a name, `"*"`, `{sql, as}` or a CASE map. |
 | `.insert(row)` | One `INSERT`; the map's insertion order is the column order. |
 | `.insertMany(columns, rows)` | One `VALUES` tuple per row. |
 | `.insertFrom(query)` | `INSERT INTO t SELECT ...`; the query may be a builder or a built statement. |
 | `.upsert(row, conflict)` | `INSERT ... ON CONFLICT (...) DO UPDATE`; `.updateColumns([...])` narrows the update list, and `.doNothing()` replaces the update with `DO NOTHING`. |
 | `.update(set)` | `UPDATE ... SET`. |
 | `.delete()` | `DELETE FROM`. |
+
+A column argument is variadic: `select("id")`, `select("id", "name")` and
+`select(["id", "name"])` all mean the same thing, so an array built elsewhere
+can be passed as one argument. `select()` and `groupBy()` with no argument are
+errors -- pass `"*"` for every column -- and `returning("*")` keeps the whole
+row.
 
 ### Conditions
 
@@ -237,7 +243,7 @@ Conditions join with `AND`; `or(column)` joins with `OR` and groups with the
 condition immediately before it, so the precedence is visible in the SQL:
 
 ```oskl
-table("t").select(["id"]).where("a").eq(1).where("b").eq(2).or("c").eq(3)
+table("t").select("id").where("a").eq(1).where("b").eq(2).or("c").eq(3)
 // WHERE (("a" = ?1 AND "b" = ?2) OR "c" = ?3)
 ```
 
@@ -251,12 +257,12 @@ is an error: `.where("x").build()` reports that it needs a comparison.
 starts a branch, `then(value)` closes it and `otherwise(value)` is the `ELSE`:
 
 ```oskl
-table("people").select(["id",
+table("people").select("id",
   case_("group")
     .when("age").lt(18).then("minor")
     .when("age").ge(65).then("senior")
     .otherwise("adult")
-    .build()]).build();
+    .build()).build();
 // SELECT "id", CASE WHEN "age" < ?1 THEN ?2 WHEN "age" >= ?3 THEN ?4
 //   ELSE ?5 END AS "group" FROM "people"
 //   → [18, "minor", 65, "senior", "adult"]
@@ -273,7 +279,7 @@ The kind is the method name, and `on(column)` starts a condition on the join it
 follows:
 
 ```oskl
-table("people").alias("p").select(["p.id", "o.total"])
+table("people").alias("p").select("p.id", "o.total")
   .leftJoin("orders", "o").on("o.person_id").eqColumn("p.id")
 // SELECT "p"."id", "o"."total" FROM "people" AS "p"
 //   LEFT JOIN "orders" AS "o" ON "o"."person_id" = "p"."id"
@@ -288,20 +294,20 @@ table("people").alias("p").select(["p.id", "o.total"])
 | --- | --- |
 | `.alias(name)` | `AS name` on the table. |
 | `.distinct()` | `SELECT DISTINCT`. |
-| `.groupBy([...])` | `GROUP BY ...` |
+| `.groupBy(column, ...)` | `GROUP BY ...`; an entry is a name, `{sql}` or a CASE. |
 | `.having(column)` / `.havingOr(column)` | A condition on the grouped rows. |
 | `.havingRaw(sql)` | `HAVING <sql>`, for an aggregate no column names. |
 | `.orderBy(entry, "asc" or "desc")`, `.orderAsc(entry)`, `.orderDesc(entry)` | `ORDER BY ...`; an entry is a column name, a `{sql}` expression or a `case_()` column. |
 | `.limit(n)`, `.offset(n)` | `LIMIT n`, `OFFSET n` |
 | `.with(name, query, columns)` | A CTE; `query` is another statement, built or not. |
-| `.returning(names)` | `RETURNING ...`; a name or an array of names. |
+| `.returning(column, ...)` | `RETURNING ...`; `"*"` keeps every column. |
 | `.build()` | `{sql, params}`. |
 
 An order entry carries its own parameters, so a `CASE` there binds after the
 ones the `WHERE` already used:
 
 ```oskl
-table("t").select(["id"]).where("x").eq(9)
+table("t").select("id").where("x").eq(9)
   .orderDesc(case_("").when("a").eq(1).then(0).otherwise(1).build());
 // SELECT "id" FROM "t" WHERE "x" = ?1
 //   ORDER BY CASE WHEN "a" = ?2 THEN ?3 ELSE ?4 END DESC   → [9, 1, 0, 1]
@@ -311,8 +317,8 @@ A CTE is another statement's result, and its parameters are renumbered to
 follow the ones already bound:
 
 ```oskl
-table("orders").select(["id"])
-  .with("recent", table("orders").select(["id"]).where("at").gt(10), [])
+table("orders").select("id")
+  .with("recent", table("orders").select("id").where("at").gt(10), [])
   .where("total").gt(5);
 // WITH "recent" AS (SELECT "id" FROM "orders" WHERE "at" > ?1)
 //   SELECT "id" FROM "orders" WHERE "total" > ?2      → [10, 5]
@@ -335,8 +341,8 @@ builder, with `union`/`unionAll`/`all`, `with`, `orderBy`/`orderAsc`/
 statement, and its parameters are renumbered to follow the earlier ones:
 
 ```oskl
-table("open").select(["id"]).where("at").gt(10)
-  .unionAll(table("closed").select(["id"]))
+table("open").select("id").where("at").gt(10)
+  .unionAll(table("closed").select("id"))
   .orderDesc("id").limit(5).build();
 // SELECT "id" FROM "open" WHERE "at" > ?1
 //   UNION ALL SELECT "id" FROM "closed" ORDER BY "id" DESC LIMIT 5
@@ -353,7 +359,7 @@ turns an insert or an upsert into `ON CONFLICT DO NOTHING`, so a repeated key
 is kept instead of raising:
 
 ```oskl
-table("archive").insertFrom(table("t").select(["id", "at"]).where("at").lt(cut));
+table("archive").insertFrom(table("t").select("id", "at").where("at").lt(cut));
 // INSERT INTO "archive" SELECT "id", "at" FROM "t" WHERE "at" < ?1
 
 table("t").insert({id: 1, name: "Ada"}).doNothing();
