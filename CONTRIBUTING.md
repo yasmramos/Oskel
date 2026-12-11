@@ -6,10 +6,13 @@ share one front end, and the whole project is plain C++17 with no dependency
 beyond the standard library.
 
 This guide covers the mechanical part of a contribution: build, test, and the
-rules that keep the two engines and the three platforms in step. The language
-specification, the architecture and the development phases live in
-[`DEVELOPMENT.md`](DEVELOPMENT.md); the git workflow and commit format live in
-[`CONVENTIONS.md`](CONVENTIONS.md). Read both before a non-trivial change.
+rules that keep the two engines and the three platforms in step. The
+architecture overview — the value model, the runtime contract, the module ABI
+and the portability strategy — is
+[`docs/architecture.md`](docs/architecture.md); the language specification and
+the phase-by-phase design live in [`DEVELOPMENT.md`](DEVELOPMENT.md); the git
+workflow and commit format live in [`CONVENTIONS.md`](CONVENTIONS.md). Read them
+before a non-trivial change.
 
 ## Language and scope
 

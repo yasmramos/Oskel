@@ -225,7 +225,7 @@ of duplicating text.
   with at most `Map::kIndexThreshold` (8) entries scans its entries; the ninth
   key builds a hash index, and `erase` rebuilds or drops it. A record, a config
   table and a class instance are small maps, and scanning beat hashing for them.
-- **Range** — `start`, `end`, `step`, closed. `.length` saturates instead of
+- **Range** — `start`, `end` and `inclusive`. `.length` saturates instead of
   wrapping, and `.toArray()` refuses an absurd count with the VM's message.
 
 Equality is structural for arrays, maps and ranges (cycle-safe in the VM and
@@ -257,39 +257,50 @@ is opaque to the VM and real to a native image.
 ### 3.9 Lifetime in the VM: reference counting plus a cycle collector
 
 Reference counting frees acyclic garbage immediately. Cycles are reclaimed by a
-mark/sweep pass in `src/core/gc.cpp`, triggered by
+trial-deletion collector in `src/core/gc.cpp`, triggered by
 `gcThresholdFor(live) = clamp(live, 10 000, 1 048 576)`: the threshold grows with
 the live set so the collector's cost per allocation stays flat, and the **cap**
 bounds peak memory. The collector is **quiescent while a worker thread runs**
 (`runtimeThreadCount() > 0`), because it has no stop-the-world protocol.
 
-### 3.10 Lifetime in a native image: the arena
+### 3.10 Lifetime in a native image: the arena and its collector
 
-A compiled program has no collector by default. It allocates from a **bump
-arena**: a chunk is mapped, `oskel_alloc` advances the cursor (`r13`) up to the
-limit (`r14`), and when a request does not fit, `oskel_arena_grow` maps a fresh
-chunk and repoints the pair. A chunk is
-`max(request + reserve, 1 MiB, 2 × the previous chunk)`, so a growing workload
-converges on a chunk size instead of mapping the same size forever. Each chunk
-carries a 16-byte footer at `[kAotArenaEnd]` (its base and its length).
+A compiled program allocates from a **bump arena**: a chunk is mapped,
+`oskel_alloc` advances the cursor (`r13`) up to the limit (`r14`), and when a
+request does not fit, `oskel_arena_grow` maps a fresh chunk and repoints the
+pair. A chunk is `max(request + reserve, 1 MiB, 2 × the previous chunk)`, so a
+growing workload converges on a chunk size instead of mapping the same size
+forever. Each chunk carries a footer at `[kAotArenaEnd]`: its base and length,
+the block region's high-water, the page table, the previous chunk and the
+collector state.
 
-Memory is reclaimed in three ways, in increasing order of reach:
+Reclamation has two layers:
 
-1. **Per frame** — a proto whose body cannot let an allocation escape rewinds
-   the cursor to its entry mark on return (the returned value is checked by tag
-   before the rewind).
-2. **Per loop iteration** — `ARENA_MARK`/`ARENA_RELEASE` wrap a loop whose
-   iteration provably keeps its allocations to itself (the implicit loop mark),
-   and the release is emitted at the back edge *and* after the loop.
-3. **Explicitly** — `arenaMark()`/`arenaRelease(mark)` and `std.mem.scoped`.
+1. **The cheap rewind scopes.** A proto whose body cannot let an allocation
+   escape rewinds the cursor to its entry mark on return (the returned value is
+   checked by tag before the rewind); `ARENA_MARK`/`ARENA_RELEASE` do the same
+   per loop iteration for a body that provably keeps its allocations to itself;
+   and `arenaMark()`/`arenaRelease(mark)` plus `std.mem.scoped` give the
+   program an explicit scope. A mark is an integer, so passing a forged one is
+   safe: a mark outside the current chunk restarts that chunk from its base. A
+   mark is **not** comparable across engines and must never be printed — the
+   VM's is always `0`.
+2. **An emitted mark/sweep collector** for everything a scope cannot bound.
+   When an allocation does not fit, `oskel_gc_collect` marks from the saved
+   registers, the machine stack from the collector's own frame up to the bound
+   recorded at entry, and the global table, then sweeps the unmarked blocks
+   into per-size-class free lists (plus one list for the large blocks). A block
+   header carries its size and mark bit; a per-chunk page table maps every page
+   a block spans, so an interior pointer resolves without a backward search. A
+   mark-stack overflow (64 K slots) abandons the collection and grows a chunk
+   instead: an incomplete mark never reaches the sweep. A collection that frees
+   nothing also grows. The collector is quiescent while a worker thread is
+   alive, exactly like the VM's.
 
-A mark is an integer, so passing a forged one is safe: a mark outside the
-current chunk restarts that chunk from its base. A mark is **not** comparable
-across engines and must never be printed — the VM's is always `0`.
-
-Anything that reaches a global, a caller's array or another thread outlives the
-frame and is not reclaimed; a native image has no collector for it
-(`BACKLOG` §6 tracks the remaining work).
+The collector is what bounds a value that reaches a global, a caller's array or
+another thread. A few large-block shapes still disagree with the VM and are
+tracked in `BACKLOG.md` §6 item 49; `std.mem.scoped` remains the explicit
+escape hatch for a streaming program whose values do not escape.
 
 ### 3.11 What a program can observe
 
@@ -326,11 +337,17 @@ smoke test whenever two arguments happen to be equal and fails otherwise.
 | `r13` | arena cursor | an allocation advances it; never restore it across a callback |
 | `r14` | arena end | paired with `r13` |
 | `r15` | globals table base | read-only after entry |
-| `rbx`, `r12` | callee-saved scratch | the only registers `oskel_call` preserves |
+| `rbx`, `r12` | scratch across `oskel_call` | a helper that calls back into the program saves them |
 
 - `oskel_alloc` clobbers **only** `rax` and the `r10`/`r11` scratch pair. That
   is not the C ABI, and the emitted helpers are written against it; a helper
   that needs System V across an allocation saves its own state first.
+- A lowered child proto preserves only `rbp`. `r13`/`r14`/`r15` are the
+  *program's* state, not the call's, so a function must never restore them on
+  return — an allocation inside it has to stay advanced. `oskel_call` itself
+  preserves nothing, so a helper that calls back into the program saves
+  `rbx`/`r12` around the call and leaves the cursor/end advanced by whatever
+  the callee allocated.
 - `rsp` is 16-byte aligned at every `call`. On Microsoft x64 the caller also
   owns 32 bytes of shadow space, and caller state must never be parked there.
 - An argument window built for a callback is assembled **upward** in memory
