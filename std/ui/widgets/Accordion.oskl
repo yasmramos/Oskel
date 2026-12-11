@@ -34,32 +34,38 @@ class Accordion extends Component implements contracts.Interactive {
   pressedIndex: int = -1;
   rows: array = [];
 
+  /** Creates the widget. */
   fn init(items: array, open: array, onChange: any) {
     self.items = items;
     self.open = open;
     self.onChange = onChange;
   }
 
+  /** Returns the widget accepting multiple selections. */
   fn withMultiple(multiple: bool) {
     self.multiple = multiple;
     return self;
   }
 
+  /** Returns the widget with `gap` pixels between children. */
   fn withGap(gap: int) {
     self.gap = gap > 0 ? gap : 0;
     return self;
   }
 
+  /** Returns the widget with `padding` pixels of inner space. */
   fn withPadding(padding: int) {
     self.padding = padding > 0 ? padding : 0;
     return self;
   }
 
+  /** Returns the widget with `height` header height. */
   fn withHeaderHeight(height: int) {
     self.headerHeight = height > 0 ? height : 36;
     return self;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(background: int, borderColor: int, headerBackground: int,
                color: int) {
     self.background = background;
@@ -69,6 +75,7 @@ class Accordion extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the widget with its `disabled` flag set from `enabled`. */
   fn withDisabled(enabled: bool) {
     _ = super.withDisabled(enabled);
     var i = 0;
@@ -82,6 +89,7 @@ class Accordion extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** True when item `index` is open. */
   fn isOpen(index: int): bool {
     var i = 0;
     while (i < len(self.open)) {
@@ -114,6 +122,7 @@ class Accordion extends Component implements contracts.Interactive {
     }
   }
 
+  /** Toggles item `index`; true when it changed. */
   fn toggle(index: int): bool {
     if (self.disabled || !self._itemEnabled(index)) {
       return false;
@@ -135,6 +144,7 @@ class Accordion extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Opens every node; true when one was closed. */
   fn openAll(): bool {
     if (self.disabled) {
       return false;
@@ -155,6 +165,7 @@ class Accordion extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Closes every open item; true when one was open. */
   fn closeAll(): bool {
     if (len(self.open) == 0) {
       return false;
@@ -202,6 +213,7 @@ class Accordion extends Component implements contracts.Interactive {
     return nil;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     self.rows = [];
     var width = 0;
@@ -240,6 +252,7 @@ class Accordion extends Component implements contracts.Interactive {
     return [width, y];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     _ = self.measure(w, measure);
@@ -267,6 +280,7 @@ class Accordion extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     let border = self.disabled ? self.disabledBackground : self.borderColor;
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, border,
@@ -314,6 +328,7 @@ class Accordion extends Component implements contracts.Interactive {
     }
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (self.disabled || !internal.contains(self, x, y)) {
       return nil;
@@ -331,6 +346,7 @@ class Accordion extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     var changed = false;
     let next = self._headerAt(y);
@@ -359,6 +375,7 @@ class Accordion extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     let next = self._headerAt(y);
     var changed = false;
@@ -387,6 +404,7 @@ class Accordion extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     var changed = false;
     if (super.clearPressed()) {
@@ -403,6 +421,7 @@ class Accordion extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     if (self.disabled || self.pressedIndex < 0) {
       return false;
@@ -412,6 +431,7 @@ class Accordion extends Component implements contracts.Interactive {
     return self.toggle(index);
   }
 
+  /** Selects the first item; true when it changed. */
   fn selectFirst(): bool {
     var i = 0;
     while (i < len(self.items)) {
@@ -424,6 +444,7 @@ class Accordion extends Component implements contracts.Interactive {
     return false;
   }
 
+  /** Selects the last item; true when it changed. */
   fn selectLast(): bool {
     var i = len(self.items) - 1;
     while (i >= 0) {
@@ -436,6 +457,7 @@ class Accordion extends Component implements contracts.Interactive {
     return false;
   }
 
+  /** Adjusts the value by `delta`; true when it changed. */
   fn adjust(delta: int): bool {
     if (self.disabled || delta == 0 || len(self.items) == 0) {
       return false;

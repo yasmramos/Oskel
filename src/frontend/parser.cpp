@@ -249,6 +249,7 @@ StmtPtr Parser::parseProgram() {
     if (i + 2 < tokens_.size() && tokens_[i].type == Tok::At &&
         tokens_[i + 1].type == Tok::Interface && tokens_[i + 2].type == Tok::Ident) {
       annotationNames_.insert(tokens_[i + 2].lexeme);
+      localAnnotationNames_.insert(tokens_[i + 2].lexeme);
     }
   }
   rejectMalformedTypeDeclarations();
@@ -393,7 +394,7 @@ std::string Parser::unknownTypeHint() const {
 }
 
 void Parser::prescanImportedEnums() {
-  if (!enumScanner_ && !interfaceScanner_ && !classScanner_) return;
+  if (!enumScanner_ && !interfaceScanner_ && !classScanner_ && !annotationScanner_) return;
   // Imports are top-level only, so the scan ignores everything inside braces.
   // It reads the import grammar from the token vector instead of consuming the
   // main parser state: the statements are parsed afterwards, in source order.
@@ -439,6 +440,7 @@ void Parser::prescanImportedEnums() {
           seedImportedEnums(path, names, "", false);
           seedImportedInterfaces(path, names, "", false);
           seedImportedClasses(path, names, "", false);
+          seedImportedAnnotations(path, names, "", false);
         }
       }
       i = j;
@@ -461,6 +463,7 @@ void Parser::prescanImportedEnums() {
       seedImportedEnums(path, {}, "", true);
       seedImportedInterfaces(path, {}, "", true);
       seedImportedClasses(path, {}, "", true);
+      seedImportedAnnotations(path, {}, "", true);
       i = j + 1;
       continue;
     }
@@ -475,10 +478,12 @@ void Parser::prescanImportedEnums() {
       seedImportedEnums(path, {}, alias, false);
       seedImportedInterfaces(path, {}, alias, false);
       seedImportedClasses(path, {}, alias, false);
+      seedImportedAnnotations(path, {}, alias, false);
     } else {
       seedImportedEnums(path, {}, path, false);
       seedImportedInterfaces(path, {}, path, false);
       seedImportedClasses(path, {}, path, false);
+      seedImportedAnnotations(path, {}, path, false);
       // `import a.b;` also binds the short name `b` (the compiler does the
       // same), so `b.Enum.MEMBER` is valid as well as `a.b.Enum.MEMBER`.
       const size_t dot = path.rfind('.');
@@ -488,6 +493,7 @@ void Parser::prescanImportedEnums() {
           seedImportedEnums(path, {}, shortName, false);
           seedImportedInterfaces(path, {}, shortName, false);
           seedImportedClasses(path, {}, shortName, false);
+          seedImportedAnnotations(path, {}, shortName, false);
         }
       }
     }
@@ -598,6 +604,72 @@ void Parser::seedImportedClasses(const std::string& module,
     return;
   }
   for (const auto& entry : classes) seed(alias + "." + entry.first, entry.second);
+}
+
+void Parser::seedImportedAnnotations(const std::string& module,
+                                     const std::vector<std::string>& selected,
+                                     const std::string& alias, bool wildcard) {
+  if (!annotationScanner_) return;
+  const auto annotations = annotationScanner_(module);
+  if (annotations.empty()) return;
+  auto seed = [&](const std::string& visibleName, const AnnotationDeclStmt& decl) {
+    if (visibleName.empty()) return;
+    if (decl.name.empty() || decl.name[0] == '_') return;
+    if (visibleName.find('.') == std::string::npos &&
+        localAnnotationNames_.count(visibleName) != 0) {
+      return;
+    }
+    std::vector<ImportedAnnotation>& bindings = importedAnnotations_[visibleName];
+    for (const ImportedAnnotation& existing : bindings) {
+      if (existing.module == module && existing.decl.name == decl.name) return;
+    }
+    bindings.push_back(ImportedAnnotation{module, decl});
+    annotationNames_.insert(visibleName);
+  };
+  if (!selected.empty()) {
+    for (const std::string& name : selected) {
+      auto found = annotations.find(name);
+      if (found != annotations.end()) seed(name, found->second);
+    }
+    return;
+  }
+  if (wildcard) {
+    for (const auto& entry : annotations) seed(entry.first, entry.second);
+    return;
+  }
+  if (alias.empty()) return;
+  for (const auto& entry : annotations) seed(alias + "." + entry.first, entry.second);
+}
+
+std::string Parser::importedAnnotationModule(const std::string& spelling) const {
+  auto found = importedAnnotations_.find(spelling);
+  if (found == importedAnnotations_.end() || found->second.size() != 1) return {};
+  return found->second.front().module;
+}
+
+const AnnotationDeclStmt* Parser::resolveAnnotationUse(const AnnotationUse& use,
+                                                       std::string* module) const {
+  if (module != nullptr) module->clear();
+  auto local = annotationDecls_.find(use.name);
+  if (local != annotationDecls_.end()) return &local->second;
+  auto found = importedAnnotations_.find(use.name);
+  if (found == importedAnnotations_.end()) return nullptr;
+  const ImportedAnnotation* chosen = nullptr;
+  for (const ImportedAnnotation& candidate : found->second) {
+    if (chosen == nullptr) {
+      chosen = &candidate;
+      continue;
+    }
+    if (candidate.module == chosen->module && candidate.decl.name == chosen->decl.name) continue;
+    throw CompileError{"ambiguous annotation '@" + use.name + "': declared by modules '" +
+                           chosen->module + "' and '" + candidate.module +
+                           "'; import one of them with an alias and qualify the use by its "
+                           "alias",
+                       use.line, use.col};
+  }
+  if (chosen == nullptr) return nullptr;
+  if (module != nullptr) *module = chosen->module;
+  return &chosen->decl;
 }
 
 void Parser::seedEnum(const std::string& visibleName,
@@ -1456,7 +1528,15 @@ AttributeSet Parser::parseAttributes() {
   AttributeSet attributes;
   for (;;) {
     const Token& name = consume(Tok::Ident, "expected an attribute name after '@'");
-    if (name.lexeme == "Test") {
+    // An imported annotation bound by an alias is spelled with dots
+    // (`@routes.Route`); the built-ins are always a bare name.
+    std::string spelling = name.lexeme;
+    while (match(Tok::Dot)) {
+      const Token& part = consume(Tok::Ident, "expected an annotation name after '.'");
+      spelling += ".";
+      spelling += part.lexeme;
+    }
+    if (spelling == "Test") {
       if (!atTopLevel_) {
         throw CompileError{"'@Test' is only allowed on a top-level function", name.line, name.col};
       }
@@ -1467,12 +1547,12 @@ AttributeSet Parser::parseAttributes() {
         throw CompileError{"annotation '@Test' is applied twice", name.line, name.col};
       }
       attributes.test = true;
-    } else if (name.lexeme == "MustUse") {
+    } else if (spelling == "MustUse") {
       if (check(Tok::LParen)) {
         error(peek(), "'@MustUse' does not take arguments");
       }
       attributes.mustUse = true;
-    } else if (name.lexeme == "Deprecated") {
+    } else if (spelling == "Deprecated") {
       if (check(Tok::LParen)) {
         error(peek(), "'@Deprecated' does not take arguments");
       }
@@ -1480,20 +1560,21 @@ AttributeSet Parser::parseAttributes() {
         throw CompileError{"annotation '@Deprecated' is applied twice", name.line, name.col};
       }
       attributes.deprecated = true;
-    } else if (annotationNames_.count(name.lexeme) != 0) {
+    } else if (annotationNames_.count(spelling) != 0) {
       if (!atTopLevel_) {
         throw CompileError{
-            "annotation '@" + name.lexeme + "' is only allowed on a top-level declaration",
-            name.line, name.col};
+            "annotation '@" + spelling + "' is only allowed on a top-level declaration", name.line,
+            name.col};
       }
       for (const AnnotationUse& existing : attributes.annotations) {
-        if (existing.name == name.lexeme) {
-          throw CompileError{"annotation '@" + name.lexeme + "' is applied twice", name.line,
+        if (existing.name == spelling) {
+          throw CompileError{"annotation '@" + spelling + "' is applied twice", name.line,
                              name.col};
         }
       }
       AnnotationUse use;
-      use.name = name.lexeme;
+      use.name = spelling;
+      use.module = importedAnnotationModule(spelling);
       use.line = name.line;
       use.col = name.col;
       if (match(Tok::LParen)) {
@@ -1514,7 +1595,7 @@ AttributeSet Parser::parseAttributes() {
       }
       attributes.annotations.push_back(std::move(use));
     } else {
-      throw CompileError{"unknown attribute '@" + name.lexeme + "'", name.line, name.col};
+      throw CompileError{"unknown attribute '@" + spelling + "'", name.line, name.col};
     }
     if (!check(Tok::At)) break;
     advance();  // consume the next '@'
@@ -1580,6 +1661,7 @@ StmtPtr Parser::parseAnnotationDecl() {
   decl.doc = std::move(annotationDoc);
   declaredAnnotations_.insert(decl.name);
   annotationNames_.insert(decl.name);
+  localAnnotationNames_.insert(decl.name);
   annotationDecls_[decl.name] = decl;
   return makeStmt(std::move(decl), at.line, at.col);
 }
@@ -1590,11 +1672,11 @@ void Parser::validateAnnotations(const Stmt& program) const {
   for (const StmtPtr& stmt : block->stmts) {
     if (!stmt) continue;
     if (const auto* fn = std::get_if<FnDeclStmt>(&stmt->node)) {
-      for (const AnnotationUse& use : fn->annotations) validateAnnotationUse(use);
+      validateAnnotationUses(fn->annotations);
     } else if (const auto* decl = std::get_if<StructDeclStmt>(&stmt->node)) {
-      for (const AnnotationUse& use : decl->annotations) validateAnnotationUse(use);
+      validateAnnotationUses(decl->annotations);
     } else if (const auto* decl = std::get_if<EnumDeclStmt>(&stmt->node)) {
-      for (const AnnotationUse& use : decl->annotations) validateAnnotationUse(use);
+      validateAnnotationUses(decl->annotations);
     }
   }
   for (const auto& entry : annotationDecls_) {
@@ -1612,12 +1694,32 @@ void Parser::validateAnnotations(const Stmt& program) const {
   }
 }
 
+bool Parser::foldAnnotationConstant(const Expr& expr, Value& out) const {
+  std::string reason;
+  return foldConstant(expr, out, reason);
+}
+
+void Parser::validateAnnotationUses(const std::vector<AnnotationUse>& uses) const {
+  // Two spellings can name the same declaration (`@Route` and `@routes.Route`),
+  // so a duplicate is decided on the resolved identity, not on the text.
+  std::unordered_set<std::string> seen;
+  for (const AnnotationUse& use : uses) {
+    std::string module;
+    const AnnotationDeclStmt* decl = resolveAnnotationUse(use, &module);
+    if (decl == nullptr) continue;  // validateAnnotationUse reports the unknown attribute
+    if (!seen.insert(module + "\x1f" + decl->name).second) {
+      throw CompileError{"annotation '@" + decl->name + "' is applied twice", use.line, use.col};
+    }
+  }
+  for (const AnnotationUse& use : uses) validateAnnotationUse(use);
+}
+
 void Parser::validateAnnotationUse(const AnnotationUse& use) const {
-  auto found = annotationDecls_.find(use.name);
-  if (found == annotationDecls_.end()) {
+  const AnnotationDeclStmt* resolved = resolveAnnotationUse(use);
+  if (resolved == nullptr) {
     throw CompileError{"unknown attribute '@" + use.name + "'", use.line, use.col};
   }
-  const AnnotationDeclStmt& decl = found->second;
+  const AnnotationDeclStmt& decl = *resolved;
   std::unordered_set<std::string> supplied;
   for (const AnnotationArgument& argument : use.arguments) {
     const StructField* field = nullptr;

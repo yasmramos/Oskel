@@ -23,6 +23,7 @@ class TabView extends Component {
   children: array = [];
   gap: int = 8;
 
+  /** Creates the widget. */
   fn init(labels: array, contents: array, selected: int, onChange: function) {
     self.labels = labels;
     self.contents = contents;
@@ -61,11 +62,13 @@ class TabView extends Component {
     }
   }
 
+  /** Returns the widget with `gap` pixels between children. */
   fn withGap(gap: int) {
     self.gap = gap > 0 ? gap : 0;
     return self;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(background: int, activeBackground: int, hoverBackground: int,
                color: int, activeColor: int) {
     _ = self.tabs.withStyle(background, activeBackground, hoverBackground,
@@ -73,6 +76,7 @@ class TabView extends Component {
     return self;
   }
 
+  /** Returns the widget with its `disabled` flag set from `enabled`. */
   fn withDisabled(enabled: bool) {
     _ = super.withDisabled(enabled);
     _ = self.tabs.withDisabled(enabled);
@@ -80,12 +84,14 @@ class TabView extends Component {
     return self;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     let header = self.tabs.measure(maxWidth, measure);
     let content = self.body.measure(maxWidth, measure);
     return [internal.max(header[0], content[0]), header[1] + self.gap + content[1]];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     let header = self.tabs.measure(w, measure);
@@ -99,11 +105,13 @@ class TabView extends Component {
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     self.tabs.collect(out);
     self.body.collect(out);
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (self.disabled || !internal.contains(self, x, y)) {
       return nil;
@@ -115,6 +123,7 @@ class TabView extends Component {
     return self.body.hitTest(x, y);
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     if (self.disabled) {
       var changed = self.tabs.setHover(-1, -1);
@@ -130,6 +139,7 @@ class TabView extends Component {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     if (self.disabled) {
       var changed = self.tabs.setPressed(-1, -1);
@@ -145,6 +155,7 @@ class TabView extends Component {
     return changed;
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     var changed = self.tabs.clearPressed();
     if (self.body.clearPressed()) {
@@ -153,14 +164,17 @@ class TabView extends Component {
     return changed;
   }
 
+  /** Selects item `index`; true when it changed. */
   fn select(index: int): bool {
     return self.tabs.select(index);
   }
 
+  /** Selects the first item; true when it changed. */
   fn selectFirst(): bool {
     return self.tabs.selectFirst();
   }
 
+  /** Selects the last item; true when it changed. */
   fn selectLast(): bool {
     return self.tabs.selectLast();
   }

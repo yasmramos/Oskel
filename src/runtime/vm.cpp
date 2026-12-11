@@ -477,6 +477,10 @@ Value VM::call(const Value& callee, std::vector<Value> args, int line, int col) 
     // shrinking the shared windows. `stopDepth` is the index of the callee
     // frame, so we unwind while frames remain at or above it.
     unwindFramesTo(stopDepth);
+    // The result never reaches the caller, but a `leaveFrame` that ran before
+    // the raise may have written a partial value into the cell: release it
+    // with the frames it belonged to.
+    releaseScratchFrom(stopDepth);
     currentLine = savedLine;
     currentCol = savedCol;
     throw;
@@ -486,7 +490,16 @@ Value VM::call(const Value& callee, std::vector<Value> args, int line, int col) 
   // from scratch, so no restoration is needed here.
   currentLine = savedLine;
   currentCol = savedCol;
+  releaseScratchFrom(stopDepth);
   return result;
+}
+
+void VM::releaseScratchFrom(std::size_t depth) {
+  if (scratchCells_.size() <= depth) return;
+  if (scratchCells_[depth]) scratchCells_[depth]->value = Value();
+  // Deeper slots belonged to calls that returned before this one; keeping them
+  // would grow the vector with the deepest nesting a program ever reached.
+  if (scratchCells_.size() > depth + 1) scratchCells_.resize(depth + 1);
 }
 
 Value VM::indexGet(const Value& object, const Value& index, int line, int col) {

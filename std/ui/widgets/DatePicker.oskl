@@ -13,6 +13,7 @@ import std.ui.widgets.internal as internal;
  * today.
  */
 class DatePicker extends Calendar {
+  /** Creates the widget. */
   fn init(value: any, onChange: function) {
     var day = value;
     if (day == nil) {
@@ -21,11 +22,13 @@ class DatePicker extends Calendar {
     super(day.year, day.month, day.day, onChange);
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     let size = super.measure(maxWidth, measure);
     return [size[0], size[1] + 22];
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     super.collect(out);
     internal.push(out, "text", self.x + self.padding,
@@ -33,14 +36,17 @@ class DatePicker extends Calendar {
           self.mutedColor, self.text(), self.size);
   }
 
+  /** Returns the text. */
   fn text(): string {
     return dt.iso(self.selectedDate());
   }
 
+  /** Returns the value. */
   fn value(): any {
     return self.selectedDate();
   }
 
+  /** Selects today's date; true when it changed. */
   fn selectToday(): bool {
     let today = dt.today();
     return self.select(today.year, today.month, today.day);

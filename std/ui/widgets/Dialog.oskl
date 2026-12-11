@@ -25,6 +25,7 @@ class Dialog extends Modal {
   messageColor: int = 0xFF6B7280;
   messageSize: int = 14;
 
+  /** Creates the widget. */
   fn init(title: string, message: string, width: int, height: int,
           onClose: any) {
     self.message = message;
@@ -36,6 +37,7 @@ class Dialog extends Modal {
     ]), width, height, onClose);
   }
 
+  /** Returns the dialog with `buttons`. */
   fn withButtons(buttons: array) {
     self.actionRow.children = buttons;
     return self;
@@ -43,6 +45,7 @@ class Dialog extends Modal {
 
   // The message stays at the top of the card and the button row sits against
   // the bottom-right corner, whatever the message measures.
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     if (!self.visible) {
@@ -61,6 +64,7 @@ class Dialog extends Modal {
     return self;
   }
 
+  /** Returns the widget with its message colour and size set. */
   fn withMessageStyle(color: int, size: int) {
     self.messageColor = color;
     self.messageSize = size > 0 ? size : 14;

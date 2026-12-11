@@ -43,6 +43,7 @@ const char* kUsage =
     "  oskel -c <file.oskl>       parse a script without running it\n"
     "  oskel --list-tests <file.oskl>  list the top-level @Test names\n"
     "  oskel --docs-json <file.oskl> [-o <out>]  write the documentation model\n"
+    "  oskel --annotations-json <file.oskl> [-o <out>]  write the annotations model\n"
     "  oskel fmt <file.oskl>...    rewrite a file into the canonical layout\n"
     "                            (`--check` reports instead of writing)\n"
     "  oskel build <file.oskl>...  compile to a native binary; the arguments go\n"
@@ -195,6 +196,7 @@ void printReplHelp() {
 bool handleCommand(VM& vm, Compiler& compiler, const std::string& command, const std::string& argv0,
                    const Parser::EnumScanner& replScanner,
                    const Parser::InterfaceScanner& replInterfaceScanner,
+                   const Parser::AnnotationScanner& replAnnotationScanner,
                    std::unordered_map<std::string, Parser::InterfaceInfo>& replInterfaces,
                    TypeRule typeRule) {
   if (command == ":quit" || command == ":q" || command == ":exit")
@@ -269,6 +271,12 @@ bool handleCommand(VM& vm, Compiler& compiler, const std::string& command, const
         ~ScannerGuard() { compiler.setEnumScanner(std::move(saved)); }
       } guard{compiler, replScanner};
       compiler.setEnumScanner(fileScanners.enums);
+      struct AnnotationScannerGuard {
+        Compiler& compiler;
+        Parser::AnnotationScanner saved;
+        ~AnnotationScannerGuard() { compiler.setAnnotationScanner(std::move(saved)); }
+      } annotationGuard{compiler, replAnnotationScanner};
+      compiler.setAnnotationScanner(fileScanners.annotations);
       compiler.setStrictTypes(strictForSource(source, typeRule));
       Parser parser(lex(source), path);
       installModuleProbes(parser, fileScanners);
@@ -334,6 +342,7 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
   compiler.setImportLoader(makeImportLoader(replResolver));
   compiler.setEnumScanner(scanners.enums);
   compiler.setInterfaceScanner(scanners.interfaces);
+  compiler.setAnnotationScanner(scanners.annotations);
 
   std::cout << "Oskel " << kVersion
             << " - a small scripting language written in C++\n";
@@ -356,7 +365,7 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
     }
     if (buffer.empty() && !trimmed.empty() && trimmed[0] == ':') {
       if (handleCommand(vm, compiler, trimmed, argv0, scanners.enums, scanners.interfaces,
-                        replInterfaces, typeRule))
+                        scanners.annotations, replInterfaces, typeRule))
         break;
       continue;
     }
@@ -526,6 +535,15 @@ int main(int argc, char **argv) {
   if (!arguments.empty() && arguments[0] == "--docs-json") {
     return runDocsCommand(std::vector<std::string>(arguments.begin() + 1, arguments.end()), argv[0],
                           "oskel", kUsage);
+  }
+
+  // `oskel --annotations-json <file.oskl> [-o <out>]`: the annotations model of
+  // one module -- every `@interface` and every use with its arguments resolved.
+  // Front-end only, shared with `oskelc`; a processor reads it instead of
+  // parsing Oskel again.
+  if (!arguments.empty() && arguments[0] == "--annotations-json") {
+    return runAnnotationsCommand(std::vector<std::string>(arguments.begin() + 1, arguments.end()),
+                                 argv[0], "oskel", kUsage);
   }
 
   // `oskel build <file.oskl> ...`: the engine owns the VM and the compiler owns

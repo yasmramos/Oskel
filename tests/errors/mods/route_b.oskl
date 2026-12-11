@@ -1,0 +1,3 @@
+// A second provider declaring `Tag`, so importing both is ambiguous.
+
+@interface Tag {}

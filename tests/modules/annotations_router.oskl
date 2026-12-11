@@ -1,0 +1,14 @@
+// An annotation provider, imported by tests/109_annotations_import.oskl.
+
+@interface Route {
+  /// The URL path.
+  path: string;
+  level: int = 1;
+}
+
+@interface Tag {}
+
+@Route(path = "/self")
+fn ping(): string {
+  return "pong";
+}

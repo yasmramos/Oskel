@@ -81,6 +81,16 @@ class VM : public Runtime {
   // without walking the globals again.
   std::size_t hintWalkCount() const { return hintWalks_; }
 
+  // State of the nested-call scratch cells. A call hands its result back
+  // through one of them, so the cell must be empty once the call returned and
+  // the vector must not keep the slots of calls that already finished; the
+  // tests use both accessors to pin that.
+  std::size_t scratchCellCount() const { return scratchCells_.size(); }
+  Value scratchCellValue(std::size_t depth) const {
+    return depth < scratchCells_.size() && scratchCells_[depth] ? scratchCells_[depth]->value
+                                                                : Value();
+  }
+
   Value call(const Value& callee, std::vector<Value> args, int line, int col) override;
   void defineGlobal(const std::string& name, Value value, bool isImmutable = false) override;
 
@@ -147,6 +157,11 @@ class VM : public Runtime {
   // collision entirely: the cell cannot be clobbered and survives the shrinking
   // of the shared local windows.
   std::vector<CellPtr> scratchCells_;
+  // Clears the cell that carried this call's result and drops the slots of the
+  // calls that already returned below it. This level's cell stays so a sibling
+  // call at the same depth reuses it; the value it held must not outlive the
+  // call that read it.
+  void releaseScratchFrom(std::size_t depth);
   // One reusable argument vector per native call depth (BACKLOG §1 #4).
   std::deque<std::vector<Value>> nativeArgs_;
   std::size_t nativeDepth_ = 0;

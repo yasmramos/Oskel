@@ -39,6 +39,7 @@ class FilePicker extends Component implements contracts.Interactive {
   hoverIndex: int = -1;
   pressedIndex: int = -1;
 
+  /** Creates the widget. */
   fn init(entries: array, selected: int, onSelect: function, onOpen: function) {
     self.entries = entries;
     self.selected = selected;
@@ -60,21 +61,25 @@ class FilePicker extends Component implements contracts.Interactive {
     }
   }
 
+  /** Returns the widget with `path`. */
   fn withPath(path: string) {
     self.path = path;
     return self;
   }
 
+  /** Returns the widget with `rowHeight`. */
   fn withRowHeight(rowHeight: int) {
     self.rowHeight = rowHeight > 0 ? rowHeight : 28;
     return self;
   }
 
+  /** Returns the widget with its padding and font size set. */
   fn withSize(size: int) {
     self.size = size > 0 ? size : 13;
     return self;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(background: int, borderColor: int, color: int,
                selectedBackground: int, selectedColor: int) {
     self.background = background;
@@ -96,6 +101,7 @@ class FilePicker extends Component implements contracts.Interactive {
     return entry.name;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     var width = 240;
     for entry in self.entries {
@@ -113,6 +119,7 @@ class FilePicker extends Component implements contracts.Interactive {
     return [width, height];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     return self;
@@ -133,6 +140,7 @@ class FilePicker extends Component implements contracts.Interactive {
     return index;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
           self.background, "", 0, self.radius);
@@ -180,6 +188,7 @@ class FilePicker extends Component implements contracts.Interactive {
     }
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (self.disabled || !internal.contains(self, x, y)) {
       return nil;
@@ -187,6 +196,7 @@ class FilePicker extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     var changed = super.setHover(x, y);
     let next = self.disabled ? -1 : self._indexAt(x, y);
@@ -197,6 +207,7 @@ class FilePicker extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     var changed = super.setPressed(x, y);
     let next = self.disabled ? -1 : self._indexAt(x, y);
@@ -207,6 +218,7 @@ class FilePicker extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     var index = self.pressedIndex;
     self.pressedIndex = -1;
@@ -224,6 +236,7 @@ class FilePicker extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Selects item `index`; true when it changed. */
   fn select(index: int): bool {
     if (self.disabled || index < 0 || index >= len(self.entries) ||
         index == self.selected) {
@@ -234,10 +247,12 @@ class FilePicker extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Returns the name of the selected item. */
   fn selectedName(): string {
     return self._name(self.selected);
   }
 
+  /** Adjusts the value by `delta`; true when it changed. */
   fn adjust(delta: int): bool {
     if (self.disabled || delta == 0) {
       return false;
@@ -245,10 +260,12 @@ class FilePicker extends Component implements contracts.Interactive {
     return self.select(self.selected + delta);
   }
 
+  /** Selects the first item; true when it changed. */
   fn selectFirst(): bool {
     return self.select(0);
   }
 
+  /** Selects the last item; true when it changed. */
   fn selectLast(): bool {
     return self.select(len(self.entries) - 1);
   }

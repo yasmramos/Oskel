@@ -1,0 +1,6 @@
+// expect-exit: 65
+// A leading `_` keeps an annotation private to its module, so it is not an
+// export another module can import.
+import { _Hidden } from mods.route_a;
+
+fn handler(): void {}

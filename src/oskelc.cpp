@@ -22,6 +22,7 @@ const char* kUsage =
     "  oskelc -c <file.oskl> [-o <out>]  compile to a portable .oskc image\n"
     "  oskelc --list-tests <file.oskl> [-o <out>]  list top-level @Test names\n"
     "  oskelc --docs-json <file.oskl> [-o <out>]  write the documentation model\n"
+    "  oskelc --annotations-json <file.oskl> [-o <out>]  write the annotations model\n"
     "  oskelc --dump-liveness <file.oskl> [-o <out>]  registers live at each instruction\n"
     "  oskelc --dump-register-plan <file.oskl> [-o <out>]  the allocation those live sets give\n"
     "  oskelc <file.oskc> [-o <out>]   build a native binary from a .oskc image\n"
@@ -115,6 +116,20 @@ int main(int argc, char **argv) {
         if (j != i) docsArguments.push_back(arguments[j]);
       }
       return runDocsCommand(docsArguments, argv[0], "oskelc", kUsage);
+    }
+  }
+
+  // `--annotations-json` is the annotations model: the `@interface`
+  // declarations and every use with its arguments resolved. The flag is
+  // removed from the arguments so `-o` may appear on either side of it.
+  for (size_t i = 0; i < arguments.size(); ++i) {
+    if (arguments[i] == "--annotations-json") {
+      std::vector<std::string> annotationsArguments;
+      annotationsArguments.reserve(arguments.size() - 1);
+      for (size_t j = 0; j < arguments.size(); ++j) {
+        if (j != i) annotationsArguments.push_back(arguments[j]);
+      }
+      return runAnnotationsCommand(annotationsArguments, argv[0], "oskelc", kUsage);
     }
   }
 

@@ -1341,6 +1341,53 @@ void testNativeCallReusesOneBufferPerDepth() {
   assert(requireGlobal(nested, "sum").asInt() == 12);
 }
 
+void testScratchCellsAreReleasedAfterNestedCall() {
+  TEST_SCOPE();
+  // `VM::call` hands the callee's result back through a per-depth scratch
+  // cell. Once the caller has read it, the cell must not keep the value alive
+  // until the next `run()`, and the vector must not retain the slots of calls
+  // that already returned: a long-running program with re-entrant builtins
+  // would otherwise hold one result per depth forever.
+  VM vm;
+  registerBuiltins(vm);
+  runOrFail(vm, compileSource("let big = () => {\n"
+                              "  let out = [];\n"
+                              "  for (var i = 0; i < 64; i++) out.push(i);\n"
+                              "  return out;\n"
+                              "};\n"
+                              "let viaMap = () => [1, 2, 3].map((x) => [x]);\n"
+                              "let boom = () => { panic(\"boom\"); };\n"));
+
+  Value big = requireGlobal(vm, "big");
+  Value result = vm.call(big, {}, 0, 0);
+  assert(result.isArray() && result.arr().items.size() == 64);
+  assert(vm.scratchCellCount() == 1);
+  assert(vm.scratchCellValue(0).isNil());
+
+  // `map` re-enters `call` for the callback: the deeper slot is dropped when
+  // the callback returns, so repeating the call keeps the vector at one slot.
+  Value viaMap = requireGlobal(vm, "viaMap");
+  for (int i = 0; i < 50; ++i) {
+    Value mapped = vm.call(viaMap, {}, 0, 0);
+    assert(mapped.isArray() && mapped.arr().items.size() == 3);
+    assert(vm.scratchCellCount() == 1);
+    assert(vm.scratchCellValue(0).isNil());
+  }
+
+  // The unwind path releases it too: a callee that raises must not leave its
+  // cell holding a partial result.
+  Value boom = requireGlobal(vm, "boom");
+  bool threw = false;
+  try {
+    vm.call(boom, {}, 0, 0);
+  } catch (const RuntimeError&) {
+    threw = true;
+  }
+  assert(threw);
+  assert(vm.scratchCellCount() == 1);
+  assert(vm.scratchCellValue(0).isNil());
+}
+
 void testRuntimeErrorCarriesSourcePosition() {
   TEST_SCOPE();
   Bytecode bytecode = compileSource("let a = 1;\nlet b = 1 / 0;\n");
@@ -2944,6 +2991,7 @@ int main() {
   testVmCallsBoundMethods();
   testArrayCallbackReentersTheVm();
   testNativeCallReusesOneBufferPerDepth();
+  testScratchCellsAreReleasedAfterNestedCall();
   testRuntimeErrorCarriesSourcePosition();
   testFunctionCallAndReturn();
   testFunctionWithoutReturnYieldsNil();

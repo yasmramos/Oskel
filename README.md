@@ -87,6 +87,18 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
 - Arithmetic, logical, bitwise, comparison, ternary, increment/decrement and compound assignment operators.
 - Control flow: `if`/`else`, `while`, classic `for`, `for ... in`, `switch`, `break`/`continue` and `defer`.
 - Error handling as values: `error(message, code?)`, `isError`, `pcall`, `try`/`catch` and `@MustUse`.
+- User-defined annotations: `@interface Route { path: string = "/"; }` and
+  `@Route(path = "/users")` before a top-level `fn`, `async fn`, `native fn`,
+  `struct`, `class` or `enum`. The parser validates every use (unknown field,
+  duplicate, missing required field, non-constant or wrong-typed value) and the
+  metadata never reaches the bytecode, so a program is identical with and
+  without it. An annotation is importable from the module that declares it
+  (`import { Route } from lib.routes;`, `import lib.routes.*;` or
+  `@routes.Route` through an alias), and the use is validated against the
+  provider's fields and defaults. `oskel --annotations-json <file>` (and the
+  `oskelc` twin) writes the declarations and uses, with defaults and arguments
+  folded and the declaring module of each imported use, for a processor to read
+  (`docs/annotations.md`); there is no runtime reflection.
 - `@Deprecated` functions: every call or reference warns at its position, and the flag follows the export across modules.
 - Modules with Java-style `import`, and C interop via `extern "C"` / `native fn`.
 - Built-in standard library: strings, arrays, maps, math, files, network address text, hosted POSIX TCP sockets (`std.internal.net`) and asynchronous socket reads (`std.internal.net_async`), the hosted C error surface (`std.clib`) and utilities.
@@ -491,6 +503,7 @@ oskel -c <file.oskl>       compiles the script without running it
 oskel build <file.oskl>    compiles the script to a native binary (AOT)
 oskelc <file.oskl>         the same compiler without the interpreter
 oskelc --list-tests <f>    lists the file's top-level @Test functions
+oskel --annotations-json <f>  user annotations (declarations + uses) as JSON
 oskel-fmt <file.oskl>      rewrites the file into the canonical layout
 oskel-fmt --check <file>   reports the files that would change (exit 1)
 oskel fmt <file.oskl>      the same formatter through the engine

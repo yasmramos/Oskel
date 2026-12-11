@@ -51,6 +51,7 @@ struct ModuleScanners {
   Parser::EnumScanner enums;
   Parser::InterfaceScanner interfaces;
   Parser::ClassScanner classes;
+  Parser::AnnotationScanner annotations;
   // "<path>:<line>: <error>" for every module a probe could not parse, in the
   // order the probes hit them. A probe swallows the error because the compiler
   // reports it when it loads the module; the parser names the first one when an
@@ -59,9 +60,9 @@ struct ModuleScanners {
   std::shared_ptr<std::vector<std::string>> failures;
 };
 
-// Builds the three module probes over one shared resolver. They are wired to
-// each other, so a probe parsing a module that mixes enums, interfaces and
-// class inheritance still sees every imported declaration.
+// Builds the four module probes over one shared resolver. They are wired to
+// each other, so a probe parsing a module that mixes enums, interfaces, class
+// inheritance and annotations still sees every imported declaration.
 ModuleScanners makeModuleScanners(ModuleResolver resolver);
 
 // Installs the probes and their failure log on a parser, so a type annotation
@@ -185,6 +186,13 @@ int runListTestsCommand(const std::vector<std::string>& arguments, const std::st
 // as JSON, with no lowering and no binary. `oskeldoc` renders it.
 int runDocsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
                    const std::string& tool, const std::string& usage);
+
+// `oskel --annotations-json <file.oskl> [-o <out>]`: front-end-only. Parses the
+// file and writes its `@interface` declarations and every annotation use with
+// the arguments resolved, as JSON. A processor reads it instead of parsing
+// Oskel again; nothing is lowered and no bytecode changes.
+int runAnnotationsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                          const std::string& tool, const std::string& usage);
 
 // Parses the AOT command line
 // (`<file.oskl> [-o <out>] [--target T] [--mode M] [--link-lib L]`) and writes
