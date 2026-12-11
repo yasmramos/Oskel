@@ -10,6 +10,25 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`oskelp` annotation processors.** A package declares
+  `[annotations] processors = [...]` (and optionally `output`, default
+  `src/generated`) in `oskel.toml`; before every command that compiles
+  (`build`, `run`, `check`, `test`, `bench`) `oskelp` writes one
+  `--annotations-json` model per module into `target/annotations/`, merges them
+  into `target/annotations/annotations.json` and runs each processor over it.
+  A processor is an ordinary Oskel program receiving the model and the output
+  directory; the modules it writes land under `src/`, so the compiler imports
+  them like any other module, and the directory is cleared on every run. A
+  missing or failing processor fails the command by name (`70` for a runtime
+  error), and an `output` outside `src/` is refused. `oskelp annotations` prints
+  the merged document a processor reads, with `--output` and `--package`. A
+  package another package imports must generate inside `src/<name>/` (a
+  dependency exposes exactly that directory), and `oskelp publish` runs the
+  processors before copying and ships them, so the published copy is current
+  and still builds on its own. One round per invocation; a project without the
+  section is untouched. The contract is in `docs/oskelp.md`, the schema in
+  `docs/annotations.md`, and `oskelp.end_to_end` plus five `manifest` cases pin
+  the workflow and the validation.
 - **`oskel --annotations-json` and `oskelc --annotations-json`.** A front-end
   query that writes the user annotations model as JSON (format version 1):
   every `@interface` the module declared, with each field's default folded to

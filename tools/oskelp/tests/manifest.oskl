@@ -161,3 +161,58 @@ fn reportsAMissingPackageSection(): void {
   expect(!loaded.ok, "a manifest without [package] must not load");
   expect(loaded.error == "'${path}' has no [package] section", "unexpected error: ${loaded.error}");
 }
+
+@Test
+fn readsAnnotationProcessors(): void {
+  let path = fixture("annotations",
+                     "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\n\n[annotations]\nprocessors = [\"processors/routes.oskl\", \"processors/docs.oskl\"]\noutput = \"src/gen\"\n");
+  let loaded = manifest.load(path);
+  expect(loaded.ok, "expected the manifest to load: ${loaded.error}");
+  expect(loaded.value.annotations.processors == ["processors/routes.oskl", "processors/docs.oskl"],
+         "expected the processors in order");
+  expect(loaded.value.annotations.output == "src/gen", "expected the declared output");
+}
+
+@Test
+fn defaultsTheAnnotationOutput(): void {
+  let path = fixture("annotations-default",
+                     "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\n\n[annotations]\nprocessors = [\"processors/routes.oskl\"]\n");
+  let loaded = manifest.load(path);
+  expect(loaded.ok, "expected the manifest to load: ${loaded.error}");
+  expect(loaded.value.annotations.output == "src/generated", "expected the default output");
+}
+
+@Test
+fn aPackageWithoutAnnotationsHasNoProcessors(): void {
+  let path = fixture("no-annotations",
+                     "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\n");
+  let loaded = manifest.load(path);
+  expect(loaded.ok, "expected the manifest to load: ${loaded.error}");
+  expect(len(loaded.value.annotations.processors) == 0, "expected no processors");
+}
+
+@Test
+fn rejectsAMalformedAnnotationSection(): void {
+  let notAnArray = fixture("annotations-shape",
+                           "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\n\n[annotations]\nprocessors = \"processors/routes.oskl\"\n");
+  let loaded = manifest.load(notAnArray);
+  expect(!loaded.ok, "a scalar 'processors' must not load");
+  expect(loaded.error == "[annotations] 'processors' must be an array of strings",
+         "unexpected error: ${loaded.error}");
+  let emptyOutput = fixture("annotations-output",
+                            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\n\n[annotations]\noutput = \"\"\n");
+  let second = manifest.load(emptyOutput);
+  expect(!second.ok, "an empty 'output' must not load");
+  expect(second.error == "[annotations] 'output' must be a non-empty string",
+         "unexpected error: ${second.error}");
+}
+
+@Test
+fn warnsOnUnknownAnnotationKeys(): void {
+  let path = fixture("annotations-unknown",
+                     "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/demo/main.oskl\"\n\n[annotations]\nbogus = 1\n");
+  let loaded = manifest.load(path);
+  expect(loaded.ok, "expected the manifest to load: ${loaded.error}");
+  expect(loaded.value.warnings == ["[annotations] unknown key 'bogus'"],
+         "unexpected warnings: ${loaded.value.warnings}");
+}
