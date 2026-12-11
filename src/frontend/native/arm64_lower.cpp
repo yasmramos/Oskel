@@ -99,6 +99,58 @@ struct Plan {
   std::vector<Blob>* blobs = nullptr;
 };
 
+// The stack frame a proto runs in: the register file at x19, the locals at x20
+// and, for the root chunk only, a closure area after the locals. A closure is
+// the 32-byte `AotClosure` header with no captured cells, so every `CLOSURE` in
+// the root owns a fixed slot and the area is reserved once.
+struct Frame {
+  bool isRoot = true;
+  int registers = 0;
+  int localCount = 0;
+  std::uint32_t fileBytes = 0;
+  std::uint32_t localsBytes = 0;
+  std::uint32_t closureBytes = 0;
+  std::uint32_t frameBytes = 0;
+  std::uint32_t closureAreaOffset = 0;
+  const std::vector<Encoder::Label>* childLabels = nullptr;
+  const std::vector<const Bytecode*>* children = nullptr;
+  const std::unordered_map<std::size_t, int>* closureSlots = nullptr;
+  const Message* arity = nullptr;
+};
+
+Frame frameFor(const Bytecode& proto, bool isRoot, const std::vector<Encoder::Label>* childLabels,
+               const std::vector<const Bytecode*>* children,
+               const std::unordered_map<std::size_t, int>* closureSlots, std::size_t closureCount,
+               const Message* arity) {
+  Frame frame;
+  frame.isRoot = isRoot;
+  frame.registers = proto.frameRegisters();
+  if (frame.registers > kMaxFileRegisters) {
+    throw LoweringError("arm64: " + std::to_string(frame.registers) +
+                        " registers exceed the register-file addressing range");
+  }
+  frame.localCount = proto.frameLocals();
+  for (const Instruction& ins : proto.code) {
+    if (ins.op == OpCode::DECLLOCAL || ins.op == OpCode::SETLOCAL || ins.op == OpCode::GETLOCAL) {
+      if (ins.b < 0) throw LoweringError("arm64: negative local index");
+      if (ins.b + 1 > frame.localCount) frame.localCount = ins.b + 1;
+    }
+  }
+  if (frame.localCount > kMaxFileRegisters + 1) {
+    throw LoweringError("arm64: too many locals for the frame");
+  }
+  frame.fileBytes = static_cast<std::uint32_t>(16 * frame.registers);
+  frame.localsBytes = static_cast<std::uint32_t>(16 * frame.localCount);
+  frame.closureBytes = static_cast<std::uint32_t>(32 * closureCount);
+  frame.frameBytes = frame.fileBytes + frame.localsBytes + frame.closureBytes;
+  frame.closureAreaOffset = frame.fileBytes + frame.localsBytes;
+  frame.childLabels = childLabels;
+  frame.children = children;
+  frame.closureSlots = closureSlots;
+  frame.arity = arity;
+  return frame;
+}
+
 struct GlobalPlan {
   std::unordered_map<std::string, int> slot;
   int count = 0;
@@ -227,39 +279,106 @@ void emitCompare(Encoder& e, Encoder::Label label, const Runtime& rt, const Mess
   emitFailCall(e, rt.fail, message);
 }
 
-// Equality is total over `int`, `bool` and `nil`; every other pair is the
-// runtime error the VM raises.
-void emitEquality(Encoder& e, Encoder::Label label, const Runtime& rt, const Message& message,
-                  Encoder::Cond cond, std::uint64_t nilResult) {
-  Encoder::Label notInt = e.newLabel();
-  Encoder::Label boolCase = e.newLabel();
-  Encoder::Label bad = e.newLabel();
+// R[a] == R[b] (or !=): ints, bools and functions compare by value, nil equals
+// nil, strings byte for byte, and a pair of different scalar types answers
+// false (true for `!=`) exactly like the VM's structural `==`. A float, a
+// double or a container is not comparable yet and fails at run time rather than
+// answering a wrong `false`.
+void emitEquality(Encoder& e, Encoder::Label label, const Runtime& rt, Encoder::Cond cond,
+                  std::uint64_t nilResult) {
+  Encoder::Label valueCase = e.newLabel();
+  Encoder::Label nilCase = e.newLabel();
+  Encoder::Label strCase = e.newLabel();
+  Encoder::Label different = e.newLabel();
+  Encoder::Label scalarPair = e.newLabel();
+  Encoder::Label byteLoop = e.newLabel();
+  Encoder::Label strEqual = e.newLabel();
+  Encoder::Label notEqual = e.newLabel();
+  Encoder::Label unsupported = e.newLabel();
   e.bind(label);
+  e.cmpReg(0, 2);
+  e.bCond(Encoder::Ne, different);
   e.cmpImm(0, static_cast<std::uint32_t>(kTagInt));
-  e.bCond(Encoder::Ne, notInt);
-  e.cmpImm(2, static_cast<std::uint32_t>(kTagInt));
-  e.bCond(Encoder::Ne, bad);
+  e.bCond(Encoder::Eq, valueCase);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagBool));
+  e.bCond(Encoder::Eq, valueCase);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagFunc));
+  e.bCond(Encoder::Eq, valueCase);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagNil));
+  e.bCond(Encoder::Eq, nilCase);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagStr));
+  e.bCond(Encoder::Eq, strCase);
+  e.b(unsupported);
+
+  e.bind(valueCase);
   e.cmpReg(1, 3);
   e.cset(1, cond);
   e.movz(0, static_cast<std::uint16_t>(kTagBool));
   e.ret();
-  e.bind(notInt);
-  e.cmpReg(0, 2);
-  e.bCond(Encoder::Ne, bad);
-  e.cmpImm(0, static_cast<std::uint32_t>(kTagBool));
-  e.bCond(Encoder::Eq, boolCase);
-  e.cmpImm(0, static_cast<std::uint32_t>(kTagNil));
-  e.bCond(Encoder::Ne, bad);
+
+  e.bind(nilCase);
   e.movImm64(1, nilResult);
   e.movz(0, static_cast<std::uint16_t>(kTagBool));
   e.ret();
-  e.bind(boolCase);
-  e.cmpReg(1, 3);
-  e.cset(1, cond);
+
+  // Both operands are `AotString`: an 8-byte length followed by the bytes.
+  e.bind(strCase);
+  e.ldrUoff(9, 1, 0);   // x9 = len(a)
+  e.ldrUoff(10, 3, 0);  // x10 = len(b)
+  e.cmpReg(9, 10);
+  e.bCond(Encoder::Ne, notEqual);
+  e.movz(11, 0);  // index
+  e.bind(byteLoop);
+  e.cmpReg(11, 9);
+  e.bCond(Encoder::Eq, strEqual);
+  e.addReg(14, 1, 11);
+  e.addReg(15, 3, 11);
+  e.ldrb(12, 14, 8);
+  e.ldrb(13, 15, 8);
+  e.cmpReg(12, 13);
+  e.bCond(Encoder::Ne, notEqual);
+  e.addImm(11, 11, 1);
+  e.b(byteLoop);
+
+  e.bind(strEqual);
+  e.movz(1, cond == Encoder::Eq ? 1 : 0);
   e.movz(0, static_cast<std::uint16_t>(kTagBool));
   e.ret();
-  e.bind(bad);
-  emitFailCall(e, rt.fail, message);
+
+  e.bind(notEqual);
+  e.movz(1, cond == Encoder::Eq ? 0 : 1);
+  e.movz(0, static_cast<std::uint16_t>(kTagBool));
+  e.ret();
+
+  // Different tags: two scalars are never equal (`==` false, `!=` true); a
+  // float, a double or a container is not comparable yet.
+  e.bind(different);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Eq, scalarPair);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagBool));
+  e.bCond(Encoder::Eq, scalarPair);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagFunc));
+  e.bCond(Encoder::Eq, scalarPair);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagNil));
+  e.bCond(Encoder::Eq, scalarPair);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagStr));
+  e.bCond(Encoder::Eq, scalarPair);
+  e.b(unsupported);
+  e.bind(scalarPair);
+  e.cmpImm(2, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Eq, notEqual);
+  e.cmpImm(2, static_cast<std::uint32_t>(kTagBool));
+  e.bCond(Encoder::Eq, notEqual);
+  e.cmpImm(2, static_cast<std::uint32_t>(kTagFunc));
+  e.bCond(Encoder::Eq, notEqual);
+  e.cmpImm(2, static_cast<std::uint32_t>(kTagNil));
+  e.bCond(Encoder::Eq, notEqual);
+  e.cmpImm(2, static_cast<std::uint32_t>(kTagStr));
+  e.bCond(Encoder::Eq, notEqual);
+  e.b(unsupported);
+
+  e.bind(unsupported);
+  emitFailCall(e, rt.fail, rt.badArith);
 }
 
 void emitNeg(Encoder& e, const Runtime& rt) {
@@ -498,26 +617,15 @@ void emitFail(Encoder& e, const Runtime& rt) {
   e.ret();
 }
 
-void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan) {
-  if (proto.numRegisters > kMaxFileRegisters) {
-    throw LoweringError("arm64: " + std::to_string(proto.numRegisters) +
-                        " registers exceed the register-file addressing range");
-  }
-  const std::uint32_t fileBytes =
-      static_cast<std::uint32_t>(16 * proto.numRegisters);
-  int localCount = 0;
-  for (const Instruction& ins : proto.code) {
-    if (ins.op == OpCode::DECLLOCAL || ins.op == OpCode::SETLOCAL || ins.op == OpCode::GETLOCAL) {
-      if (ins.b < 0) throw LoweringError("arm64: negative local index");
-      if (ins.b + 1 > localCount) localCount = ins.b + 1;
-    }
-  }
-  if (localCount > kMaxFileRegisters + 1) {
-    throw LoweringError("arm64: too many locals for the frame");
-  }
-  const std::uint32_t localsBytes = static_cast<std::uint32_t>(16 * localCount);
-  const std::uint32_t frameBytes = fileBytes + localsBytes;
+void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame& frame) {
+  const std::uint32_t frameBytes = frame.frameBytes;
   const bool needsFrame = frameBytes > 0;
+  const auto requireRuntime = [&]() -> const Runtime& {
+    if (plan.rt == nullptr) {
+      throw LoweringError("arm64: this opcode needs the program runtime");
+    }
+    return *plan.rt;
+  };
 
   e.stpPre(29, 30, 31, -2);  // stp x29, x30, [sp, #-16]!
   e.addImm(29, 31, 0);       // mov x29, sp
@@ -525,9 +633,9 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan) {
     e.stpPre(19, 20, 31, -2);           // stp x19, x20, [sp, #-16]!
     adjustStack(e, frameBytes, false);  // sub sp, sp, #frameBytes
     e.addImm(kRegFileBase, 31, 0);      // mov x19, sp
-    if (localsBytes > 0) {
-      addConstant(e, 20, kRegFileBase, fileBytes);  // x20 = x19 + fileBytes
-      for (int i = 0; i < localCount; ++i) {
+    if (frame.localsBytes > 0) {
+      addConstant(e, 20, kRegFileBase, frame.fileBytes);  // x20 = x19 + fileBytes
+      for (int i = 0; i < frame.localCount; ++i) {
         e.movImm64(10, kTagUnset);
         e.strUoff(10, 20, static_cast<std::uint32_t>(16 * i));
         e.movz(10, 0);
@@ -536,8 +644,29 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan) {
     }
   }
 
-  const auto emitReturn = [&]() {
-    e.movz(0, 0);  // the program's exit status is 0
+  // A function receives its arguments in R0..R(n-1), exactly the layout the
+  // compiler's prologue boxes into locals. `args` is in x0 and `argc` in x1;
+  // the arity check runs before the copy, and only its failure path clobbers
+  // x0, so the success path still holds the argument window.
+  if (!frame.isRoot) {
+    const Runtime& rt = requireRuntime();
+    if (frame.arity == nullptr) {
+      throw LoweringError("arm64: a function needs an arity message");
+    }
+    Encoder::Label arityOk = e.newLabel();
+    e.cmpImm(1, static_cast<std::uint32_t>(proto.numParams));
+    e.bCond(Encoder::Eq, arityOk);
+    emitFailCall(e, rt.fail, *frame.arity);
+    e.bind(arityOk);
+    for (int i = 0; i < proto.numParams; ++i) {
+      e.ldrUoff(9, 0, static_cast<std::uint32_t>(16 * i));
+      e.ldrUoff(10, 0, static_cast<std::uint32_t>(16 * i + 8));
+      e.strUoff(9, kRegFileBase, static_cast<std::uint32_t>(16 * i));
+      e.strUoff(10, kRegFileBase, static_cast<std::uint32_t>(16 * i + 8));
+    }
+  }
+
+  const auto emitEpilogue = [&]() {
     if (needsFrame) {
       adjustStack(e, frameBytes, true);  // add sp, sp, #frameBytes
       e.ldpPost(19, 20, 31, 2);          // ldp x19, x20, [sp], #16
@@ -551,12 +680,6 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan) {
     if (index < labels.size()) labels[index] = e.newLabel();
   }
 
-  const auto requireRuntime = [&]() -> const Runtime& {
-    if (plan.rt == nullptr) {
-      throw LoweringError("arm64: this opcode needs the program runtime");
-    }
-    return *plan.rt;
-  };
   const auto targetOf = [&](int index) -> Encoder::Label {
     if (index < 0 || static_cast<std::size_t>(index) >= labels.size() ||
         labels[static_cast<std::size_t>(index)].id < 0) {
@@ -783,21 +906,71 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan) {
         break;
       case OpCode::ARENA_RELEASE:
         break;
+      case OpCode::CLOSURE: {
+        if (!frame.isRoot || frame.childLabels == nullptr || frame.children == nullptr ||
+            frame.closureSlots == nullptr) {
+          throw LoweringError("arm64: nested functions are not lowered yet");
+        }
+        if (ins.b < 0 || static_cast<std::size_t>(ins.b) >= frame.childLabels->size()) {
+          throw LoweringError("arm64: CLOSURE child index " + std::to_string(ins.b) +
+                              " is out of range");
+        }
+        const Bytecode& child = *(*frame.children)[static_cast<std::size_t>(ins.b)];
+        if (!child.upvalues.empty()) {
+          throw LoweringError("arm64: closures over captured locals are not lowered yet");
+        }
+        const auto slotIt = frame.closureSlots->find(i);
+        if (slotIt == frame.closureSlots->end()) {
+          throw LoweringError("arm64: CLOSURE has no closure-area slot");
+        }
+        const std::uint32_t offset =
+            frame.closureAreaOffset + static_cast<std::uint32_t>(32 * slotIt->second);
+        addConstant(e, 9, kRegFileBase, offset);
+        e.adr(10, (*frame.childLabels)[static_cast<std::size_t>(ins.b)]);
+        e.strUoff(10, 9, 0);
+        e.movz(10, static_cast<std::uint16_t>(child.numParams));
+        e.strUoff(10, 9, 8);
+        e.movz(10, 0);
+        e.strUoff(10, 9, 16);
+        e.strUoff(10, 9, 24);
+        e.movz(10, static_cast<std::uint16_t>(kTagFunc));
+        emitStore(e, ins.a, 10, 9);
+        break;
+      }
+      case OpCode::GETUPVAL:
+      case OpCode::SETUPVAL:
+        throw LoweringError("arm64: closures over captured locals are not lowered yet");
       case OpCode::RETURN:
+        if (frame.isRoot) {
+          e.movz(0, 0);
+        } else {
+          e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
+          e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
+        }
+        emitEpilogue();
+        // An early `return` ends this path, not the body: the compiler puts the
+        // code after it under a jump target (the other arm of an `if`), so the
+        // loop keeps lowering. Only the final instruction ends the body.
+        if (i + 1 == proto.code.size()) return;
+        break;
       case OpCode::HALT:
-        emitReturn();
-        return;
+        e.movz(0, 0);
+        if (!frame.isRoot) e.movz(1, 0);
+        emitEpilogue();
+        if (i + 1 == proto.code.size()) return;
+        break;
       default:
         throw LoweringError("arm64: opcode " +
                             std::to_string(static_cast<int>(ins.op)) +
                             " is not lowered yet");
     }
   }
-  emitReturn();
+  e.movz(0, 0);
+  if (!frame.isRoot) e.movz(1, 0);
+  emitEpilogue();
 }
 
-GlobalPlan collectGlobals(const Bytecode& proto) {
-  GlobalPlan plan;
+void collectGlobalsWalk(const Bytecode& proto, GlobalPlan& plan) {
   const auto slotFor = [&](const std::string& name) {
     const auto it = plan.slot.find(name);
     if (it != plan.slot.end()) return it->second;
@@ -806,13 +979,17 @@ GlobalPlan collectGlobals(const Bytecode& proto) {
     return slot;
   };
   for (const Instruction& ins : proto.code) {
+    if (ins.op == OpCode::SETGLOBAL) slotFor(nameOf(proto, ins.b));
+  }
+  for (const Instruction& ins : proto.code) {
     if (ins.op == OpCode::GETGLOBAL && nameOf(proto, ins.b) == "print") {
       plan.printSlot = slotFor("print");
     }
   }
-  for (const Instruction& ins : proto.code) {
-    if (ins.op == OpCode::SETGLOBAL) slotFor(nameOf(proto, ins.b));
-  }
+  for (const auto& child : proto.children) collectGlobalsWalk(*child, plan);
+}
+
+void checkGlobalsWalk(const Bytecode& proto, const GlobalPlan& plan) {
   for (const Instruction& ins : proto.code) {
     if (ins.op != OpCode::GETGLOBAL) continue;
     const std::string& name = nameOf(proto, ins.b);
@@ -820,6 +997,13 @@ GlobalPlan collectGlobals(const Bytecode& proto) {
       throw LoweringError("arm64: undefined variable '" + name + "'");
     }
   }
+  for (const auto& child : proto.children) checkGlobalsWalk(*child, plan);
+}
+
+GlobalPlan collectGlobals(const Bytecode& proto) {
+  GlobalPlan plan;
+  collectGlobalsWalk(proto, plan);
+  checkGlobalsWalk(proto, plan);
   if (plan.count > kMaxFileRegisters + 1) {
     throw LoweringError("arm64: too many globals for the table");
   }
@@ -874,7 +1058,8 @@ std::vector<std::uint8_t> lowerArm64Chunk(const Bytecode& proto) {
   Plan plan;
   plan.stringLabels = &stringLabels;
   plan.blobs = &blobs;
-  lowerBody(e, proto, plan);
+  const Frame frame = frameFor(proto, true, nullptr, nullptr, nullptr, 0, nullptr);
+  lowerBody(e, proto, plan, frame);
   emitBlobs(e, blobs);
   e.finalize();
   return e.code();
@@ -934,9 +1119,6 @@ RuntimePrelude emitRuntimePrelude(const std::string& message) {
 }
 
 Arm64Image lowerArm64Program(const Bytecode& proto) {
-  if (!proto.children.empty()) {
-    throw LoweringError("arm64: function protos are not lowered yet");
-  }
   const GlobalPlan globals = collectGlobals(proto);
 
   Encoder e;
@@ -981,8 +1163,8 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   emitIntBinary(e, rt.mul, rt, rt.badArith, mulOp);
   emitDiv(e, rt);
   emitMod(e, rt);
-  emitEquality(e, rt.eq, rt, rt.badArith, Encoder::Eq, 1);
-  emitEquality(e, rt.neq, rt, rt.badArith, Encoder::Ne, 0);
+  emitEquality(e, rt.eq, rt, Encoder::Eq, 1);
+  emitEquality(e, rt.neq, rt, Encoder::Ne, 0);
   emitCompare(e, rt.lt, rt, rt.badArith, Encoder::Lt);
   emitCompare(e, rt.lte, rt, rt.badArith, Encoder::Le);
   emitCompare(e, rt.gt, rt, rt.badArith, Encoder::Gt);
@@ -993,6 +1175,21 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   emitCall(e, rt);
   emitPrint(e, rt, space, newline, trueText, falseText, nilText);
 
+  std::vector<Encoder::Label> childLabels(proto.children.size());
+  std::vector<const Bytecode*> children;
+  children.reserve(proto.children.size());
+  for (std::size_t i = 0; i < proto.children.size(); ++i) {
+    childLabels[i] = e.newLabel();
+    children.push_back(proto.children[i].get());
+  }
+  std::unordered_map<std::size_t, int> closureSlots;
+  int closureCount = 0;
+  for (std::size_t i = 0; i < proto.code.size(); ++i) {
+    if (proto.code[i].op == OpCode::CLOSURE) closureSlots[i] = closureCount++;
+  }
+  const Frame rootFrame = frameFor(proto, true, &childLabels, &children, &closureSlots,
+                                   static_cast<std::size_t>(closureCount), nullptr);
+
   const Encoder::Label program = e.newLabel();
   e.bind(program);
   std::vector<Encoder::Label> stringLabels(proto.constants.size());
@@ -1001,7 +1198,33 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   plan.globals = &globals.slot;
   plan.stringLabels = &stringLabels;
   plan.blobs = &blobs;
-  lowerBody(e, proto, plan);
+  lowerBody(e, proto, plan, rootFrame);
+
+  // Every direct child is a top-level function: it captures nothing, so its
+  // closure is a bare 32-byte header and its frame has no closure area. A
+  // nested function or a capture is rejected where it is encountered, so a
+  // program either lowers completely or fails with a dedicated message.
+  for (std::size_t i = 0; i < proto.children.size(); ++i) {
+    const Bytecode& child = *proto.children[i];
+    if (!child.upvalues.empty()) {
+      throw LoweringError("arm64: closures over captured locals are not lowered yet");
+    }
+    if (child.variadic) {
+      throw LoweringError("arm64: variadic functions are not lowered yet");
+    }
+    const std::string expected =
+        std::to_string(child.numParams) + (child.numParams == 1 ? " argument" : " arguments");
+    const Message arity = addMessage(e, blobs, child.name + "() expects " + expected);
+    const Frame childFrame = frameFor(child, false, nullptr, nullptr, nullptr, 0, &arity);
+    std::vector<Encoder::Label> childStrings(child.constants.size());
+    Plan childPlan;
+    childPlan.rt = &rt;
+    childPlan.globals = &globals.slot;
+    childPlan.stringLabels = &childStrings;
+    childPlan.blobs = &blobs;
+    e.bind(childLabels[i]);
+    lowerBody(e, child, childPlan, childFrame);
+  }
 
   const std::size_t mainOffset = e.offset();
   emitMain(e, globals, program, rt);
