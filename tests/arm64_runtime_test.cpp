@@ -1,17 +1,27 @@
-// Test for the arm64 runtime prelude (PHASE 10.3f.3b). It checks the emitted
-// helper/entry words, wraps the text in an arm64 `MH_OBJECT`, links a
-// structural `MH_EXECUTE` and verifies that the two libSystem calls became
-// stubs. On an arm64 macOS host it also runs the image and checks stdout; on
-// every other host the image cannot execute, so only the structure is checked.
+// Test for the arm64 runtime prelude and the scalar program lowering (PHASE
+// 10.3f.3b/10.3f.3c). It checks the emitted helper/entry words, wraps the text
+// in an arm64 `MH_OBJECT`, links a structural `MH_EXECUTE` and verifies that
+// the two libSystem calls became stubs. It also compiles a hello, an
+// arithmetic, a loop and a bool/nil/branch program through the real front end,
+// lowers each to a complete image and links it. On an arm64 macOS host it runs
+// every image and checks stdout; on every other host the image cannot execute,
+// so only the structure is checked.
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <string>
+#include <utility>
 #include <vector>
+
+#include "compiler.h"
+#include "frontend/lexer.h"
+#include "frontend/parser.h"
 
 #include "native/arm64_lower.h"
 #include "native/link.h"
+#include "native/lower.h"
 #include "native/macho.h"
 #include "native/object.h"
 #include "native/target.h"
@@ -61,6 +71,15 @@ static std::size_t findCommand(const std::vector<std::uint8_t>& b, std::uint32_t
     at += read32(b, at + 4);
   }
   return 0;
+}
+
+static Bytecode compileSource(const std::string& source) {
+  auto tokens = lex(source);
+  Parser parser(std::move(tokens), "<arm64-runtime-test>");
+  auto program = parser.parseProgram();
+  Compiler compiler;
+  compiler.setStrictTypes(false);
+  return compiler.compile(program);
 }
 
 struct Section {
@@ -187,19 +206,12 @@ static void testObjectAndImage() {
 }
 
 #if defined(__APPLE__) && defined(__aarch64__)
-static void testExecution() {
-  const arm64::RuntimePrelude prelude = arm64::emitRuntimePrelude("hello\n");
-  const std::vector<std::uint8_t> object = buildRelocatableObject(
-      Target::macArm64(), prelude.text, {}, prelude.externals, prelude.exports);
-  LinkOptions options;
-  options.target = Target::macArm64();
-  std::vector<LinkInput> inputs = {{"object", object}};
-  const std::vector<std::uint8_t> image = linkMachOExecutable(inputs, options);
-
+static void runImage(const std::vector<std::uint8_t>& image, const std::string& expected,
+                     const char* what) {
   char path[] = "/tmp/oskel-arm64-runtime-XXXXXX";
   const int fd = mkstemp(path);
   if (fd < 0) {
-    check(false, "a temporary file for the arm64 image");
+    check(false, what);
     return;
   }
   std::size_t written = 0;
@@ -211,30 +223,110 @@ static void testExecution() {
   fchmod(fd, 0755);
   close(fd);
   if (written != image.size()) {
-    check(false, "the arm64 image is written whole");
+    check(false, what);
     unlink(path);
     return;
   }
-
   std::string output;
   FILE* pipe = popen(path, "r");
+  bool ok = false;
   if (pipe != nullptr) {
-    char buffer[64];
+    char buffer[256];
     std::size_t n = 0;
     while ((n = fread(buffer, 1, sizeof(buffer), pipe)) > 0) output.append(buffer, n);
     const int status = pclose(pipe);
-    check(WIFEXITED(status) && WEXITSTATUS(status) == 0, "the arm64 image exits 0");
-  } else {
-    check(false, "the arm64 image starts");
+    ok = WIFEXITED(status) && WEXITSTATUS(status) == 0 && output == expected;
   }
   unlink(path);
-  check(output == "hello\n", "the arm64 image writes the message");
+  if (!ok) std::printf("  expected %s, got %s\n", expected.c_str(), output.c_str());
+  check(ok, what);
+}
+
+static void testExecution() {
+  const arm64::RuntimePrelude prelude = arm64::emitRuntimePrelude("hello\n");
+  const std::vector<std::uint8_t> object = buildRelocatableObject(
+      Target::macArm64(), prelude.text, {}, prelude.externals, prelude.exports);
+  LinkOptions options;
+  options.target = Target::macArm64();
+  std::vector<LinkInput> inputs = {{"object", object}};
+  const std::vector<std::uint8_t> image = linkMachOExecutable(inputs, options);
+  runImage(image, "hello\n", "the prelude image writes its message");
 }
 #endif
+
+static std::vector<std::uint8_t> linkProgram(const arm64::Arm64Image& lowered) {
+  const std::vector<std::uint8_t> object = buildRelocatableObject(
+      Target::macArm64(), lowered.text, {}, lowered.externals, lowered.exports);
+  LinkOptions options;
+  options.target = Target::macArm64();
+  std::vector<LinkInput> inputs = {{"object", object}};
+  return linkMachOExecutable(inputs, options);
+}
+
+static void testProgram() {
+  const Bytecode hello = compileSource("print(\"hello from arm64\");\n");
+  arm64::Arm64Image helloImage;
+  try {
+    helloImage = arm64::lowerArm64Program(hello);
+  } catch (const LoweringError& error) {
+    std::printf("FAIL: %s\n", error.what());
+    ++g_failures;
+    return;
+  }
+  check(!helloImage.text.empty(), "the hello program lowers to code");
+  check(helloImage.exports.size() == 1 && helloImage.exports[0].name == "main",
+        "the hello program exports main");
+  check(helloImage.externals.size() == 2, "the hello program imports two libSystem symbols");
+  bool hasWrite = false;
+  bool hasExit = false;
+  for (const ExternalRef& ref : helloImage.externals) {
+    if (ref.symbol == "write") hasWrite = true;
+    if (ref.symbol == "exit") hasExit = true;
+  }
+  check(hasWrite && hasExit, "the hello program imports write and exit");
+  const std::vector<std::uint8_t> helloExecutable = linkProgram(helloImage);
+  check(read32(helloExecutable, 4) == 0x0100000Cu, "the hello image is arm64");
+  check(read32(helloExecutable, 12) == 2u, "the hello image is MH_EXECUTE");
+  const Section helloText = findSection(helloExecutable, "__TEXT", "__text");
+  check(helloText.found && helloText.size == helloImage.text.size(),
+        "the hello image holds the lowered text");
+
+  const Bytecode arithmetic = compileSource("print(1 + 2 * 3);\n");
+  const arm64::Arm64Image arithmeticImage = arm64::lowerArm64Program(arithmetic);
+  const std::vector<std::uint8_t> arithmeticExecutable = linkProgram(arithmeticImage);
+  check(read32(arithmeticExecutable, 12) == 2u, "the arithmetic image is MH_EXECUTE");
+
+  const Bytecode loop = compileSource(
+      "var i = 0;\n"
+      "while (i < 3) {\n"
+      "  print(i);\n"
+      "  i = i + 1;\n"
+      "}\n");
+  const arm64::Arm64Image loopImage = arm64::lowerArm64Program(loop);
+  const std::vector<std::uint8_t> loopExecutable = linkProgram(loopImage);
+  check(read32(loopExecutable, 12) == 2u, "the loop image is MH_EXECUTE");
+
+  const Bytecode scalars = compileSource(
+      "print(true, false, nil);\n"
+      "print(7 / 2, 7 % 2, 7 - 9);\n"
+      "if (true) { print(\"yes\"); } else { print(\"no\"); }\n");
+  const arm64::Arm64Image scalarsImage = arm64::lowerArm64Program(scalars);
+  const std::vector<std::uint8_t> scalarsExecutable = linkProgram(scalarsImage);
+  check(read32(scalarsExecutable, 12) == 2u, "the scalar image is MH_EXECUTE");
+
+#if defined(__APPLE__) && defined(__aarch64__)
+  runImage(helloExecutable, "hello from arm64\n", "the hello program prints its string");
+  runImage(arithmeticExecutable, "7\n", "the arithmetic program prints 7");
+  runImage(loopExecutable, "0\n1\n2\n", "the loop program prints 0, 1, 2");
+  runImage(scalarsExecutable, "true false nil\n3 1 -2\nyes\n",
+           "the scalar program prints bools, nil, division and a branch");
+#endif
+}
 
 int main() {
   testPreludeWords();
   testObjectAndImage();
+  testProgram();
 #if defined(__APPLE__) && defined(__aarch64__)
   testExecution();
 #else

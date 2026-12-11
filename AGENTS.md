@@ -1694,14 +1694,22 @@ corpus are clean.
   starts with `arm64::lowerEmptyMain` (`include/native/arm64_lower.h`): a frame
   record, a zero return value and `ret`, wrapped by `arm64_lower_test` into an
   `MH_OBJECT` and a structural `MH_EXECUTE`. `arm64::lowerArm64Chunk` lowers
-  `LOADK` (nil/bool/int), `MOVE`, `RETURN` and `HALT` over a 16-byte register
-  file based at x19; any other opcode throws `LoweringError`. The runtime
-  prelude and entry landed as `arm64::emitRuntimePrelude`: `oskel_write` and
-  `oskel_exit` call libSystem's `write`/`exit` through `BRANCH26` relocations,
-  and a `main` writes a message embedded in `__text` with `adr`.
+  the scalar surface over a 16-byte register file based at x19: `LOADK`
+  (nil/bool/int/float/double/string), `MOVE`, the integer arithmetic and
+  comparison opcodes, `UNOP`, the branches, `GETGLOBAL`/`SETGLOBAL`,
+  `DECLLOCAL`/`SETLOCAL`/`GETLOCAL`, `ARENA_MARK`/`ARENA_RELEASE`, `CALL`,
+  `RETURN` and `HALT`; any other opcode throws `LoweringError`. The runtime
+  prelude and entry are `arm64::emitRuntimePrelude` (`oskel_write` and
+  `oskel_exit` call libSystem's `write`/`exit` through `BRANCH26` relocations)
+  and `arm64::lowerArm64Program`, which emits the whole image: `oskel_fail`,
+  the integer arithmetic and comparison helpers, `oskel_call`, a `print` over
+  `str`/`int`/`bool`/`nil`, the globals table (seeded with `print`), the
+  locals area and a `main` that preserves the callee-saved `x22`.
   `arm64_runtime_test` checks the words, the object and the image on every host
-  and runs the image on an arm64 macOS host. The CLI still rejects the target;
-  the scalar lowering and `print` are the next pieces.
+  and runs a hello, an arithmetic, a loop and a bool/nil/branch fixture on an
+  arm64 macOS host. The CLI still rejects the target: closures/user functions,
+  collections, float/double arithmetic and printing, string equality and the
+  rest of the runtime are the next pieces.
 - The multi-object e2e helper is an `OBJECT` library compiled with
   `-fno-sanitize=all` when the build is sanitized: the object is linked into a
   plain emitted binary that does not carry the ASan runtime. The archive test
