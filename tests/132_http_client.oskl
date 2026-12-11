@@ -180,6 +180,9 @@ fn checkGzipReply(): void {
   assertEq(client.sendRequest(fd, request), len(request.text()));
   let peer = net.accept(server.fd, nil, nil);
   assertEq(peer >= 0, true);
+  // Drain the request before closing: Windows resets a socket closed with
+  // unread bytes in its receive buffer, and the client would see ECONNRESET.
+  assertEq(net.recvExact(peer, len(request.text())), request.text());
   let packed = compress.gzipEncode(bytes.fromString("hello from gzip"));
   let head = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Type: text/plain\r\nContent-Length: " + str(len(packed)) + "\r\n\r\n";
   assertEq(net.sendAll(peer, head), bytes.byteLength(head));
@@ -203,6 +206,7 @@ fn checkChunkedGzipReply(): void {
   let request = Request("GET", "/chunked-gz");
   client.sendRequest(fd, request);
   let peer = net.accept(server.fd, nil, nil);
+  assertEq(net.recvExact(peer, len(request.text())), request.text());
   let packed = compress.gzipEncode(bytes.fromString("chunked gzip body"));
   let mid = len(packed) / 2;
   let wire = [];
@@ -242,6 +246,7 @@ fn checkDeflateReply(): void {
   let request = Request("GET", "/deflate");
   client.sendRequest(fd, request);
   let peer = net.accept(server.fd, nil, nil);
+  assertEq(net.recvExact(peer, len(request.text())), request.text());
   let packed = compress.zlibEncode(bytes.fromString("deflate body"));
   let head = "HTTP/1.1 200 OK\r\nContent-Encoding: deflate\r\nContent-Length: " + str(len(packed)) + "\r\n\r\n";
   assertEq(net.sendAll(peer, head), bytes.byteLength(head));
