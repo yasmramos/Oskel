@@ -158,7 +158,15 @@ class Lexer {
     while (true) {
       skipTrivia();
       if (atEnd()) break;
-      tokens.push_back(next());
+      Token token = next();
+      if (tokens.empty()) {
+        token.fileDoc = fileDoc_;
+        token.fileDocLine = fileDocLine_;
+        token.fileDocCol = fileDocCol_;
+        token.fileDocEndLine = firstDocLastLine_;
+      }
+      tokens.push_back(std::move(token));
+      emittedAny_ = true;
     }
     Token eof;
     eof.type = Tok::Eof;
@@ -190,6 +198,16 @@ class Lexer {
   int pendingDocCol_ = 0;
   bool pendingDocIsLine_ = false;
   int pendingDocLastLine_ = 0;
+  // The doc comment at the top of the file is the module doc, so an ordinary
+  // comment before the first token must not clear it.
+  bool emittedAny_ = false;
+  // The first doc comment of the file, kept even when a later doc comment
+  // precedes the first token.
+  std::string fileDoc_;
+  int fileDocLine_ = 0;
+  int fileDocCol_ = 0;
+  bool firstDocCaptured_ = false;
+  int firstDocLastLine_ = 0;
 
   void recordTrivia(Trivia::Kind kind, size_t start, int startLine, int startCol) {
     if (!collectTrivia_) return;
@@ -280,7 +298,7 @@ class Lexer {
             text.pop_back();
           }
           appendDocLine(text, startLine, startCol);
-        } else {
+        } else if (emittedAny_) {
           clearDoc();
         }
         recordTrivia(Trivia::Kind::LineComment, start, startLine, startCol);
@@ -307,7 +325,7 @@ class Lexer {
         if (depth > 0) error("unterminated block comment", startLine, startCol);
         if (isDoc) {
           setDocBlock(stripBlockDoc(src_.substr(start, pos_ - start)), startLine, startCol);
-        } else {
+        } else if (emittedAny_) {
           clearDoc();
         }
         recordTrivia(Trivia::Kind::BlockComment, start, startLine, startCol);
@@ -385,6 +403,18 @@ class Lexer {
       pendingDocIsLine_ = true;
     }
     pendingDocLastLine_ = startLine;
+    if (!emittedAny_) {
+      if (!firstDocCaptured_) {
+        firstDocCaptured_ = true;
+        fileDoc_ = pendingDoc_;
+        fileDocLine_ = pendingDocLine_;
+        fileDocCol_ = pendingDocCol_;
+        firstDocLastLine_ = startLine;
+      } else if (pendingDocIsLine_ && startLine == firstDocLastLine_ + 1) {
+        fileDoc_ = pendingDoc_;
+        firstDocLastLine_ = startLine;
+      }
+    }
   }
 
   void setDocBlock(std::string text, int startLine, int startCol) {
@@ -393,6 +423,13 @@ class Lexer {
     pendingDocCol_ = startCol;
     pendingDocIsLine_ = false;
     pendingDocLastLine_ = startLine;
+    if (!emittedAny_ && !firstDocCaptured_) {
+      firstDocCaptured_ = true;
+      fileDoc_ = pendingDoc_;
+      fileDocLine_ = pendingDocLine_;
+      fileDocCol_ = pendingDocCol_;
+      firstDocLastLine_ = startLine;
+    }
   }
 
   static bool isIdentStart(char c) {

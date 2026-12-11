@@ -1,0 +1,80 @@
+// std.compress: DEFLATE, zlib and gzip.
+//
+// The vectors are the output of Python's `zlib`/`gzip` for the same payload:
+// a fixed-Huffman stream ("hello"), a stored stream, and a dynamic-Huffman
+// stream (the repeated sentence) with its raw, zlib and gzip framings.
+import std.compress.*;
+import std.bytes.*;
+import std.hash;
+
+let helloZlib = hexDecode("789ccb48cdc9c90700062c0215");
+let helloGzip = hexDecode("1f8b0800924e1b6b02ffcb48cdc9c9070086a6103605000000");
+let stored = hexDecode("7801010500faff68656c6c6f062c0215");
+let dynZlib = hexDecode("78daedca470180301045412b5f016a628092d0d910084d3d88e0f8ce33aef35a735f8faa929d8b825d1af21c37d9e193f68fa7f2b9d5585bc891c96432994c2693c9ffe517c12fc952");
+let dynGzip = hexDecode("1f8b0800c34e1b6b02ffedca470180301045412b5f016a628092d0d910084d3d88e0f8ce33aef35a735f8faa929d8b825d1af21c37d9e193f68fa7f2b9d5585bc891c96432994c2693c9ffe5173ef091f98c0a0000");
+let dynRaw = hexDecode("edca470180301045412b5f016a628092d0d910084d3d88e0f8ce33aef35a735f8faa929d8b825d1af21c37d9e193f68fa7f2b9d5585bc891c96432994c2693c9ffe517");
+
+assertEq(toString(zlibDecode(helloZlib)), "hello");
+assertEq(toString(gzipDecode(helloGzip)), "hello");
+assertEq(toString(zlibDecode(stored)), "hello");
+
+let sentence = "The quick brown fox jumps over the lazy dog. ";
+var dynText = "";
+var i = 0;
+while (i < 60) {
+  dynText = dynText + sentence;
+  i = i + 1;
+}
+assertEq(len(dynText), 2700);
+assertEq(hash.sha256Hex(dynText), "5d65c9c874a41e4505e6a1a9cb2442d13af15f1fe0b1b62d887ee449d97a4f87");
+assertEq(toString(zlibDecode(dynZlib)), dynText);
+assertEq(toString(gzipDecode(dynGzip)), dynText);
+assertEq(toString(inflate(dynRaw)), dynText);
+
+assertEq(adler32(fromString("hello")), 0x062C0215);
+assertEq(hash.crc32(fromString("hello")), 0x3610A686);
+assert(isZlib(helloZlib));
+assert(isGzip(helloGzip));
+assert(!isZlib(helloGzip));
+assert(!isGzip(helloZlib));
+assert(!isZlib([]));
+assert(!isGzip([]));
+
+// Round trips: the encoder writes stored blocks, the decoder must read them.
+let payload = fromString("héllo, wörld — compression round trip ✓");
+assertEq(toString(zlibDecode(zlibEncode(payload))), toString(payload));
+assertEq(toString(gzipDecode(gzipEncode(payload))), toString(payload));
+let empty = [];
+assertEq(len(zlibDecode(zlibEncode(empty))), 0);
+assertEq(len(gzipDecode(gzipEncode(empty))), 0);
+
+// A large deterministic buffer exercises multi-block stored streams.
+let big = [];
+var seed = 12345;
+var j = 0;
+while (j < 100000) {
+  seed = (seed * 1103515245 + 12345) % 2147483648;
+  big[len(big)] = seed % 256;
+  j = j + 1;
+}
+assertEq(gzipDecode(gzipEncode(big)), big);
+assertEq(zlibDecode(zlibEncode(big)), big);
+
+// Errors are runtime errors, not silent truncation.
+let e1 = pcall(() => gzipDecode([0x1F, 0x8B]));
+assert(!e1.ok);
+assert(e1.error.message.contains("truncated"));
+let e2 = pcall(() => zlibDecode([0, 0, 0, 0, 0, 0]));
+assert(!e2.ok);
+assert(e2.error.message.contains("zlib"));
+let e3 = pcall(() => inflate([0x07]));
+assert(!e3.ok);
+assert(e3.error.message.contains("block type"));
+let e4 = pcall(() => gzipDecode([0x1F, 0x8C, 8, 0, 0, 0, 0, 0, 0, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0]));
+assert(!e4.ok);
+assert(e4.error.message.contains("gzip"));
+let e5 = pcall(() => zlibDecode(hexDecode("789ccb48cdc9c90700062c0216")));
+assert(!e5.ok);
+assert(e5.error.message.contains("checksum"));
+
+print("std.compress ok");

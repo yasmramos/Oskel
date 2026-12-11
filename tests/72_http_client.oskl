@@ -8,6 +8,7 @@
 // per run and per engine.
 
 import std.bytes as bytes;
+import std.compress as compress;
 import std.internal.net as net;
 import std.http.client as client;
 import std.http.Request as Request;
@@ -154,6 +155,105 @@ fn checkResolveFailure(): void {
   assertEq(opened.error, "std.http.client.open: cannot resolve 256.256.256.256");
 }
 
+fn hexText(value: int): string {
+  let digits = "0123456789abcdef";
+  var out = "";
+  var rest = value;
+  if (rest == 0) {
+    return "0";
+  }
+  while (rest > 0) {
+    out = digits[rest % 16] + out;
+    rest = rest / 16;
+  }
+  return out;
+}
+
+// A `Content-Encoding: gzip` body is decoded by the transport, and the field
+// becomes `identity`.
+fn checkGzipReply(): void {
+  let server = net.listenIPv4("127.0.0.1", 0, 8);
+  let opened = client.open("127.0.0.1", server.port);
+  assertEq(opened.fd >= 0, true);
+  let fd = opened.fd;
+  let request = Request("GET", "/gz");
+  assertEq(client.sendRequest(fd, request), len(request.text()));
+  let peer = net.accept(server.fd, nil, nil);
+  assertEq(peer >= 0, true);
+  let packed = compress.gzipEncode(bytes.fromString("hello from gzip"));
+  let head = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Type: text/plain\r\nContent-Length: " + str(len(packed)) + "\r\n\r\n";
+  assertEq(net.sendAll(peer, head), bytes.byteLength(head));
+  assertEq(net.sendAllBytes(peer, packed), len(packed));
+  assertEq(net.closeSocket(peer), 0);
+  let result = client.readResponse(fd, 65536);
+  assertEq(result.ok, true);
+  assertEq(result.value.body, "hello from gzip");
+  assertEq(result.value.getHeader("Content-Encoding"), "identity");
+  assertEq(result.value.getHeader("Content-Length"), str(bytes.byteLength("hello from gzip")));
+  assertEq(client.close(fd), 0);
+  assertEq(net.closeSocket(server.fd), 0);
+}
+
+// The chunk framing is removed before the gzip decode, and the transport
+// header with it.
+fn checkChunkedGzipReply(): void {
+  let server = net.listenIPv4("127.0.0.1", 0, 8);
+  let opened = client.open("127.0.0.1", server.port);
+  let fd = opened.fd;
+  let request = Request("GET", "/chunked-gz");
+  client.sendRequest(fd, request);
+  let peer = net.accept(server.fd, nil, nil);
+  let packed = compress.gzipEncode(bytes.fromString("chunked gzip body"));
+  let mid = len(packed) / 2;
+  let wire = [];
+  for c in bytes.fromString(hexText(mid) + "\r\n") {
+    wire.push(c);
+  }
+  for b in packed[0:mid] {
+    wire.push(b);
+  }
+  for c in bytes.fromString("\r\n" + hexText(len(packed) - mid) + "\r\n") {
+    wire.push(c);
+  }
+  for b in packed[mid:len(packed)] {
+    wire.push(b);
+  }
+  for c in bytes.fromString("\r\n0\r\n\r\n") {
+    wire.push(c);
+  }
+  let head = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n";
+  assertEq(net.sendAll(peer, head), bytes.byteLength(head));
+  assertEq(net.sendAllBytes(peer, wire), len(wire));
+  assertEq(net.closeSocket(peer), 0);
+  let result = client.readResponse(fd, 65536);
+  assertEq(result.ok, true);
+  assertEq(result.value.body, "chunked gzip body");
+  assertEq(result.value.getHeader("Content-Encoding"), "identity");
+  assertEq(result.value.hasHeader("Transfer-Encoding"), false);
+  assertEq(client.close(fd), 0);
+  assertEq(net.closeSocket(server.fd), 0);
+}
+
+// `deflate` is a zlib stream, the other coding a server may negotiate.
+fn checkDeflateReply(): void {
+  let server = net.listenIPv4("127.0.0.1", 0, 8);
+  let opened = client.open("127.0.0.1", server.port);
+  let fd = opened.fd;
+  let request = Request("GET", "/deflate");
+  client.sendRequest(fd, request);
+  let peer = net.accept(server.fd, nil, nil);
+  let packed = compress.zlibEncode(bytes.fromString("deflate body"));
+  let head = "HTTP/1.1 200 OK\r\nContent-Encoding: deflate\r\nContent-Length: " + str(len(packed)) + "\r\n\r\n";
+  assertEq(net.sendAll(peer, head), bytes.byteLength(head));
+  assertEq(net.sendAllBytes(peer, packed), len(packed));
+  assertEq(net.closeSocket(peer), 0);
+  let result = client.readResponse(fd, 65536);
+  assertEq(result.ok, true);
+  assertEq(result.value.body, "deflate body");
+  assertEq(client.close(fd), 0);
+  assertEq(net.closeSocket(server.fd), 0);
+}
+
 fn main(): void {
   checkExchange();
   checkSplitReply();
@@ -161,6 +261,9 @@ fn main(): void {
   checkOpenFailure();
   checkResolve();
   checkResolveFailure();
+  checkGzipReply();
+  checkChunkedGzipReply();
+  checkDeflateReply();
   print("http client ok");
 }
 

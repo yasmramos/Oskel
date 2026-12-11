@@ -20,7 +20,7 @@ The language surface this reference documents is implemented on the development 
 | Safe memory (`std.mem`, PHASE 14.1–14.3) | ✅ `Buffer`/`Span`/`CString`, `Reader`/`Writer`, `f32`/`f64` accessors and the borrowed `ptrAt`/`Span.ptr` boundary | ✅ pure Oskel over the pointer and bit-cast builtins; WebAssembly too |
 | Dynamic FFI (`std.ffi`, BACKLOG §6 item 46) | ✅ `dlopen`/`dlsym`/`cfn` and the named layer over them (§12.8.4) | ⚠️ `dlopen`/`dlsym` in a **hosted** image (Linux, macOS x86-64, Windows); `cfn`, a freestanding image and WebAssembly get the dedicated refusal (exit 65) |
 
-| Error values, `pcall`, `try`/`catch`, unions, `@MustUse` (PHASE 6.7) | ✅ | ✅ `error` values, `try`/`catch` and `pcall` (PHASE 7c.5c/7c.5d); a raised error with no active `pcall` exits 70 |
+| Error values, `pcall`, `try`/`catch`, unions, `@MustUse`, `@Deprecated` (PHASE 6.7) | ✅ | ✅ `error` values, `try`/`catch` and `pcall` (PHASE 7c.5c/7c.5d); a raised error with no active `pcall` exits 70 |
 | JIT (PHASE 8) | 🔶 integer leaf protos (slices 1-4) | — (never) |
 
 ## Table of contents
@@ -83,6 +83,7 @@ The language surface this reference documents is implemented on the development 
    - [7.6 `native fn`](#76-native-fn)
    - [7.6.1 `asm fn`](#761-asm-fn)
    - [7.7 `@MustUse`](#77-mustuse)
+   - [7.7.1 `@Deprecated`](#771-deprecated)
    - [7.8 User-defined annotations](#78-user-defined-annotations)
 8. [Arrays](#8-arrays)
    - [8.1 Literals and indexes](#81-literals-and-indexes)
@@ -144,6 +145,7 @@ The language surface this reference documents is implemented on the development 
    - [12.37 Glob patterns](#1237-glob-patterns)
    - [12.38 SQL text](#1238-sql-text)
    - [12.39 Database API](#1239-database-api)
+   - [12.40 Compression](#1240-compression)
 13. [Errors and diagnostics](#13-errors-and-diagnostics)
    - [13.1 Recovering from an error: `pcall`](#131-recovering-from-an-error-pcall)
    - [13.2 Errors as values](#132-errors-as-values)
@@ -343,6 +345,10 @@ A blank line breaks a `///` group. Only the last comment before a declaration
 documents it, so an ordinary comment between the doc comment and the
 declaration detaches it. A comment that starts after code (`x = 1; /// note`)
 is an ordinary comment, and so are `////` and `/**/`.
+
+A doc comment at the top of the file **separated from the first declaration by
+a blank line** documents the module itself; a doc comment written directly
+above a declaration documents that declaration, first one included.
 
 A doc comment attaches to a module-level `fn`, `class` (and its fields and
 methods), `struct` and its fields, `enum` and its members, `@interface` and its
@@ -3012,12 +3018,67 @@ fn use() {
 }
 ```
 
-`@MustUse` and `@Test` are built in. Other attributes are user-defined
-annotations (§7.8), and an attribute must precede a `fn`, `async fn`,
-`native fn`, `struct`, `class` or `enum` declaration. An unknown attribute is a
-compile error rather than being silently ignored, so a typo cannot drop a
-check. Attribute names are `PascalCase` (`@MustUse`), so they are never confused
-with the `camelCase` of ordinary identifiers.
+### 7.7.1 `@Deprecated`
+
+A function may be declared `@Deprecated`: every use of its name reports a
+**warning** with the position of the use, naming the function:
+
+```oskel
+@Deprecated
+fn connect(host: string): int { ... }
+
+connect("db");        // warning: function 'connect' is deprecated
+let c = connect;      // warning too: the reference is a use
+```
+
+The annotation is compile-time metadata, exactly like `@MustUse` (§7.7): it
+emits no bytecode, the program still compiles and runs, and the exit code is
+unchanged. It is accepted on `fn` and `native fn` declarations, at the top level
+and inside a function body, and it composes with `@MustUse`.
+
+Every read warns, not only a call: passing the function as a callback, binding
+it to another name and mentioning it in any expression are uses the reader
+should reconsider. Recursion inside the deprecated function is not a warning,
+because the author cannot remove it:
+
+```oskel
+@Deprecated
+fn walk(n: int): int {
+  if (n == 0) { return 0; }
+  return walk(n - 1);    // no warning: recursion
+}
+
+walk(3);                 // warning: an outside use
+```
+
+A local or upvalue that shadows the name is a different function and does not
+inherit the flag, and reassigning the name (`old = (x) => x + 1;`) drops it:
+the binding no longer holds the deprecated function.
+
+The flag travels across a module boundary. A public `@Deprecated` function warns
+at the use site in the importing program, whichever form the import takes:
+
+```oskel
+import legacy;
+
+legacy.connect("db");    // warning: function 'connect' is deprecated
+```
+
+The same warning reaches a wildcard (`import legacy.*;`) or selective
+(`import { connect } from legacy;`) import, and follows a name that is read
+before the import statement because functions are hoisted.
+
+`@Deprecated` applies to a function only: writing it before a `struct`, `class`,
+`enum` or `let` is a compile error, as is repeating it or giving it arguments.
+Like `@MustUse` and `@Test`, the name `Deprecated` is reserved and cannot be
+declared as an `@interface`.
+
+`@MustUse`, `@Deprecated` and `@Test` are built in. Other attributes are
+user-defined annotations (§7.8), and an attribute must precede a `fn`,
+`async fn`, `native fn`, `struct`, `class` or `enum` declaration. An unknown
+attribute is a compile error rather than being silently ignored, so a typo
+cannot drop a check. Attribute names are `PascalCase` (`@MustUse`), so they are
+never confused with the `camelCase` of ordinary identifiers.
 
 ---
 
@@ -3065,16 +3126,17 @@ the VM and the AOT backend behave the same. Annotations are therefore not
 values and cannot be read at run time; they are the input a tool such as
 `oskelp` reads from the AST.
 
-`@Test` is a built-in annotation, like `@MustUse`, and the name `Test` is
-reserved. It marks a top-level function with no parameters and a
+`@Test` is a built-in annotation, like `@MustUse` and `@Deprecated`, and the
+name `Test` is reserved. It marks a top-level function with no parameters and a
 `void` (or omitted) return type as a test entry point for `oskelp test`. The
 function itself is ordinary code: the attribute only tells the test harness to
 call it, so it adds no opcode and works identically in the VM and in a compiled
 binary. `oskelp test <filter>` selects a subset by file path or function name;
 a file without `@Test` is one whole-program test selected by its path.
 
-`@MustUse` (§7.7) stays a built-in attribute with compiler semantics. The name
-`MustUse` is reserved and cannot be declared as an annotation; `interface` is
+`@MustUse` (§7.7) and `@Deprecated` (§7.7.1) stay built-in attributes with
+compiler semantics. Their names are reserved and cannot be declared as
+annotations; `interface` is
 the keyword of the interface declaration (§4.7.2), so `@interface` is the only
 spelling that introduces an annotation.
 
@@ -6096,6 +6158,37 @@ See [Database](database.md) for the full reference, the SQLite mapping and the
 driver-writing guide.
 
 ---
+
+### 12.40 Compression
+
+`std.compress` reads and writes the DEFLATE formats: `inflate` is the raw
+RFC 1951 payload, `zlibDecode`/`gzipDecode` add the RFC 1950 / RFC 1952
+framing and verify the checksum, and `zlibEncode`/`gzipEncode` write a stream
+of stored (uncompressed) blocks — valid and deterministic, with no match
+finder. `adler32` is the zlib checksum; the gzip CRC-32 is `std.hash.crc32`.
+
+| Function | Description |
+| --- | --- |
+| `inflate(bytes)` | The raw DEFLATE payload (stored, fixed- and dynamic-Huffman blocks). |
+| `zlibDecode(bytes)` / `gzipDecode(bytes)` | The payload, with the Adler-32 / CRC-32 and size trailers verified. |
+| `zlibEncode(bytes)` / `gzipEncode(bytes)` | A valid stream of stored blocks. |
+| `isZlib(bytes)` / `isGzip(bytes)` | Whether the data starts with that framing. |
+| `adler32(bytes)` | The Adler-32 checksum. |
+
+```oskl
+import std.compress.*;
+
+let text = std.bytes.fromString("hello");
+let packed = gzipEncode(text);
+print(std.bytes.toString(gzipDecode(packed))); // "hello"
+```
+
+`std.http.client` decodes a `Content-Encoding: gzip` (or `x-gzip`/`deflate`)
+reply before it hands the `Response` back, chunked or not: the body is the
+text, the field becomes `identity` and `Content-Length` is rewritten. A
+compressed reply that also used `Transfer-Encoding: chunked` loses its
+trailers, which the text path of `std.http.message` keeps for an uncompressed
+one.
 
 ## 13. Errors and diagnostics
 

@@ -1,0 +1,4 @@
+// expect-exit: 65
+// An attribute annotates a function declaration.
+@Deprecated
+struct S { x: int; }

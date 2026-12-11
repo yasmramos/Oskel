@@ -1,0 +1,10 @@
+// A public deprecated function, imported by `36_deprecated_modules.oskl`.
+
+@Deprecated
+fn old(x: int): int {
+  return x + 1;
+}
+
+fn fresh(x: int): int {
+  return x * 2;
+}

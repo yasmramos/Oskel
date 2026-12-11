@@ -5676,8 +5676,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
       }
       if (rootFolded.skip[i] != 0) {
         // The consumer takes the constant as an immediate; nothing reads the
-        // slot afterwards, so the stores that would have filled it go too.
-        carrySlot = -1;
+        // slot afterwards, so the stores that would have filled it go too. The
+        // carry survives: the skipped `LOADK` writes no register, so the pair a
+        // previous `ADD` left in `rdi:rsi` is still the one the consumer reads.
         continue;
       }
       lowerInstruction(i, proto.code[i], proto, cg, labels, rt, globals, frame, protoEntry,
@@ -5969,8 +5970,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
         continue;
       }
       if (fnFolded.skip[i] != 0) {
-        carrySlot = -1;
-        continue;
+        continue;  // the carry survives, see the root chunk
       }
       lowerInstruction(i, fn.code[i], fn, cg, labels, rt, globals, frame, protoEntry, displayOf,
                        stringConstants, checked, lastPublishedLine, lastPublishedCol,

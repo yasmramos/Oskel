@@ -13,12 +13,13 @@
 #include "frontend/ast.h"
 #include "frontend/lexer.h"
 
-// The attributes parsed before a declaration. `@MustUse` and `@Test` have
-// compiler semantics; the rest are user annotations validated against
-// `@interface`.
+// The attributes parsed before a declaration. `@MustUse`, `@Test` and
+// `@Deprecated` have compiler semantics; the rest are user annotations
+// validated against `@interface`.
 struct AttributeSet {
   bool mustUse = false;
   bool test = false;
+  bool deprecated = false;
   std::vector<AnnotationUse> annotations;
 };
 
@@ -28,6 +29,11 @@ class Parser {
 
   // Parses a whole program: a sequence of statements until end of input.
   StmtPtr parseProgram();
+
+  // The doc comment at the very top of the file documents the module; it is
+  // consumed by `parseProgram`, so it never also documents the first
+  // declaration. Empty when the file has no leading doc comment.
+  const DocComment& moduleDoc() const { return moduleDoc_; }
 
   // Fold `const` declarations after the program has been parsed: evaluate
   // each const initializer at compile time and replace uses of the constant
@@ -224,6 +230,7 @@ class Parser {
   // `parseStatement` moves it out of the token, and the declaration parser it
   // reaches takes it. Empty when the token has none.
   DocComment currentDoc_;
+  DocComment moduleDoc_;
   DocComment takeDoc();
   DocComment takeCurrentDoc();
   // Records a fold-time warning, ignoring an exact duplicate so a const that

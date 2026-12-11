@@ -1,0 +1,34 @@
+// `std.compress` under `oskel build` and WebAssembly: the bit reader, the
+// Huffman tables and the checksums must agree with the VM.
+import std.compress.*;
+import std.bytes.*;
+import std.hash;
+
+let helloZlib = hexDecode("789ccb48cdc9c90700062c0215");
+let helloGzip = hexDecode("1f8b0800924e1b6b02ffcb48cdc9c9070086a6103605000000");
+let dynZlib = hexDecode("78daedca470180301045412b5f016a628092d0d910084d3d88e0f8ce33aef35a735f8faa929d8b825d1af21c37d9e193f68fa7f2b9d5585bc891c96432994c2693c9ffe517c12fc952");
+let dynGzip = hexDecode("1f8b0800c34e1b6b02ffedca470180301045412b5f016a628092d0d910084d3d88e0f8ce33aef35a735f8faa929d8b825d1af21c37d9e193f68fa7f2b9d5585bc891c96432994c2693c9ffe5173ef091f98c0a0000");
+
+let sentence = "The quick brown fox jumps over the lazy dog. ";
+var text = "";
+var i = 0;
+while (i < 60) {
+  text = text + sentence;
+  i = i + 1;
+}
+print("fixed =", toString(zlibDecode(helloZlib)), toString(gzipDecode(helloGzip)));
+print("dynamic =", toString(zlibDecode(dynZlib)) == text, toString(gzipDecode(dynGzip)) == text);
+print("hash =", hash.sha256Hex(text));
+print("checks =", adler32(fromString("hello")), hash.crc32(fromString("hello")));
+
+let big = [];
+var seed = 12345;
+var j = 0;
+while (j < 100000) {
+  seed = (seed * 1103515245 + 12345) % 2147483648;
+  big[len(big)] = seed % 256;
+  j = j + 1;
+}
+let gz = gzipEncode(big);
+print("big =", len(big), len(gz), len(gzipDecode(gz)), gzipDecode(gz) == big);
+print("zlib =", len(zlibEncode(big)), len(zlibDecode(zlibEncode(big))));

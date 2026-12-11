@@ -1,0 +1,47 @@
+// PHASE 6.7 slice 6: `@Deprecated`.
+//
+// `@Deprecated` is compile-time metadata: every use of the name reports a
+// *warning* with its position, never an error (docs/language.md §4.6: inference
+// never rejects a program that would have run), so this program still exits 0
+// and the VM and the compiled image print the same stdout.
+
+@Deprecated
+fn old(x: int): int {
+  return x + 1;
+}
+
+@Deprecated
+fn walk(n: int): int {
+  if (n == 0) {
+    return 0;
+  }
+  // Recursion inside the deprecated function is not a use the author can
+  // remove, so it does not warn.
+  return 1 + walk(n - 1);
+}
+
+fn fresh(x: int): int {
+  return x * 2;
+}
+
+// A call and a reference are both uses; the warning goes to stderr and the
+// program keeps running.
+assertEq(old(1), 2);
+let fnValue = old;
+assertEq(fnValue(2), 3);
+assertEq(walk(4), 4);
+
+// A plain function never warns.
+assertEq(fresh(3), 6);
+
+// A local `@Deprecated` function is tracked like a top-level one.
+fn outer(): int {
+  @Deprecated
+  fn inner(): int {
+    return 7;
+  }
+  return inner();
+}
+assertEq(outer(), 7);
+
+print("deprecated ok");

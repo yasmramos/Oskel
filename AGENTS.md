@@ -757,10 +757,15 @@ what is not true rather than reporting it as a caveat:
   `double + 1` and the operand-type message right. Two shapes must **not**
   fold: a `LOADK` in a concat chain or feeding one (`chainedIndices`), because
   the chain stages its parts by reading their slots, and anything the promoting
-  pass owns. Measured over the 196 AOT fixtures: 235 137 instructions and
-  872 928 bytes of `.text` fewer, with no image larger; `fib` 20.5 -> 16.3 ms.
+  pass owns. A folded `LOADK` writes no register, so the **carry survives it**:
+  the consumer still skips the load of the side the previous `ADD` left in
+  `rdi:rsi` (dropping the carry there cost `x + 1 + 2` a reload per chained
+  operation). Measured over the 196 AOT fixtures: 373 804 instructions and
+  1 376 856 bytes of `.text` fewer, with no image larger. The timings (`fib`,
+  `arith`, `classes`) stay inside the placement noise §6 item 42 documents, so
+  the counts are the metric of record here.
   `tests/native_build_int_const_operand.oskl` pins both operand positions, the
-  imm32 and register forms, the refusals and the slow path.
+  imm32 and register forms, the refusals, the slow path and the carry.
 - `ADD`/`SUB`/`MUL` leave their result in **rdi:rsi**, the pair every binary
   helper takes its left operand in, and `lowerInstruction` carries the slot it
   wrote to the next instruction when the instructions in between are
@@ -2780,7 +2785,9 @@ corpus are clean.
 - `oskeldoc` writes Markdown by default, a semantic HTML page with `--format
   html` (`<section>` per kind, `<article>` per declaration, the tags as `<dl>`,
   the comment body through a small Markdown-subset converter in `html.oskl`)
-  and the JSON model with `--format json`.
+  and the JSON model with `--format json`. A doc comment at the top of a file,
+  separated from the first declaration by a blank line, documents the module;
+  rendered pages hide `_`-prefixed private names.
   `--out <dir>` writes one page per module and an `index.md` when there is more
   than one. Every packaging format ships `oskeldoc` and `share/oskeldoc/src`,
   beside `oskelp`; the launcher resolves the source tree the same way, and the

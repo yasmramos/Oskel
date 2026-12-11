@@ -23,25 +23,43 @@ may change between minor versions.
   `examples/ui/fonts.oskl` shows the serif face,
   `tests/native_build_ui_font.oskl` pins the display list on the VM,
   `oskel build` and WebAssembly.
+- **`@Deprecated`.** A `fn` or `native fn` declared `@Deprecated` reports a
+  warning (`function 'old' is deprecated`) with the position of every use of
+  its name, not only of a call. It is compile-time metadata like `@MustUse`:
+  no bytecode changes and the exit code is unchanged. A shadowing binding does
+  not inherit the flag, reassigning the name drops it, recursion inside the
+  deprecated function is silent, and a public deprecated export warns in the
+  importing program through the namespace, alias, wildcard and selective forms.
+  The name `Deprecated` is reserved, like `MustUse` and `Test`.
 - **Documentation comments.** `/** ... */` and `///` document the declaration
   that follows: functions, classes (with their fields and methods), structs,
   enums, annotations, interfaces, variables, imports and `extern "C"` blocks.
   The body is Markdown with JavaDoc tags (`@param`, `@return`, `@raises`,
   `@since`, `@deprecated`, `@see`, `@example`) and inline `{@link X}`,
-  `{@code X}` and `{@literal X}`. The text is compile-time metadata: the
-  bytecode does not carry it, so a program with or without doc comments
-  produces the same image.
+  `{@code X}` and `{@literal X}`. A doc comment at the top of the file,
+  separated from the first declaration by a blank line, documents the module;
+  one written directly above a declaration documents that declaration. The text is
+  compile-time metadata: the bytecode does not carry it, so a program with or
+  without doc comments produces the same image.
 - **`oskel --docs-json` and `oskelc --docs-json`.** A front-end query that
   parses one module and writes its documentation model as JSON (format version
   1), with no lowering and no binary. `-o` writes it to a file.
+- **Standard library documentation.** Every `std` module carries a module doc,
+  every class a class doc, and the core modules (`math`, `strings`,
+  `collections`, `bytes`, `json`, `datetime`, `regex`, `url`, `net`, `log`,
+  `cli`, `test`, `fs`, `path`, `io`, `mem`, `thread`, `semver`, `uuid`,
+  `rand`, `hash`, `stats`, `toml`, `sql`, `database`, `sqlite`, `http`, `csv`,
+  `ini`, `decimal`, `ffi`, `glob`, `terminal`, `os.process`, `sys`)
+  document each public function, method and field.
 - **`oskeldoc`.** The documentation generator, written in Oskel and run on the
   VM by a small launcher, like `oskelp`. It renders the model to Markdown (the
   default), to a semantic HTML page (`--format html`: `<section>` per kind, the
   tags as `<dl>` lists, no frames or layout tables) or back to JSON, writes one
   page per module plus an `index.md`/`index.html` with `--out`, and reports a
   `@param` that names no parameter or a `@return` on a void function
-  (`--strict` turns that into a failure). It ships in every package beside
-  `oskelp`.
+  (`--strict` turns that into a failure). Private names (a leading `_`) stay
+  out of the rendered page but remain in the JSON. It ships in every package
+  beside `oskelp`.
 - **The fourth widget batch example.** `examples/ui/widgets_batch4.oskl` closes
   the visual coverage of the widget set: a `MenuBar`, a `Slider` and a
   `DoubleSlider`, a `Rating`, a `Tabs` strip, a success `Alert`, a `Pagination`,
@@ -87,6 +105,16 @@ may change between minor versions.
   `StringReader.readUntil(delimiter)`; all pure Oskel, so the VM, the AOT
   binary and WebAssembly agree.
 
+- **`std.compress`, DEFLATE/zlib/gzip.** `inflate` reads every RFC 1951 block
+  kind (stored, fixed and dynamic Huffman, with the LZ77 window);
+  `zlibDecode`/`gzipDecode` verify the Adler-32 / CRC-32 and size trailers, and
+  `zlibEncode`/`gzipEncode` write valid stored-block streams; `isZlib`,
+  `isGzip` and `adler32` complete the module.
+
+- **`std.http.client` decodes compressed replies.** A `Content-Encoding:
+  gzip`/`x-gzip`/`deflate` body is decoded before the `Response` is returned
+  (a chunked one is de-chunked as bytes first), and the field becomes
+  `identity` with a rewritten `Content-Length`.
 - **`std.date.Date`, the civil date as a class.** `Date(year, month, day)`
   with `iso`/`format`, `addDays`/`addMonths`/`addYears`,
   `weekday`/`weekdayName`/`monthName`/`dayOfYear`, `isoWeek`/`isoWeekYear`,

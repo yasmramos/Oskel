@@ -39,9 +39,30 @@ void testBlockDocStripsTheGutter() {
 }
 
 void testOnlyTheLastCommentDocuments() {
-  assert(firstDoc("/** Doc. */\n// note\nfn f() {}\n").empty());
+  // The leading doc is the module doc, so an ordinary comment before the first
+  // token does not clear it.
+  assert(firstDoc("/** Doc. */\n// note\nfn f() {}\n") == "Doc.");
   assert(firstDoc("/** Doc. */\nfn f() {}\n") == "Doc.");
   assert(firstDoc("/** Doc. */\n\nfn f() {}\n") == "Doc.");
+}
+
+void testLaterDocIsClearedByAnOrdinaryComment() {
+  const std::string source = "fn a() {}\n/** Doc. */\n// note\nfn f() {}\n";
+  Parser parser(lex(source), "docs_test.oskl");
+  const StmtPtr program = parser.parseProgram();
+  const auto* block = std::get_if<BlockStmt>(&program->node);
+  assert(block != nullptr);
+  bool sawF = false;
+  for (const StmtPtr& child : block->stmts) {
+    if (!child) continue;
+    if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
+      if (fn->name == "f") {
+        sawF = true;
+        assert(fn->doc.text.empty());
+      }
+    }
+  }
+  assert(sawF);
 }
 
 void testEmptyAndFourSlashAreOrdinaryComments() {
@@ -57,6 +78,7 @@ void testTrailingCommentIsNotADoc() {
 void testDocsAttachToDeclarations() {
   const std::string source =
       "/// Module doc.\n"
+      "\n"
       "import std.math;\n"
       "\n"
       "/** A point. */\n"
@@ -108,7 +130,8 @@ void testDocsAttachToDeclarations() {
     if (!child) continue;
     if (const auto* import = std::get_if<ImportStmt>(&child->node)) {
       sawImport = true;
-      assert(import->doc.text == "Module doc.");
+      // The leading doc documents the module, so it is not also the import's.
+      assert(import->doc.text.empty());
     } else if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
       if (fn->isClassConstructor && fn->classInfo) {
         sawClass = true;
@@ -145,6 +168,7 @@ void testDocsAttachToDeclarations() {
     }
   }
   assert(sawClass && sawAdd && sawPair && sawColor && sawImport);
+  assert(parser.moduleDoc().text == "Module doc.");
 
   const auto interfaces = parser.declaredInterfaces();
   assert(interfaces.count("Shape") == 1);
@@ -165,7 +189,8 @@ void testDocsJsonCarriesTheModel() {
       "fn add(a: int): int { return a; }\n";
   Parser parser(lex(source), "docs_test.oskl");
   const StmtPtr program = parser.parseProgram();
-  const std::string json = docsJson("docs_test.oskl", *program, parser.declaredInterfaces());
+  const std::string json =
+      docsJson("docs_test.oskl", *program, parser.declaredInterfaces(), parser.moduleDoc());
   assert(json.find("\"formatVersion\": 1") != std::string::npos);
   assert(json.find("\"moduleDoc\": \"Module doc.\"") != std::string::npos);
   assert(json.find("\"kind\": \"class\"") != std::string::npos);
@@ -182,7 +207,8 @@ void testDocsJsonEscapesText() {
   const std::string source = "/// A \"quoted\" line.\nfn f() {}\n";
   Parser parser(lex(source), "docs_test.oskl");
   const StmtPtr program = parser.parseProgram();
-  const std::string json = docsJson("docs_test.oskl", *program, parser.declaredInterfaces());
+  const std::string json =
+      docsJson("docs_test.oskl", *program, parser.declaredInterfaces(), parser.moduleDoc());
   assert(json.find("A \\\"quoted\\\" line.") != std::string::npos);
 }
 
@@ -193,6 +219,7 @@ int main() {
   testLineDocStopsAtABlankLine();
   testBlockDocStripsTheGutter();
   testOnlyTheLastCommentDocuments();
+  testLaterDocIsClearedByAnOrdinaryComment();
   testEmptyAndFourSlashAreOrdinaryComments();
   testTrailingCommentIsNotADoc();
   testDocsAttachToDeclarations();
