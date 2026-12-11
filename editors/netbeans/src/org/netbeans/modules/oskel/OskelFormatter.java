@@ -54,7 +54,8 @@ public final class OskelFormatter {
      */
     public static String format(File compiler, File dir, String text, String displayName)
             throws FormatException {
-        ProcessBuilder builder = new ProcessBuilder(compiler.getPath(), "fmt", "-");
+        ProcessBuilder builder = new ProcessBuilder(
+                OskelCompiler.executable(compiler, dir).getPath(), "fmt", "-");
         if (dir != null) {
             builder.directory(dir);
         }
