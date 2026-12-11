@@ -498,9 +498,21 @@ previous one.
   and a pattern after a catch-all is rejected. It compiles to the existing
   `EQ`/`IN`/`GETTABLE`/`LT`/`JMP` opcodes plus the `type`/`len`/`$slice`
   builtins, so it adds no opcode and runs identically on the VM, the AOT backend
-  and WebAssembly. `match` is a keyword, so the standard library's matchers are
+  and WebAssembly. The same node in **expression** position (`return match (...)`,
+  `let x = match (...)`, an argument) answers the expression of its first
+  matching arm instead of running a block; `MatchArm` carries the `body` of the
+  statement form and the `value` of the expression form, and the two forms share
+  `checkMatchArms`/`checkMatchExhaustive`, the narrowing and the code layout
+  (`compileMatch` / `compileMatchExpr`). A `{ ... }` in an expression arm is a map
+  literal, so a block written there is reported by `looksLikeBlock` rather than by
+  the map grammar. The suspension analysis (`exprContainsAsync` /
+  `exprContainsSuspension`) walks the new node, and its `else` is now a
+  `static_assert`: an expression that hides an `await` used to leave the body
+  unsplit, and the arm's registers were clobbered on resume.
+  `match` is a keyword, so the standard library's matchers are
   now `std.glob.matches` and `std.regex.matches`. See `docs/language.md`
-  §6.10.1, `tests/149_match.oskl` and `tests/errors/match_*.oskl`.
+  §6.10.1, `tests/149_match.oskl`, `tests/150_match_expr.oskl` and
+  `tests/errors/match_*.oskl`.
 - **`native fn`** for internal FFI (stdlib in Oskel) — **done**: a bodyless,
   module-level declaration (`native fn sqrt(x: float): float;`) that binds a
   name to a function the host provides. It emits no bytecode and adds no
@@ -3271,7 +3283,7 @@ Phase 9: ✅ completed (the scalar core, arrays/maps, the array/string/map/range
 Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `class ... implements`, imported interfaces, and `extends`/`super`; see the sections above)
 Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF and PE images, the embedded runtime with every builtin it can back without the host, bare metal, and FFI in the hosted link mode -- scalars, `cstring`/`ptr`, a struct by value in both ABI classes, a callback with a struct parameter or return, and a C variadic, on Linux, macOS x86-64 and Windows; callback stubs are pooled in shared executable pages (7f.16); a struct in a variadic's fixed prefix is accepted by both engines, and a prefix that spills to the stack is rejected with a dedicated message, pinned by `tests/errors/variadic_prefix_spill.oskl`, BACKLOG §6 item 45)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-6 done: integer and float/double leaf protos with constant folding, strength reduction, compare-branch fusion, web-based register allocation with copy coalescing and hot-call tiering)
-Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d done for x86-64 (`-r`, ad-hoc signature and `LC_FUNCTION_STARTS`; ARM64 has the encoder, the container, the runtime prelude/entry and the scalar lowering with `print`, and closures/collections/float remain); 10.5 closes the library object into a shared library through the host C compiler (`--emit-shared`; the own linker has no `ET_DYN` yet) and writes its C header (`--emit-header`))
+Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d done for x86-64 (`-r`, ad-hoc signature and `LC_FUNCTION_STARTS`; ARM64 has the encoder, the container, the runtime prelude/entry, the scalar lowering with `print`, and functions and captures; collections/float remain); 10.5 closes the library object into a shared library through the host C compiler (`--emit-shared`; the own linker has no `ET_DYN` yet and writes its C header (`--emit-header`))
 Phase 13: ✅ completed (13.1: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v9 round trip; 13.2 adds the 32-bit sub-registers, 13.3 the 16-bit and low-byte sub-registers, 13.4 the high-byte registers, 13.5 the XMM registers and scalar double arithmetic, 13.6 explicit memory widths, 13.7 floating-point parameters/returns and 13.8 struct/callback parameters plus a C variadic; labels/branches and indexed memory operands landed)
 Phase 14: ✅ completed (14.1 `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; 14.2 `Reader`/`Writer` cursors and the `f32`/`f64` bit-cast accessors; 14.3 borrowed pointers for C writes)
 Phase 15: ✅ completed (15.1 real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; 15.2b hosted AOT `Mutex`; 15.2c hosted AOT `Channel`; 15.3 `Atomic`/`Condition`/`RwLock`/`thread.scope`; freestanding/WASM reject the module cleanly)

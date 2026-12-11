@@ -1,0 +1,12 @@
+// expect-exit: 65
+// expect-message: is not exhaustive
+// An expression has to answer a value, so the same exhaustiveness rule as the
+// statement form applies: without a `default` a subject that is not a union
+// (or bool/enum) leaves the expression with nothing to answer.
+
+fn describe(n: int): string {
+  return match (n) {
+    case 1: "one";
+  };
+}
+print(describe(1));

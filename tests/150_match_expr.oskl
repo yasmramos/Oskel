@@ -1,0 +1,164 @@
+// PHASE 6.10.1: `match` in expression position.
+//
+// The same construct answers a value where one is expected (`return`, a `let`,
+// a call argument), so a union has a consumer at a call site without a
+// temporary and a `default`. Each arm is an expression instead of a block, and
+// the first arm whose pattern matches (and whose guard is true) produces the
+// value of the whole `match`. The exhaustiveness rule still applies: the
+// compiler has to prove that some arm always answers.
+//
+// The tests are existing opcodes plus the `type`/`len`/`$slice` builtins, so
+// this file runs identically on the VM, in a compiled image and in WebAssembly.
+
+enum Color { RED, GREEN, BLUE }
+struct Point { x: int; y: int; }
+
+// Literals, or-patterns, ranges, types, guards and the error binding, with the
+// subject narrowed in each arm.
+fn classify(value: int | string | error): string {
+  return match (value) {
+    case 0: "zero";
+    case 1 | 2: "small";
+    case 3..=5: "few";
+    case int: "int:" + str(value + 1);
+    case string if len(value) > 3: "long:" + value;
+    case string: "short:" + value;
+    case error(e): "error:" + e.message;
+  };
+}
+assertEq(classify(0), "zero");
+assertEq(classify(2), "small");
+assertEq(classify(4), "few");
+assertEq(classify(9), "int:10");
+assertEq(classify("hi"), "short:hi");
+assertEq(classify("hello"), "long:hello");
+assertEq(classify(error("boom")), "error:boom");
+
+// A bound value, a declared type and the `default` arm.
+fn doubled(n: int): int {
+  let out: int = match (n) {
+    case 0: 0;
+    default: n * 2;
+  };
+  return out;
+}
+assertEq(doubled(0), 0);
+assertEq(doubled(21), 42);
+
+// Argument position, and a match nested inside an arm.
+fn twice(n: int): int { return n * 2; }
+assertEq(twice(match (3) { case 3: 4; default: 0; }), 8);
+fn graded(n: int): string {
+  return match (n) {
+    case 0: match (n + 1) { case 1: "zero"; default: "?"; };
+    default: "some";
+  };
+}
+assertEq(graded(0), "zero");
+assertEq(graded(5), "some");
+
+// Guards fall through to the next arm, which is how an arm narrows further.
+fn signOf(n: int): string {
+  return match (n) {
+    case int if n > 0: "positive";
+    case int if n < 0: "negative";
+    case int: "zero";
+  };
+}
+assertEq(signOf(5), "positive");
+assertEq(signOf(-5), "negative");
+assertEq(signOf(0), "zero");
+
+// Array and struct patterns, `...rest` and a map literal as an arm.
+fn shapeOf(v: int | string | array | map): string {
+  return match (v) {
+    case [first, ...rest]: "array:" + str(first) + "/" + str(len(rest));
+    case map: "map";
+    case int: "int";
+    default: "other";
+  };
+}
+assertEq(shapeOf([7, 8, 9]), "array:7/2");
+assertEq(shapeOf({kind: "circle"}), "map");
+assertEq(shapeOf(1), "int");
+assertEq(shapeOf("s"), "other");
+fn total(p: any): int {
+  return match (p) {
+    case Point { x, y }: x + y;
+    case [a, b]: a + b;
+    default: -1;
+  };
+}
+assertEq(total(Point { x: 3, y: 4 }), 7);
+assertEq(total([5, 6]), 11);
+assertEq(total("nope"), -1);
+
+// A map literal answers a value, including the empty one.
+fn lookup(n: int): map {
+  return match (n) {
+    case 0: {zero: true};
+    case 1: {};
+    default: {other: true};
+  };
+}
+assertEq(lookup(0).zero, true);
+assertEq(len(lookup(1)), 0);
+assertEq(lookup(9).other, true);
+
+// Enum and bool subjects.
+fn colorName(c: Color): string {
+  return match (c) {
+    case RED: "red";
+    case GREEN: "green";
+    case BLUE: "blue";
+  };
+}
+assertEq(colorName(Color.GREEN), "green");
+fn flipped(b: bool): bool {
+  return match (b) {
+    case true: false;
+    case false: true;
+  };
+}
+assertEq(flipped(true), false);
+
+// A `let` binding pattern and the wildcard.
+fn typeOf(v: int | string): string {
+  return match (v) {
+    case let other: type(other);
+  };
+}
+assertEq(typeOf(1), "int");
+assertEq(typeOf("s"), "string");
+
+// Inside a loop body the value is recomputed each turn.
+var acc = 0;
+for i in 0..5 {
+  acc = acc + match (i) { case 0: 10; default: i; };
+}
+assertEq(acc, 20);
+
+// A suspension inside an arm makes the whole body a state machine: the
+// analysis behind that decision walks expressions, so a `match` must be part
+// of it or the arm's registers are clobbered on resume.
+async fn tenfold(n: int): int { return n * 10; }
+async fn pick(n: int): int {
+  return match (n) {
+    case 0: await tenfold(1);
+    default: await tenfold(n);
+  };
+}
+let first = pick(0);
+assertEq(await first, 10);
+let second = pick(3);
+assertEq(await second, 30);
+async fn readError(v: int | error): string {
+  return match (v) {
+    case error(e): "err:" + e.message;
+    case int: "int";
+  };
+}
+let failed = readError(error("boom"));
+assertEq(await failed, "err:boom");
+
+print("match expr ok");

@@ -346,17 +346,17 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     the container, the runtime prelude/entry and the scalar lowering are in the
     tree (`arm64::lowerArm64Program` emits the helpers, `oskel_call`, `print`,
     the globals table and `main`; `arm64_runtime_test` runs a hello, an
-    arithmetic, a loop, a bool/nil/branch and a functions fixture on an arm64
-    macOS host). Top-level functions now lower: a `CLOSURE` in the root chunk
-    builds the 32-byte `AotClosure` header in a reserved area of the root
-    frame, the callee checks its arity and binds its parameters from the
-    caller's argument window, and recursion, mutual recursion, function values
-    and early `return`s work. `==`/`!=` are total over int, bool, nil and
-    string. Still open: closures over captured locals (a nested function), the
-    variadic tail, collections, float/double arithmetic and printing, `str`/
-    `repr` of a function, and the `, got N` suffix on the arity message, so the
-    `aarch64-macos-aapcs64` target still fails with a dedicated message
-    (exit 65, no output).
+    arithmetic, a loop, a bool/nil/branch, a functions and a captures fixture on
+    an arm64 macOS host). Functions now lower: a `CLOSURE` builds the 32-byte
+    `AotClosure` header plus one cell pointer per captured local on the heap,
+    the callee checks its arity and binds its parameters from the caller's
+    argument window, and recursion, mutual recursion, function values, early
+    `return`s and captures (a nested function reading and writing a parent's
+    local through a shared cell) work. `==`/`!=` are total over int, bool, nil,
+    string and function identity. Still open: the variadic tail, collections,
+    float/double arithmetic and printing, `str`/`repr` of a function, and the
+    `, got N` suffix on the arity message, so the `aarch64-macos-aapcs64` target
+    still fails with a dedicated message (exit 65, no output).
 
 32. **[P1]** `async`/`await` has a scheduler (PHASE 11.2.2), a resumable
     state-machine splitter (PHASE 11.2.3a/11.2.3b) and a top-level `await`

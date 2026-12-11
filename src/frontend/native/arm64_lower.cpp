@@ -4,6 +4,7 @@
 #include <cstring>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -70,6 +71,8 @@ struct Runtime {
   Encoder::Label exit;
   Encoder::Label fail;
   Encoder::Label call;
+  Encoder::Label closure;  // AotClosure* oskel_closure(void* code, long arity, long upvalueCount)
+  Encoder::Label cellNew;  // AotValue* oskel_cell_new(AotValue v)
   Encoder::Label add;
   Encoder::Label sub;
   Encoder::Label mul;
@@ -100,28 +103,25 @@ struct Plan {
 };
 
 // The stack frame a proto runs in: the register file at x19, the locals at x20
-// and, for the root chunk only, a closure area after the locals. A closure is
-// the 32-byte `AotClosure` header with no captured cells, so every `CLOSURE` in
-// the root owns a fixed slot and the area is reserved once.
+// and, for a function, the `AotClosure*` it was entered with (the `self` slot)
+// after the locals. A local a direct child captures holds a cell pointer
+// instead of an inline `AotValue`, shared with every closure that captured it.
 struct Frame {
   bool isRoot = true;
   int registers = 0;
   int localCount = 0;
   std::uint32_t fileBytes = 0;
   std::uint32_t localsBytes = 0;
-  std::uint32_t closureBytes = 0;
+  std::uint32_t selfOffset = 0;
   std::uint32_t frameBytes = 0;
-  std::uint32_t closureAreaOffset = 0;
+  std::unordered_set<int> capturedSlots;
   const std::vector<Encoder::Label>* childLabels = nullptr;
   const std::vector<const Bytecode*>* children = nullptr;
-  const std::unordered_map<std::size_t, int>* closureSlots = nullptr;
   const Message* arity = nullptr;
 };
 
 Frame frameFor(const Bytecode& proto, bool isRoot, const std::vector<Encoder::Label>* childLabels,
-               const std::vector<const Bytecode*>* children,
-               const std::unordered_map<std::size_t, int>* closureSlots, std::size_t closureCount,
-               const Message* arity) {
+               const std::vector<const Bytecode*>* children, const Message* arity) {
   Frame frame;
   frame.isRoot = isRoot;
   frame.registers = proto.frameRegisters();
@@ -139,14 +139,22 @@ Frame frameFor(const Bytecode& proto, bool isRoot, const std::vector<Encoder::La
   if (frame.localCount > kMaxFileRegisters + 1) {
     throw LoweringError("arm64: too many locals for the frame");
   }
+  if (children != nullptr) {
+    for (const Bytecode* child : *children) {
+      for (const UpvalDesc& up : child->upvalues) {
+        if (up.boxed) {
+          throw LoweringError("arm64: boxed upvalues are not lowered yet");
+        }
+        if (up.inParentLocal) frame.capturedSlots.insert(up.index);
+      }
+    }
+  }
   frame.fileBytes = static_cast<std::uint32_t>(16 * frame.registers);
   frame.localsBytes = static_cast<std::uint32_t>(16 * frame.localCount);
-  frame.closureBytes = static_cast<std::uint32_t>(32 * closureCount);
-  frame.frameBytes = frame.fileBytes + frame.localsBytes + frame.closureBytes;
-  frame.closureAreaOffset = frame.fileBytes + frame.localsBytes;
+  frame.selfOffset = frame.fileBytes + frame.localsBytes;
+  frame.frameBytes = frame.fileBytes + frame.localsBytes + (isRoot ? 0u : 16u);
   frame.childLabels = childLabels;
   frame.children = children;
-  frame.closureSlots = closureSlots;
   frame.arity = arity;
   return frame;
 }
@@ -642,6 +650,11 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         e.strUoff(10, 20, static_cast<std::uint32_t>(16 * i + 8));
       }
     }
+    if (!frame.isRoot) {
+      // The callee was entered with its `AotClosure*` in x2; `GETUPVAL`,
+      // `SETUPVAL` and a nested `CLOSURE` read the captured cells through it.
+      e.strUoff(2, kRegFileBase, frame.selfOffset);
+    }
   }
 
   // A function receives its arguments in R0..R(n-1), exactly the layout the
@@ -877,17 +890,41 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         break;
       }
       case OpCode::DECLLOCAL:
-      case OpCode::SETLOCAL:
+      case OpCode::SETLOCAL: {
+        const bool captured = frame.capturedSlots.count(ins.b) != 0;
         e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
         e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
-        e.strUoff(0, 20, static_cast<std::uint32_t>(16 * ins.b));
-        e.strUoff(1, 20, static_cast<std::uint32_t>(16 * ins.b + 8));
+        if (captured) {
+          if (ins.op == OpCode::DECLLOCAL) {
+            // A captured local lives in a 16-byte cell shared with its
+            // closures; the slot holds the cell pointer.
+            const Runtime& rt = requireRuntime();
+            e.bl(rt.cellNew);
+            e.strUoff(0, 20, static_cast<std::uint32_t>(16 * ins.b));
+          } else {
+            e.ldrUoff(9, 20, static_cast<std::uint32_t>(16 * ins.b));
+            e.strUoff(0, 9, 0);
+            e.strUoff(1, 9, 8);
+          }
+        } else {
+          e.strUoff(0, 20, static_cast<std::uint32_t>(16 * ins.b));
+          e.strUoff(1, 20, static_cast<std::uint32_t>(16 * ins.b + 8));
+        }
         break;
-      case OpCode::GETLOCAL:
-        e.ldrUoff(0, 20, static_cast<std::uint32_t>(16 * ins.b));
-        e.ldrUoff(1, 20, static_cast<std::uint32_t>(16 * ins.b + 8));
+      }
+      case OpCode::GETLOCAL: {
+        const bool captured = frame.capturedSlots.count(ins.b) != 0;
+        if (captured) {
+          e.ldrUoff(9, 20, static_cast<std::uint32_t>(16 * ins.b));
+          e.ldrUoff(0, 9, 0);
+          e.ldrUoff(1, 9, 8);
+        } else {
+          e.ldrUoff(0, 20, static_cast<std::uint32_t>(16 * ins.b));
+          e.ldrUoff(1, 20, static_cast<std::uint32_t>(16 * ins.b + 8));
+        }
         emitStore(e, ins.a, 0, 1);
         break;
+      }
       case OpCode::CALL: {
         const Runtime& rt = requireRuntime();
         e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
@@ -907,39 +944,57 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
       case OpCode::ARENA_RELEASE:
         break;
       case OpCode::CLOSURE: {
-        if (!frame.isRoot || frame.childLabels == nullptr || frame.children == nullptr ||
-            frame.closureSlots == nullptr) {
-          throw LoweringError("arm64: nested functions are not lowered yet");
+        const Runtime& rt = requireRuntime();
+        if (frame.childLabels == nullptr || frame.children == nullptr) {
+          throw LoweringError("arm64: CLOSURE has no child labels");
         }
         if (ins.b < 0 || static_cast<std::size_t>(ins.b) >= frame.childLabels->size()) {
           throw LoweringError("arm64: CLOSURE child index " + std::to_string(ins.b) +
                               " is out of range");
         }
         const Bytecode& child = *(*frame.children)[static_cast<std::size_t>(ins.b)];
-        if (!child.upvalues.empty()) {
-          throw LoweringError("arm64: closures over captured locals are not lowered yet");
+        e.adr(0, (*frame.childLabels)[static_cast<std::size_t>(ins.b)]);
+        e.movImm64(1, static_cast<std::uint64_t>(child.numParams));
+        e.movImm64(2, static_cast<std::uint64_t>(child.upvalues.size()));
+        e.bl(rt.closure);
+        e.movReg(11, 0);  // the closure object; it survives the cell loads
+        for (std::size_t u = 0; u < child.upvalues.size(); ++u) {
+          const UpvalDesc& up = child.upvalues[u];
+          if (up.inParentLocal) {
+            e.ldrUoff(9, 20, static_cast<std::uint32_t>(16 * up.index));
+          } else {
+            if (frame.isRoot) {
+              throw LoweringError("arm64: the root chunk cannot re-export an upvalue");
+            }
+            e.ldrUoff(9, kRegFileBase, frame.selfOffset);
+            e.ldrUoff(9, 9, static_cast<std::uint32_t>(32 + 8 * up.index));
+          }
+          e.strUoff(9, 11, static_cast<std::uint32_t>(32 + 8 * u));
         }
-        const auto slotIt = frame.closureSlots->find(i);
-        if (slotIt == frame.closureSlots->end()) {
-          throw LoweringError("arm64: CLOSURE has no closure-area slot");
-        }
-        const std::uint32_t offset =
-            frame.closureAreaOffset + static_cast<std::uint32_t>(32 * slotIt->second);
-        addConstant(e, 9, kRegFileBase, offset);
-        e.adr(10, (*frame.childLabels)[static_cast<std::size_t>(ins.b)]);
-        e.strUoff(10, 9, 0);
-        e.movz(10, static_cast<std::uint16_t>(child.numParams));
-        e.strUoff(10, 9, 8);
-        e.movz(10, 0);
-        e.strUoff(10, 9, 16);
-        e.strUoff(10, 9, 24);
-        e.movz(10, static_cast<std::uint16_t>(kTagFunc));
-        emitStore(e, ins.a, 10, 9);
+        e.movz(1, static_cast<std::uint16_t>(kTagFunc));
+        e.movReg(0, 11);
+        emitStore(e, ins.a, 1, 0);
         break;
       }
-      case OpCode::GETUPVAL:
-      case OpCode::SETUPVAL:
-        throw LoweringError("arm64: closures over captured locals are not lowered yet");
+      case OpCode::GETUPVAL: {
+        if (frame.isRoot) throw LoweringError("arm64: the root chunk has no upvalues");
+        e.ldrUoff(9, kRegFileBase, frame.selfOffset);
+        e.ldrUoff(9, 9, static_cast<std::uint32_t>(32 + 8 * ins.b));
+        e.ldrUoff(0, 9, 0);
+        e.ldrUoff(1, 9, 8);
+        emitStore(e, ins.a, 0, 1);
+        break;
+      }
+      case OpCode::SETUPVAL: {
+        if (frame.isRoot) throw LoweringError("arm64: the root chunk has no upvalues");
+        e.ldrUoff(9, kRegFileBase, frame.selfOffset);
+        e.ldrUoff(9, 9, static_cast<std::uint32_t>(32 + 8 * ins.b));
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
+        e.strUoff(0, 9, 0);
+        e.strUoff(1, 9, 8);
+        break;
+      }
       case OpCode::RETURN:
         if (frame.isRoot) {
           e.movz(0, 0);
@@ -968,6 +1023,67 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
   e.movz(0, 0);
   if (!frame.isRoot) e.movz(1, 0);
   emitEpilogue();
+}
+
+// `AotClosure* oskel_closure(void* code, long arity, long upvalueCount)`: the
+// header and the capture slots live in the host heap (`malloc`), because a
+// closure may outlive the frame that built it. `display` stays nil until
+// `str`/`repr` of a function lands.
+std::size_t emitClosure(Encoder& e, Encoder::Label label) {
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.movReg(19, 0);  // code
+  e.movReg(20, 1);  // arity
+  e.movReg(21, 2);  // upvalueCount
+  e.lslImm(0, 2, 3);
+  e.addImm(0, 0, 32);
+  const std::size_t mallocCall = e.blExternal();
+  e.movReg(22, 0);
+  e.strUoff(19, 22, 0);
+  e.strUoff(20, 22, 8);
+  e.strUoff(21, 22, 16);
+  e.strUoff(31, 22, 24);
+  e.movz(9, 32);
+  e.movz(10, 0);
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(loop);
+  e.cmpReg(10, 21);
+  e.bCond(Encoder::Ge, done);
+  e.addReg(11, 22, 9);
+  e.strUoff(31, 11, 0);
+  e.addImm(9, 9, 8);
+  e.addImm(10, 10, 1);
+  e.b(loop);
+  e.bind(done);
+  e.movReg(0, 22);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  return mallocCall;
+}
+
+// `AotValue* oskel_cell_new(AotValue v)`: a 16-byte heap cell for a captured
+// local, shared with every closure that captures it.
+std::size_t emitCellNew(Encoder& e, Encoder::Label label) {
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.movReg(19, 0);
+  e.movReg(20, 1);
+  e.movz(0, 16);
+  const std::size_t mallocCall = e.blExternal();
+  e.strUoff(19, 0, 0);
+  e.strUoff(20, 0, 8);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  return mallocCall;
 }
 
 void collectGlobalsWalk(const Bytecode& proto, GlobalPlan& plan) {
@@ -1049,6 +1165,37 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
   e.ret();
 }
 
+// Lowers a proto and, recursively, every function nested in it. A child's
+// label is created before the parent body is lowered so a forward `CLOSURE`
+// resolves; the child is emitted after the parent, which keeps the root body
+// at the `program` label.
+void lowerProto(Encoder& e, const Bytecode& proto, const Plan& plan, bool isRoot,
+                const Message* arity) {
+  std::vector<Encoder::Label> childLabels(proto.children.size());
+  std::vector<const Bytecode*> children;
+  children.reserve(proto.children.size());
+  for (std::size_t i = 0; i < proto.children.size(); ++i) {
+    childLabels[i] = e.newLabel();
+    children.push_back(proto.children[i].get());
+  }
+  const Frame frame = frameFor(proto, isRoot, &childLabels, &children, arity);
+  std::vector<Encoder::Label> stringLabels(proto.constants.size());
+  Plan localPlan = plan;
+  localPlan.stringLabels = &stringLabels;
+  lowerBody(e, proto, localPlan, frame);
+  for (std::size_t i = 0; i < proto.children.size(); ++i) {
+    const Bytecode& child = *proto.children[i];
+    if (child.variadic) {
+      throw LoweringError("arm64: variadic functions are not lowered yet");
+    }
+    const std::string expected =
+        std::to_string(child.numParams) + (child.numParams == 1 ? " argument" : " arguments");
+    const Message childArity = addMessage(e, *plan.blobs, child.name + "() expects " + expected);
+    e.bind(childLabels[i]);
+    lowerProto(e, child, plan, false, &childArity);
+  }
+}
+
 }  // namespace
 
 std::vector<std::uint8_t> lowerArm64Chunk(const Bytecode& proto) {
@@ -1058,7 +1205,7 @@ std::vector<std::uint8_t> lowerArm64Chunk(const Bytecode& proto) {
   Plan plan;
   plan.stringLabels = &stringLabels;
   plan.blobs = &blobs;
-  const Frame frame = frameFor(proto, true, nullptr, nullptr, nullptr, 0, nullptr);
+  const Frame frame = frameFor(proto, true, nullptr, nullptr, nullptr);
   lowerBody(e, proto, plan, frame);
   emitBlobs(e, blobs);
   e.finalize();
@@ -1127,6 +1274,8 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   rt.exit = e.newLabel();
   rt.fail = e.newLabel();
   rt.call = e.newLabel();
+  rt.closure = e.newLabel();
+  rt.cellNew = e.newLabel();
   rt.add = e.newLabel();
   rt.sub = e.newLabel();
   rt.mul = e.newLabel();
@@ -1174,57 +1323,16 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   emitBnot(e, rt);
   emitCall(e, rt);
   emitPrint(e, rt, space, newline, trueText, falseText, nilText);
-
-  std::vector<Encoder::Label> childLabels(proto.children.size());
-  std::vector<const Bytecode*> children;
-  children.reserve(proto.children.size());
-  for (std::size_t i = 0; i < proto.children.size(); ++i) {
-    childLabels[i] = e.newLabel();
-    children.push_back(proto.children[i].get());
-  }
-  std::unordered_map<std::size_t, int> closureSlots;
-  int closureCount = 0;
-  for (std::size_t i = 0; i < proto.code.size(); ++i) {
-    if (proto.code[i].op == OpCode::CLOSURE) closureSlots[i] = closureCount++;
-  }
-  const Frame rootFrame = frameFor(proto, true, &childLabels, &children, &closureSlots,
-                                   static_cast<std::size_t>(closureCount), nullptr);
+  const std::size_t closureMalloc = emitClosure(e, rt.closure);
+  const std::size_t cellMalloc = emitCellNew(e, rt.cellNew);
 
   const Encoder::Label program = e.newLabel();
   e.bind(program);
-  std::vector<Encoder::Label> stringLabels(proto.constants.size());
   Plan plan;
   plan.rt = &rt;
   plan.globals = &globals.slot;
-  plan.stringLabels = &stringLabels;
   plan.blobs = &blobs;
-  lowerBody(e, proto, plan, rootFrame);
-
-  // Every direct child is a top-level function: it captures nothing, so its
-  // closure is a bare 32-byte header and its frame has no closure area. A
-  // nested function or a capture is rejected where it is encountered, so a
-  // program either lowers completely or fails with a dedicated message.
-  for (std::size_t i = 0; i < proto.children.size(); ++i) {
-    const Bytecode& child = *proto.children[i];
-    if (!child.upvalues.empty()) {
-      throw LoweringError("arm64: closures over captured locals are not lowered yet");
-    }
-    if (child.variadic) {
-      throw LoweringError("arm64: variadic functions are not lowered yet");
-    }
-    const std::string expected =
-        std::to_string(child.numParams) + (child.numParams == 1 ? " argument" : " arguments");
-    const Message arity = addMessage(e, blobs, child.name + "() expects " + expected);
-    const Frame childFrame = frameFor(child, false, nullptr, nullptr, nullptr, 0, &arity);
-    std::vector<Encoder::Label> childStrings(child.constants.size());
-    Plan childPlan;
-    childPlan.rt = &rt;
-    childPlan.globals = &globals.slot;
-    childPlan.stringLabels = &childStrings;
-    childPlan.blobs = &blobs;
-    e.bind(childLabels[i]);
-    lowerBody(e, child, childPlan, childFrame);
-  }
+  lowerProto(e, proto, plan, true, nullptr);
 
   const std::size_t mainOffset = e.offset();
   emitMain(e, globals, program, rt);
@@ -1239,6 +1347,8 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   image.externals = {
       ExternalRef{writeCall, "write", true, RelocKind::Branch26},
       ExternalRef{exitCall, "exit", true, RelocKind::Branch26},
+      ExternalRef{closureMalloc, "malloc", true, RelocKind::Branch26},
+      ExternalRef{cellMalloc, "malloc", true, RelocKind::Branch26},
   };
   return image;
 }

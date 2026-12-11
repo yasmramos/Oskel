@@ -2654,8 +2654,30 @@ fn describe(v: int | string | error): string {
 `match` dispatches on the **shape** of a value instead of on one equality test.
 The subject is evaluated once and the arms are tested in order; the first pattern
 that matches (and whose guard is true) runs, and control leaves the `match`.
-There is no fallthrough, exactly like `switch`. A `match` is a **statement**, not
-an expression: it has no value.
+There is no fallthrough, exactly like `switch`.
+
+`match` has two forms. As a **statement** each arm runs a `{ ... }` block and the
+construct has no value. Where a value is expected -- `return`, a `let`, an
+assignment, a call argument -- each arm is an **expression** instead, and the
+expression of the first matching arm is the value of the whole `match`:
+
+```oskel
+fn describe(v: int | string | error): string {
+  return match (v) {
+    case 0:                    "zero";
+    case 1 | 2:                "small";
+    case 3..=5:                "a few";
+    case int:                  "int " + str(v);      // v is an int here
+    case string if len(v) > 3: "long text";
+    case string:               "text";
+    case error(e):             "error: " + e.message;
+  };
+}
+```
+
+Both forms share the subject, the patterns, the guards, the narrowing and the
+exhaustiveness rule; only the body differs. In the expression form a `{ ... }` is
+a map literal, not a block -- the block spelling belongs to the statement form.
 
 | Pattern | Matches |
 | --- | --- |
@@ -2694,7 +2716,8 @@ The match must be **exhaustive**, and that is checked at compile time: a
 and `false` for a `bool`, or every alternative of a union (plus `nil` when it is
 nullable) covers it. Anything else is a compile error naming what is missing, so
 a value can never fall through silently. A pattern after a catch-all that has no
-guard is unreachable and is rejected too.
+guard is unreachable and is rejected too. In the expression form the same rule is
+what guarantees that an arm always answers.
 
 A **struct pattern** can only prove "is a map", because a struct is erased at run
 time (§4.6): `case Point { x, y }` matches any map with those fields (a missing
@@ -2705,8 +2728,9 @@ an integer (the compiler emits the type test), so `case 1..5` never raises on a
 string.
 
 The subject's own type is not changed by a `match`: if a value does not fit its
-declared type at run time, no arm matches and the statement does nothing, the
-same rule `switch` follows. Because the tests are built from `EQ`, `IN`,
+declared type at run time, no arm matches. The statement then does nothing, the
+same rule `switch` follows, and the expression form answers `nil` -- it still has
+to produce a value. Because the tests are built from `EQ`, `IN`,
 `GETTABLE`, `LT`, `JMP` and the `type`/`len`/`$slice` builtins, `match` adds no
 opcode and runs identically on the VM, a compiled binary and WebAssembly.
 
@@ -6220,7 +6244,7 @@ two.
 | `parameterCount(text)` | The highest index SQLite would assign. |
 | `bindNamed(text, values)` / `tryBindNamed(text, values)` | `{sql, params}` with every parameter rewritten to `?N`. |
 | `splitQualified(name)` / `quoteName(name)` | `["main", "people"]`; `"main"."people"`. |
-| `table(name)` | A fluent builder: `table("t").select("a", "b").where("x").eq(1).build()` answers `{sql, params}`; the column methods (`select`, `groupBy`, `returning`) are variadic. |
+| `table(name)` | A fluent builder: `table("t").select("a", "b").where("x").eq(1).build()` answers `{sql, params}`; the column methods (`select`, `groupBy`, `returning`) are variadic, and `whereExpr(sql)` starts a condition on an expression. |
 | `case_(alias)` | A searched `CASE` column: `case_("g").when("age").lt(18).then("minor").build()`. |
 | `select(options)` | `SELECT` from `{table, alias, join, with, columns, where, groupBy, having, orderBy, limit, offset, distinct}`. |
 | `insert({table, row})` / `insertMany({table, columns, rows})` | `INSERT` for one row or many. |

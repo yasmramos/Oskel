@@ -316,14 +316,16 @@ static void testProgram() {
   check(!helloImage.text.empty(), "the hello program lowers to code");
   check(helloImage.exports.size() == 1 && helloImage.exports[0].name == "main",
         "the hello program exports main");
-  check(helloImage.externals.size() == 2, "the hello program imports two libSystem symbols");
+  check(helloImage.externals.size() == 4, "the hello program imports four libSystem symbols");
   bool hasWrite = false;
   bool hasExit = false;
+  bool hasMalloc = false;
   for (const ExternalRef& ref : helloImage.externals) {
     if (ref.symbol == "write") hasWrite = true;
     if (ref.symbol == "exit") hasExit = true;
+    if (ref.symbol == "malloc") hasMalloc = true;
   }
-  check(hasWrite && hasExit, "the hello program imports write and exit");
+  check(hasWrite && hasExit && hasMalloc, "the hello program imports write, exit and malloc");
   const std::vector<std::uint8_t> helloExecutable = linkProgram(helloImage);
   check(read32(helloExecutable, 4) == 0x0100000Cu, "the hello image is arm64");
   check(read32(helloExecutable, 12) == 2u, "the hello image is MH_EXECUTE");
@@ -382,6 +384,41 @@ static void testProgram() {
   check(functionsImage.exports.size() == 1 && functionsImage.exports[0].name == "main",
         "the functions image exports main");
 
+  // Captures: a nested function reads and writes a local of its parent through
+  // a shared cell, a closure returned from its frame keeps the cell alive, and
+  // a grandchild re-exports the parent's upvalue.
+  const Bytecode captures = compileSource(
+      "fn counter(start) {\n"
+      "  var n = start;\n"
+      "  fn next() { n = n + 1; return n; }\n"
+      "  return next;\n"
+      "}\n"
+      "fn pair() {\n"
+      "  var v = 0;\n"
+      "  fn inc() { v = v + 1; }\n"
+      "  fn get() { return v; }\n"
+      "  inc(); inc();\n"
+      "  return get();\n"
+      "}\n"
+      "fn outer(x) {\n"
+      "  fn mid() {\n"
+      "    fn inner() { return x + 1; }\n"
+      "    return inner;\n"
+      "  }\n"
+      "  let f = mid();\n"
+      "  return f();\n"
+      "}\n"
+      "let c = counter(10);\n"
+      "print(c());\n"
+      "print(c());\n"
+      "let d = counter(100);\n"
+      "print(d());\n"
+      "print(pair());\n"
+      "print(outer(41));\n");
+  const arm64::Arm64Image capturesImage = arm64::lowerArm64Program(captures);
+  const std::vector<std::uint8_t> capturesExecutable = linkProgram(capturesImage);
+  check(read32(capturesExecutable, 12) == 2u, "the captures image is MH_EXECUTE");
+
   // A wrong arity is a run-time error the callee raises: `f` is a value, so the
   // compile-time call check cannot see it and the prologue's guard must.
   const Bytecode arity = compileSource(
@@ -400,6 +437,8 @@ static void testProgram() {
            "the scalar program prints bools, nil, division and a branch");
   runImage(functionsExecutable, "5\n55\n10\ntrue false\nhi\n25\ntrue false\n1 0\nfalse false\n",
            "the functions program calls, recurses and returns");
+  runImage(capturesExecutable, "11\n12\n101\n2\n42\n",
+           "the captures program shares cells and keeps a closure alive");
   runImageFailure(arityExecutable, 70, "add() expects 2 arguments",
                   "a wrong arity exits 70 with the function's message");
 #endif
@@ -415,10 +454,6 @@ static void testRefusals() {
       check(std::string(error.what()).find(needle) != std::string::npos, what);
     }
   };
-  expectError(
-      "fn outer(x) { fn inner() { return x; } return inner(); }\n"
-      "print(outer(1));\n",
-      "a nested function is refused", "nested functions");
   expectError(
       "fn f(a, rest...) { return a; }\n"
       "print(f(1, 2));\n",
