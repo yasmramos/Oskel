@@ -4040,8 +4040,13 @@ development VM and under `oskel build`.
 | `toEpoch(dt)` | Seconds since the epoch of the instant `dt` names (offset applied). |
 | `fromEpoch(seconds, offset)` | A `DateTime` at `offset` minutes from UTC for `seconds`. |
 | `toOffset(dt, offset)` / `toUtc(dt)` | The same instant at another offset. |
-| `addDays(d, n)` / `addMonths(d, n)` / `addSeconds(dt, n)` | Calendar arithmetic (`n` may be negative). |
+| `addDays(d, n)` / `addMonths(d, n)` / `addYears(d, n)` | Calendar arithmetic (`n` may be negative; a month/year clamp moves Feb 29 to Feb 28). |
+| `addSeconds(dt, n)` / `addMinutes(dt, n)` / `addHours(dt, n)` | Clock arithmetic on a `DateTime`. |
 | `daysBetween(a, b)` / `secondsBetween(a, b)` | `b - a`. |
+| `compare(a, b)` / `isBefore(a, b)` / `isAfter(a, b)` | Ordering by day (`Date`) or instant (`DateTime`). |
+| `isSameDay(a, b)` | Whether two values fall on the same civil day. |
+| `startOfDay(dt)` / `endOfDay(dt)` | Midnight / 23:59:59 at the same offset. |
+| `startOfMonth(d)` / `endOfMonth(d)` | The first / last day, keeping the time for a `DateTime`. |
 | `weekday(d)` / `weekdayName(d)` | 1 (Monday) to 7 (Sunday), and its name. |
 | `monthName(d)` | The month's full name. |
 | `dayOfYear(d)` | 1 through 366. |
@@ -4824,9 +4829,11 @@ input again. An IPv6 host keeps its brackets (`"[::1]"`).
 | `resolve(base, reference)` | RFC 3986 §5.2 relative resolution. |
 | `removeDotSegments(path)` | The `.`/`..` normalization alone. |
 | `encodeComponent` / `decodeComponent` | Percent-encoding (`%20` for a space). |
-| `encodePath` / `encodeQueryComponent` / `decodeQueryComponent` | The path form and the `application/x-www-form-urlencoded` form (`+` for a space). |
+| `encodePath` / `encodeQueryComponent` / `decodeQueryComponent` | The path form and the query form (`%20` for a space on encode, `+` decoded as a space). |
+| `encodeForm` / `decodeForm` | `application/x-www-form-urlencoded` both ways (`+` for a space on encode). |
 | `parseQuery` / `parseQueryMap` / `parseQueryAll` | The decoded `{name, value}` pairs, a last-value map, or a map of arrays. |
-| `queryGet` / `queryGetAll` / `buildQuery` | Lookup and construction. |
+| `queryGet` / `queryGetAll` / `buildQuery` | Lookup and construction; `buildQuery` takes `{name, value}` pairs or a map. |
+| `withQuery(url, pairs)` | A copy of the URL with its query replaced; the input is not modified. |
 | `origin(url)` / `isAbsolute(text)` | The scheme/authority part, and the scheme test. |
 | `defaultPort(url)` / `hostPort(url)` | The explicit port or the scheme's default, and the `host:port` text. |
 

@@ -20,6 +20,16 @@ may change between minor versions.
   `feed(text)`, `hasNext()`, `next()`, `close()` and `eof()`, so JSON Lines
   (NDJSON) is parsed one value at a time; a chunk may split a line anywhere and
   blank lines are skipped.
+- **`std.datetime` arithmetic and boundaries.** `addYears`, `addHours`,
+  `addMinutes`, `startOfDay`/`endOfDay`, `startOfMonth`/`endOfMonth` and
+  `compare`/`isBefore`/`isAfter`/`isSameDay`; `addYears` clamps Feb 29 to
+  Feb 28 and the month helpers keep the time for a `DateTime`.
+
+- **`std.url` form and query helpers.** `encodeForm`/`decodeForm`
+  (`application/x-www-form-urlencoded`, `+` for a space), `buildQuery` accepts
+  a map as well as `{name, value}` pairs, and `withQuery(url, pairs)` returns a
+  copy with the query replaced.
+
 - **Carousel.** `std.ui.Carousel` shows one slide at a time with `<`/`>`
   controls and an `n / total` label. `next()`, `previous()` and `goTo(i)` wrap
   in both directions, `current()`, `count()` and `index` read it, and
