@@ -1,6 +1,8 @@
-// Project preparation: resolve the graph, write or verify `oskel.lock`,
-// materialise the dependencies under `.oskel/deps`, and run the compiler with
-// the two hooks it reads from the environment.
+/**
+ * Project preparation: resolve the graph, write or verify `oskel.lock`,
+ * materialise the dependencies under `.oskel/deps`, and run the compiler with
+ * the two hooks it reads from the environment.
+ */
 
 import std.fs;
 import std.fs.dir as dirs;
@@ -13,16 +15,19 @@ import oskelp.manifest as manifest;
 import oskelp.resolve as resolve;
 import oskelp.workspace as workspace;
 
+/** True on Windows. */
 fn isWindows(): bool {
   return platform() == "windows";
 }
 
+/** Returns the executable suffix of the host. */
 fn executableSuffix(): string {
   return isWindows() ? ".exe" : "";
 }
 
 // The two variables the compiler reads: `<project>/src` is the module root and
 // `.oskel/deps` holds the dependencies, one directory per package.
+/** Returns the compiler environment with the module hooks. */
 fn environment(project: map, depsDir: string): map {
   return {"OSKEL_MODULE_ROOT": path.join(project.dir, "src"), "OSKEL_PACKAGES": depsDir};
 }
@@ -34,6 +39,7 @@ fn _sortedKeys(table: map): array {
 // Runs `program` with `environment` set for it and `cwd` as its directory.
 // Oskel has no `setenv`, so the variables travel on the shell command line --
 // `VAR=value cmd` under POSIX and `set "VAR=value" && cmd` under cmd.exe.
+/** Runs `program` and returns its exit code. */
 fn run(program: string, arguments: array, environment: map, cwd: string): int {
   let previous = dirs.currentDir();
   if (cwd != "" && cwd != previous) {
@@ -80,6 +86,7 @@ fn _pathEntries(): array {
 
 // `$OSKEL`/`$OSKELC` win, then `PATH`. A program built with the AOT backend
 // cannot read its own argv[0], so there is no "beside me" probe.
+/** Finds `name` beside the executable or on `PATH`. */
 fn findTool(name: string): string {
   let override = name == "oskelc" ? process.env("OSKELC") : process.env("OSKEL");
   if (override != "") {
@@ -99,6 +106,7 @@ fn findTool(name: string): string {
 
 // The compiler and the subcommand that builds: `oskelc` takes the file
 // directly, while the development engine spells it `oskel build`.
+/** Returns the compiler command and its path. */
 fn compiler(): map {
   let host = findTool("oskelc");
   if (host != "") {
@@ -111,6 +119,7 @@ fn compiler(): map {
   return {ok: false, error: "cannot find 'oskelc' or 'oskel'; set $OSKELC or $OSKEL"};
 }
 
+/** Returns the output path of `name` for `target`. */
 fn targetBinary(root: string, name: string, target: string): string {
   // A named target decides the executable format; only the host fallback uses
   // this machine's convention.
@@ -148,6 +157,7 @@ fn _materialize(depsDir: string, resolution: map): map {
 
 // Refreshes `.oskel/deps` from a resolution the caller already computed. A
 // workspace keeps one directory for every member.
+/** Copies the resolved packages under `.oskel/deps`. */
 fn materialize(project: map, resolution: map): map {
   return _materialize(path.join(project.rootDir, ".oskel/deps"), resolution);
 }
@@ -158,6 +168,7 @@ fn _samePath(left: string, right: string): bool {
 
 // `--locked`: the lockfile must describe exactly what the manifest resolves to.
 // Path sources are relative to the workspace root, where `oskel.lock` lives.
+/** Verifies `pins` against `resolution`. */
 fn verifyLock(rootDir: string, resolution: map, pins: map): map {
   let expected = lockfile.packagesOf(resolution);
   for name in expected.keys().sorted() {
@@ -205,6 +216,7 @@ fn verifyLock(rootDir: string, resolution: map, pins: map): map {
 // `.oskel/deps`, all at the workspace root. `metadata` passes false: it reads
 // the graph but must not create the dependency tree.
 // `{ok, error, exit, workspace, resolution, depsDir}`.
+/** Resolves, verifies the lock and materialises the dependencies. */
 fn prepare(manifestPath: string, locked: bool, materialize: bool): map {
   let loaded = workspace.load(manifestPath);
   if (!loaded.ok) {
@@ -256,6 +268,7 @@ fn prepare(manifestPath: string, locked: bool, materialize: bool): map {
 // Loads the workspace and resolves the graph without writing `oskel.lock` or
 // materialising anything: `tree` only reads. `{ok, error, exit, workspace,
 // resolution}`.
+/** Resolves the graph without writing anything. */
 fn resolveOnly(manifestPath: string): map {
   let loaded = workspace.load(manifestPath);
   if (!loaded.ok) {
@@ -276,6 +289,7 @@ fn resolveOnly(manifestPath: string): map {
 // Re-resolves with `overrides` in place, for `add`/`remove`: the edited
 // manifest is resolved before it is written, so a failed edit leaves the file
 // untouched. `{ok, error, exit, resolution}`.
+/** Resolves the graph with `overrides` applied. */
 fn resolveEdited(manifestPath: string, overrides: map): map {
   let loaded = workspace.load(manifestPath);
   if (!loaded.ok) {
@@ -303,6 +317,7 @@ fn resolveEdited(manifestPath: string, overrides: map): map {
 
 // Writes `oskel.lock` and refreshes `.oskel/deps` from a resolution the caller
 // already computed, at the workspace root.
+/** Writes the lockfile and materialises the graph. */
 fn commit(ws: map, resolution: map): map {
   let lockPath = path.join(ws.rootDir, "oskel.lock");
   fs.writeText(lockPath, lockfile.render(resolution));

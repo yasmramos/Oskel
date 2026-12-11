@@ -1,22 +1,25 @@
-// Command-line parsing: `--name value`, `--name=value`, `-n value`, flags,
-// positionals, and `--` for the arguments `oskelp run` forwards.
-//
-// `accepted` is one command's option set, spelled the way the reference's
-// hand-written loops spell it: an option outside it is an error rather than a
-// silently ignored flag, which is what `oskelp new x --bogus` must report.
-// `valued` names the accepted options that take an argument.
-//
-// `separator` is the `--` policy, which the reference splits three ways: `run`
-// forwards what follows (`"rest"`), the hand-written commands report `--`
-// itself as an unknown option (`"unknown"`) and the project commands report it
-// as an unexpected argument (`"unexpected"`).
-//
-// The answer is `{ok, kind, argument, error, flags, values, positionals, rest}`.
-// When `ok` is false, `kind` is `"unknown"`, `"value"` or `"unexpected"`,
-// `argument` is the offending spelling and `error` is the whole line; a caller
-// whose reference words one of those differently reads `kind` and `argument`
-// instead of `error`. The caller prints and exits 64.
+/**
+ * Command-line parsing: `--name value`, `--name=value`, `-n value`, flags,
+ * positionals, and `--` for the arguments `oskelp run` forwards.
+ *
+ * `accepted` is one command's option set, spelled the way the reference's
+ * hand-written loops spell it: an option outside it is an error rather than a
+ * silently ignored flag, which is what `oskelp new x --bogus` must report.
+ * `valued` names the accepted options that take an argument.
+ *
+ * `separator` is the `--` policy, which the reference splits three ways: `run`
+ * forwards what follows (`"rest"`), the hand-written commands report `--`
+ * itself as an unknown option (`"unknown"`) and the project commands report it
+ * as an unexpected argument (`"unexpected"`).
+ *
+ * The answer is `{ok, kind, argument, error, flags, values, positionals, rest}`.
+ * When `ok` is false, `kind` is `"unknown"`, `"value"` or `"unexpected"`,
+ * `argument` is the offending spelling and `error` is the whole line; a caller
+ * whose reference words one of those differently reads `kind` and `argument`
+ * instead of `error`. The caller prints and exits 64.
+ */
 
+/** Returns `text` without its first `count` characters. */
 fn drop(text: string, count: int): string {
   var out = "";
   var index = count;
@@ -57,6 +60,7 @@ fn _separator(command: string, separator: string): map {
   };
 }
 
+/** Parses `arguments` for `command` against its option set. */
 fn parse(arguments: array, command: string, valued: array, accepted: array, separator: string): map {
   let flags = {};
   let values = {};
@@ -137,10 +141,12 @@ fn parse(arguments: array, command: string, valued: array, accepted: array, sepa
   };
 }
 
+/** Returns the value of option `key`, or an empty string. */
 fn value(parsed: map, key: string): string {
   return parsed.values.has(key) ? parsed.values[key] : "";
 }
 
+/** Returns positional argument `index`, or an empty string. */
 fn positional(parsed: map, index: int): string {
   return index < len(parsed.positionals) ? parsed.positionals[index] : "";
 }

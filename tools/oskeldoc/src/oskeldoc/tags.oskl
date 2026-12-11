@@ -1,16 +1,18 @@
-// JavaDoc-style tags inside a doc comment.
-//
-// The prose before the first tag is the body and stays Markdown. A line that
-// starts with `@name` opens a tag, and the lines after it (until the next tag)
-// continue that tag, so a long `@param` may wrap.
-//
-// `parse` answers:
-//   {body, params: [{name, text}], returns, raises, deprecated, since,
-//    see: [], example, unknown: [{tag, text}]}
-//
-// The accepted spellings are the Java ones plus their Oskel-friendly aliases:
-// `@param`/`@arg`, `@return`/`@returns`, `@raises`/`@throws`. An unknown tag is
-// kept, not dropped, so a typo shows up in the rendered page.
+/**
+ * JavaDoc-style tags inside a doc comment.
+ *
+ * The prose before the first tag is the body and stays Markdown. A line that
+ * starts with `@name` opens a tag, and the lines after it (until the next tag)
+ * continue that tag, so a long `@param` may wrap.
+ *
+ * `parse` answers:
+ *   {body, params: [{name, text}], returns, raises, deprecated, since,
+ *    see: [], example, unknown: [{tag, text}]}
+ *
+ * The accepted spellings are the Java ones plus their Oskel-friendly aliases:
+ * `@param`/`@arg`, `@return`/`@returns`, `@raises`/`@throws`. An unknown tag is
+ * kept, not dropped, so a typo shows up in the rendered page.
+ */
 
 fn _tagName(line: string): string {
   var end = 1;
@@ -40,6 +42,7 @@ fn _append(text: string, line: string): string {
   return text + "\n" + next;
 }
 
+/** Splits a doc comment into its body and JavaDoc tags. */
 fn parse(text: string): map {
   let body = [];
   let params = [];
@@ -126,6 +129,7 @@ fn parse(text: string): map {
 // Resolves the inline tags `{@link X}`, `{@code X}` and `{@literal X}`: the
 // prose is Markdown, so a `{@link}` becomes its target and `{@code}` a code
 // span. An unterminated tag is left as written rather than swallowing the rest.
+/** Renders the inline Markdown of `text` for a terminal. */
 fn inline(text: string): string {
   var out = "";
   var rest = text;
