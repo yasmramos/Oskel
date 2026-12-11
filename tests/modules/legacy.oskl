@@ -5,6 +5,12 @@ fn old(x: int): int {
   return x + 1;
 }
 
+// A `forRemoval` export: the stronger wording travels with the flag.
+@Deprecated(forRemoval = true)
+fn retiring(x: int): int {
+  return x + 100;
+}
+
 fn fresh(x: int): int {
   return x * 2;
 }

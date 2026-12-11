@@ -3187,10 +3187,46 @@ The same warning reaches a wildcard (`import legacy.*;`) or selective
 (`import { connect } from legacy;`) import, and follows a name that is read
 before the import statement because functions are hoisted.
 
+**`forRemoval`.** `@Deprecated` takes one named field, `forRemoval` — the flag
+Java's annotation carries — so a function that will disappear says so:
+
+```oskel
+@Deprecated(forRemoval = true)
+fn legacyLogin(user: string): bool { ... }
+
+legacyLogin("ana");   // warning: function 'legacyLogin' is deprecated and will be removed
+```
+
+`forRemoval = false`, and the empty argument list `@Deprecated()`, are the bare
+form spelled out: the warning keeps the plain wording. Nothing else changes. It
+is still a **warning**, never an error, so the program compiles, runs and keeps
+its exit code; the flag adds no bytecode; and it travels with a public export
+across a module boundary exactly like the bare form, so the use site in the
+importing program reports the stronger wording.
+
+The field is validated, because an attribute that silently degrades is worse
+than none. A name that is not `forRemoval` is a compile error, and so is giving
+the field twice or a value that is not `true`/`false`:
+
+```oskel
+@Deprecated(since = "1.2")   // error: unknown '@Deprecated' field 'since'
+fn f(): void {}
+
+@Deprecated(forRemoval = 1)  // error: 'forRemoval' needs 'true' or 'false'
+fn g(): void {}
+```
+
+There is deliberately no `since` field: the version a deprecation starts at is
+prose, and the doc comment's `@since` tag already carries it (§2.6). Tooling
+reads the flag from the model instead: a function declared `forRemoval = true`
+reports `["deprecated", "deprecatedForRemoval"]` in `--docs-json` and in
+`--annotations-json`, so an editor or a processor can treat it differently from
+a plain deprecation.
+
 `@Deprecated` applies to a function only: writing it before a `struct`, `class`,
-`enum` or `let` is a compile error, as is repeating it or giving it arguments.
-Like `@MustUse` and `@Test`, the name `Deprecated` is reserved and cannot be
-declared as an `@interface`.
+`enum` or `let` is a compile error, as is repeating it. Like `@MustUse` and
+`@Test`, the name `Deprecated` is reserved and cannot be declared as an
+`@interface`.
 
 ### 7.7.2 `@Public`
 

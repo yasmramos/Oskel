@@ -19,7 +19,7 @@
 struct AttributeSet {
   bool mustUse = false;
   bool test = false;
-  bool deprecated = false;
+  Deprecation deprecation;
   // `@Public`: a top-level `_`-prefixed name is exported by its own module.
   bool isPublic = false;
   std::vector<AnnotationUse> annotations;
