@@ -10,9 +10,12 @@ A case is an `.oskl` file whose comments carry the directives:
     // CHECK-NEXT: 1 | let x = ;
 
 `%oskel`, `%oskelc`, `%s` (the case path) and `%t` (a temporary path) are
-substituted into the command. The command's standard output and standard error
-are merged, because a diagnostic goes to stderr while `--list-tests` goes to
-stdout.
+substituted into the command. The command runs as an argument vector, never
+through a shell, so a Windows path with spaces or backslashes reaches the tool
+intact. A trailing `-` operand reads the case's program (its directive lines
+removed) from standard input, which is how `oskel fmt -` is exercised without
+`cp` or `grep`. The command's standard output and standard error are merged,
+because a diagnostic goes to stderr while `--list-tests` goes to stdout.
 
 Directives:
 
@@ -67,13 +70,16 @@ def compile_pattern(pattern):
     return re.compile("".join(parts))
 
 
+DIRECTIVE_RE = re.compile(r"\s*//\s*(RUN|EXIT|CHECK(?:-NEXT|-NOT|-SAME|-LABEL)?)\s*:\s?(.*?)\s*$")
+
+
 def parse_case(path):
     run = None
     expected_exit = 0
     directives = []
     with open(path, "r", encoding="utf-8") as handle:
         for number, line in enumerate(handle, start=1):
-            match = re.match(r"\s*//\s*(RUN|EXIT|CHECK(?:-NEXT|-NOT|-SAME|-LABEL)?)\s*:\s?(.*?)\s*$", line)
+            match = DIRECTIVE_RE.match(line)
             if not match:
                 continue
             kind, value = match.group(1), match.group(2)
@@ -89,10 +95,23 @@ def parse_case(path):
 
 
 def run_command(run, path, oskel, oskelc, temp_path):
-    command = run
-    for token, value in (("%oskelc", oskelc), ("%oskel", oskel), ("%s", path), ("%t", temp_path)):
-        command = command.replace(token, shlex.quote(value))
-    completed = subprocess.run(command, shell=True, stdout=subprocess.PIPE,
+    # Split the directive into an argument vector and substitute the tokens in
+    # place. Passing a list (instead of a shell string) is what keeps a Windows
+    # path usable: `cmd.exe` does not understand `shlex.quote`'s single quotes,
+    # so the quoted `%s` reached `oskel` with the quotes attached and every case
+    # exited 1.
+    argv = [
+        token.replace("%oskelc", oskelc)
+        .replace("%oskel", oskel)
+        .replace("%s", path)
+        .replace("%t", temp_path)
+        for token in shlex.split(run)
+    ]
+    stdin_text = None
+    if argv and argv[-1] == "-":
+        with open(path, "r", encoding="utf-8") as handle:
+            stdin_text = "".join(line for line in handle if not DIRECTIVE_RE.match(line))
+    completed = subprocess.run(argv, input=stdin_text, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True)
     return completed.returncode, completed.stdout
 
