@@ -296,52 +296,52 @@ fn _hmacSha256(key: any, message: any): array {
 // --- public surface ---------------------------------------------------------
 
 // The SHA-256 digest of a string (UTF-8) or a byte array, as 32 bytes.
-@MustUse
 /** Returns the SHA-256 digest of `input` (a string or a byte array). */
+@MustUse
 fn sha256(input: any): array {
   return _sha256(_inputBytes(input, "sha256"));
 }
 
 // The SHA-256 digest as 64 lowercase hexadecimal characters.
-@MustUse
 /** Returns the SHA-256 digest as lower-case hexadecimal. */
+@MustUse
 fn sha256Hex(input: any): string {
   return _bytes.hexEncode(sha256(input));
 }
 
 // The SHA-1 digest of a string (UTF-8) or a byte array, as 20 bytes.
-@MustUse
 /** Returns the SHA-1 digest of `input`. */
+@MustUse
 fn sha1(input: any): array {
   return _sha1(_inputBytes(input, "sha1"));
 }
 
 // The SHA-1 digest as 40 lowercase hexadecimal characters.
-@MustUse
 /** Returns the SHA-1 digest as lower-case hexadecimal. */
+@MustUse
 fn sha1Hex(input: any): string {
   return _bytes.hexEncode(sha1(input));
 }
 
 // The HMAC-SHA256 tag of `message` under `key`, as 32 bytes. Both arguments
 // accept a string (UTF-8) or a byte array.
-@MustUse
 /** Returns the HMAC-SHA-256 of `message` under `key`. */
+@MustUse
 fn hmacSha256(key: any, message: any): array {
   return _hmacSha256(key, message);
 }
 
 // The HMAC-SHA256 tag as 64 lowercase hexadecimal characters.
-@MustUse
 /** Returns the HMAC-SHA-256 as lower-case hexadecimal. */
+@MustUse
 fn hmacSha256Hex(key: any, message: any): string {
   return _bytes.hexEncode(hmacSha256(key, message));
 }
 
 // The CRC-32 (IEEE 802.3) checksum of a string or byte array, as an unsigned
 // 32-bit integer. Not a cryptographic hash.
-@MustUse
 /** Returns the CRC-32 of `input` as an unsigned `int`. */
+@MustUse
 fn crc32(input: any): int {
   let data = _inputBytes(input, "crc32");
   var crc = 0xFFFFFFFF;
@@ -363,8 +363,8 @@ fn crc32(input: any): int {
 // True when two byte strings (or strings) have the same length and bytes.
 // The loop does not stop at the first difference, so the running time does not
 // depend on where the inputs differ; use it to compare a MAC or a digest.
-@MustUse
 /** Compares two byte arrays without an early exit. */
+@MustUse
 fn constantTimeEqual(left: any, right: any): bool {
   let a = _inputBytes(left, "constantTimeEqual");
   let b = _inputBytes(right, "constantTimeEqual");

@@ -29,56 +29,56 @@ let Request = request;
 /** The HTTP response class, re-exported. */
 let Response = response;
 
-@MustUse
 /** Parses an HTTP/1.1 request; malformed text raises. */
+@MustUse
 fn parseRequest(text: string): request {
   return message.parseRequest(text);
 }
 
-@MustUse
 /** Returns `{ok, value, error}` instead of raising on malformed text. */
+@MustUse
 fn tryParseRequest(text: string): request? {
   return message.tryParseRequest(text);
 }
 
-@MustUse
 /** Parses an HTTP/1.1 response; malformed text raises. */
+@MustUse
 fn parseResponse(text: string): response {
   return message.parseResponse(text);
 }
 
-@MustUse
 /** Returns `{ok, value, error}` instead of raising on malformed text. */
+@MustUse
 fn tryParseResponse(text: string): response? {
   return message.tryParseResponse(text);
 }
 
-@MustUse
 /** Returns the reason phrase of a status code. */
+@MustUse
 fn statusText(code: int): string {
   return status.statusText(code);
 }
 
-@MustUse
 /** True for a `2xx` status. */
+@MustUse
 fn isSuccess(code: int): bool {
   return status.isSuccess(code);
 }
 
-@MustUse
 /** True for a `3xx` status. */
+@MustUse
 fn isRedirect(code: int): bool {
   return status.isRedirect(code);
 }
 
-@MustUse
 /** True for a `4xx` status. */
+@MustUse
 fn isClientError(code: int): bool {
   return status.isClientError(code);
 }
 
-@MustUse
 /** True for a `5xx` status. */
+@MustUse
 fn isServerError(code: int): bool {
   return status.isServerError(code);
 }
