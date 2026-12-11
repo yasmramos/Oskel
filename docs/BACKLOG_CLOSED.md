@@ -63,6 +63,21 @@ the ones that only ever had a one-line record.
    `testCallReadsArgumentsFromTheWindow` pins the copy semantics and the
    variadic packing.
 
+8. **[P3]** The frame's register window was derived in two places: the VM's
+   `pushOskelFrame` took `max(numRegisters, numParams)` and the JIT's analysis
+   took the same max, so a change to the floor had to be made twice and a
+   hand-built proto could make one of them disagree with the compiler.
+
+   Both windows now come from `Bytecode::frameRegisters()`/`frameLocals()`, the
+   single derivation (the register floor is `numParams`, the local count is
+   clamped at zero for a corrupt image). The compiler still records a
+   high-water mark that already includes the parameters
+   (`maxReg_ = max(maxReg_, numParams)`), so for a compiled proto the accessor
+   returns `numRegisters` unchanged; the floor only matters for a proto built
+   by hand or loaded from an old image. `tests/compiler_test.cpp::
+   testFrameWindowsComeFromOneDerivation` pins the floor, the local clamp and
+   the compiled-proto case.
+
 9. **[P1]** The dispatch loop re-read the current frame's chunk, its
    instruction count and its register window once per instruction, and every
    register or local access went through a bounds check that built its failure
@@ -454,6 +469,7 @@ numbers are stable and never reused.
 
 - #1 — `ITER` over a map yielded only the key; `for k, v` then did a `$mapValue` lookup per iteration. (closed).
 - #2 — `ITER` (and `compileForIn`) used `instruction.jump` as the output register. (closed).
+- #8 — the frame window was derived in the VM and in the JIT's analysis; `Bytecode::frameRegisters()`/`frameLocals()` is now the one derivation. (closed).
 
 ### 2. Parser (`src/frontend/parser.cpp`)
 
