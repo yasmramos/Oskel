@@ -678,6 +678,14 @@ may change between minor versions.
 
 ### Changed
 
+- **One layout for the boxed value.** The x86-64 lowering and runtime, the
+  arm64 lowering and the WebAssembly backend now derive every field offset and
+  header size from `include/native/value.h` (and the JIT from `src/core/value.h`)
+  instead of repeating the numbers, and the header's `static_assert`s pin the
+  ABI. The WebAssembly map header becomes the x86-64 one (56 bytes, class name
+  at 40, methods at 48); it never builds the lazy hash index, so those two words
+  stay zero. No program observes the change — the three engines still agree
+  byte for byte.
 - **`std.log` renders Logback's default pattern.** `format` prints
   `HH:mm:ss.SSS [thread] LEVEL logger - message` with UTC time (second
   resolution), the level padded to five characters, the logger name
