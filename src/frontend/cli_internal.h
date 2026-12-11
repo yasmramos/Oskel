@@ -113,11 +113,27 @@ int linkHostedObject(const std::string& objectPath, const std::string& output,
                      const std::vector<std::string>& linkObjects,
                      const std::vector<std::string>& runPaths);
 
+// Links a relocatable object into a **shared** library with the host C
+// compiler (PHASE 10.5): `$CC -shared` on Linux, `-dynamiclib` on macOS and
+// `cl /LD` on Windows, which is what `--emit-shared` delegates to until the
+// own linker grows `ET_DYN`, a `SONAME` and GOT-based PIC. `exports` names the
+// symbols a Windows DLL must export; the ELF and Mach-O writers already export
+// every global symbol, so the list is only read on Windows. Returns 0 on
+// success and 65 when the toolchain is missing or the link fails.
+int linkHostedSharedObject(const std::string& objectPath, const std::string& output,
+                           const Target& target, const std::string& tool,
+                           const std::vector<std::string>& linkLibs,
+                           const std::vector<std::string>& libraryPaths,
+                           const std::vector<std::string>& linkObjects,
+                           const std::vector<std::string>& runPaths,
+                           const std::vector<std::string>& exports);
+
 // Compiles `source` (resolving imports) and writes a native binary to
 // `output`. Returns 0 on success, 65 for compile errors and 74 for a write
 // failure. `tool` names the binary in diagnostics (`oskel build` or `oskelc`).
 // `linker` selects how a hosted object is closed and `emitObject` stops after
-// writing that object (the input of `oskelld`). `linkLibs` and `linkObjects`
+// writing that object (the input of `oskelld`); `emitShared` closes it into a
+// shared library instead (PHASE 10.5). `linkLibs` and `linkObjects`
 // reach the hosted linker; both are empty in freestanding mode. When
 // `autoHostedForUi` is set, a program that imports a native UI backend selects
 // the hosted mode and the bundled libraries itself; an explicit mode still
@@ -125,8 +141,8 @@ int linkHostedObject(const std::string& objectPath, const std::string& output,
 // read, so the caller can write the list `--deps-file` asks for.
 int buildBinary(const std::string& source, const std::string& name, const std::string& output,
                 const std::string& argv0, const Target& target, LinkMode mode, Linker linker,
-                bool emitObject, bool autoHostedForUi, bool sourcePositions, bool sourceTable,
-                bool sourceSnippet, const std::vector<std::string>& linkLibs,
+                bool emitObject, bool emitShared, bool autoHostedForUi, bool sourcePositions,
+                bool sourceTable, bool sourceSnippet, const std::vector<std::string>& linkLibs,
                 const std::vector<std::string>& libraryPaths,
                 const std::vector<std::string>& linkObjects, const std::string& tool,
                 TypeRule typeRule, std::vector<std::string>* deps = nullptr);
@@ -139,8 +155,8 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
 // unreadable or malformed file and 74 for a write failure.
 int buildBinaryFromBytecode(const std::string& path, const std::string& output,
                             const Target& target, LinkMode mode, Linker linker, bool emitObject,
-                            bool sourcePositions, bool sourceTable, bool sourceSnippet,
-                            const std::vector<std::string>& linkLibs,
+                            bool emitShared, bool sourcePositions, bool sourceTable,
+                            bool sourceSnippet, const std::vector<std::string>& linkLibs,
                             const std::vector<std::string>& libraryPaths,
                             const std::vector<std::string>& linkObjects, const std::string& tool);
 
