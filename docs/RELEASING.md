@@ -103,8 +103,8 @@ The tag push triggers `.github/workflows/artifacts.yml`, which:
 
 1. builds and tests on Linux, Windows and macOS (arm64 and Intel);
 2. packages the engine (`oskel` + `share/oskel/std`), the Windows installer,
-   the Linux `.deb`/`.rpm`, the arm64 macOS `.pkg`/`.dmg` and the VS Code
-   extension;
+   the Linux `.deb`/`.rpm`, the arm64 macOS `.pkg`/`.dmg`, the VS Code
+   extension (`.vsix`) and the NetBeans module (`.nbm`);
 3. creates the GitHub Release with `--generate-notes` and a `SHA256SUMS` file.
 
 Only a tag publishes. The workflow does not run on a pull request or a branch
@@ -136,12 +136,17 @@ are correct.
   gh api repos/yasmramos/Oskel/releases/latest -q '.tag_name'
   ```
 
-  A final release prints `false`, `false`, `10` and then its own tag.
+  A final release prints `false`, `false`, `11` and then its own tag.
 - Check the release assets:
 
   ```sh
   gh release view v0.6.0
   ```
+
+- Install the NetBeans module from the `.nbm` in the IDE: *Tools -> Plugins ->
+  Downloaded -> Add Plugins*, select `org-netbeans-modules-oskel.nbm` and
+  install it. The file is unsigned, so the plugin manager asks for confirmation;
+  that is the expected prompt, not a broken package.
 
 - Download and verify the checksums:
 
