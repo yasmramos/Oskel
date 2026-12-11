@@ -962,6 +962,39 @@ if(BUILD_TESTING)
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   endfunction()
 
+  # --- GoogleTest unit suite (tests/unit/*.cpp) ---
+  # New C++ unit tests use GoogleTest: a failed check prints the file, the
+  # line, the expectation and both values, and nothing is compiled out in
+  # Release. The assert-based suites above stay where they are; a file moves
+  # here when it is migrated.
+  option(OSKEL_GTEST "Build the GoogleTest unit suite (fetches GoogleTest when it is missing)" ON)
+  if(OSKEL_GTEST)
+    find_package(GTest QUIET)
+    if(NOT GTest_FOUND)
+      include(FetchContent)
+      set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+      set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
+      set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+      FetchContent_Declare(googletest
+        GIT_REPOSITORY https://github.com/google/googletest.git
+        GIT_TAG v1.15.2
+        GIT_SHALLOW TRUE)
+      FetchContent_MakeAvailable(googletest)
+    endif()
+    file(GLOB OSKEL_GTEST_SOURCES CONFIGURE_DEPENDS
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/*.cpp")
+    add_executable(oskel_gtest ${OSKEL_GTEST_SOURCES})
+    target_link_libraries(oskel_gtest PRIVATE oskel_lib GTest::gtest_main)
+    target_compile_options(oskel_gtest PRIVATE ${OSKEL_WARNINGS})
+    add_test(NAME oskel.gtest COMMAND oskel_gtest
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  endif()
+
+  # The numbered test files carry a topic number; two files cannot share one.
+  add_test(NAME oskel.test_names
+    COMMAND ${CMAKE_COMMAND} "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_test_names.cmake")
+
   # --- C++ tests (one line each) ---
   oskel_add_cpp_test(compiler_test)
   oskel_add_cpp_test(lexer_test)
@@ -1029,10 +1062,8 @@ if(BUILD_TESTING)
   oskel_add_cpp_test(jit_test)
   oskel_add_cpp_test(value_test)
   oskel_add_cpp_test(repl_test)
-  oskel_add_cpp_test(gc_test)
   oskel_add_cpp_test(liveness_test)
   oskel_add_cpp_test(codegen_test)
-  oskel_add_cpp_test(dtoa_test)
   oskel_add_cpp_test(parse_float_test)
   oskel_add_cpp_test(mathlib_test)
   oskel_add_cpp_test(arena_test)
@@ -6058,6 +6089,70 @@ endif()
       oskel.build_wasm_args_wasi oskel.build_wasm_input_wasi
       oskel.build_wasm_wasi_host oskel.build_wasm_pcall_wasi
       PROPERTIES TIMEOUT 120)
+  endif()
+
+  # --- FileCheck-style front-end tests ---
+  # Each case carries `// RUN:` and `// CHECK:` directives; the runner feeds the
+  # command's combined output to the matcher, so a diagnostic's wording is
+  # pinned where it is produced. Python is the only dependency; the family is
+  # skipped where it is absent.
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_Interpreter_FOUND)
+    file(GLOB OSKEL_FILECHECK_CASES CONFIGURE_DEPENDS
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/filecheck/*.oskl")
+    foreach(case IN LISTS OSKEL_FILECHECK_CASES)
+      get_filename_component(name "${case}" NAME_WE)
+      add_test(NAME "filecheck.${name}"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/filecheck/filecheck.py"
+          --oskel "$<TARGET_FILE:oskel>"
+          --oskelc "$<TARGET_FILE:oskelc>"
+          "${case}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    endforeach()
+  endif()
+
+  # --- Fuzzing harnesses (tests/fuzz) ---
+  # With clang the harnesses link libFuzzer; with any other compiler they build
+  # as standalone drivers over the corpus, so the code path stays compiled and
+  # a seed is still executed on every platform.
+  option(OSKEL_FUZZ "Build the lexer/parser fuzz harnesses" OFF)
+  if(OSKEL_FUZZ)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+      foreach(harness lexer parser)
+        add_executable(fuzz_${harness} "${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/fuzz_${harness}.cpp")
+        target_link_libraries(fuzz_${harness} PRIVATE oskel_frontend)
+        target_compile_options(fuzz_${harness} PRIVATE
+          -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -g)
+        target_link_options(fuzz_${harness} PRIVATE -fsanitize=fuzzer,address,undefined)
+        add_test(NAME fuzz.${harness}.smoke
+          COMMAND fuzz_${harness} -runs=200 "${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus")
+      endforeach()
+    else()
+      message(STATUS "OSKEL_FUZZ: clang is not the compiler, building the standalone drivers")
+      foreach(harness lexer parser)
+        add_executable(fuzz_${harness}_standalone
+          "${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/fuzz_${harness}.cpp"
+          "${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/standalone_main.cpp")
+        target_compile_definitions(fuzz_${harness}_standalone PRIVATE OSKEL_FUZZ_STANDALONE)
+        target_link_libraries(fuzz_${harness}_standalone PRIVATE oskel_frontend)
+        add_test(NAME fuzz.${harness}.corpus
+          COMMAND fuzz_${harness}_standalone "${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus")
+      endforeach()
+    endif()
+  endif()
+
+  # --- Benchmark regression check (opt-in) ---
+  # Times are machine-specific, so the baseline is generated on the machine that
+  # runs the check (`tests/bench_regression.py --write-baseline`) and the test
+  # stays off by default.
+  option(OSKEL_BENCH_REGRESSION "Register the benchmark regression check" OFF)
+  if(OSKEL_BENCH_REGRESSION AND Python3_Interpreter_FOUND)
+    add_test(NAME oskel.bench_regression
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/bench_regression.py"
+        --oskel "$<TARGET_FILE:oskel>"
+        --baseline "${CMAKE_CURRENT_SOURCE_DIR}/tests/bench/baseline.json"
+        --max-regression 25
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   endif()
 
   # --- .oskl script tests (auto-detected) ---
