@@ -19,15 +19,24 @@ import std.bytes as _bytes;
 import std.http.headers as _headers;
 import std.http.target as _target;
 import std.net as _net;
+  /** An HTTP/1.1 request: method, target, authority and fields. */
 
 class Request {
+  /** The request method. */
   method: string;
+  /** The URL scheme, when the target is absolute. */
   scheme: string?;
+  /** The authority host, when the request carries one. */
   host: string?;
+  /** The authority port, when the request carries one. */
   port: int?;
+  /** The request target. */
   target: string;
+  /** The HTTP version (`HTTP/1.1`). */
   version: string;
+  /** The header fields, in order. */
   headers: array;
+  /** The message body. */
   body: string;
 
   // `url` is an absolute URL, an origin-form target (`/path?q`), `*` or an

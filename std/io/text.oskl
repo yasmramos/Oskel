@@ -23,6 +23,7 @@ fn stripCR(line: string): string {
 
 // Splits `text` at the first `separator`: `{found, head, tail}`. When the
 // separator is absent, `head` is the whole text and `tail` is `""`.
+/** Splits `text` at the first `separator` into `{head, tail}`; `tail` is empty when the separator is absent. */
 @MustUse
 fn splitOnce(text: string, separator: string): map {
   let at = text.indexOf(separator);
@@ -59,6 +60,7 @@ fn splitLines(text: string): array {
 }
 
 // Prefixes every non-empty line with `prefix`.
+/** Prefixes every non-empty line of `text` with `prefix`. */
 @MustUse
 fn indent(text: string, prefix: string): string {
   let lines = splitLines(text);
@@ -71,6 +73,7 @@ fn indent(text: string, prefix: string): string {
 
 // Removes the common leading whitespace of the non-blank lines, keeping the
 // relative indentation. Text with no common indentation is returned unchanged.
+/** Removes the longest common leading whitespace from every line of `text`. */
 @MustUse
 fn dedent(text: string): string {
   let lines = splitLines(text);

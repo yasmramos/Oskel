@@ -106,7 +106,9 @@ fn _open(path: string, flags: int): any {
  * `Database({path: path, flags: flags})` passes `sqlite3_open_v2` flags.
  */
 class Database {
+  /** The raw `sqlite3 *` handle. */
   handle: ptr;
+  /** The database path (`:memory:` for an in-memory database). */
   path: string;
 
   /** Opens the database named in the options map (`path` or `:memory:`). */
@@ -248,10 +250,12 @@ class Database {
   fn errcode(): int {
     return sqlite3.sqlite3_errcode(self.handle);
   }
+  /** Returns the extended result code of the last failure. */
 
   fn extendedErrcode(): int {
     return sqlite3.sqlite3_extended_errcode(self.handle);
   }
+  /** Enables or disables extended result codes; returns the previous setting. */
 
   fn extendedResultCodes(on: bool): int {
     return sqlite3.sqlite3_extended_result_codes(self.handle, on ? 1 : 0);
@@ -259,6 +263,7 @@ class Database {
 
   // Closes the connection. Every statement must be finalized first; SQLite
   // reports BUSY otherwise and the wrapper leaves the handle open.
+  /** Closes the connection, finalising its statements. */
   fn close(): void {
     if (self.handle == nil) {
       return;
@@ -276,9 +281,13 @@ class Database {
  * rows need to be processed one at a time or the statement is reused.
  */
 class Statement {
+  /** The connection that prepared the statement. */
   db;
+  /** The raw `sqlite3_stmt *` handle. */
   handle: ptr;
+  /** The SQL text. */
   sql: string;
+  /** Prepares `sql` on `db`. */
 
   fn init(db: Database, sql: string) {
     if (db.handle == nil) {
@@ -296,6 +305,7 @@ class Statement {
       panic("sqlite: prepare: no statement for '" + sql + "'");
     }
   }
+  /** Finalises the statement. */
 
   fn finalize(): void {
     if (self.handle != nil) {
@@ -303,18 +313,22 @@ class Statement {
       self.handle = nil;
     }
   }
+  /** Resets the statement so it can run again. */
 
   fn reset(): int {
     return sqlite3.sqlite3_reset(self.handle);
   }
+  /** Clears every bound parameter. */
 
   fn clearBindings(): int {
     return sqlite3.sqlite3_clear_bindings(self.handle);
   }
+  /** Returns the number of parameters. */
 
   fn parameterCount(): int {
     return sqlite3.sqlite3_bind_parameter_count(self.handle);
   }
+  /** Returns the number of result columns. */
 
   fn columnCount(): int {
     return sqlite3.sqlite3_column_count(self.handle);
@@ -322,6 +336,7 @@ class Statement {
 
   // The declared type of a column, or nil for an expression. SQLite stores it
   // as the text the table was created with, not as a normalised SQL type.
+  /** Returns the declared type of column `index`, or `nil`. */
   fn declType(index: int): any {
     let value = sqlite3.sqlite3_column_decltype(self.handle, index);
     if (value == nil) {
@@ -331,6 +346,7 @@ class Statement {
   }
 
   // Binds the array positionally: `stmt.bind([1, "a"])` fills `?1`, `?2`.
+  /** Binds `params` positionally. */
   fn bind(params: array): any {
     if (type(params) != "array") {
       panic("sqlite: bind() expects an array of values");
@@ -344,6 +360,7 @@ class Statement {
   }
 
   // Binds one position (1-based) without clearing the others.
+  /** Binds one 1-based position. */
   fn set(index: int, value: any): any {
     self._bindOne(index, value);
     return self;
@@ -381,11 +398,13 @@ class Statement {
   }
 
   // SQLITE_ROW, SQLITE_DONE or an error code.
+  /** Advances the cursor; returns `SQLITE_ROW`, `SQLITE_DONE` or an error. */
   fn step(): int {
     return sqlite3.sqlite3_step(self.handle);
   }
 
   // The current row as a map from column name to value.
+  /** Returns the current row as a map. */
   fn row(): map {
     let result = {};
     let count = self.columnCount();
@@ -399,6 +418,7 @@ class Statement {
   }
 
   // The column names, in select order.
+  /** Returns the column names. */
   fn columns(): array {
     let names = [];
     let count = self.columnCount();
@@ -411,6 +431,7 @@ class Statement {
   }
 
   // One column of the current row: int, double, string, byte array or nil.
+  /** Returns the value of column `index` in the current row. */
   fn value(index: int): any {
     let kind = sqlite3.sqlite3_column_type(self.handle, index);
     if (kind == sqlite3.SQLITE_INTEGER) {
@@ -463,13 +484,16 @@ class Statement {
 }
 
 // Convenience constructors and the library version without a connection.
+/** Opens a database, creating it when missing. */
 fn open(path: string): Database {
   return Database(path);
 }
+/** Opens an existing database read-only. */
 
 fn openReadOnly(path: string): Database {
   return Database({path: path, flags: sqlite3.SQLITE_OPEN_READONLY});
 }
+/** Returns the SQLite library version. */
 
 fn version(): string {
   return cstr(sqlite3.sqlite3_libversion());

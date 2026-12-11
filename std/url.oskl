@@ -424,12 +424,14 @@ fn decodeQueryComponent(s: any): string {
 
 // Percent-encodes for `application/x-www-form-urlencoded`, where a space is
 // `+` rather than `%20`.
+/** Encodes `s` as `application/x-www-form-urlencoded`. */
 @MustUse
 fn encodeForm(s: any): string {
   return encodeComponent(s).replace("%20", "+");
 }
 
 // Decodes `application/x-www-form-urlencoded` text (`+` becomes a space).
+/** Decodes `application/x-www-form-urlencoded` text. */
 @MustUse
 fn decodeForm(s: any): string {
   return decodeQueryComponent(s);
@@ -549,6 +551,7 @@ fn buildQuery(pairs: any): string {
 
 // A copy of `url` (text or map) with its query replaced by `pairs`; the input
 // is not modified.
+/** Returns a copy of `url` with its query replaced by `pairs`. */
 @MustUse
 fn withQuery(url: any, pairs: any): map {
   let base = _asMap(url);

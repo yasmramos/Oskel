@@ -17,12 +17,18 @@
 import std.bytes as _bytes;
 import std.http.headers as _headers;
 import std.http.status as _status;
+  /** An HTTP/1.1 response: status, reason, fields and body. */
 
 class Response {
+  /** The HTTP version (`HTTP/1.1`). */
   version: string;
+  /** The status code. */
   status: int;
+  /** The reason phrase. */
   reason: string;
+  /** The header fields, in order. */
   headers: array;
+  /** The message body. */
   body: string;
 
   // `status` is a code in 100..599; `body` defaults to the empty string.

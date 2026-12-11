@@ -1118,18 +1118,24 @@ fn removeKey(text: string, path: array): map {
 // first header) or one `[table]` / `[[array]]` header plus its keys. Headers
 // must start at column 0, and multi-line strings and arrays are out of scope,
 // as in the rest of this module.
+  /** An incremental TOML reader fed with text chunks. */
 class TomlReader {
+  /** The text not yet parsed. */
   buffer: string;
+  /** True once `close()` was called. */
   closed: bool;
+  /** Creates a reader. */
 
   fn init(): void {
     self.buffer = "";
     self.closed = false;
   }
+  /** Appends `text` to the buffer. */
 
   fn feed(text: string): void {
     self.buffer = self.buffer + text;
   }
+  /** Closes the reader. */
 
   fn close(): void {
     self.closed = true;
@@ -1187,6 +1193,7 @@ class TomlReader {
     }
     return self.closed ? len(self.buffer) : -1;
   }
+  /** True when a complete document is buffered. */
 
   fn hasNext(): bool {
     let start = self._skipBlank();
@@ -1195,6 +1202,7 @@ class TomlReader {
     }
     return self._blockEnd(start) >= 0;
   }
+  /** Returns the next document. */
 
   fn next(): map {
     let start = self._skipBlank();

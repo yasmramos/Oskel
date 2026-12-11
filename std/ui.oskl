@@ -232,6 +232,7 @@ let clamp01 = animationModule.clamp01;
 // Destination rectangle for an image drawn with `fit` into `(x, y, w, h)`.
 // `"contain"` fits the whole image and centers it; `"cover"` fills the box and
 // overflows, so the renderer clips it. Any other mode returns the box.
+/** Fits an image of `naturalWidth` x `naturalHeight` into `x, y, w, h` (`contain` or `cover`) and returns the drawn rectangle. */
 fn imageRect(x: int, y: int, w: int, h: int,
              naturalWidth: int, naturalHeight: int, fit: string): array {
   if ((fit != "contain" && fit != "cover") || w <= 0 || h <= 0 ||
@@ -257,6 +258,7 @@ fn imageRect(x: int, y: int, w: int, h: int,
 // A Dialog with Cancel and a labelled confirm action. The confirm handler runs
 // before the dialog closes, so it can read or mutate the state the dialog was
 // about.
+/** Builds a dialog with `title`, `message` and a confirm button. */
 fn ConfirmDialog(title: string, message: string, confirmLabel: string,
                  onConfirm: function, onClose: any): any {
   let dialog = Dialog(title, message, 380, 210, onClose);
@@ -273,6 +275,7 @@ fn ConfirmDialog(title: string, message: string, confirmLabel: string,
 // `withColor` or `withStyle` is kept; call it after building the tree and
 // before the first `layout`. The walk reaches the window's menu bar and
 // overlay and every submenu a `Menu` owns.
+/** Applies `theme` to every widget under `root`. */
 fn applyTheme(root: any, theme: any): void {
   internal.walk(root, (node: any) => _applyThemeNode(node, theme));
 }
@@ -1222,6 +1225,7 @@ fn _applyRootFont(root: any): void {
 }
 
 // Measures and places the tree with the default fixed advance.
+/** Lays `root` out for a `width` x `height` surface. */
 fn layout(root: any, width: int, height: int): void {
   layoutWith(root, width, height, internal.fixedAdvance);
 }
@@ -1230,6 +1234,7 @@ fn layout(root: any, width: int, height: int): void {
 // that returns the advance width in pixels. A window uses its own size unless
 // it opted into `withResponsive()`; any other root uses the viewport passed
 // here.
+/** Lays `root` out, measuring text with `measure`. */
 fn layoutWith(root: any, width: int, height: int, measure: function): void {
   _applyRootFont(root);
   if (type(root) == "Window") {
@@ -1244,6 +1249,7 @@ fn layoutWith(root: any, width: int, height: int, measure: function): void {
 }
 
 // The draw commands for a laid-out tree, in paint order.
+/** Returns the display list for the laid-out tree. */
 @MustUse
 fn commands(root: any): array {
   _applyRootFont(root);
@@ -1257,6 +1263,7 @@ fn commands(root: any): array {
 // result is clamped to the viewport and padded by one pixel for antialiasing.
 // A changed clip invalidates the whole frame: the commands after it can move
 // or disappear without their own bounds changing.
+/** Returns the display-list commands that changed between two frames. */
 @MustUse
 fn damage(previous: any, current: array, width: int, height: int): array {
   if (previous == nil) {
@@ -1336,6 +1343,7 @@ fn damage(previous: any, current: array, width: int, height: int): array {
 // The deepest interactive widget (`Button`, `Checkbox`, `Chip`, `Select`,
 // `TextField`, `Input`, `Slider`, `Pagination`, `Stepper`, `List` or `Menu`)
 // under `(x, y)`, or nil.
+/** Returns the deepest interactive widget at `x, y`, or `nil`. */
 @MustUse
 fn hitTest(root: any, x: int, y: int): any {
   return root.hitTest(x, y);
@@ -1347,6 +1355,7 @@ fn hitTest(root: any, x: int, y: int): any {
 // `activateFocused` runs the focused widget's action. The window
 // loop maps Tab, Return and Space to these, and a headless caller can drive the
 // same state directly.
+/** Moves the focus to the next focusable widget and returns it. */
 @MustUse
 fn focusNext(root: any): any {
   let list = [];
@@ -1362,6 +1371,7 @@ fn focusNext(root: any): any {
   return internal.focusAt(list, next);
 }
 
+/** Moves the focus to the previous focusable widget and returns it. */
 @MustUse
 fn focusPrevious(root: any): any {
   let list = [];
@@ -1377,11 +1387,13 @@ fn focusPrevious(root: any): any {
   return internal.focusAt(list, next);
 }
 
+/** Clears the focus; true when something had it. */
 @MustUse
 fn clearFocus(root: any): bool {
   return internal.clearFocus(root);
 }
 
+/** Activates the focused widget (a button press); true when handled. */
 @MustUse
 fn activateFocused(root: any): bool {
   let list = [];
@@ -1397,6 +1409,7 @@ fn activateFocused(root: any): bool {
 // newline instead. On a Button or Checkbox it is the same as Space. A text
 // field's `activate` is deliberately a no-op so a space reaches it through
 // SDL's text input instead of running twice.
+/** Submits the focused field; true when handled. */
 @MustUse
 fn submitFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1424,6 +1437,7 @@ fn submitFocused(root: any): bool {
   return node.activate();
 }
 
+/** Inserts `text` at the focused field's caret; true when handled. */
 @MustUse
 fn insertText(root: any, text: string): bool {
   let node = internal.focusedNode(root);
@@ -1447,6 +1461,7 @@ fn insertText(root: any, text: string): bool {
 
 // SDL's text-editing event carries the composing string and the range the IME
 // will replace; the value is untouched until the final text-input event.
+/** Replaces `length` characters at `start` with `text` (IME composition). */
 @MustUse
 fn composeFocused(root: any, text: string, start: int, length: int): bool {
   let node = internal.focusedNode(root);
@@ -1456,6 +1471,7 @@ fn composeFocused(root: any, text: string, start: int, length: int): bool {
   return node.setComposition(text, start, length);
 }
 
+/** Cancels the focused field's IME composition. */
 @MustUse
 fn cancelCompositionFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1466,6 +1482,7 @@ fn cancelCompositionFocused(root: any): bool {
 }
 
 // Whether the focused text field is showing an IME composition.
+/** True while the focused field composes IME text. */
 fn composing(root: any): bool {
   let node = internal.focusedNode(root);
   if (node == nil || !internal.isTextInput(node)) {
@@ -1476,6 +1493,7 @@ fn composing(root: any): bool {
 
 // Window-coordinate rectangle of the focused text field and the caret offset
 // from its left edge, for SDL_SetTextInputArea. Empty when no field has focus.
+/** Returns the focused field's caret rectangle. */
 fn textInputArea(root: any): array {
   let node = internal.focusedNode(root);
   if (node == nil) {
@@ -1490,6 +1508,7 @@ fn textInputArea(root: any): array {
   return [node.x, node.y, node.w, node.h, node.caretX - node.x];
 }
 
+/** Deletes the character before the caret; true when handled. */
 @MustUse
 fn backspaceFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1511,6 +1530,7 @@ fn backspaceFocused(root: any): bool {
   return false;
 }
 
+/** Deletes the character after the caret; true when handled. */
 @MustUse
 fn deleteFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1526,6 +1546,7 @@ fn deleteFocused(root: any): bool {
   return node.deleteForward();
 }
 
+/** Moves the caret by `delta` characters. */
 @MustUse
 fn moveCaretFocused(root: any, delta: int): bool {
   let node = internal.focusedNode(root);
@@ -1543,6 +1564,7 @@ fn moveCaretFocused(root: any, delta: int): bool {
 
 // Home moves a text field's caret to the start or selects the first row of a
 // list/menu; End does the same at the other end.
+/** Moves the caret to the start of the line. */
 @MustUse
 fn homeFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1566,6 +1588,7 @@ fn homeFocused(root: any): bool {
   return false;
 }
 
+/** Moves the caret to the end of the line. */
 @MustUse
 fn endFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1589,6 +1612,7 @@ fn endFocused(root: any): bool {
   return false;
 }
 
+/** Moves the caret to the start of the document. */
 @MustUse
 fn documentHomeFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1598,6 +1622,7 @@ fn documentHomeFocused(root: any): bool {
   return node.documentStart();
 }
 
+/** Moves the caret to the end of the document. */
 @MustUse
 fn documentEndFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1607,6 +1632,7 @@ fn documentEndFocused(root: any): bool {
   return node.documentEnd();
 }
 
+/** Extends the selection to the start of the document. */
 @MustUse
 fn selectDocumentHomeFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1616,6 +1642,7 @@ fn selectDocumentHomeFocused(root: any): bool {
   return node.selectDocumentStart();
 }
 
+/** Extends the selection to the end of the document. */
 @MustUse
 fn selectDocumentEndFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1625,6 +1652,7 @@ fn selectDocumentEndFocused(root: any): bool {
   return node.selectDocumentEnd();
 }
 
+/** Selects the whole field. */
 @MustUse
 fn selectAllFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1634,6 +1662,7 @@ fn selectAllFocused(root: any): bool {
   return node.selectAll();
 }
 
+/** Extends the selection by `delta` characters. */
 @MustUse
 fn extendCaretFocused(root: any, delta: int): bool {
   let node = internal.focusedNode(root);
@@ -1643,6 +1672,7 @@ fn extendCaretFocused(root: any, delta: int): bool {
   return node.extendCaret(delta);
 }
 
+/** Moves the caret one word left. */
 @MustUse
 fn wordLeftFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1652,6 +1682,7 @@ fn wordLeftFocused(root: any): bool {
   return node.wordLeft();
 }
 
+/** Moves the caret one word right. */
 @MustUse
 fn wordRightFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1661,6 +1692,7 @@ fn wordRightFocused(root: any): bool {
   return node.wordRight();
 }
 
+/** Extends the selection one word left. */
 @MustUse
 fn selectWordLeftFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1670,6 +1702,7 @@ fn selectWordLeftFocused(root: any): bool {
   return node.selectWordLeft();
 }
 
+/** Extends the selection one word right. */
 @MustUse
 fn selectWordRightFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1679,6 +1712,7 @@ fn selectWordRightFocused(root: any): bool {
   return node.selectWordRight();
 }
 
+/** Deletes the word before the caret. */
 @MustUse
 fn deleteWordBackwardFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1688,6 +1722,7 @@ fn deleteWordBackwardFocused(root: any): bool {
   return node.deleteWordBackward();
 }
 
+/** Deletes the word after the caret. */
 @MustUse
 fn deleteWordForwardFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1697,6 +1732,7 @@ fn deleteWordForwardFocused(root: any): bool {
   return node.deleteWordForward();
 }
 
+/** Extends the selection to the start of the line. */
 @MustUse
 fn selectHomeFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1706,6 +1742,7 @@ fn selectHomeFocused(root: any): bool {
   return node.selectHome();
 }
 
+/** Extends the selection to the end of the line. */
 @MustUse
 fn selectEndFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1715,6 +1752,7 @@ fn selectEndFocused(root: any): bool {
   return node.selectEnd();
 }
 
+/** Returns the selected text, empty when nothing is selected. */
 @MustUse
 fn copyFocused(root: any): string {
   let node = internal.focusedNode(root);
@@ -1724,6 +1762,7 @@ fn copyFocused(root: any): string {
   return node.copy();
 }
 
+/** Removes and returns the selected text. */
 @MustUse
 fn cutFocused(root: any): string {
   let node = internal.focusedNode(root);
@@ -1733,6 +1772,7 @@ fn cutFocused(root: any): string {
   return node.cut();
 }
 
+/** Inserts `text` at the caret, replacing the selection. */
 @MustUse
 fn pasteFocused(root: any, text: string): bool {
   let node = internal.focusedNode(root);
@@ -1742,6 +1782,7 @@ fn pasteFocused(root: any, text: string): bool {
   return node.paste(text);
 }
 
+/** Undoes the focused field's last edit. */
 @MustUse
 fn undoFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1751,6 +1792,7 @@ fn undoFocused(root: any): bool {
   return node.undo();
 }
 
+/** Redoes the focused field's last edit. */
 @MustUse
 fn redoFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1764,6 +1806,7 @@ fn redoFocused(root: any): bool {
 // viewport. When that widget has no page action left (or the focus is a button,
 // checkbox, single-line field or slider), the nearest enclosing Scroll pages
 // instead.
+/** Moves the caret by `delta` pages. */
 @MustUse
 fn pageFocused(root: any, delta: int): bool {
   let node = internal.focusedNode(root);
@@ -1789,6 +1832,7 @@ fn pageFocused(root: any, delta: int): bool {
   return scroll.page(delta);
 }
 
+/** Extends the selection by `delta` pages. */
 @MustUse
 fn selectPageFocused(root: any, delta: int): bool {
   let node = internal.focusedNode(root);
@@ -1802,6 +1846,7 @@ fn selectPageFocused(root: any, delta: int): bool {
   return node.pageSelect(delta);
 }
 
+/** Extends the selection by `delta` characters. */
 @MustUse
 fn selectAdjustFocused(root: any, delta: int): bool {
   let node = internal.focusedNode(root);
@@ -1815,6 +1860,7 @@ fn selectAdjustFocused(root: any, delta: int): bool {
   return node.adjustSelect(delta);
 }
 
+/** Adjusts the focused value widget by `delta`. */
 @MustUse
 fn adjustFocused(root: any, delta: int): bool {
   let node = internal.focusedNode(root);
@@ -1840,6 +1886,7 @@ fn adjustFocused(root: any, delta: int): bool {
 
 // Right/Left on a focused Menu move into or out of a submenu. Other widgets
 // keep the old Left/Right behaviour (caret movement or list adjustment).
+/** Expands the focused tree node. */
 @MustUse
 fn expandFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1856,6 +1903,7 @@ fn expandFocused(root: any): bool {
   return node.expand();
 }
 
+/** Collapses the focused tree node. */
 @MustUse
 fn collapseFocused(root: any): bool {
   let node = internal.focusedNode(root);
@@ -1874,6 +1922,7 @@ fn collapseFocused(root: any): bool {
 
 // The deepest `Scroll` under `(x, y)`, or nil. A window uses it to read the
 // widget's `step` before calling `scrollBy`.
+/** Returns the scrollable ancestor of the widget at `x, y`. */
 @MustUse
 fn scrollAt(root: any, x: int, y: int): any {
   return internal.scrollHit(root, x, y);
@@ -1882,6 +1931,7 @@ fn scrollAt(root: any, x: int, y: int): any {
 // Scrolls the deepest `Scroll` under `(x, y)` by `delta` pixels (positive
 // moves the content up). Returns whether the offset changed, so the caller can
 // lay the tree out again.
+/** Scrolls vertically at `x, y` by `delta`; true when handled. */
 @MustUse
 fn wheel(root: any, x: int, y: int, delta: int): bool {
   let target = root.hitTest(x, y);
@@ -1899,6 +1949,7 @@ fn wheel(root: any, x: int, y: int, delta: int): bool {
 
 // Scrolls the deepest `Scroll` under `(x, y)` horizontally by `delta` pixels
 // (positive moves the content left). Returns whether the offset changed.
+/** Scrolls horizontally at `x, y` by `delta`; true when handled. */
 @MustUse
 fn wheelX(root: any, x: int, y: int, delta: int): bool {
   let scroll = internal.scrollHit(root, x, y);
@@ -1910,6 +1961,7 @@ fn wheelX(root: any, x: int, y: int, delta: int): bool {
 
 // Updates the hovered interactive widget under `(x, y)`. Returns whether a
 // widget changed state, so a caller can decide to redraw.
+/** Moves the pointer to `x, y`. */
 @MustUse
 fn pointerMove(root: any, x: int, y: int): bool {
   return root.setHover(x, y);
@@ -1917,6 +1969,7 @@ fn pointerMove(root: any, x: int, y: int): bool {
 
 // Continues a scrollbar or slider drag under `(x, y)`. Returns whether the
 // value changed, so the caller can lay the tree out again.
+/** Moves the pointer with the button held. */
 @MustUse
 fn pointerDrag(root: any, x: int, y: int): bool {
   let control = internal.draggingControl(root);
@@ -1928,6 +1981,7 @@ fn pointerDrag(root: any, x: int, y: int): bool {
 
 // Marks the interactive widget under `(x, y)` as pressed and clears every
 // other one.
+/** Presses the pointer at `x, y`; true when handled. */
 @MustUse
 fn pointerDown(root: any, x: int, y: int): bool {
   return pointerDownWithShift(root, x, y, false);
@@ -1935,6 +1989,7 @@ fn pointerDown(root: any, x: int, y: int): bool {
 
 // A Shift+click keeps the anchor and moves the caret, so the selection spans
 // from the previous caret to the clicked position. Other widgets ignore it.
+/** Presses the pointer, extending a selection when `shift`. */
 @MustUse
 fn pointerDownWithShift(root: any, x: int, y: int, shift: bool): bool {
   let hovered = root.setHover(x, y);
@@ -1955,6 +2010,7 @@ fn pointerDownWithShift(root: any, x: int, y: int, shift: bool): bool {
 
 // Clears hover and pressed when the pointer leaves the window or the window
 // loses focus, so no widget keeps a stale highlight.
+/** Cancels the pointer interaction. */
 @MustUse
 fn pointerCancel(root: any): bool {
   let hovered = root.setHover(-1, -1);
@@ -1965,6 +2021,7 @@ fn pointerCancel(root: any): bool {
 // Closes every open popup submenu, expanded Select and dismissible visible
 // Modal in the tree; Escape and an outside click use it. Returns whether one
 // was open.
+/** Closes any open popup; true when one was open. */
 @MustUse
 fn dismissPopups(root: any): bool {
   return internal.dismissPopups(root);
@@ -1973,6 +2030,7 @@ fn dismissPopups(root: any): bool {
 // Releases the pointer. A button's `onClick` or a checkbox's `onChange` runs
 // only when the press and the release land on the same widget; the pressed
 // state is always cleared.
+/** Releases the pointer at `x, y`; true when handled. */
 @MustUse
 fn pointerUp(root: any, x: int, y: int): bool {
   _ = root.setHover(x, y);
@@ -1996,6 +2054,7 @@ fn pointerUp(root: any, x: int, y: int): bool {
 
 // A complete press/release at one point, for headless callers. Returns whether
 // a handler ran or a checkbox changed state.
+/** Clicks at `x, y` (press and release); true when handled. */
 @MustUse
 fn click(root: any, x: int, y: int): bool {
   _ = pointerDown(root, x, y);
@@ -2006,6 +2065,7 @@ fn click(root: any, x: int, y: int): bool {
 // Tooltip and an indeterminate ProgressBar). The window loop calls this once
 // per frame; a headless test can call it directly. Returns whether anything
 // changed, so a caller may force a repaint.
+/** Advances animations; true when another frame is needed. */
 @MustUse
 fn tickAnimations(node: any): bool {
   let kind = type(node);

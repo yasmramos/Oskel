@@ -445,10 +445,15 @@ fn fromMaps(records: array, columns: array): array {
 //   r.feed("a,\"b");
 //   r.feed(" c\"\n");
 //   r.next() // ["a", "b c"]
+  /** An incremental CSV reader fed with text chunks. */
 class CsvReader {
+  /** The text not yet parsed. */
   buffer: string;
+  /** The field delimiter. */
   delimiter: string;
+  /** True once `close()` was called. */
   closed: bool;
+  /** Creates a reader with `delimiter`. */
 
   fn init(delimiter: string): void {
     _checkDelimiter(delimiter);
@@ -456,10 +461,12 @@ class CsvReader {
     self.delimiter = delimiter;
     self.closed = false;
   }
+  /** Appends `text` to the buffer. */
 
   fn feed(text: string): void {
     self.buffer = self.buffer + text;
   }
+  /** Closes the reader. */
 
   fn close(): void {
     self.closed = true;
@@ -485,10 +492,12 @@ class CsvReader {
     }
     return -1;
   }
+  /** True when a complete record is buffered. */
 
   fn hasNext(): bool {
     return self._recordEnd() >= 0 || (self.closed && self.buffer != "");
   }
+  /** Returns the next record. */
 
   fn next(): array {
     let end = self._recordEnd();

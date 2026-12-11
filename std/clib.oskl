@@ -52,12 +52,14 @@ extern "C" {
 }
 
 // The `errno` of the calling thread.
+/** Returns the C library `errno` of the calling thread. */
 fn errno(): int {
   return _cErrno();
 }
 
 // Sets the `errno` of the calling thread, so a callback that returns an error
 // code can leave C a reason.
+/** Sets the C library `errno`. */
 fn setErrno(code: int): void {
   _cSetErrno(code);
 }
@@ -65,6 +67,7 @@ fn setErrno(code: int): void {
 // The host's message for a code, copied into an Oskel string. An unknown code
 // answers the host's generic `"Unknown error N"` text, exactly as `strerror`
 // does.
+/** Returns the C library message for `code`. */
 fn errorText(code: int): string {
   return _cstr(strerror(code));
 }
