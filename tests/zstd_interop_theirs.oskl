@@ -1,0 +1,20 @@
+// Frames produced by Python's `zstandard`, read from standard input as
+// `name:hex` lines, decoded here.
+import std.zstd.*;
+import std.bytes.*;
+
+while (true) {
+  let line = input();
+  if (line == nil) {
+    break;
+  }
+  let colon = line.indexOf(":");
+  let name = line[0:colon];
+  let bytes = hexDecode(line[colon + 1:len(line)]);
+  let attempt = pcall(() => decode(bytes));
+  if (attempt.ok) {
+    print(name + ":ok:" + hexEncode(attempt.value));
+  } else {
+    print(name + ":err:" + attempt.error.message);
+  }
+}
