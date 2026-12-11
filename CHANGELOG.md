@@ -49,6 +49,13 @@ may change between minor versions.
   around a button, `SplitLayout` with a divider and `Overlay` with a fixed
   badge. `tests/native_build_ui_layout_gallery.oskl` pins their geometry,
   hit testing and click path on the VM, `oskel build` and WebAssembly.
+- **Composition layout containers.** `std.ui.layout` adds `BorderLayout`
+  (north/south/west/east/center), `DockLayout` (ordered `Edge` docking),
+  `FlowLayout` (wrapping lines with a separate line gap) and
+  `AspectRatioLayout` (one child locked to a width-to-height ratio). They are
+  pure Oskel over the portable surface; `examples/ui/layout_containers.oskl`
+  shows all four and `tests/native_build_ui_layout_containers.oskl` pins their
+  geometry on the VM, `oskel build` and WebAssembly.
 - **`JsonLines` in `std.json`.** A newline-framed reader over chunks:
   `feed(text)`, `hasNext()`, `next()`, `close()` and `eof()`, so JSON Lines
   (NDJSON) is parsed one value at a time; a chunk may split a line anywhere and
@@ -74,6 +81,13 @@ may change between minor versions.
   `indent`/`dedent` and `copy(reader, writer)`, plus
   `StringReader.readUntil(delimiter)`; all pure Oskel, so the VM, the AOT
   binary and WebAssembly agree.
+
+- **`std.date.Date`, the civil date as a class.** `Date(year, month, day)`
+  with `iso`/`format`, `addDays`/`addMonths`/`addYears`,
+  `weekday`/`weekdayName`/`monthName`/`dayOfYear`, `isoWeek`/`isoWeekYear`,
+  `startOfMonth`/`endOfMonth`, `daysUntil`/`compare` and the ordering
+  predicates; `toMap` bridges to the `std.datetime` struct and
+  `std.date.today()`/`fromEpoch()` build one.
 
 - **Carousel.** `std.ui.Carousel` shows one slide at a time with `<`/`>`
   controls and an `n / total` label. `next()`, `previous()` and `goTo(i)` wrap

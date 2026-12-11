@@ -1,0 +1,11 @@
+// `std.date` under `oskel build` and WebAssembly: the class, the free
+// functions and the `std.datetime` bridge must agree with the VM.
+import std.date.*;
+
+let d = Date(2024, 2, 29);
+print("iso =", d.iso(), d.addDays(1).iso(), d.addMonths(1).iso(), d.addYears(1).iso());
+print("names =", d.weekday(), d.weekdayName(), d.monthName(), d.dayOfYear(), d.isoWeek(), d.isoWeekYear());
+print("bounds =", d.startOfMonth().iso(), d.endOfMonth().iso());
+print("order =", d.compare(Date(2024, 3, 1)), d.isBefore(Date(2024, 3, 1)), d.daysUntil(Date(2024, 3, 1)));
+print("format =", d.format("%Y/%m/%d"), "map =", d.toMap());
+print("epoch =", fromEpoch(86400).iso());

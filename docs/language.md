@@ -4194,6 +4194,38 @@ consults a timezone database, so `toOffset`/`toUtc` are exact and a value is the
 same on every machine. The clock comes from the `time()` builtin (§12.4), which
 the AOT backend binds on every target.
 
+#### The `Date` class (`std.date`)
+
+`std.date` wraps the civil date in a class: `import std.date.*;` binds `Date`,
+and `std.date.today()`/`std.date.fromEpoch(seconds)` build one from the clock
+or from the epoch. The class is a thin layer over `std.datetime`; `toMap()`
+answers the struct the free functions take, so the two interoperate.
+
+| Method | Description |
+| --- | --- |
+| `Date(year, month, day)` | A validated civil date (a bad day raises the `std.datetime` error). |
+| `toMap()` | The `std.datetime` struct (a map) for the day. |
+| `iso()` / `format(pattern)` | The ISO-8601 text / a `strftime`-like template. |
+| `addDays(n)` / `addMonths(n)` / `addYears(n)` | A new `Date` (`n` may be negative; month/year clamp). |
+| `weekday()` / `weekdayName()` / `monthName()` / `dayOfYear()` | Components. |
+| `isoWeek()` / `isoWeekYear()` | ISO-8601 week and week-numbering year. |
+| `startOfMonth()` / `endOfMonth()` | The first / last day of the month. |
+| `daysUntil(other)` / `compare(other)` | `other - self` in days / `-1`, `0` or `1`. |
+| `isBefore(other)` / `isAfter(other)` / `isSameDay(other)` / `equals(other)` | Ordering and equality. |
+
+```oskl
+import std.date.*;
+
+let d = Date(2024, 2, 29);
+print(d.addDays(1).iso());   // "2024-03-01"
+print(d.weekdayName());      // "Thursday"
+print(d.endOfMonth().iso()); // "2024-02-29"
+```
+
+`std/date.oskl` is the facade over the `std.date.Date` class module and the
+`std.datetime` civil-date functions; `std.date.Date` is a class module
+(§18.6), so `import std.date.Date;` binds the class itself.
+
 ### 12.11 Paths
 
 `import std.path;` adds filesystem-path manipulation. A path is an ordinary

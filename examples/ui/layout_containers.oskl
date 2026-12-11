@@ -1,0 +1,92 @@
+// The composition containers: `BorderLayout`, `DockLayout`, `FlowLayout` and
+// `AspectRatioLayout`. Each card shows one container in isolation; the page
+// shell is a two-column grid.
+//
+//   oskel examples/ui/layout_containers.oskl
+//   oskel examples/ui/layout_containers.oskl --dump
+
+import std.json as json;
+import std.ui as ui;
+import std.ui.layout as layout;
+import std.ui.window as ui_window;
+
+const WIDTH = 1200;
+const HEIGHT = 700;
+
+let theme = ui.darkTheme();
+
+fn card(title: string, demo: any): any {
+  return ui.Panel(theme.surfaceAlt, 14, ui.FlexLayout(layout.Direction.COLUMN, [
+    ui.Text(title, 16).withColor(theme.text),
+    demo.withFlex(1, 1, -1),
+  ]).withGap(8)).withSize(0, 260);
+}
+
+fn bar(label: string, background: int, color: int): any {
+  return ui.Panel(background, 6, ui.Text(label, 12).withColor(color));
+}
+
+let borderDemo = ui.BorderLayout(
+  ui.Panel(theme.surface, 10, ui.Text("Center", 13).withColor(theme.text))
+).withNorth(bar("North", theme.accent, theme.onAccent))
+ .withSouth(bar("South", theme.surface, theme.text))
+ .withWest(bar("West", theme.accentSoft, theme.text))
+ .withEast(bar("East", theme.accentSoft, theme.text))
+ .withGap(4);
+
+let dockDemo = ui.DockLayout()
+  .add(bar("Top", theme.accent, theme.onAccent), layout.Edge.TOP)
+  .add(bar("Bottom", theme.surface, theme.text), layout.Edge.BOTTOM)
+  .add(bar("Left", theme.accentSoft, theme.text), layout.Edge.LEFT)
+  .add(bar("Right", theme.accentSoft, theme.text), layout.Edge.RIGHT)
+  .add(ui.Panel(theme.surfaceAlt, 10,
+                ui.Text("Fill", 13).withColor(theme.text)), layout.Edge.FILL)
+  .withGap(4);
+
+let flowDemo = ui.FlowLayout([
+  ui.Badge("Alpha").withStyle(theme.accent, theme.onAccent),
+  ui.Badge("Beta"),
+  ui.Badge("Gamma"),
+  ui.Badge("Delta"),
+  ui.Badge("Epsilon"),
+  ui.Badge("Zeta"),
+  ui.Badge("Eta"),
+  ui.Badge("Theta"),
+  ui.Badge("Iota"),
+  ui.Badge("Kappa"),
+  ui.Badge("Lambda"),
+  ui.Badge("Mu"),
+]).withGap(8).withLineGap(8).withAlign(layout.Align.CENTER);
+
+let aspectDemo = ui.AspectRatioLayout(16.0 / 9.0,
+  ui.Panel(theme.accent, 10,
+           ui.CenterLayout(ui.Text("16:9", 22).withColor(theme.onAccent))))
+  .withAlignment(layout.Align.CENTER, layout.Align.CENTER);
+
+let root = ui.Window("Oskel layout containers", WIDTH, HEIGHT,
+  ui.Padding(24, ui.FlexLayout(layout.Direction.COLUMN, [
+    ui.Text("Composition containers", theme.fontHeading),
+    ui.Text("Border, dock, flow and aspect-ratio layouts on one surface.",
+             theme.fontBody).withColor(theme.muted),
+    ui.GridLayout(2, [
+      card("BorderLayout", borderDemo),
+      card("DockLayout", dockDemo),
+      card("FlowLayout", flowDemo),
+      card("AspectRatioLayout", aspectDemo),
+    ]).withGap(16),
+  ]).withGap(16)));
+root.background = theme.background;
+ui.applyTheme(root, theme);
+ui.layout(root, WIDTH, HEIGHT);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": WIDTH,
+    "height": HEIGHT,
+    "background": root.background,
+    "commands": ui.commands(root),
+  }));
+} else {
+  ui_window.run("Oskel layout containers", root, WIDTH, HEIGHT, 0);
+}
