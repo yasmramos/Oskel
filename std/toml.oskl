@@ -628,7 +628,7 @@ fn _parseDocument(s: map, root: map): bool {
 // Parses `text` without aborting: the result is `{ok, value, error}`, where
 // `error` is `std.toml: line:column: reason` when `ok` is false.
 @MustUse
-/// Returns `{ok, value, error}` instead of raising on malformed text.
+/** Returns `{ok, value, error}` instead of raising on malformed text. */
 fn tryParse(text: string): map {
   let state = {src: text, pos: 0, line: 1, col: 1, error: "", current: nil};
   let root = {};
@@ -641,7 +641,7 @@ fn tryParse(text: string): map {
 
 // Parses `text`, raising a runtime error when it is malformed.
 @MustUse
-/// Parses TOML text into a map (tables are maps, table arrays are arrays).
+/** Parses TOML text into a map (tables are maps, table arrays are arrays). */
 fn parse(text: string): map {
   let result = tryParse(text);
   if (!result.ok) {
@@ -653,7 +653,7 @@ fn parse(text: string): map {
 // The value at `path` (`["dependencies", "utils", "path"]`), or `nil` when any
 // segment is missing.
 @MustUse
-/// Reads the value at a key path, or `nil` when it is absent.
+/** Reads the value at a key path, or `nil` when it is absent. */
 fn get(document: any, path: array): any {
   var current = document;
   for segment in path {
@@ -867,7 +867,7 @@ fn _renderTable(table: map, path: array, root: bool): string {
 // rendering is the section form; a table inside an array becomes a table array
 // (`[[name]]`), which is the same document.
 @MustUse
-/// Renders a document as TOML text (keys sorted, scalars before sub-tables).
+/** Renders a document as TOML text (keys sorted, scalars before sub-tables). */
 fn render(document: map): string {
   return _renderTable(document, [], true);
 }
@@ -1020,7 +1020,7 @@ fn _splitTrailingComment(body: string): map {
 // its indentation and its trailing comment, a new key goes after the last
 // non-blank line of its section, and a missing section is appended.
 @MustUse
-/// Sets a value in the **text**, preserving comments, blank lines and CRLF.
+/** Sets a value in the **text**, preserving comments, blank lines and CRLF. */
 fn setValue(text: string, path: array, value: any): string {
   if (len(path) == 0) {
     return text;
@@ -1079,7 +1079,7 @@ fn setValue(text: string, path: array, value: any): string {
 // Removes the line declaring `path`. A value that spans several lines is
 // refused rather than half-deleted, and the caller gets the reason.
 @MustUse
-/// Removes a key from the **text**, returning `{ok, value, error}`.
+/** Removes a key from the **text**, returning `{ok, value, error}`. */
 fn removeKey(text: string, path: array): map {
   if (len(path) == 0) {
     return {ok: false, text: text, error: "std.toml: an empty path names no key"};

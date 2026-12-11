@@ -23,19 +23,19 @@ fn _concatRange(chunks: array, lo: int, hi: int): string {
  * w.toString()   // "a\nb\n"
  */
 class StringWriter {
-  /// The pieces written so far.
+  /** The pieces written so far. */
   chunks: array;
-  /// The total character count.
+  /** The total character count. */
   count: int;
 
-  /// Creates an empty writer.
+  /** Creates an empty writer. */
   fn init(): void {
     self.chunks = [];
     self.count = 0;
   }
 
   // Appends `s`; returns `self` for chaining.
-  /// Appends `s` and returns the writer, so calls chain.
+  /** Appends `s` and returns the writer, so calls chain. */
   fn write(s: string): StringWriter {
     self.chunks[len(self.chunks)] = s;
     self.count = self.count + len(s);
@@ -43,7 +43,7 @@ class StringWriter {
   }
 
   // Appends `s` followed by a newline; returns `self`.
-  /// Appends `s` followed by `\n` and returns the writer.
+  /** Appends `s` followed by `\n` and returns the writer. */
   fn writeln(s: string): StringWriter {
     self.write(s);
     self.write("\n");
@@ -51,7 +51,7 @@ class StringWriter {
   }
 
   // Appends every element of `xs`; returns `self`.
-  /// Appends every element of `xs` and returns the writer.
+  /** Appends every element of `xs` and returns the writer. */
   fn writeAll(xs: array): StringWriter {
     for x in xs {
       self.write(x);
@@ -60,7 +60,7 @@ class StringWriter {
   }
 
   // Appends every element of `xs` followed by a newline; returns `self`.
-  /// Appends every element of `xs` followed by `\n` and returns the writer.
+  /** Appends every element of `xs` followed by `\n` and returns the writer. */
   fn writeLines(xs: array): StringWriter {
     for x in xs {
       self.writeln(x);
@@ -69,19 +69,19 @@ class StringWriter {
   }
 
   // The number of code points written so far.
-  /// Returns the number of characters written.
+  /** Returns the number of characters written. */
   fn size(): int {
     return self.count;
   }
 
   // True when nothing has been written.
-  /// True when nothing has been written.
+  /** True when nothing has been written. */
   fn isEmpty(): bool {
     return self.count == 0;
   }
 
   // The accumulated text.
-  /// Returns everything written so far.
+  /** Returns everything written so far. */
   fn toString(): string {
     if (len(self.chunks) == 0) {
       return "";
@@ -90,7 +90,7 @@ class StringWriter {
   }
 
   // Discards everything; returns `self`.
-  /// Drops everything written and returns the writer.
+  /** Drops everything written and returns the writer. */
   fn clear(): StringWriter {
     self.chunks = [];
     self.count = 0;

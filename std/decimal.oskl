@@ -16,12 +16,12 @@
  */
 import std.decimal.BigDecimal as big;
 
-/// The arbitrary-precision decimal class, re-exported.
+/** The arbitrary-precision decimal class, re-exported. */
 let BigDecimal = big;
 
 // The short constructor form. `decimal("19.99")` is exactly
 // `BigDecimal("19.99")`.
-/// Parses a decimal string into a `BigDecimal`.
+/** Parses a decimal string into a `BigDecimal`. */
 fn decimal(value: string): big {
   return BigDecimal(value);
 }

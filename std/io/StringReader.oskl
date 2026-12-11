@@ -13,43 +13,43 @@
 import std.io.text as textlib;
 
 class StringReader {
-  /// The text being read.
+  /** The text being read. */
   text: string;
-  /// The index of the next character to read.
+  /** The index of the next character to read. */
   pos: int;
 
-  /// Creates a reader over `text`, positioned at the start.
+  /** Creates a reader over `text`, positioned at the start. */
   fn init(text: string): void {
     self.text = text;
     self.pos = 0;
   }
 
   // True when every code point has been consumed.
-  /// True when every character has been consumed.
+  /** True when every character has been consumed. */
   fn eof(): bool {
     return self.pos >= len(self.text);
   }
 
   // The index of the next code point, in code points from the start.
-  /// Returns the current index, in characters.
+  /** Returns the current index, in characters. */
   fn position(): int {
     return self.pos;
   }
 
   // How many code points are left.
-  /// Returns how many characters are left.
+  /** Returns how many characters are left. */
   fn remaining(): int {
     return len(self.text) - self.pos;
   }
 
   // The unconsumed text, without advancing.
-  /// Returns the text that has not been read yet.
+  /** Returns the text that has not been read yet. */
   fn rest(): string {
     return self.text[self.pos:len(self.text)];
   }
 
   // The next code point, or `""` at the end. Does not advance.
-  /// Returns the next character without consuming it, or `""` at the end.
+  /** Returns the next character without consuming it, or `""` at the end. */
   fn peek(): string {
     if (self.eof()) {
       return "";
@@ -58,7 +58,7 @@ class StringReader {
   }
 
   // The next code point and advance, or `""` at the end.
-  /// Consumes and returns the next character, or `""` at the end.
+  /** Consumes and returns the next character, or `""` at the end. */
   fn readChar(): string {
     let c = self.peek();
     if (c != "") {
@@ -68,7 +68,7 @@ class StringReader {
   }
 
   // Up to `count` code points. A non-positive count returns `""`.
-  /// Consumes and returns up to `count` characters.
+  /** Consumes and returns up to `count` characters. */
   fn read(count: int): string {
     if (count <= 0) {
       return "";
@@ -81,7 +81,7 @@ class StringReader {
 
   // The next line, consuming its `\n` and dropping one trailing `\r`. Returns
   // `""` at the end; check `eof()` first to tell the two apart.
-  /// Consumes the rest of the current line, without its `\n`.
+  /** Consumes the rest of the current line, without its `\n`. */
   fn readLine(): string {
     if (self.eof()) {
       return "";
@@ -114,7 +114,7 @@ class StringReader {
   }
 
   // The rest of the text and advance to the end.
-  /// Consumes and returns everything that is left.
+  /** Consumes and returns everything that is left. */
   fn readAll(): string {
     let out = self.rest();
     self.pos = len(self.text);
@@ -122,7 +122,7 @@ class StringReader {
   }
 
   // Advances up to `count` code points; returns how many it actually skipped.
-  /// Skips up to `count` characters and returns how many it skipped.
+  /** Skips up to `count` characters and returns how many it skipped. */
   fn skip(count: int): int {
     if (count <= 0) {
       return 0;
@@ -134,7 +134,7 @@ class StringReader {
   }
 
   // The run of code points for which `pred` is truthy, and advance past it.
-  /// Consumes the characters for which `pred` is true.
+  /** Consumes the characters for which `pred` is true. */
   fn readWhile(pred: function): string {
     let start = self.pos;
     while (self.pos < len(self.text) && pred(self.text[self.pos])) {
@@ -144,7 +144,7 @@ class StringReader {
   }
 
   // Skips the run of code points for which `pred` is truthy; returns its length.
-  /// Skips the characters for which `pred` is true and returns the count.
+  /** Skips the characters for which `pred` is true and returns the count. */
   fn skipWhile(pred: function): int {
     let start = self.pos;
     while (self.pos < len(self.text) && pred(self.text[self.pos])) {
@@ -155,14 +155,14 @@ class StringReader {
 
   // Skips ASCII whitespace, then reads up to the next whitespace. `""` at the
   // end. `int(r.readToken())` parses a number.
-  /// Consumes the next run of non-whitespace characters.
+  /** Consumes the next run of non-whitespace characters. */
   fn readToken(): string {
     self.skipWhile((c: string) => textlib.isSpace(c));
     return self.readWhile((c: string) => !textlib.isSpace(c));
   }
 
   // The remaining lines (see `splitLines`), consuming all of them.
-  /// Returns the remaining lines, consuming the reader.
+  /** Returns the remaining lines, consuming the reader. */
   fn lines(): array {
     return textlib.splitLines(self.readAll());
   }

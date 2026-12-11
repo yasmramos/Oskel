@@ -62,21 +62,21 @@
 
 import std.datetime as _datetime;
 
-/// The most detailed level.
+/** The most detailed level. */
 const TRACE = 10;
-/// The debugging level.
+/** The debugging level. */
 const DEBUG = 20;
-/// The informational level.
+/** The informational level. */
 const INFO = 30;
-/// The warning level.
+/** The warning level. */
 const WARN = 40;
-/// The error level.
+/** The error level. */
 const ERROR = 50;
-/// Disables logging.
+/** Disables logging. */
 const OFF = 100;
 
 // The numeric level of a name or a number. An unknown name is a runtime error.
-/// Returns the numeric level for a name or a level constant.
+/** Returns the numeric level for a name or a level constant. */
 @MustUse
 fn levelOf(level: any): int {
   if (type(level) == "int") {
@@ -96,7 +96,7 @@ fn levelOf(level: any): int {
 }
 
 // The name of a numeric level. An unknown number is `level(<n>)`.
-/// Returns the name of a numeric level.
+/** Returns the name of a numeric level. */
 @MustUse
 fn levelName(level: int): string {
   switch (level) {
@@ -165,7 +165,7 @@ fn _shortName(name: string, maxLen: int): string {
 // `HH:mm:ss.SSS [thread] LEVEL logger - message key=value ...`. The timestamp
 // is omitted when the record has none, and a missing thread or name reads as
 // `main` or `root`.
-/// Renders one log record as text.
+/** Renders one log record as text. */
 @MustUse
 fn format(record: any): string {
   if (type(record) != "map") {
@@ -230,7 +230,7 @@ fn _appender(value: any): map {
 // An appender that writes each record to standard output (`target: "stdout"`,
 // the default) or standard error (`target: "stderr"`). `encoder` turns a
 // record into text (`format` by default) and `level` drops records below it.
-/// Returns an appender that writes to standard output (or standard error).
+/** Returns an appender that writes to standard output (or standard error). */
 @MustUse
 fn consoleAppender(rest: any...): map {
   var options = {};
@@ -264,7 +264,7 @@ var _defaultAppenders = [consoleAppender()];
 
 // Replaces the module default appenders. A logger without explicit appenders
 // calls them when a record is emitted, including one created before this call.
-/// Replaces the appenders new loggers start with.
+/** Replaces the appenders new loggers start with. */
 fn setDefaultAppenders(appenders: array): void {
   if (type(appenders) != "array") {
     panic("std.log.setDefaultAppenders: expected an array of appenders");
@@ -279,13 +279,13 @@ fn setDefaultAppenders(appenders: array): void {
 }
 
 // Replaces the module default with one appender.
-/// Replaces the sink new loggers write through.
+/** Replaces the sink new loggers write through. */
 fn setDefaultSink(sink: any): void {
   _defaultAppenders = [_appender(sink)];
 }
 
 // A copy of the module default appenders.
-/// Returns the appenders new loggers start with.
+/** Returns the appenders new loggers start with. */
 @MustUse
 fn defaultAppenders(): array {
   let copy = [];
@@ -298,7 +298,7 @@ fn defaultAppenders(): array {
 }
 
 // The sink function of the first default appender.
-/// Returns the sink new loggers write through.
+/** Returns the sink new loggers write through. */
 @MustUse
 fn defaultSink(): any {
   if (len(_defaultAppenders) == 0) {
@@ -350,7 +350,7 @@ fn _emit(state: map, level: int, message: any, rest: array): any {
 
 // Creates a logger. See the module header for the options and the record
 // shape; every option is optional.
-/// Creates a logger from an options map (`level`, `name`, `appenders`).
+/** Creates a logger from an options map (`level`, `name`, `appenders`). */
 @MustUse
 fn create(options: any): map {
   var config = options;

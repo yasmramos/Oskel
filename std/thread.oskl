@@ -58,24 +58,24 @@ class Thread {
   _id;
   _joined;
 
-  /// Wraps a thread id (the runtime calls this).
+  /** Wraps a thread id (the runtime calls this). */
   fn init(id: int): void {
     self._id = id;
     self._joined = false;
   }
 
-  /// Returns the worker id.
+  /** Returns the worker id. */
   fn id(): int {
     return self._id;
   }
 
-  /// True while the worker runs.
+  /** True while the worker runs. */
   fn isAlive(): bool {
     if (self._joined) return false;
     return _threadIsAlive(self._id);
   }
 
-  /// Waits for the worker and returns its result.
+  /** Waits for the worker and returns its result. */
   fn join(): any {
     if (self._joined) {
       return _error("thread " + _str(self._id) + " was already joined");
@@ -91,22 +91,22 @@ class Thread {
 class Mutex {
   _id;
 
-  /// Creates an unlocked mutex.
+  /** Creates an unlocked mutex. */
   fn init(): void {
     self._id = _mutexCreate();
   }
 
-  /// Acquires the mutex, blocking while another thread holds it.
+  /** Acquires the mutex, blocking while another thread holds it. */
   fn lock(): void {
     _mutexLock(self._id);
   }
 
-  /// Releases the mutex.
+  /** Releases the mutex. */
   fn unlock(): void {
     _mutexUnlock(self._id);
   }
 
-  /// Runs `body` while holding the mutex and returns its result.
+  /** Runs `body` while holding the mutex and returns its result. */
   fn with(body: fn(): any): any {
     self.lock();
     // `defer` runs when a `try` propagates an error value, not when a runtime
@@ -130,22 +130,22 @@ class Mutex {
 class Channel {
   _id;
 
-  /// Creates a channel; `capacity` 0 is unbounded.
+  /** Creates a channel; `capacity` 0 is unbounded. */
   fn init(capacity: int): void {
     self._id = _channelCreate(capacity);
   }
 
-  /// Sends `value`, parking while a bounded channel is full.
+  /** Sends `value`, parking while a bounded channel is full. */
   fn send(value: any): void {
     _channelSend(self._id, value);
   }
 
-  /// Receives the next value, parking while the channel is empty.
+  /** Receives the next value, parking while the channel is empty. */
   fn receive(): any {
     return _channelReceive(self._id);
   }
 
-  /// Closes the channel; a drained receiver gets an error value.
+  /** Closes the channel; a drained receiver gets an error value. */
   fn close(): void {
     _channelClose(self._id);
   }
@@ -160,18 +160,18 @@ class Atomic {
   _mutex: Mutex;
   _value: any;
 
-  /// Creates an atomic holding `value`.
+  /** Creates an atomic holding `value`. */
   fn init(value: any): void {
     self._mutex = Mutex();
     self._value = value;
   }
 
-  /// Returns the current value.
+  /** Returns the current value. */
   fn load(): any {
     return self._mutex.with(() => self._value);
   }
 
-  /// Replaces the value.
+  /** Replaces the value. */
   fn store(value: any): void {
     self._mutex.with(() => {
       self._value = value;
@@ -179,7 +179,7 @@ class Atomic {
   }
 
   // Stores `value` and returns the previous one.
-  /// Replaces the value and returns the previous one.
+  /** Replaces the value and returns the previous one. */
   fn exchange(value: any): any {
     return self._mutex.with(() => {
       let previous = self._value;
@@ -190,7 +190,7 @@ class Atomic {
 
   // Stores `replacement` only when the current value equals `expected`, and
   // returns the value that was current before the call.
-  /// Replaces the value when it still equals `expected`; returns the previous value.
+  /** Replaces the value when it still equals `expected`; returns the previous value. */
   fn compareExchange(expected: any, replacement: any): any {
     return self._mutex.with(() => {
       let previous = self._value;
@@ -201,7 +201,7 @@ class Atomic {
     });
   }
 
-  /// Adds `delta` and returns the previous value.
+  /** Adds `delta` and returns the previous value. */
   fn add(delta: any): any {
     return self._mutex.with(() => {
       self._value = self._value + delta;
@@ -209,7 +209,7 @@ class Atomic {
     });
   }
 
-  /// Subtracts `delta` and returns the previous value.
+  /** Subtracts `delta` and returns the previous value. */
   fn sub(delta: any): any {
     return self._mutex.with(() => {
       self._value = self._value - delta;
@@ -217,12 +217,12 @@ class Atomic {
     });
   }
 
-  /// Adds one and returns the previous value.
+  /** Adds one and returns the previous value. */
   fn increment(): any {
     return self.add(1);
   }
 
-  /// Subtracts one and returns the previous value.
+  /** Subtracts one and returns the previous value. */
   fn decrement(): any {
     return self.sub(1);
   }
@@ -243,7 +243,7 @@ class Condition {
   _generation: int;
   _signals: Channel;
 
-  /// Creates a condition variable.
+  /** Creates a condition variable. */
   fn init(): void {
     self._guard = Mutex();
     self._waiters = 0;
@@ -251,7 +251,7 @@ class Condition {
     self._signals = Channel(0);
   }
 
-  /// Releases `lock`, parks until signalled and reacquires it.
+  /** Releases `lock`, parks until signalled and reacquires it. */
   fn wait(lock: Mutex): void {
     let generation = self._guard.with(() => {
       self._waiters = self._waiters + 1;
@@ -271,7 +271,7 @@ class Condition {
     });
   }
 
-  /// Wakes one waiter.
+  /** Wakes one waiter. */
   fn signal(): void {
     self._guard.with(() => {
       if (self._waiters > 0) {
@@ -281,7 +281,7 @@ class Condition {
     });
   }
 
-  /// Wakes every waiter.
+  /** Wakes every waiter. */
   fn broadcast(): void {
     self._guard.with(() => {
       var remaining = self._waiters;
@@ -306,7 +306,7 @@ class RwLock {
   _writer: bool;
   _waitingWriters: int;
 
-  /// Creates an unlocked reader-writer lock.
+  /** Creates an unlocked reader-writer lock. */
   fn init(): void {
     self._guard = Mutex();
     self._changed = Condition();
@@ -315,7 +315,7 @@ class RwLock {
     self._waitingWriters = 0;
   }
 
-  /// Acquires the lock for reading.
+  /** Acquires the lock for reading. */
   fn readLock(): void {
     self._guard.lock();
     while (self._writer || self._waitingWriters > 0) {
@@ -325,7 +325,7 @@ class RwLock {
     self._guard.unlock();
   }
 
-  /// Releases a read lock.
+  /** Releases a read lock. */
   fn readUnlock(): void {
     self._guard.lock();
     self._readers = self._readers - 1;
@@ -335,7 +335,7 @@ class RwLock {
     self._guard.unlock();
   }
 
-  /// Acquires the lock for writing.
+  /** Acquires the lock for writing. */
   fn writeLock(): void {
     self._guard.lock();
     self._waitingWriters = self._waitingWriters + 1;
@@ -347,7 +347,7 @@ class RwLock {
     self._guard.unlock();
   }
 
-  /// Releases a write lock.
+  /** Releases a write lock. */
   fn writeUnlock(): void {
     self._guard.lock();
     self._writer = false;
@@ -355,7 +355,7 @@ class RwLock {
     self._guard.unlock();
   }
 
-  /// Runs `body` under a read lock and returns its result.
+  /** Runs `body` under a read lock and returns its result. */
   fn withRead(body: fn(): any): any {
     self.readLock();
     let result = _pcall(body);
@@ -366,7 +366,7 @@ class RwLock {
     return result.value;
   }
 
-  /// Runs `body` under a write lock and returns its result.
+  /** Runs `body` under a write lock and returns its result. */
   fn withWrite(body: fn(): any): any {
     self.writeLock();
     let result = _pcall(body);
@@ -380,37 +380,37 @@ class RwLock {
 
 // Starts `body` on a new OS thread. The closure shares the program's globals
 // and heap; pass its inputs through `startWith` when they are not captured.
-/// Starts `body` on a new OS thread and returns its `Thread`.
+/** Starts `body` on a new OS thread and returns its `Thread`. */
 fn start(body: fn(): any): Thread {
   return Thread(_threadStart(body, []));
 }
 
-/// Starts `body` with `args` on a new OS thread.
+/** Starts `body` with `args` on a new OS thread. */
 fn startWith(body: fn(): any, args: array): Thread {
   return Thread(_threadStart(body, args));
 }
 
 // Yields the CPU to another runnable thread.
-/// Yields the processor to another runnable thread.
+/** Yields the processor to another runnable thread. */
 fn yieldNow(): void {
   _threadYield();
 }
 
 // Sleeps the calling thread for `ms` milliseconds (0 just yields).
-/// Sleeps the current thread for `ms` milliseconds.
+/** Sleeps the current thread for `ms` milliseconds. */
 fn pause(ms: int): void {
   _threadSleep(ms);
 }
 
 // A stable identifier for the calling OS thread.
-/// Returns the current thread id.
+/** Returns the current thread id. */
 fn currentId(): int {
   return _threadCurrentId();
 }
 
 // Joins every thread in `threads` when the surrounding block exits, including
 // when it exits through a raised error, and returns the same array.
-/// Joins every thread in `threads` and returns their results.
+/** Joins every thread in `threads` and returns their results. */
 fn scope(threads: array): array {
   defer {
     var i = 0;

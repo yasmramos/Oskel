@@ -143,7 +143,9 @@ out; the JSON keeps it, because a tool may want the whole module.
 
 Every module under `std/` opens with a module doc (the doc block at the top of
 the file) and every class carries a class doc. The core modules document each
-public function and method, so the generated pages are a usable reference:
+public function and method, so the generated pages are a usable reference.
+The library writes every declaration doc as a `/** ... */` block, the JavaDoc
+shape; the `///` line form stays supported for a program that prefers it.
 
 ```sh
 oskeldoc std/collections.oskl

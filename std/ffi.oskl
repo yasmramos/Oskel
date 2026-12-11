@@ -64,20 +64,20 @@ let _intToPtr = intToPtr;
 // The running process as a library handle: C's `dlopen(NULL)`. It reaches the
 // C library, `libm` and every symbol the host exports, which is the set an
 // `extern "C"` declaration in the same program resolves against.
-/// Returns a handle to the running process, for symbols the host exports.
+/** Returns a handle to the running process, for symbols the host exports. */
 fn process(): ptr {
   return _dlopen(nil);
 }
 
 // Opens `path` and returns its handle. Raises the loader's runtime error when
 // the library is missing, so the message names the path.
-/// Loads the shared library at `path`; a failure raises.
+/** Loads the shared library at `path`; a failure raises. */
 fn open(path: string): ptr {
   return _dlopen(path);
 }
 
 // The `nil`-answering form of `open`: a probe for an optional library.
-/// Loads the shared library at `path`, or returns `nil` when it cannot.
+/** Loads the shared library at `path`, or returns `nil` when it cannot. */
 fn openOrNil(path: string): ptr? {
   let attempt = pcall(() => _dlopen(path));
   if (attempt.ok) { return attempt.value; }
@@ -86,7 +86,7 @@ fn openOrNil(path: string): ptr? {
 
 // Whether `lib` exports `name`. A symbol that is missing is an answer here, not
 // an error, which is what makes a version probe a one-liner.
-/// True when the library exports `name`.
+/** True when the library exports `name`. */
 fn has(lib: ptr, name: string): bool {
   let attempt = pcall(() => _dlsym(lib, name));
   return attempt.ok;
@@ -94,13 +94,13 @@ fn has(lib: ptr, name: string): bool {
 
 // The address of `name` in `lib`. Raises the loader's runtime error when the
 // symbol is missing, so the message names the symbol.
-/// Returns the address of `name`; a missing symbol raises.
+/** Returns the address of `name`; a missing symbol raises. */
 fn symbol(lib: ptr, name: string): ptr {
   return _dlsym(lib, name);
 }
 
 // The `nil`-answering form of `symbol`.
-/// Returns the address of `name`, or `nil` when it is missing.
+/** Returns the address of `name`, or `nil` when it is missing. */
 fn symbolOrNil(lib: ptr, name: string): ptr? {
   let attempt = pcall(() => _dlsym(lib, name));
   if (attempt.ok) { return attempt.value; }
@@ -110,20 +110,20 @@ fn symbolOrNil(lib: ptr, name: string): ptr? {
 // Binds an address to the C prototype in `signature` and returns the callable.
 // The signature is validated before the address is used, so a typo raises
 // instead of producing a call with the wrong argument classes.
-/// Builds a callable from an address and a C signature.
+/** Builds a callable from an address and a C signature. */
 fn bind(addr: ptr, signature: string): function {
   return _cfn(addr, signature);
 }
 
 // `bind` with a name: the name only labels the value in errors and `repr`.
-/// Like `bind`, naming the function in error messages.
+/** Like `bind`, naming the function in error messages. */
 fn bindNamed(addr: ptr, name: string, signature: string): function {
   return _cfn(addr, signature, name);
 }
 
 // Resolves `name` in `lib` and binds it, which is the whole two-step call in
 // one line: `resolve(libm, "cos", "double(double)")`.
-/// Looks `name` up in `lib` and binds it with `signature`.
+/** Looks `name` up in `lib` and binds it with `signature`. */
 fn resolve(lib: ptr, name: string, signature: string): function {
   return _cfn(_dlsym(lib, name), signature, name);
 }
@@ -131,7 +131,7 @@ fn resolve(lib: ptr, name: string, signature: string): function {
 // Whether a handle is the null pointer. `intToPtr(0)` is `nil` in this engine
 // rather than a handle of address zero, so the nullable parameter is the one
 // shape that accepts both spellings.
-/// True when a pointer handle is null or `nil`.
+/** True when a pointer handle is null or `nil`. */
 fn isNull(value: ptr?): bool {
   if (value == nil) { return true; }
   return _ptrToInt(value) == 0;
@@ -139,14 +139,14 @@ fn isNull(value: ptr?): bool {
 
 // The integer address of a handle, which is what a C API that stores an
 // `intptr_t` expects, and what `pointer` turns back into a handle.
-/// Returns the numeric address behind a `ptr`.
+/** Returns the numeric address behind a `ptr`. */
 fn address(value: ptr): int {
   return _ptrToInt(value);
 }
 
 // A handle for an integer address. Address zero is the null pointer, which is
 // `nil` here, so the result is nullable.
-/// Wraps an address as a `ptr`, or `nil` for zero.
+/** Wraps an address as a `ptr`, or `nil` for zero. */
 fn pointer(value: int): ptr? {
   if (value == 0) { return nil; }
   return _intToPtr(value);

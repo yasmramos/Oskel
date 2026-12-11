@@ -71,7 +71,7 @@ fn _weightTotal(weights: array, who: string): double {
 // --- uniform draws -----------------------------------------------------------
 
 // A `double` in `[low, high)`. Raises when the interval is empty.
-/// Returns a random `double` in `[low, high)`.
+/** Returns a random `double` in `[low, high)`. */
 fn uniform(low: double, high: double): double {
   if (high <= low) {
     panic("rand.uniform: the upper bound must be greater than the lower bound");
@@ -81,7 +81,7 @@ fn uniform(low: double, high: double): double {
 
 // True with probability `p`. The ends clamp: `p <= 0` never draws, `p >= 1`
 // always answers true.
-/// True with probability `p`.
+/** True with probability `p`. */
 fn chance(p: double): bool {
   if (p <= 0.0) {
     return false;
@@ -95,7 +95,7 @@ fn chance(p: double): bool {
 // --- drawing from an array ---------------------------------------------------
 
 // One element, uniformly. Raises when the array is empty.
-/// Returns a random element, or `nil` for an empty array.
+/** Returns a random element, or `nil` for an empty array. */
 fn pick(xs: array): any {
   if (len(xs) == 0) {
     panic("rand.pick: the array is empty");
@@ -104,7 +104,7 @@ fn pick(xs: array): any {
 }
 
 // One element, or `fallback` when the array is empty.
-/// Returns a random element, or `fallback` for an empty array.
+/** Returns a random element, or `fallback` for an empty array. */
 fn pickOr(xs: array, fallback: any): any {
   if (len(xs) == 0) {
     return fallback;
@@ -113,7 +113,7 @@ fn pickOr(xs: array, fallback: any): any {
 }
 
 // A shuffled copy (Fisher-Yates, descending). The input keeps its order.
-/// Returns a shuffled copy.
+/** Returns a shuffled copy. */
 fn shuffle(xs: array): array {
   let out = xs[0:len(xs)];
   var i = len(out) - 1;
@@ -129,7 +129,7 @@ fn shuffle(xs: array): array {
 
 // `count` distinct elements, without replacement, in random order. Raises when
 // `count` is negative or larger than the array.
-/// Returns `count` distinct elements in random order.
+/** Returns `count` distinct elements in random order. */
 fn sample(xs: array, count: int): array {
   _requireCount(count, "rand.sample");
   let n = len(xs);
@@ -151,7 +151,7 @@ fn sample(xs: array, count: int): array {
 
 // `count` elements drawn with replacement. Raises when `count` is negative or
 // when a positive count asks an empty array.
-/// Returns `count` elements drawn with replacement.
+/** Returns `count` elements drawn with replacement. */
 fn sampleWithReplacement(xs: array, count: int): array {
   _requireCount(count, "rand.sampleWithReplacement");
   let n = len(xs);
@@ -169,7 +169,7 @@ fn sampleWithReplacement(xs: array, count: int): array {
 
 // One element, chosen in proportion to `weights`: non-negative numbers, one per
 // value, with at least one above zero.
-/// Returns an element with probability proportional to its weight.
+/** Returns an element with probability proportional to its weight. */
 fn weighted(xs: array, weights: array): any {
   if (len(xs) != len(weights)) {
     panic("rand.weighted: expected one weight per value, got " + str(len(xs)) +
@@ -201,7 +201,7 @@ fn weighted(xs: array, weights: array): any {
 
 // A normal draw (Box-Muller). `stddev` must not be negative; zero answers the
 // mean exactly.
-/// Returns a normally distributed value with the given mean and standard deviation.
+/** Returns a normally distributed value with the given mean and standard deviation. */
 fn normal(mean: double, stddev: double): double {
   if (stddev < 0.0) {
     panic("rand.normal: standard deviation must not be negative");
@@ -218,7 +218,7 @@ fn normal(mean: double, stddev: double): double {
 
 // An exponential draw with the given `rate` (mean `1 / rate`). The rate must be
 // positive.
-/// Returns an exponentially distributed value with the given rate.
+/** Returns an exponentially distributed value with the given rate. */
 fn exponential(rate: double): double {
   if (rate <= 0.0) {
     panic("rand.exponential: rate must be positive");
