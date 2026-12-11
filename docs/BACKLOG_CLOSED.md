@@ -232,6 +232,20 @@ the ones that only ever had a one-line record.
    `tests/filecheck/chained_range.oskl` pins the message, the position and the
    caret.
 
+9. **[P3]** `atLambda` answered "is this a lambda head?" with its own scanner,
+   which knew only `: Ident [?]`, so `(x: int | string) => ...`,
+   `(f: fn(int): int) => ...` and `(b: Box<int>) => ...` were read as
+   parenthesized expressions and failed with "expected ')' after the
+   expression, found ':'". The head is now parsed with the real grammar
+   (`parseParams` for the parenthesized form, `parseTypeAnnotation` for the
+   bare one) and the token cursor is restored, so the lookahead cannot drift
+   from what the parser accepts. A head that does not parse but is followed by
+   a top-level `=>` still answers yes, so `(x: Nope) => x` reports the unknown
+   type instead of a stray colon. `tests/09_lambdas.oskl` carries the union,
+   callback and bare-union shapes, and
+   `tests/compiler_test.cpp::testLambdaHeadIsParsedWithTheTypeGrammar` pins the
+   shapes, the plain-parentheses cases and both diagnostics.
+
 ### 3. Compiler (`src/frontend/compiler.cpp`)
 
 16. **[P3]** `compileReplEntry` handles a comment-only entry (empty
