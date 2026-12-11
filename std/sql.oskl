@@ -959,12 +959,21 @@ fn _valueField(cond: map, key: string, who: string): any {
   return value;
 }
 
+// The left side of a condition: a quoted column name, or the expression the
+// caller wrote, which is emitted as it stands.
+@MustUse
+fn _leftSide(cond: map, who: string): string {
+  if ("expr" in cond && cond["expr"] != nil) {
+    return _textField(cond, "expr", who);
+  }
+  return quoteName(_textField(cond, "column", who));
+}
+
 @MustUse
 fn _comparison(cond: map, operator: string, st: map): string {
   let who = "std.sql.condition";
-  let column = _textField(cond, "column", who);
   let marker = _param(st, _valueField(cond, "value", who));
-  return quoteName(column) + " " + operator + " " + marker;
+  return _leftSide(cond, who) + " " + operator + " " + marker;
 }
 
 @MustUse
@@ -1013,7 +1022,7 @@ fn _renderCondition(cond: any, st: map): string {
     return _comparison(cond, ">=", st);
   }
   if (op == "in" || op == "notIn") {
-    let column = _textField(cond, "column", who);
+    let left = _leftSide(cond, who);
     var keyword = " IN (";
     if (op == "notIn") {
       keyword = " NOT IN (";
@@ -1024,7 +1033,7 @@ fn _renderCondition(cond: any, st: map): string {
       panic(who + ": '" + op + "' takes 'values' or 'query', not both");
     }
     if (hasQuery) {
-      return quoteName(column) + keyword + _subquery(cond, "query", st, who) + ")";
+      return left + keyword + _subquery(cond, "query", st, who) + ")";
     }
     let values = _arrayField(cond, "values", who);
     if (len(values) == 0) {
@@ -1039,7 +1048,7 @@ fn _renderCondition(cond: any, st: map): string {
       marks[len(marks)] = _param(st, values[i]);
       i = i + 1;
     }
-    return quoteName(column) + keyword + marks.join(", ") + ")";
+    return left + keyword + marks.join(", ") + ")";
   }
   if (op == "exists" || op == "notExists") {
     var keyword = "EXISTS (";
@@ -1049,34 +1058,38 @@ fn _renderCondition(cond: any, st: map): string {
     return keyword + _subquery(cond, "query", st, who) + ")";
   }
   if (op == "between") {
-    let column = _textField(cond, "column", who);
     let low = _param(st, _valueField(cond, "low", who));
     let high = _param(st, _valueField(cond, "high", who));
-    return quoteName(column) + " BETWEEN " + low + " AND " + high;
+    return _leftSide(cond, who) + " BETWEEN " + low + " AND " + high;
   }
   if (op == "like" || op == "notLike") {
-    let column = _textField(cond, "column", who);
     var keyword = " LIKE ";
     if (op == "notLike") {
       keyword = " NOT LIKE ";
     }
-    return quoteName(column) + keyword + _param(st, _valueField(cond, "value", who));
+    return _leftSide(cond, who) + keyword +
+      _param(st, _valueField(cond, "value", who));
   }
   if (op == "isNull") {
-    return quoteName(_textField(cond, "column", who)) + " IS NULL";
+    return _leftSide(cond, who) + " IS NULL";
   }
   if (op == "isNotNull") {
-    return quoteName(_textField(cond, "column", who)) + " IS NOT NULL";
+    return _leftSide(cond, who) + " IS NOT NULL";
   }
   if (op == "column") {
-    let left = _textField(cond, "left", who);
+    var left = "";
+    if ("leftExpr" in cond && cond["leftExpr"] != nil) {
+      left = _textField(cond, "leftExpr", who);
+    } else {
+      left = quoteName(_textField(cond, "left", who));
+    }
     let right = _textField(cond, "right", who);
     let operator = _textField(cond, "operator", who);
     if (!(operator == "=" || operator == "<>" || operator == "<" ||
           operator == "<=" || operator == ">" || operator == ">=")) {
       panic(who + ": '" + operator + "' is not a comparison operator");
     }
-    return quoteName(left) + " " + operator + " " + quoteName(right);
+    return left + " " + operator + " " + quoteName(right);
   }
   if (op == "raw") {
     return _sqlField(cond, who);
@@ -2064,11 +2077,22 @@ fn union(options: map): map {
 // an `or` groups with the condition immediately before it. The map layer above
 // is the low-level form the builder produces, and both answer `{sql, params}`.
 
+// A condition whose left side is an expression, so the value is still bound:
+// `whereExpr("lower(name)").eq("ada")` writes `lower(name) = ?1`.
+@MustUse
+fn _exprCondition(parent: any, target: string, sql: string,
+                   joiner: string): any {
+  let cond = _Condition(parent, target, sql, joiner);
+  cond.rawLeft = true;
+  return cond;
+}
+
 class _Condition {
   parent: any;
   target: string;
   columnName: string;
   joiner: string;
+  rawLeft: bool;
 
   fn init(parent: any, target: string, columnName: string,
           joiner: string): void {
@@ -2076,6 +2100,19 @@ class _Condition {
     self.target = target;
     self.columnName = columnName;
     self.joiner = joiner;
+    self.rawLeft = false;
+  }
+
+  // The left side of the condition: a column name, or the expression the
+  // caller wrote (`whereExpr("lower(name)")`), which is never quoted.
+  fn _make(op: string): map {
+    let cond = {op: op};
+    if (self.rawLeft) {
+      cond["expr"] = self.columnName;
+    } else {
+      cond["column"] = self.columnName;
+    }
+    return cond;
   }
 
   fn eq(value: any): any {
@@ -2111,38 +2148,48 @@ class _Condition {
   }
 
   fn between(low: any, high: any): any {
-    self._append({op: "between", column: self.columnName, low: low,
-      high: high});
+    let cond = self._make("between");
+    cond["low"] = low;
+    cond["high"] = high;
+    self._append(cond);
     return self.parent;
   }
 
   fn inList(values: array): any {
-    self._append({op: "in", column: self.columnName, values: values});
+    let cond = self._make("in");
+    cond["values"] = values;
+    self._append(cond);
     return self.parent;
   }
 
   fn notInList(values: array): any {
-    self._append({op: "notIn", column: self.columnName, values: values});
+    let cond = self._make("notIn");
+    cond["values"] = values;
+    self._append(cond);
     return self.parent;
   }
 
   fn inQuery(query: map): any {
-    self._append({op: "in", column: self.columnName, query: query});
+    let cond = self._make("in");
+    cond["query"] = query;
+    self._append(cond);
     return self.parent;
   }
 
   fn notInQuery(query: map): any {
-    self._append({op: "notIn", column: self.columnName, query: query});
+    let cond = self._make("notIn");
+    cond["query"] = query;
+    self._append(cond);
     return self.parent;
   }
 
   fn isNull(): any {
-    self._append({op: "isNull", column: self.columnName});
+    self._append(self._make("isNull"));
     return self.parent;
   }
 
   fn notNull(): any {
-    self._append({op: "isNotNull", column: self.columnName});
+    self._append(self._make("isNotNull"));
     return self.parent;
   }
 
@@ -2163,13 +2210,20 @@ class _Condition {
   }
 
   fn _compare(op: string, value: any): any {
-    self._append({op: op, column: self.columnName, value: value});
+    let cond = self._make(op);
+    cond["value"] = value;
+    self._append(cond);
     return self.parent;
   }
 
   fn _compareColumn(operator: string, other: string): any {
-    self._append({op: "column", left: self.columnName, right: other,
-      operator: operator});
+    let cond = {op: "column", right: other, operator: operator};
+    if (self.rawLeft) {
+      cond["leftExpr"] = self.columnName;
+    } else {
+      cond["left"] = self.columnName;
+    }
+    self._append(cond);
     return self.parent;
   }
 
@@ -2221,6 +2275,11 @@ class _Case {
   fn when(column: string): any {
     self._requireIdle();
     return _Condition(self, "case", column, "and");
+  }
+
+  fn whenExpr(sql: string): any {
+    self._requireIdle();
+    return _exprCondition(self, "case", sql, "and");
   }
 
   fn whenRaw(sql: string): any {
@@ -2443,6 +2502,14 @@ class _Builder {
     return _Condition(self, "join", column, "and");
   }
 
+  fn onExpr(sql: string): any {
+    if (len(self.joins) == 0) {
+      panic("std.sql.table: 'on' needs a join before it");
+    }
+    self._markPending();
+    return _exprCondition(self, "join", sql, "and");
+  }
+
   fn where(column: string): any {
     self._markPending();
     return _Condition(self, "where", column, "and");
@@ -2456,6 +2523,21 @@ class _Builder {
   fn or(column: string): any {
     self._markPending();
     return _Condition(self, "where", column, "or");
+  }
+
+  fn whereExpr(sql: string): any {
+    self._markPending();
+    return _exprCondition(self, "where", sql, "and");
+  }
+
+  fn andExpr(sql: string): any {
+    self._markPending();
+    return _exprCondition(self, "where", sql, "and");
+  }
+
+  fn orExpr(sql: string): any {
+    self._markPending();
+    return _exprCondition(self, "where", sql, "or");
   }
 
   fn whereRaw(sql: string): any {
@@ -2489,6 +2571,11 @@ class _Builder {
   fn having(column: string): any {
     self._markPending();
     return _Condition(self, "having", column, "and");
+  }
+
+  fn havingExpr(sql: string): any {
+    self._markPending();
+    return _exprCondition(self, "having", sql, "and");
   }
 
   fn havingRaw(sql: string): any {

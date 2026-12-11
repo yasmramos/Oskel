@@ -605,7 +605,9 @@ may change between minor versions.
   `whenExists`/`whenNotExists`, `union`/`unionAll`, `insertFrom` -- takes a
   builder or a built map, so an inner statement never needs `build()`. The
   column methods are variadic -- `select("id")`, `select("id", "name")` --
-  and an array argument is flattened, so `select(["id", "name"])` still works. The options-map functions stay public as the low-level
+  and an array argument is flattened, so `select(["id", "name"])` still works.
+  `whereExpr`/`andExpr`/`orExpr`/`havingExpr`/`onExpr`/`whenExpr` start a
+  condition on an expression (`lower(name) = ?1`) so the value is still bound. The options-map functions stay public as the low-level
   layer the builder produces, so an existing program is unchanged.
   `tests/104_std_sql_builder.oskl` and `oskel.build_binary_104_std_sql_builder`
   pin it on the VM and in a compiled binary.
