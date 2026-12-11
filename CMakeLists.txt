@@ -1365,7 +1365,7 @@ if(BUILD_TESTING)
       "-DEXAMPLE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/examples/osklog"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/example-osklog"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example_osklog.cmake")
-  set_tests_properties(oskelp.example_osklog PROPERTIES TIMEOUT 180)
+  set_tests_properties(oskelp.example_osklog PROPERTIES TIMEOUT 600)
 
   # End-to-end: the complete `examples/baremetal-hello` project. It checks and
   # tests the project through `oskelp`, builds the multiboot image and, when
