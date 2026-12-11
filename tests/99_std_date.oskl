@@ -1,0 +1,45 @@
+// std.date: the `Date` class and its facade.
+import std.date.*;
+import std.datetime as dt;
+
+let d = Date(2024, 2, 29);
+assertEq(d.year, 2024);
+assertEq(d.month, 2);
+assertEq(d.day, 29);
+assertEq(d.iso(), "2024-02-29");
+assertEq(d.addDays(1).iso(), "2024-03-01");
+assertEq(d.addDays(-1).iso(), "2024-02-28");
+assertEq(d.addMonths(1).iso(), "2024-03-29");
+assertEq(d.addMonths(-2).iso(), "2023-12-29");
+assertEq(d.addYears(1).iso(), "2025-02-28");
+assertEq(d.weekday(), 4);
+assertEq(d.weekdayName(), "Thursday");
+assertEq(d.monthName(), "February");
+assertEq(d.dayOfYear(), 60);
+assertEq(d.isoWeek(), 9);
+assertEq(d.isoWeekYear(), 2024);
+assertEq(d.startOfMonth().iso(), "2024-02-01");
+assertEq(d.endOfMonth().iso(), "2024-02-29");
+assertEq(d.daysUntil(Date(2024, 3, 1)), 1);
+assertEq(d.daysUntil(Date(2024, 2, 28)), -1);
+assertEq(d.compare(Date(2024, 3, 1)), -1);
+assertEq(d.compare(Date(2024, 2, 29)), 0);
+assertEq(d.compare(Date(2024, 1, 1)), 1);
+assertEq(d.isBefore(Date(2024, 3, 1)), true);
+assertEq(d.isAfter(Date(2024, 1, 1)), true);
+assertEq(d.isSameDay(Date(2024, 2, 29)), true);
+assertEq(d.equals(Date(2024, 2, 29)), true);
+assertEq(d.format("%Y/%m/%d"), "2024/02/29");
+assertEq(d.toMap(), dt.date(2024, 2, 29));
+
+let today = today();
+assert(today.year > 2000);
+assertEq(fromEpoch(0).iso(), "1970-01-01");
+assertEq(fromEpoch(86400).iso(), "1970-01-02");
+
+// A bad date raises the std.datetime error from the constructor.
+let bad = pcall(() => Date(2023, 2, 29));
+assert(!bad.ok);
+assert(bad.error.message.contains("2023"));
+
+print("std.date ok");

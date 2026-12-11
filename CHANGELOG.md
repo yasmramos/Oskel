@@ -77,6 +77,12 @@ may change between minor versions.
   gzip`/`x-gzip`/`deflate` body is decoded before the `Response` is returned
   (a chunked one is de-chunked as bytes first), and the field becomes
   `identity` with a rewritten `Content-Length`.
+- **`std.date.Date`, the civil date as a class.** `Date(year, month, day)`
+  with `iso`/`format`, `addDays`/`addMonths`/`addYears`,
+  `weekday`/`weekdayName`/`monthName`/`dayOfYear`, `isoWeek`/`isoWeekYear`,
+  `startOfMonth`/`endOfMonth`, `daysUntil`/`compare` and the ordering
+  predicates; `toMap` bridges to the `std.datetime` struct and
+  `std.date.today()`/`fromEpoch()` build one.
 
 - **Carousel.** `std.ui.Carousel` shows one slide at a time with `<`/`>`
   controls and an `n / total` label. `next()`, `previous()` and `goTo(i)` wrap
