@@ -87,14 +87,38 @@ class Encoder {
   // Branches.
   void b(Label label);
   void bl(Label label);
+  // Emits a `bl` whose target is an external symbol, and answers the offset of
+  // the instruction so the object writer can record a `BRANCH26` relocation.
+  std::size_t blExternal();
   void bCond(Cond cond, Label label);
   void cbz(int rt, Label label);
   void cbnz(int rt, Label label);
   void ret();
   void svc(std::uint16_t imm);
 
+  // PC-relative addresses and literal loads. `adr` reaches +/-1 MiB,
+  // `ldrLiteral` +/-1 MiB in 4-byte units and `adrp` a 4 GiB page range; a
+  // target out of range throws instead of truncating.
+  void adr(int rd, Label label);
+  void adrp(int rd, Label label);
+  void ldrLiteral(int rt, Label label);
+
+  // Remaining integer instructions the runtime prelude needs.
+  void msub(int rd, int rn, int rm, int ra);
+  void cset(int rd, Cond cond);
+  void tst(int rn, int rm);
+  void neg(int rd, int rm);
+  void mvn(int rd, int rm);
+  void ldrb(int rt, int rn, std::uint32_t off);
+  void strb(int rt, int rn, std::uint32_t off);
+  void ldrsb(int rt, int rn, std::uint32_t off);
+
+  // Appends raw bytes (a string literal) after the code. The caller is
+  // responsible for keeping any later instruction 4-byte aligned.
+  void rawBytes(const std::string& bytes);
+
  private:
-  enum class PatchKind { Imm26, Imm19 };
+  enum class PatchKind { Imm26, Imm19, Adr21, Adrp21 };
 
   struct Patch {
     std::size_t at;

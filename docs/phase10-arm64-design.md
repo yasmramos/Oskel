@@ -1,8 +1,11 @@
 # PHASE 10.3f — the arm64 macOS slice (design)
 
-**Status: design only.** The native backend emits x86-64 machine code. The
-`aarch64-macos-aapcs64` target is named so a request fails with a dedicated
-message and exit 65, and never emits an x86-64 image under an arm64 name.
+**Status: in progress.** The native backend emits x86-64 machine code. The
+arm64 slice has the encoder, the Mach-O container, a structural lowering and
+the runtime prelude and entry; the scalar lowering and `print` are the next
+piece. The `aarch64-macos-aapcs64` target is still named so a request fails with
+a dedicated message and exit 65, and never emits an x86-64 image under an arm64
+name, until the lowering covers a real program.
 
 ## Why a slice is a backend, not a container flag
 
@@ -32,7 +35,13 @@ model and standard library are unchanged.
 - `arm64::lowerArm64Chunk` lowers `LOADK` (nil/bool/int), `MOVE`, `RETURN` and
   `HALT` over a 16-byte register file based at x19; any other opcode throws
   `LoweringError`. The first runnable hello-world still needs `print` and the
-  runtime.
+  scalar lowering.
+- The runtime prelude and entry are done (`arm64::emitRuntimePrelude`):
+  `oskel_write` and `oskel_exit` call libSystem's `write`/`exit` through
+  `BRANCH26` relocations, and a `main` writes a message embedded in `__text`
+  with `adr`. `arm64_runtime_test` checks the words, the object and the image on
+  every host and runs the image on an arm64 macOS host. The scalar lowering and
+  `print` are the next piece.
 - The executable half is done structurally: `linkMachOExecutable` accepts
   `aarch64-macos-aapcs64`, writes `CPU_TYPE_ARM64`, a 12-byte
   `adrp`/`ldr`/`br` stub per import, and applies `BRANCH26`/`UNSIGNED`
@@ -87,9 +96,10 @@ model and standard library are unchanged.
 
 - Structural, on every host: extend `link_macho_test` for the arm64 header, load
   commands, stubs, bind stream, `LC_FUNCTION_STARTS` and `__unwind_info`.
-- Execution, on `macos-latest` (arm64): `build_hosted_own_macos` runs the image
-  and compares it with the VM once the emitter lands. Until then it only checks
-  `file` on the arm64 runner.
+- Execution, on `macos-latest` (arm64): `arm64_runtime_test` runs the prelude
+  image and checks stdout; `build_hosted_own_macos` runs a real program and
+  compares it with the VM once the scalar lowering lands. Until then it only
+  checks `file` on the arm64 runner.
 - Parity: an AOT fixture (`tests/native_build_*.oskl`) compared with the VM,
   byte for byte, like the x86-64 ones.
 
@@ -97,8 +107,11 @@ model and standard library are unchanged.
 
 1. (done) `arm64::Encoder` plus encoding unit tests (no runtime yet).
 2. (done) arm64 Mach-O container plus structural tests (still not executable).
-3. (entry and scalar opcodes done) arm64 runtime prelude and entry;
-   hello-world end to end on `macos-latest`.
+3. (runtime prelude and entry done) `arm64::emitRuntimePrelude` emits
+   `oskel_write`/`oskel_exit` over libSystem and a `main` that writes a message;
+   `arm64_runtime_test` checks the words, the object and the image on every host
+   and runs the image on `macos-latest` (arm64). The scalar lowering and
+   `print` are the next piece.
 4. Builtins/operators/collections parity fixtures.
 5. FFI: AAPCS64 extern thunk, callbacks and struct-by-value.
 6. Unwind and function starts for arm64.
