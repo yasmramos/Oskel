@@ -6065,6 +6065,30 @@ driver-writing guide.
 
 ---
 
+### 12.31 Compression
+
+`std.compress` reads and writes the DEFLATE formats: `inflate` is the raw
+RFC 1951 payload, `zlibDecode`/`gzipDecode` add the RFC 1950 / RFC 1952
+framing and verify the checksum, and `zlibEncode`/`gzipEncode` write a stream
+of stored (uncompressed) blocks — valid and deterministic, with no match
+finder. `adler32` is the zlib checksum; the gzip CRC-32 is `std.hash.crc32`.
+
+| Function | Description |
+| --- | --- |
+| `inflate(bytes)` | The raw DEFLATE payload (stored, fixed- and dynamic-Huffman blocks). |
+| `zlibDecode(bytes)` / `gzipDecode(bytes)` | The payload, with the Adler-32 / CRC-32 and size trailers verified. |
+| `zlibEncode(bytes)` / `gzipEncode(bytes)` | A valid stream of stored blocks. |
+| `isZlib(bytes)` / `isGzip(bytes)` | Whether the data starts with that framing. |
+| `adler32(bytes)` | The Adler-32 checksum. |
+
+```oskl
+import std.compress.*;
+
+let text = std.bytes.fromString("hello");
+let packed = gzipEncode(text);
+print(std.bytes.toString(gzipDecode(packed))); // "hello"
+```
+
 ## 13. Errors and diagnostics
 
 Oskel distinguishes two kinds of errors:

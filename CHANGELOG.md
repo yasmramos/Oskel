@@ -67,6 +67,12 @@ may change between minor versions.
   `StringReader.readUntil(delimiter)`; all pure Oskel, so the VM, the AOT
   binary and WebAssembly agree.
 
+- **`std.compress`, DEFLATE/zlib/gzip.** `inflate` reads every RFC 1951 block
+  kind (stored, fixed and dynamic Huffman, with the LZ77 window);
+  `zlibDecode`/`gzipDecode` verify the Adler-32 / CRC-32 and size trailers, and
+  `zlibEncode`/`gzipEncode` write valid stored-block streams; `isZlib`,
+  `isGzip` and `adler32` complete the module.
+
 - **Carousel.** `std.ui.Carousel` shows one slide at a time with `<`/`>`
   controls and an `n / total` label. `next()`, `previous()` and `goTo(i)` wrap
   in both directions, `current()`, `count()` and `index` read it, and
