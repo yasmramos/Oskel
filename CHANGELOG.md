@@ -67,6 +67,13 @@ may change between minor versions.
   `StringReader.readUntil(delimiter)`; all pure Oskel, so the VM, the AOT
   binary and WebAssembly agree.
 
+- **`std.date.Date`, the civil date as a class.** `Date(year, month, day)`
+  with `iso`/`format`, `addDays`/`addMonths`/`addYears`,
+  `weekday`/`weekdayName`/`monthName`/`dayOfYear`, `isoWeek`/`isoWeekYear`,
+  `startOfMonth`/`endOfMonth`, `daysUntil`/`compare` and the ordering
+  predicates; `toMap` bridges to the `std.datetime` struct and
+  `std.date.today()`/`fromEpoch()` build one.
+
 - **Carousel.** `std.ui.Carousel` shows one slide at a time with `<`/`>`
   controls and an `n / total` label. `next()`, `previous()` and `goTo(i)` wrap
   in both directions, `current()`, `count()` and `index` read it, and
