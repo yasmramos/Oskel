@@ -54,6 +54,10 @@ class Runtime {
   // A member write can replace a method, which invalidates any bound-method
   // cache an engine keeps (the VM caches one per receiver and name).
   virtual void invalidateBoundMethods() {}
+  // A map's contents changed. The VM drops its "did you mean" namespace index,
+  // which describes the global tables; an engine without that diagnostic
+  // ignores it. Called on the map write path, so an override must be cheap.
+  virtual void noteMapMutation() {}
   virtual Value indexGet(const Value& object, const Value& index, int line, int col) = 0;
   virtual void indexSet(const Value& object, const Value& index, Value value, int line, int col) = 0;
   virtual Value memberGet(const Value& object, const std::string& name, int line, int col) = 0;

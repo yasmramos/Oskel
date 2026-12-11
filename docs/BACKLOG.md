@@ -21,7 +21,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 | # | Area | P0 | P1 | P2 | P3 | Done | Open |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 2 | 2 | 10 | 4 |
+| 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 1 | 2 | 11 | 3 |
 | 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 1 | 4 | 7 | 5 |
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 6 | 3 | 9 | 9 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
@@ -41,15 +41,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 11 | 4 |
 | 20 | Tooling and project | 0 | 0 | 9 | 2 | 19 | 11 |
-| | **Total** | **0** | **10** | **44** | **28** | **174** | **82** |
+| | **Total** | **0** | **10** | **43** | **28** | **175** | **81** |
 
 <!-- backlog-dashboard:end -->
 
 
 ## 1. VM (`src/runtime/vm.cpp`)
-
-3. **[P2]** `namespaceHint` walks every global on each failed `GETGLOBAL`;
-   a repeated typo in a large REPL is slow. Index the global names.
 
 6. **[P2]** `scratchCells_` grows without bound across nested calls and is
    never reclaimed until the next `run()`.
