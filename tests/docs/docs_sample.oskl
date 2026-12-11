@@ -1,0 +1,77 @@
+/// A sample module used by `tests/docs_json.cmake` and `oskeldoc`'s own
+/// fixtures. It exercises every declaration kind the documentation model
+/// carries, so a field the JSON drops shows up in the expected output.
+
+import std.math as math;
+
+/** A 2-D point with integer coordinates.
+ *
+ * The origin is `Point(0, 0)`; distance is Euclidean.
+ *
+ * @since 0.6.0
+ * @see Point.scale
+ */
+class Point {
+  /// The horizontal coordinate.
+  x: int;
+
+  /// The vertical coordinate.
+  y: int;
+
+  /// Builds a point.
+  /// @param x the horizontal coordinate
+  /// @param y the vertical coordinate
+  fn init(x: int, y: int) {
+    self.x = x;
+    self.y = y;
+  }
+
+  /// Euclidean distance to `other`.
+  /// @param other the point to measure against
+  /// @return the distance, never negative
+  fn distance(other: Point): double {
+    let dx = self.x - other.x;
+    let dy = self.y - other.y;
+    return math.sqrt(dx * dx + dy * dy);
+  }
+}
+
+/**
+ * Sums two integers.
+ *
+ * @param a the left operand
+ * @param b the right operand
+ * @return `a + b`, wrapping on overflow
+ */
+fn add(a: int, b: int): int {
+  return a + b;
+}
+
+/// A pair of integers.
+struct Pair {
+  /// The first value.
+  first: int;
+  second: int;
+}
+
+/// The colors the sample knows.
+enum Color {
+  /// The color red.
+  RED,
+  GREEN = 5,
+}
+
+/// Marks a route.
+@interface Route {
+  /// The path the route answers.
+  path: string;
+}
+
+/// The library version.
+const VERSION = "1.0";
+
+/// Something with an area.
+interface Shape {
+  /// The area of the shape.
+  fn area(): double;
+}

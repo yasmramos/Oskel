@@ -8,12 +8,14 @@
 ;   stage\bin\oskelc.exe    the host compiler (AOT, no interpreter)
 ;   stage\bin\oskelld.exe   the project's own linker
 ;   stage\bin\oskelp.exe    the project and package manager
+;   stage\bin\oskeldoc.exe  the documentation generator
 ;   stage\bin\oskel-fmt.exe the formatter
 ;   stage\bin\oskel-lsp.exe the language server
 ;   stage\bin\oskel-frontend.dll  its private ABI library
 ;   stage\bin\oskel.ico     the language icon (also embedded in every .exe)
 ;   stage\share\oskel\std\*.oskl
 ;   stage\share\oskelp\src\oskelp\*.oskl   (the Oskel oskelp implementation)
+;   stage\share\oskeldoc\src\oskeldoc\*.oskl (the Oskel oskeldoc implementation)
 ;   stage\lib\oskel\ui\*        (bundled SDL3 and Skia shim)
 ; The installer reproduces that layout under the install directory, so the
 ; engine resolves `import std.math` through `..\share\oskel\std` relative to the
@@ -113,6 +115,7 @@ Source: "{#StageDir}\bin\*.dll"; DestDir: "{app}\bin"; Flags: ignoreversion rest
 Source: "{#StageDir}\bin\oskel.ico"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "{#StageDir}\share\oskel\std\*"; DestDir: "{app}\share\oskel\std"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\share\oskelp\src\*"; DestDir: "{app}\share\oskelp\src"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\share\oskeldoc\src\*"; DestDir: "{app}\share\oskeldoc\src"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\lib\oskel\ui\*"; DestDir: "{app}\lib\oskel\ui"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion

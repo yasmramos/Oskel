@@ -1,0 +1,98 @@
+// The documentation model `oskel --docs-json` emits, plus the small helpers
+// the renderers need.
+//
+// The compiler owns parsing: this tool asks the engine that is running it for
+// the model of a file and never re-parses Oskel. That keeps one grammar in the
+// project, which is the rule the tooling migration follows.
+
+import std.fs;
+import std.json;
+import std.os.process as process;
+import std.path as pathlib;
+
+// Asks `oskel` for `path`'s model. `target` is where the compiler writes it;
+// the caller removes it. `$OSKEL` is the engine the launcher ran this program
+// with, so a renamed or relocated engine still works.
+fn load(path: string, target: string): any {
+  let engine = process.envOr("OSKEL", "oskel");
+  let status = process.execArgs(engine, ["--docs-json", path, "-o", target]);
+  if (status != 0) {
+    panic("oskeldoc: '${engine} --docs-json ${path}' failed (${status})");
+  }
+  return json.parse(fs.readText(target));
+}
+
+// The declarations of a model, or an empty array when the shape is wrong. A
+// hand-written model that omits `declarations` renders as an empty page instead
+// of crashing.
+fn declarations(model: any): array {
+  let value = model["declarations"];
+  if (type(value) != "array") {
+    return [];
+  }
+  return value;
+}
+
+// A JSON string field as text; `nil` and a missing field are empty, so a
+// renderer never prints `nil`.
+fn text(value: any): string {
+  if (value == nil) {
+    return "";
+  }
+  return str(value);
+}
+
+// The module name of a path: the extension dropped and the directories joined
+// with dots, so `std/math.oskl` is `std.math`. An absolute path uses its base
+// name, because the directories above it are the machine's, not the module's.
+fn moduleName(file: string): string {
+  var name = pathlib.toSlashes(pathlib.withExtension(file, ""));
+  if (pathlib.isAbsolute(name)) {
+    name = pathlib.basename(name);
+  }
+  while (name.startsWith("./")) {
+    name = name[2:len(name)];
+  }
+  return name.replace("/", ".");
+}
+
+// The declaration's signature as the source would spell it: `add(a: int, b:
+// int): int`. A method drops the return when it has none.
+fn signature(decl: any): string {
+  var result = text(decl["name"]) + "(" + paramsText(decl["params"]) + ")";
+  let returns = text(decl["returnType"]);
+  if (returns != "") {
+    result = result + ": " + returns;
+  }
+  return result;
+}
+
+fn paramsText(params: any): string {
+  if (type(params) != "array") {
+    return "";
+  }
+  let parts = [];
+  for param in params {
+    var part = text(param["name"]);
+    if (param["variadic"] == true) {
+      part = part + "...";
+    }
+    let t = text(param["type"]);
+    if (t != "") {
+      part = part + ": " + t;
+    }
+    parts.push(part);
+  }
+  return parts.join(", ");
+}
+
+// The declarations of one kind, in source order.
+fn ofKind(decls: array, kind: string): array {
+  let out = [];
+  for decl in decls {
+    if (decl["kind"] == kind) {
+      out.push(decl);
+    }
+  }
+  return out;
+}

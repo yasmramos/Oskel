@@ -183,6 +183,13 @@ class Lexer {
   bool internal_ = false;
   bool collectTrivia_ = false;
   std::vector<Trivia> trivia_;
+  // The documentation comment collected since the last token. `lex()` fills it
+  // too: the parser attaches it to the declaration that follows.
+  std::string pendingDoc_;
+  int pendingDocLine_ = 0;
+  int pendingDocCol_ = 0;
+  bool pendingDocIsLine_ = false;
+  int pendingDocLastLine_ = 0;
 
   void recordTrivia(Trivia::Kind kind, size_t start, int startLine, int startCol) {
     if (!collectTrivia_) return;
@@ -260,9 +267,27 @@ class Lexer {
         }
         recordTrivia(Trivia::Kind::Whitespace, start, startLine, startCol);
       } else if (c == '/' && peek(1) == '/') {
+        // `///` documents the declaration that follows; `////` is an ordinary
+        // comment, as in Java. Only a comment that starts its line documents:
+        // a trailing `x = 1; /// note` stays a note.
+        const bool isDoc = peek(2) == '/' && peek(3) != '/' && atLineStart(start);
         skipLine();
+        if (isDoc) {
+          std::string text = src_.substr(start + 3, pos_ - start - 3);
+          if (!text.empty() && text[0] == ' ') text.erase(0, 1);
+          while (!text.empty() &&
+                 (text.back() == ' ' || text.back() == '\t' || text.back() == '\r')) {
+            text.pop_back();
+          }
+          appendDocLine(text, startLine, startCol);
+        } else {
+          clearDoc();
+        }
         recordTrivia(Trivia::Kind::LineComment, start, startLine, startCol);
       } else if (c == '/' && peek(1) == '*') {
+        // `/** ... */` documents the declaration that follows. `/**/` is an
+        // empty ordinary comment, as in Java.
+        const bool isDoc = peek(2) == '*' && peek(3) != '/' && atLineStart(start);
         advance();
         advance();
         int depth = 1;
@@ -280,11 +305,94 @@ class Lexer {
           }
         }
         if (depth > 0) error("unterminated block comment", startLine, startCol);
+        if (isDoc) {
+          setDocBlock(stripBlockDoc(src_.substr(start, pos_ - start)), startLine, startCol);
+        } else {
+          clearDoc();
+        }
         recordTrivia(Trivia::Kind::BlockComment, start, startLine, startCol);
       } else {
         break;
       }
     }
+  }
+
+  // True when only blanks precede `offset` on its line, so a comment there is a
+  // leading comment rather than a trailing note.
+  bool atLineStart(size_t offset) const {
+    for (size_t i = offset; i > 0; --i) {
+      const char c = src_[i - 1];
+      if (c == '\n') return true;
+      if (c != ' ' && c != '\t' && c != '\r') return false;
+    }
+    return true;
+  }
+
+  // `/** ... */` -> its body: the per-line `*` gutter is removed, so the text
+  // is plain Markdown. The indentation written after the gutter is kept, which
+  // is how a doc block spells a fenced or indented code sample.
+  static std::string stripBlockDoc(const std::string& raw) {
+    const size_t begin = 3;                                            // after `/**`
+    const size_t end = raw.size() >= 5 ? raw.size() - 2 : raw.size();  // before `*/`
+    std::vector<std::string> lines;
+    size_t i = begin;
+    while (true) {
+      const size_t newline = raw.find('\n', i);
+      const size_t stop = (newline == std::string::npos || newline > end) ? end : newline;
+      std::string line = raw.substr(i, stop - i);
+      while (!line.empty() && (line.back() == ' ' || line.back() == '\t' || line.back() == '\r')) {
+        line.pop_back();
+      }
+      size_t p = 0;
+      while (p < line.size() && (line[p] == ' ' || line[p] == '\t')) ++p;
+      if (p < line.size() && line[p] == '*') {
+        ++p;
+        if (p < line.size() && line[p] == ' ') ++p;
+      }
+      lines.push_back(line.substr(p));
+      if (stop == end) break;
+      i = stop + 1;
+    }
+    while (!lines.empty() && lines.front().empty()) lines.erase(lines.begin());
+    while (!lines.empty() && lines.back().empty()) lines.pop_back();
+    std::string text;
+    for (size_t line = 0; line < lines.size(); ++line) {
+      if (line != 0) text += '\n';
+      text += lines[line];
+    }
+    return text;
+  }
+
+  void clearDoc() {
+    pendingDoc_.clear();
+    pendingDocLine_ = 0;
+    pendingDocCol_ = 0;
+    pendingDocIsLine_ = false;
+    pendingDocLastLine_ = 0;
+  }
+
+  // Joins consecutive `///` lines; any other doc comment replaces the pending
+  // one, and an ordinary comment clears it (the last comment before the token
+  // is the one that documents it).
+  void appendDocLine(const std::string& text, int startLine, int startCol) {
+    if (pendingDocIsLine_ && startLine == pendingDocLastLine_ + 1) {
+      pendingDoc_ += '\n';
+      pendingDoc_ += text;
+    } else {
+      pendingDoc_ = text;
+      pendingDocLine_ = startLine;
+      pendingDocCol_ = startCol;
+      pendingDocIsLine_ = true;
+    }
+    pendingDocLastLine_ = startLine;
+  }
+
+  void setDocBlock(std::string text, int startLine, int startCol) {
+    pendingDoc_ = std::move(text);
+    pendingDocLine_ = startLine;
+    pendingDocCol_ = startCol;
+    pendingDocIsLine_ = false;
+    pendingDocLastLine_ = startLine;
   }
 
   static bool isIdentStart(char c) {
@@ -302,6 +410,16 @@ class Lexer {
     token.length = pos_ - start;
     token.leading = std::move(trivia_);
     trivia_.clear();
+    if (!pendingDoc_.empty()) {
+      token.doc = std::move(pendingDoc_);
+      token.docLine = pendingDocLine_;
+      token.docCol = pendingDocCol_;
+    }
+    pendingDoc_.clear();
+    pendingDocLine_ = 0;
+    pendingDocCol_ = 0;
+    pendingDocIsLine_ = false;
+    pendingDocLastLine_ = 0;
     return token;
   }
 

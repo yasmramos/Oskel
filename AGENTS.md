@@ -2747,6 +2747,51 @@ corpus are clean.
   registration; a `--nogui` run does not exercise the editor UI, so a change to
   the typing hooks still wants a GUI session.
 
+## Documentation comments and `oskeldoc`
+
+- A doc comment is `/** ... */` or a line of `///`, attached to the declaration
+  that follows it. The **lexer** decides what documents what: `skipTrivia`
+  fills `Token::doc` (markers and the `*` gutter stripped, adjacent `///` lines
+  joined), only a comment that starts its line documents, and an ordinary
+  comment in between clears it. The parser moves the text out of the token
+  (`Parser::takeDoc`) and onto the declaration's `DocComment doc`; the field is
+  compile-time metadata and never reaches the bytecode. `tests/docs_erasure.cmake`
+  pins that two sources with different doc text and the same shape compile to
+  the same `.oskc`.
+- `oskel --docs-json <file.oskl> [-o <out>]` and the `oskelc` twin are
+  front-end queries (`runDocsCommand` in `cli.cpp`). They lex, parse with the
+  module probes, and call `docsJson` (`src/frontend/docs.cpp`), which is the
+  one model writer; `docs.h` documents the schema. Nothing lowers and nothing
+  writes a binary.
+- `oskeldoc` is written in Oskel (`tools/oskeldoc/src/oskeldoc/*.oskl`) and the
+  executable is the same bootstrap `oskelp` uses (`tools/tool_launcher.h`,
+  configured by `tools/oskeldoc_launcher.cpp`): it finds `oskel` and the source
+  tree and runs `oskel --no-jit <main.oskl> <args>`. There is **no second
+  parser**: the tool asks `oskel --docs-json` for each module and renders the
+  model. Adding a declaration kind means, in one change: a `DocComment doc` on
+  its AST node, the attach in the parser, the emit in `docs.cpp`, the section
+  in `tools/oskeldoc/src/oskeldoc/markdown.oskl`, and a line in
+  `tests/docs_test.cpp` and `tests/docs/docs_sample.oskl`.
+- The tags are `@param`/`@arg`, `@return`/`@returns`, `@raises`/`@throws`,
+  `@since`, `@deprecated`, `@see` and `@example`; an unknown tag is kept and
+  rendered so a typo is visible. `{@link X}`, `{@code X}` and `{@literal X}`
+  are resolved inline. `oskeldoc` reports a `@param` that names no parameter and
+  a `@return` on a void function; `--strict` turns the first report into exit 1.
+- `oskeldoc` writes Markdown by default, a semantic HTML page with `--format
+  html` (`<section>` per kind, `<article>` per declaration, the tags as `<dl>`,
+  the comment body through a small Markdown-subset converter in `html.oskl`)
+  and the JSON model with `--format json`.
+  `--out <dir>` writes one page per module and an `index.md` when there is more
+  than one. Every packaging format ships `oskeldoc` and `share/oskeldoc/src`,
+  beside `oskelp`; the launcher resolves the source tree the same way, and the
+  CMake configure step refuses a version drift between
+  `tools/oskeldoc/src/oskeldoc/main.oskl` and `include/version.h`.
+- Tests: `docs_test` (lexer normalization, attachment, JSON), `oskel.docs_json`
+  (the CLI shape and `-o`/stdout equivalence), `oskel.docs_erasure` (the text
+  is not in the image) and `oskeldoc.end_to_end` (the launcher, Markdown,
+  JSON, `--out`, `--strict` and usage errors). The last two are portable and
+  run on every platform the engine builds on.
+
 ## Release and artifacts
 
 - The maintainer checklist lives in `docs/RELEASING.md`; the release notes live

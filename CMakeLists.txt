@@ -39,6 +39,18 @@ if(NOT OSKELP_OSKL_VERSION STREQUAL PROJECT_VERSION)
     "update both to the same value")
 endif()
 
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskeldoc/src/oskeldoc/main.oskl"
+  _oskeldoc_version_line REGEX "const VERSION =")
+string(REGEX MATCH "\"([0-9]+\\.[0-9]+\\.[0-9]+)\"" _oskeldoc_version_match
+  "${_oskeldoc_version_line}")
+set(OSKELDOC_OSKL_VERSION "${CMAKE_MATCH_1}")
+if(NOT OSKELDOC_OSKL_VERSION STREQUAL PROJECT_VERSION)
+  message(FATAL_ERROR
+    "version drift: tools/oskeldoc/src/oskeldoc/main.oskl says "
+    "'${OSKELDOC_OSKL_VERSION}' but CMakeLists.txt says '${PROJECT_VERSION}'; "
+    "update both to the same value")
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 
 # The hosted link is a C link, but this project enables only CXX. The Visual
@@ -756,6 +768,24 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskelp/src/"
   DESTINATION share/oskelp/src
   FILES_MATCHING PATTERN "*.oskl")
 
+# --------------------------------------------------------------------------- oskeldoc
+# The documentation generator. Like `oskelp`, the implementation is Oskel and
+# this executable is only the bootstrap: it finds `oskel` and the source tree
+# and runs the VM on it, so the tool works on every host the engine runs on
+# (the Oskel source is not an x86-64 AOT image).
+add_executable(oskeldoc "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskeldoc_launcher.cpp")
+target_compile_options(oskeldoc PRIVATE ${OSKEL_WARNINGS})
+file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskeldoc/src" _oskeldoc_source)
+target_compile_definitions(oskeldoc PRIVATE
+  "OSKELDOC_BUILD_SOURCE_DIR=\"${_oskeldoc_source}\"")
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)
+  target_link_libraries(oskeldoc PRIVATE stdc++fs)
+endif()
+install(TARGETS oskeldoc RUNTIME DESTINATION bin)
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tools/oskeldoc/src/"
+  DESTINATION share/oskeldoc/src
+  FILES_MATCHING PATTERN "*.oskl")
+
 # --------------------------------------------------------------------------- oskelint
 # The linter. Unlike `bindgen` and `oskelp` it links the engine, but only for one
 # question: `builtinNames()` constructs a `VM` and reads `globals()`, so the rule
@@ -930,6 +960,7 @@ if(BUILD_TESTING)
   oskel_add_cpp_test(compiler_test)
   oskel_add_cpp_test(lexer_test)
   oskel_add_cpp_test(format_test)
+  oskel_add_cpp_test(docs_test)
   add_executable(frontend_c_test
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/frontend_c_test.cpp")
   target_link_libraries(frontend_c_test PRIVATE oskel_frontend_c)
@@ -1229,6 +1260,40 @@ if(BUILD_TESTING)
       "-DOSKEL_AOT_RUNNABLE=${OSKELP_AOT_RUNNABLE}"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskelp-e2e"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskelp_case.cmake")
+
+  # Documentation comments are a front-end feature and both entry points are
+  # portable, so these run on every platform the engine builds on. The first
+  # pins the JSON model `oskeldoc` consumes; the second proves the comment is
+  # erased before the `.oskc` image and never changes the bytecode.
+  add_test(NAME oskel.docs_json
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/docs_json"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/docs_json.cmake")
+
+  add_test(NAME oskel.docs_erasure
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/docs_erasure"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/docs_erasure.cmake")
+
+  # The tool itself: the launcher runs the Oskel implementation on the VM, so
+  # this is portable and runs on every platform the engine builds on.
+  add_test(NAME oskeldoc.end_to_end
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKELDOC_EXE=$<TARGET_FILE:oskeldoc>"
+      "-DOSKEL_EXPECTED_VERSION=${PROJECT_VERSION}"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/oskeldoc-e2e"
+      "-DFIXTURE=tests/docs/docs_sample.oskl"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_oskeldoc_case.cmake"
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+  add_test(NAME version_consistency_oskeldoc
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskeldoc>"
+      "-DOSKEL_EXPECTED_VERSION=${PROJECT_VERSION}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_version.cmake")
 
   # The Oskel implementation's own suite, run through the bootstrap launcher.
   # `run_oskelp_case` exercises the same binary end to end; this test keeps the

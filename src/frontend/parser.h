@@ -129,12 +129,14 @@ class Parser {
     bool isAsync = false;
     int line = 1;
     int col = 1;
+    DocComment doc;
   };
   struct InterfaceInfo {
     std::string name;
     std::unordered_map<std::string, InterfaceMethodInfo> methods;
     int line = 1;
     int col = 1;
+    DocComment doc;
   };
 
   // Supplies the interfaces a module declares without making the parser depend
@@ -218,6 +220,12 @@ class Parser {
   std::vector<Token> tokens_;
   size_t pos_ = 0;
   std::string where_;
+  // The documentation comment attached to the token the parser is looking at.
+  // `parseStatement` moves it out of the token, and the declaration parser it
+  // reaches takes it. Empty when the token has none.
+  DocComment currentDoc_;
+  DocComment takeDoc();
+  DocComment takeCurrentDoc();
   // Records a fold-time warning, ignoring an exact duplicate so a const that
   // `resolveTopLevelConsts` retries does not report the same site twice. The
   // seen-set keeps this O(log n) per warning instead of the linear rescan that
@@ -494,7 +502,7 @@ class Parser {
   AsmOperand parseAsmOperand();
   // One bodyless `fn name(params): ret;` in an `extern` declaration. The caller
   // has already consumed the `fn`.
-  FnDeclStmt parseExternFnDecl();
+  FnDeclStmt parseExternFnDecl(DocComment doc = {});
   // `struct Name { field: T; ... }` (PHASE 6.5). A data-only declaration.
   StmtPtr parseStructDecl(std::vector<AnnotationUse> annotations = {});
   // `enum Name { A, B = 5, C }` (PHASE 6.9). Compile-time metadata: each

@@ -1,5 +1,6 @@
 #include "frontend/cli_internal.h"
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -36,6 +37,7 @@
 #include "core/util.h"
 #include "frontend/ast.h"
 #include "frontend/diagnostic.h"
+#include "frontend/docs.h"
 #include "frontend/lexer.h"
 #include "frontend/module_resolver.h"
 #include "frontend/parser.h"
@@ -860,6 +862,78 @@ int runDumpLivenessCommand(const std::vector<std::string>& arguments, const std:
     return 0;
   }
   const std::vector<std::uint8_t> bytes(listing.begin(), listing.end());
+  if (!writeBinaryFile(output, bytes)) {
+    std::cerr << tool << ": cannot write '" << output << "'\n";
+    return 74;
+  }
+  return 0;
+}
+
+int runDocsCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                   const std::string& tool, const std::string& usage) {
+  std::string file;
+  std::string output;
+  for (size_t i = 0; i < arguments.size(); ++i) {
+    const std::string& arg = arguments[i];
+    if (arg == "-o" || arg == "--output") {
+      if (i + 1 >= arguments.size()) {
+        std::cerr << tool << ": option '" << arg << "' needs an argument\n";
+        return 64;
+      }
+      output = arguments[++i];
+      continue;
+    }
+    if (!arg.empty() && arg[0] == '-') {
+      std::cerr << tool << ": unknown option '" << arg << "'\n" << usage;
+      return 64;
+    }
+    if (!file.empty()) {
+      std::cerr << tool << ": more than one input file\n" << usage;
+      return 64;
+    }
+    file = arg;
+  }
+  if (file.empty()) {
+    std::cerr << tool << ": no input file\n" << usage;
+    return 64;
+  }
+
+  std::string source;
+  if (!readSourceFile(file, source)) {
+    std::cerr << tool << ": cannot read file '" << file << "'\n";
+    return 66;
+  }
+
+  std::vector<Token> tokens;
+  try {
+    tokens = lex(source);
+  } catch (const CompileError& error) {
+    printCompileError(file, source, error, platformPosix());
+    return 65;
+  }
+
+  StmtPtr program;
+  ModuleResolver resolver = resolverFor(file, argv0);
+  auto scanners = makeModuleScanners(resolver);
+  Parser parser(std::move(tokens), file);
+  try {
+    installModuleProbes(parser, scanners);
+    program = parser.parseProgram();
+  } catch (const CompileError& error) {
+    printCompileError(file, source, error, platformPosix());
+    return 65;
+  }
+  if (!program) {
+    std::cerr << tool << ": cannot parse '" << file << "'\n";
+    return 65;
+  }
+
+  const std::string json = docsJson(file, *program, parser.declaredInterfaces());
+  if (output.empty()) {
+    std::cout << json;
+    return 0;
+  }
+  const std::vector<std::uint8_t> bytes(json.begin(), json.end());
   if (!writeBinaryFile(output, bytes)) {
     std::cerr << tool << ": cannot write '" << output << "'\n";
     return 74;

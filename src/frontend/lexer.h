@@ -159,6 +159,15 @@ struct Token {
   // Only `lexWithTrivia` fills this: the trivia between the previous token and
   // this one. `lex()` keeps it empty, so the parser is unchanged.
   std::vector<Trivia> leading;
+  // The documentation comment (`/** ... */` or consecutive `///` lines) that
+  // immediately precedes this token, normalized (markers and `*` gutter
+  // stripped). Empty when there is none. `lex()` fills it too, because the
+  // parser attaches it to the declaration that follows; the text is never
+  // emitted into the bytecode. `docLine`/`docCol` point at the first line of
+  // the comment.
+  std::string doc;
+  int docLine = 0;
+  int docCol = 0;
 
   bool is(Tok t) const { return type == t; }
 };
