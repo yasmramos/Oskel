@@ -1,29 +1,31 @@
-// Standard library: text helpers.
-//
-// Imported as `import std.strings;` (qualified: `std.strings.truncate`),
-// `import std.strings.*;` (unqualified: `truncate`), `import std.strings as t;`
-// or `import { truncate, words } from std.strings;`.
-//
-// The string methods (`s.upper()`, `s.split()`, `s.padStart()`, ...) cover the
-// common per-string operations; this module adds the free-function helpers they
-// do not express, so the operations compose with the collection helpers:
-//
-//   map(lines, l => truncate(l, 40, "..."))
-//
-// Case mapping stays with the `upper`/`lower` methods, which apply the Unicode
-// simple mapping; a free function that folded case over `ord`/`chr` would be
-// ASCII-only and would disagree with them.
-//
-// A string is indexed by code point (`s[i]` is one character, `s[a:b]` is a
-// slice), and every length here is a code-point count, so a multi-byte
-// character counts as one. The module is written over the portable primitive
-// surface (indexing, slicing, `len`, `for ... in`, closures, `panic`), so it
-// behaves identically on the development VM, under `oskel build` and on
-// WebAssembly.
-//
-// The whitespace family is the ASCII one `trim()` uses: space, tab, newline,
-// carriage return, vertical tab and form feed. Unicode spaces (a non-breaking
-// space, for example) are ordinary characters, as they are for `trim()`.
+/**
+ * Standard library: text helpers.
+ *
+ * Imported as `import std.strings;` (qualified: `std.strings.truncate`),
+ * `import std.strings.*;` (unqualified: `truncate`), `import std.strings as t;`
+ * or `import { truncate, words } from std.strings;`.
+ *
+ * The string methods (`s.upper()`, `s.split()`, `s.padStart()`, ...) cover the
+ * common per-string operations; this module adds the free-function helpers they
+ * do not express, so the operations compose with the collection helpers:
+ *
+ *   map(lines, l => truncate(l, 40, "..."))
+ *
+ * Case mapping stays with the `upper`/`lower` methods, which apply the Unicode
+ * simple mapping; a free function that folded case over `ord`/`chr` would be
+ * ASCII-only and would disagree with them.
+ *
+ * A string is indexed by code point (`s[i]` is one character, `s[a:b]` is a
+ * slice), and every length here is a code-point count, so a multi-byte
+ * character counts as one. The module is written over the portable primitive
+ * surface (indexing, slicing, `len`, `for ... in`, closures, `panic`), so it
+ * behaves identically on the development VM, under `oskel build` and on
+ * WebAssembly.
+ *
+ * The whitespace family is the ASCII one `trim()` uses: space, tab, newline,
+ * carriage return, vertical tab and form feed. Unicode spaces (a non-breaking
+ * space, for example) are ordinary characters, as they are for `trim()`.
+ */
 
 // True when `c` is one of the ASCII whitespace characters.
 fn _isSpace(c: string): bool {
@@ -63,6 +65,7 @@ fn _contains(haystack: string, needle: string): bool {
 //
 //   words("  a  bb\tccc ") -> ["a", "bb", "ccc"]
 //   words("   ")           -> []
+/// Splits `s` on whitespace runs, dropping empty parts.
 @MustUse
 fn words(s: string): array {
   let out = [];
@@ -88,6 +91,7 @@ fn words(s: string): array {
 //   isBlank("")      -> true
 //   isBlank(" \t\n") -> true
 //   isBlank(" a ")   -> false
+/// True when `s` is empty or contains only whitespace.
 @MustUse
 fn isBlank(s: string): bool {
   for c in s {
@@ -105,6 +109,7 @@ fn isBlank(s: string): bool {
 //
 //   countOf("banana", "an") -> 2
 //   countOf("aaaa", "aa")   -> 2
+/// Returns how many times `needle` occurs in `s` (non-overlapping).
 @MustUse
 fn countOf(s: string, needle: string): int {
   let n = len(needle);
@@ -129,6 +134,7 @@ fn countOf(s: string, needle: string): int {
 //
 //   indexOfAll("banana", "an") -> [1, 3]
 //   indexOfAll("aaaa", "aa")   -> [0, 2]
+/// Returns every start index of `needle` in `s`, in order.
 @MustUse
 fn indexOfAll(s: string, needle: string): array {
   let out = [];
@@ -153,6 +159,7 @@ fn indexOfAll(s: string, needle: string): array {
 //
 //   containsAll("abc", ["a", "c"]) -> true
 //   containsAll("abc", ["a", "z"]) -> false
+/// True when every string in `needles` occurs in `s`.
 @MustUse
 fn containsAll(s: string, needles: array): bool {
   for needle in needles {
@@ -164,6 +171,7 @@ fn containsAll(s: string, needles: array): bool {
 }
 
 // True when the string contains at least one needle. False for an empty array.
+/// True when at least one string in `needles` occurs in `s`.
 @MustUse
 fn containsAny(s: string, needles: array): bool {
   for needle in needles {
@@ -183,6 +191,7 @@ fn containsAny(s: string, needles: array): bool {
 //
 //   padBoth("ab", 5, " ") -> " ab  "
 //   padBoth("ab", 6, "-=") -> "-=ab-="
+/// Pads `s` on both sides with `fill` until it is `width` characters wide.
 @MustUse
 fn padBoth(s: string, width: int, fill: string): string {
   if (fill == "") {
@@ -218,6 +227,7 @@ fn padBoth(s: string, width: int, fill: string): string {
 //   truncate("abcdef", 4, "...") -> "a..."
 //   truncate("abcdef", 2, "...") -> ".."
 //   truncate("abcdef", 6, "...") -> "abcdef"
+/// Cuts `s` to `width` characters, appending `ellipsis` when it was longer.
 @MustUse
 fn truncate(s: string, width: int, ellipsis: string): string {
   if (width < 0) {
@@ -238,6 +248,7 @@ fn truncate(s: string, width: int, ellipsis: string): string {
 // empty prefix matches everywhere, so it is a no-op.
 //
 //   stripPrefix("out/main.oskl", "out/") -> "main.oskl"
+/// Removes `prefix` from the start of `s` when present.
 @MustUse
 fn stripPrefix(s: string, prefix: string): string {
   if (prefix == "") {
@@ -252,6 +263,7 @@ fn stripPrefix(s: string, prefix: string): string {
 // `s` without `suffix` when it ends with it; `s` unchanged otherwise.
 //
 //   stripSuffix("main.oskl", ".oskl") -> "main"
+/// Removes `suffix` from the end of `s` when present.
 @MustUse
 fn stripSuffix(s: string, suffix: string): string {
   if (suffix == "") {
@@ -267,6 +279,7 @@ fn stripSuffix(s: string, suffix: string): string {
 // The first code point uppercased, the rest unchanged.
 //
 //   capitalize("hello") -> "Hello"
+/// Upper-cases the first character and leaves the rest alone.
 @MustUse
 fn capitalize(s: string): string {
   if (s == "") {
@@ -279,6 +292,7 @@ fn capitalize(s: string): string {
 // rest lowercased, preserving the separators.
 //
 //   title("hello wORLD") -> "Hello World"
+/// Upper-cases the first letter of every word.
 @MustUse
 fn title(s: string): string {
   var out = "";
@@ -300,6 +314,7 @@ fn title(s: string): string {
 // The longest common prefix of two strings, in code points.
 //
 //   commonPrefix("prefix", "prelude") -> "pre"
+/// Returns the longest common prefix of `a` and `b`.
 @MustUse
 fn commonPrefix(a: string, b: string): string {
   let limit = len(a) < len(b) ? len(a) : len(b);
@@ -313,6 +328,7 @@ fn commonPrefix(a: string, b: string): string {
 // The longest common suffix of two strings, in code points.
 //
 //   commonSuffix("running", "walking") -> "ing"
+/// Returns the longest common suffix of `a` and `b`.
 @MustUse
 fn commonSuffix(a: string, b: string): string {
   let limit = len(a) < len(b) ? len(a) : len(b);
@@ -325,12 +341,14 @@ fn commonSuffix(a: string, b: string): string {
 
 // `s` without the leading and trailing characters of the cutset `chars`.
 // `chars` is a set, not a substring: `trimChars("a.b.", ".a")` is `"b"`.
+/// Trims any character of `chars` from both ends of `s`.
 @MustUse
 fn trimChars(s: string, chars: string): string {
   return trimEndChars(trimStartChars(s, chars), chars);
 }
 
 // `s` without the leading characters of the cutset `chars`.
+/// Trims any character of `chars` from the start of `s`.
 @MustUse
 fn trimStartChars(s: string, chars: string): string {
   var start = 0;
@@ -341,6 +359,7 @@ fn trimStartChars(s: string, chars: string): string {
 }
 
 // `s` without the trailing characters of the cutset `chars`.
+/// Trims any character of `chars` from the end of `s`.
 @MustUse
 fn trimEndChars(s: string, chars: string): string {
   var end = len(s);

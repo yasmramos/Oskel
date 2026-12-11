@@ -1,38 +1,40 @@
-// Internal standard library: TCP sockets.
-//
-// This module is the hosted POSIX socket binding. It is deliberately internal:
-// user code imports `std.net` for address text and will get the public socket
-// facade when that layer lands. Import it as `import std.internal.net as net;`
-// (qualified: `net.socket(...)`).
-//
-// Scope and limits:
-//   - IPv4 TCP only. `std.net.parseIPv4` supplies the address text, and
-//     `resolveIPv4` asks the host's resolver (`getaddrinfo`) for a name.
-//   - Hosted POSIX (Linux and macOS). The development VM resolves the symbols
-//     through libc; `oskel build --mode hosted` links them through the host C
-//     library. A Windows destination loads `net.windows.oskl` instead (the
-//     resolver's platform variant), so this file stays the POSIX binding.
-//     Freestanding and WebAssembly have no binding, so a program that imports
-//     the module there is a hosted-only program.
-//   - The functions are the thin C surface, not a connection object. A caller
-//     owns the descriptor and closes it with `close`.
-//   - The receive helpers return text: the bytes are decoded as UTF-8, so a
-//     multibyte payload round-trips and a stream that is not valid UTF-8 is a
-//     runtime error rather than a string of replacement code points. The
-//     `recvSomeBytes`/`sendAllBytes` pair works in raw bytes, so a caller that
-//     frames a message by a byte count -- or joins a sequence split across
-//     reads -- can decode once it has every byte.
-//
-// A `sockaddr_in` is built and read with the pointer builtins, so no struct
-// crosses the FFI boundary. Linux uses:
-//
-//   family  @ 0   (2 bytes, host order)
-//   port    @ 2   (2 bytes, network order)
-//   address @ 4   (4 bytes, network order)
-//   zero    @ 8   (8 bytes)
-//
-// BSD and macOS put `sin_len` at 0 and `sin_family` at 1; the port and address
-// offsets are the same.
+/**
+ * Internal standard library: TCP sockets.
+ *
+ * This module is the hosted POSIX socket binding. It is deliberately internal:
+ * user code imports `std.net` for address text and will get the public socket
+ * facade when that layer lands. Import it as `import std.internal.net as net;`
+ * (qualified: `net.socket(...)`).
+ *
+ * Scope and limits:
+ *   - IPv4 TCP only. `std.net.parseIPv4` supplies the address text, and
+ *     `resolveIPv4` asks the host's resolver (`getaddrinfo`) for a name.
+ *   - Hosted POSIX (Linux and macOS). The development VM resolves the symbols
+ *     through libc; `oskel build --mode hosted` links them through the host C
+ *     library. A Windows destination loads `net.windows.oskl` instead (the
+ *     resolver's platform variant), so this file stays the POSIX binding.
+ *     Freestanding and WebAssembly have no binding, so a program that imports
+ *     the module there is a hosted-only program.
+ *   - The functions are the thin C surface, not a connection object. A caller
+ *     owns the descriptor and closes it with `close`.
+ *   - The receive helpers return text: the bytes are decoded as UTF-8, so a
+ *     multibyte payload round-trips and a stream that is not valid UTF-8 is a
+ *     runtime error rather than a string of replacement code points. The
+ *     `recvSomeBytes`/`sendAllBytes` pair works in raw bytes, so a caller that
+ *     frames a message by a byte count -- or joins a sequence split across
+ *     reads -- can decode once it has every byte.
+ *
+ * A `sockaddr_in` is built and read with the pointer builtins, so no struct
+ * crosses the FFI boundary. Linux uses:
+ *
+ *   family  @ 0   (2 bytes, host order)
+ *   port    @ 2   (2 bytes, network order)
+ *   address @ 4   (4 bytes, network order)
+ *   zero    @ 8   (8 bytes)
+ *
+ * BSD and macOS put `sin_len` at 0 and `sin_family` at 1; the port and address
+ * offsets are the same.
+ */
 
 import std.bytes as bytes;
 import std.mem as mem;

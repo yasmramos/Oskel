@@ -1,12 +1,16 @@
-// `std.ui.widgets.Tooltip` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Tooltip` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// A small floating label. Build it, place it through
-// `Window.withOverlay(tooltip, x, y)` and toggle `show()`/`hide()` from the
-// owner's hover state. `withTimeout(ms)` makes `show()` expire automatically
-// through `ui.tickAnimations(root)`. It never takes focus or pointer events.
+/**
+ * A small floating label. Build it, place it through
+ * `Window.withOverlay(tooltip, x, y)` and toggle `show()`/`hide()` from the
+ * owner's hover state. `withTimeout(ms)` makes `show()` expire automatically
+ * through `ui.tickAnimations(root)`. It never takes focus or pointer events.
+ */
 class Tooltip extends Component {
   message: string;
   visible: bool = false;

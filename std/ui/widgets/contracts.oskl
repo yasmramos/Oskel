@@ -1,9 +1,11 @@
-// Widget contracts for `std.ui`.
-//
-// An interface is compile-time metadata: a widget names it in `implements`
-// and the compiler checks the method surface, but it emits no runtime table
-// entry. The contracts live in their own module so a widget class module can
-// implement one without importing the facade.
+/**
+ * Widget contracts for `std.ui`.
+ *
+ * An interface is compile-time metadata: a widget names it in `implements`
+ * and the compiler checks the method surface, but it emits no runtime table
+ * entry. The contracts live in their own module so a widget class module can
+ * implement one without importing the facade.
+ */
 
 interface Widget {
   fn measure(maxWidth: int, measure: function): array;

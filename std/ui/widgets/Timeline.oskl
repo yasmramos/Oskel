@@ -1,11 +1,15 @@
-// `std.ui.widgets.Timeline` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Timeline` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// A vertical event timeline. Each event is `{title, description?, time?,
-// status?}`; `status` is `"done"`, `"active"`, `"error"` or `"pending"` and
-// selects the dot colour. It is display-only: `hitTest` returns nil.
+/**
+ * A vertical event timeline. Each event is `{title, description?, time?,
+ * status?}`; `status` is `"done"`, `"active"`, `"error"` or `"pending"` and
+ * selects the dot colour. It is display-only: `hitTest` returns nil.
+ */
 class Timeline extends Component {
   events: array = [];
   padding: int = 16;

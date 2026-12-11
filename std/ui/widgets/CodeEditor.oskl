@@ -1,13 +1,17 @@
-// `std.ui.widgets.CodeEditor` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.CodeEditor` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Input as Input;
 import std.ui.widgets.internal as internal;
 
-// A multi-line editor with a line-number gutter. It keeps every `Input`
-// editing, selection, clipboard and IME path; `insertTab()` inserts spaces and
-// the gutter follows the visible rows as the field scrolls. Syntax
-// highlighting is deliberately out of scope: a renderer can use the display
-// list and the source text for that.
+/**
+ * A multi-line editor with a line-number gutter. It keeps every `Input`
+ * editing, selection, clipboard and IME path; `insertTab()` inserts spaces and
+ * the gutter follows the visible rows as the field scrolls. Syntax
+ * highlighting is deliberately out of scope: a renderer can use the display
+ * list and the source text for that.
+ */
 class CodeEditor extends Input {
   gutterWidth: int = 40;
   gutterBackground: int = 0xFFF9FAFB;

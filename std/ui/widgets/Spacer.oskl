@@ -1,8 +1,12 @@
-// `std.ui.widgets.Spacer` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Spacer` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 
-// Empty vertical space.
+/**
+ * Empty vertical space.
+ */
 class Spacer extends Component {
   height: int;
 

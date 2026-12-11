@@ -1,12 +1,16 @@
-// `std.ui.widgets.RadioGroup` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.RadioGroup` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Column as Column;
 import std.ui.widgets.Radio as Radio;
 
-// A vertical group of `Radio` options that keeps exactly one selected. A click
-// selects an option and calls `onChange(index)`; Left/Right (or Up/Down) on a
-// focused radio move to the next enabled option. `withDisabledItem` disables
-// one row and `select` changes the selection directly.
+/**
+ * A vertical group of `Radio` options that keeps exactly one selected. A click
+ * selects an option and calls `onChange(index)`; Left/Right (or Up/Down) on a
+ * focused radio move to the next enabled option. `withDisabledItem` disables
+ * one row and `select` changes the selection directly.
+ */
 class RadioGroup extends Column {
   labels: array;
   radios: array;

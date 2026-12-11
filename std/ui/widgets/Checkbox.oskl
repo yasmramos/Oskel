@@ -1,11 +1,15 @@
-// `std.ui.widgets.Checkbox` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Checkbox` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// A checkbox with a label. A click toggles `checked` and calls
-// `onChange(checked)`; the callback sees the new state.
+/**
+ * A checkbox with a label. A click toggles `checked` and calls
+ * `onChange(checked)`; the callback sees the new state.
+ */
 class Checkbox extends Component implements contracts.Interactive {
   label: string;
   checked: bool;

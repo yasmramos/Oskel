@@ -1,13 +1,17 @@
-// `std.ui.widgets.Toast` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Toast` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Alert as Alert;
 
-// A short-lived notification banner. It reuses the `Alert` colours and close
-// button, adds `visible` plus `show`/`hide`, and is meant for a
-// `Window.withOverlay(toast, x, y)` layer. `withTimeout(ms)` starts an
-// automatic hide from the last `show`; the window loop calls `tick()` through
-// `ui.tickAnimations(root)`. Without a timeout the owner decides when it
-// expires.
+/**
+ * A short-lived notification banner. It reuses the `Alert` colours and close
+ * button, adds `visible` plus `show`/`hide`, and is meant for a
+ * `Window.withOverlay(toast, x, y)` layer. `withTimeout(ms)` starts an
+ * automatic hide from the last `show`; the window loop calls `tick()` through
+ * `ui.tickAnimations(root)`. Without a timeout the owner decides when it
+ * expires.
+ */
 class Toast extends Alert {
   visible: bool = true;
   timeoutMs: int = 0;

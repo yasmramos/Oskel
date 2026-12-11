@@ -1,11 +1,15 @@
-// `std.ui.widgets.SearchField` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.SearchField` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.TextField as TextField;
 import std.ui.widgets.internal as internal;
 
-// A `TextField` with a clear control and a search callback. `onSearch(value)`
-// runs on Return and on the clear control, so a caller can reset its results
-// without watching every keystroke.
+/**
+ * A `TextField` with a clear control and a search callback. `onSearch(value)`
+ * runs on Return and on the clear control, so a caller can reset its results
+ * without watching every keystroke.
+ */
 class SearchField extends TextField {
   onSearch: function = nil;
   clearWidth: int = 30;

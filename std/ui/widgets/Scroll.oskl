@@ -1,13 +1,17 @@
-// `std.ui.widgets.Scroll` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Scroll` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// A fixed-size viewport over one child. `viewport` is the visible height;
-// the child keeps its measured size and is translated by `offset` (and
-// `offsetX` when horizontal scrolling is enabled). Drawing is clipped to the
-// viewport, and both offsets clamp to the content. When an axis overflows, a
-// scrollbar is drawn over its edge; `withScrollbar(false)` hides both.
+/**
+ * A fixed-size viewport over one child. `viewport` is the visible height;
+ * the child keeps its measured size and is translated by `offset` (and
+ * `offsetX` when horizontal scrolling is enabled). Drawing is clipped to the
+ * viewport, and both offsets clamp to the content. When an axis overflows, a
+ * scrollbar is drawn over its edge; `withScrollbar(false)` hides both.
+ */
 class Scroll extends Component {
   viewport: int;
   autoViewport: bool = false;

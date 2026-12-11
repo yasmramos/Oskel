@@ -1,13 +1,17 @@
-// `std.ui.widgets.Rating` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Rating` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// A star rating. `value` is the number of filled stars and `max` the number
-// of stars; a click sets the value, clicking the current value clears it to
-// zero, and Left/Right (Home/End) move it while focused. `onChange(value)`
-// runs on every change. `withGlyphs` replaces the filled and empty marks.
+/**
+ * A star rating. `value` is the number of filled stars and `max` the number
+ * of stars; a click sets the value, clicking the current value clears it to
+ * zero, and Left/Right (Home/End) move it while focused. `onChange(value)`
+ * runs on every change. `withGlyphs` replaces the filled and empty marks.
+ */
 class Rating extends Component implements contracts.Interactive {
   value: int;
   max: int;

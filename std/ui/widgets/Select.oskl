@@ -1,19 +1,23 @@
-// `std.ui.widgets.Select` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Select` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// A compact selector. The header shows the selected option and a click, Space
-// or Return opens the option list in place; a click on an option selects it
-// and closes the list. Left/Right (or Up/Down) move the selection while
-// collapsed; while expanded they move the highlighted option.
-//
-// `withMultiple` turns it into a checkbox list: a row click toggles that row
-// and keeps the list open, and `onSelectionChange(indexes)` receives the
-// selected option indexes. `withSearchable` adds a filter row to the expanded
-// list; `insertText`/`search` feed it from the window loop, and Return selects
-// the highlighted match.
+/**
+ * A compact selector. The header shows the selected option and a click, Space
+ * or Return opens the option list in place; a click on an option selects it
+ * and closes the list. Left/Right (or Up/Down) move the selection while
+ * collapsed; while expanded they move the highlighted option.
+ *
+ * `withMultiple` turns it into a checkbox list: a row click toggles that row
+ * and keeps the list open, and `onSelectionChange(indexes)` receives the
+ * selected option indexes. `withSearchable` adds a filter row to the expanded
+ * list; `insertText`/`search` feed it from the window loop, and Return selects
+ * the highlighted match.
+ */
 class Select extends Component implements contracts.Interactive {
   options: array;
   selected: int;

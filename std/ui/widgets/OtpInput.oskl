@@ -1,12 +1,16 @@
-// `std.ui.widgets.OtpInput` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.OtpInput` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.TextField as TextField;
 import std.ui.widgets.internal as internal;
 
-// A fixed-length numeric code drawn as one box per digit. The field is still a
-// `TextField`, so focus, caret, paste and undo keep working; `insert` filters
-// non-digits and stops at `digits`, and `onComplete(code)` runs once when the
-// last box is filled.
+/**
+ * A fixed-length numeric code drawn as one box per digit. The field is still a
+ * `TextField`, so focus, caret, paste and undo keep working; `insert` filters
+ * non-digits and stops at `digits`, and `onComplete(code)` runs once when the
+ * last box is filled.
+ */
 class OtpInput extends TextField {
   digits: int = 6;
   onComplete: function = nil;

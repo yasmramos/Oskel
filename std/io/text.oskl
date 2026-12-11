@@ -1,15 +1,19 @@
-// Shared text primitives for `std.io`.
-//
-// A module cannot import a name that starts with `_` from another module, so
-// `isSpace` and `stripCR` are public here. `std.io` re-exports only the line
-// helpers; the class modules use the two primitives internally.
+/**
+ * Shared text primitives for `std.io`.
+ *
+ * A module cannot import a name that starts with `_` from another module, so
+ * `isSpace` and `stripCR` are public here. `std.io` re-exports only the line
+ * helpers; the class modules use the two primitives internally.
+ */
 
 // ASCII whitespace, the separator `readToken` uses.
+/// True when `c` is one of the ASCII whitespace characters.
 fn isSpace(c: string): bool {
   return c == " " || c == "\t" || c == "\n" || c == "\r";
 }
 
 // Drops one trailing `\r`, so a CRLF line has the same text as an LF one.
+/// Removes a trailing `\r` from `line`.
 fn stripCR(line: string): string {
   if (len(line) > 0 && line[len(line) - 1] == "\r") {
     return line[0:len(line) - 1];
@@ -35,6 +39,7 @@ fn splitOnce(text: string, separator: string): map {
 //   splitLines("a\r\nb\n") -> ["a", "b"]
 //   splitLines("") -> []
 //   splitLines("\n") -> [""]
+/// Splits `text` into lines on `\n`, dropping a trailing `\r` from each.
 @MustUse
 fn splitLines(text: string): array {
   let out = [];
@@ -96,6 +101,7 @@ fn dedent(text: string): string {
 //
 //   joinLines(["a", "b"]) -> "a\nb"
 //   joinLines([]) -> ""
+/// Joins `lines` with `\n`, appending one final newline.
 @MustUse
 fn joinLines(lines: array): string {
   var out = "";

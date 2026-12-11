@@ -1,15 +1,19 @@
-// `std.ui.widgets.FilePicker` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.FilePicker` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// A file/folder browser over an array the caller supplies. Each entry is a map
-// with a `name` string and a `dir` flag; an optional `size` string is shown on
-// the right. A click selects a row and calls `onSelect(index)`, then
-// `onOpen(index)` if it is not nil; the arrow keys move the selection and
-// Home/End jump to the ends. The widget never touches the file system, so it
-// stays portable and the caller can feed it from `std.fs.dir`.
+/**
+ * A file/folder browser over an array the caller supplies. Each entry is a map
+ * with a `name` string and a `dir` flag; an optional `size` string is shown on
+ * the right. A click selects a row and calls `onSelect(index)`, then
+ * `onOpen(index)` if it is not nil; the arrow keys move the selection and
+ * Home/End jump to the ends. The widget never touches the file system, so it
+ * stays portable and the caller can feed it from `std.fs.dir`.
+ */
 class FilePicker extends Component implements contracts.Interactive {
   entries: array;
   selected: int;

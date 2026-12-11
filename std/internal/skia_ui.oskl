@@ -1,9 +1,11 @@
-// Internal Skia backend for the display list produced by `std.ui`.
-//
-// `std.ui.window` reaches this module through `std.internal.skia_window`; it
-// is not public API. The backend owns the Skia objects it creates and closes
-// them before it returns. It understands the commands `std.ui` emits: `rect`,
-// `text`, `focus`, `image`, `clip` and `clipEnd`.
+/**
+ * Internal Skia backend for the display list produced by `std.ui`.
+ *
+ * `std.ui.window` reaches this module through `std.internal.skia_window`; it
+ * is not public API. The backend owns the Skia objects it creates and closes
+ * them before it returns. It understands the commands `std.ui` emits: `rect`,
+ * `text`, `focus`, `image`, `clip` and `clipEnd`.
+ */
 
 import std.internal.skia as skia;
 import std.ui as ui;

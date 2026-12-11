@@ -1,20 +1,25 @@
-// Civil dates as a class: `std.date` is the facade over the `std.date.Date`
-// class module and the `std.datetime` civil-date functions.
-//
-//   import std.date.*;
-//   let d = Date(2024, 2, 29);
-//   d.addDays(1).iso()   // "2024-03-01"
-//
-// `Date` is a class (§4.7), so an instance is a value with fields and methods
-// and can be passed to a function like any other value. `std.datetime` keeps
-// the free functions and the `DateTime` struct; `Date.toMap()` bridges the two.
+/**
+ * Civil dates as a class: `std.date` is the facade over the `std.date.Date`
+ * class module and the `std.datetime` civil-date functions.
+ *
+ *   import std.date.*;
+ *   let d = Date(2024, 2, 29);
+ *   d.addDays(1).iso()   // "2024-03-01"
+ *
+ * `Date` is a class (§4.7), so an instance is a value with fields and methods
+ * and can be passed to a function like any other value. `std.datetime` keeps
+ * the free functions and the `DateTime` struct; `Date.toMap()` bridges the two.
+ */
+
 import std.date.Date as DateClass;
 import std.datetime as dt;
 
+/// The civil-date class, re-exported.
 let Date = DateClass;
 
 // Today's civil date (the wall clock, at the host offset).
 @MustUse
+/// Returns today's civil date at the host offset.
 fn today(): any {
   let d = dt.today();
   return Date(d.year, d.month, d.day);
@@ -22,6 +27,7 @@ fn today(): any {
 
 // The civil date `seconds` since the Unix epoch falls on, at UTC.
 @MustUse
+/// Returns the civil date of an epoch second count.
 fn fromEpoch(seconds: int): any {
   let d = dt.fromEpoch(seconds);
   return Date(d.year, d.month, d.day);

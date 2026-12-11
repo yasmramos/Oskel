@@ -1,15 +1,17 @@
-// Internal: present a `std.ui` tree through Skia and SDL3.
-//
-// `std.ui.window` is the public entry point. This module owns the SDL window,
-// the streaming texture and the raster Skia surface; it never appears in user
-// code or in the public documentation.
-//
-// A frame compares its display list with the previous one, clears and redraws
-// only the changed rectangle, copies that rectangle out of the snapshot and
-// uploads it to the SDL texture. The canvas keeps the rest of the frame, so a
-// hover repaints one widget instead of the window. A frame with no damage is
-// not presented. `maxFrames <= 0` runs until the user closes the window or
-// presses Escape; a positive value makes the loop finite for a headless test.
+/**
+ * Internal: present a `std.ui` tree through Skia and SDL3.
+ *
+ * `std.ui.window` is the public entry point. This module owns the SDL window,
+ * the streaming texture and the raster Skia surface; it never appears in user
+ * code or in the public documentation.
+ *
+ * A frame compares its display list with the previous one, clears and redraws
+ * only the changed rectangle, copies that rectangle out of the snapshot and
+ * uploads it to the SDL texture. The canvas keeps the rest of the frame, so a
+ * hover repaints one widget instead of the window. A frame with no damage is
+ * not presented. `maxFrames <= 0` runs until the user closes the window or
+ * presses Escape; a positive value makes the loop finite for a headless test.
+ */
 
 import std.internal.sdl as sdl;
 import std.internal.skia as skia;
@@ -21,9 +23,11 @@ fn measure(text: string, size: int): int {
   return skia_ui.measure(text, size);
 }
 
-// Owns the raster surface and the streaming texture that present one frame.
-// A resize recreates all of them together, so no frame can upload a buffer of
-// the old size into a texture of the new one.
+/**
+ * Owns the raster surface and the streaming texture that present one frame.
+ * A resize recreates all of them together, so no frame can upload a buffer of
+ * the old size into a texture of the new one.
+ */
 class Target {
   width: int;
   height: int;
