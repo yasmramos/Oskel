@@ -263,6 +263,86 @@ void Encoder::asrImm(int rd, int rn, int shift) {
        (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
 }
 
+void Encoder::fadd(int rd, int rn, int rm) {
+  requireReg(rd);
+  requireReg(rn);
+  requireReg(rm);
+  emit(0x1E602800u | (static_cast<std::uint32_t>(rm) << 16) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::fsub(int rd, int rn, int rm) {
+  requireReg(rd);
+  requireReg(rn);
+  requireReg(rm);
+  emit(0x1E603800u | (static_cast<std::uint32_t>(rm) << 16) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::fmul(int rd, int rn, int rm) {
+  requireReg(rd);
+  requireReg(rn);
+  requireReg(rm);
+  emit(0x1E600800u | (static_cast<std::uint32_t>(rm) << 16) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::fdiv(int rd, int rn, int rm) {
+  requireReg(rd);
+  requireReg(rn);
+  requireReg(rm);
+  emit(0x1E601800u | (static_cast<std::uint32_t>(rm) << 16) |
+       (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::fneg(int rd, int rn) {
+  requireReg(rd);
+  requireReg(rn);
+  emit(0x1E614000u | (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::fcmp(int rn, int rm) {
+  requireReg(rn);
+  requireReg(rm);
+  emit(0x1E602000u | (static_cast<std::uint32_t>(rm) << 16) |
+       (static_cast<std::uint32_t>(rn) << 5));
+}
+
+void Encoder::fcmpZero(int rn) {
+  requireReg(rn);
+  emit(0x1E602008u | (static_cast<std::uint32_t>(rn) << 5));
+}
+
+void Encoder::fmovToFp(int rd, int rn) {
+  requireReg(rd);
+  requireReg(rn);
+  emit(0x9E670000u | (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::fmovFromFp(int rd, int rn) {
+  requireReg(rd);
+  requireReg(rn);
+  emit(0x9E660000u | (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::scvtf(int rd, int rn) {
+  requireReg(rd);
+  requireReg(rn);
+  emit(0x9E620000u | (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::fcvtToDouble(int rd, int rn) {
+  requireReg(rd);
+  requireReg(rn);
+  emit(0x1E22C000u | (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::fcvtToSingle(int rd, int rn) {
+  requireReg(rd);
+  requireReg(rn);
+  emit(0x1E624000u | (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
 void Encoder::ldrUoff(int rt, int rn, std::uint32_t off) {
   requireReg(rt);
   requireReg(rn);
