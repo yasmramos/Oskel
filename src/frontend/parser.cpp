@@ -1014,7 +1014,7 @@ StmtPtr Parser::parseVarDecl() {
     error(peek(), "'" + keyword.lexeme + "' declaration requires a value (use 'var' for a mutable binding)");
   }
   consume(Tok::Semicolon, "expected ';' after variable declaration");
-  LetStmt stmt{name.lexeme, std::move(type), std::move(init), keyword.type};
+  LetStmt stmt{name.lexeme, std::move(type), std::move(init), keyword.type, -1, DocComment{}};
   stmt.doc = std::move(varDoc);
   return makeStmt(std::move(stmt), keyword.line, keyword.col);
 }
@@ -1828,8 +1828,12 @@ StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync, bool isExport
       match(Tok::Semicolon);
     }
   }
-  FnDeclStmt decl{name.lexeme, std::move(params), std::move(returnType), std::move(body),
-                  false,       attributes.mustUse};
+  FnDeclStmt decl{};
+  decl.name = name.lexeme;
+  decl.params = std::move(params);
+  decl.returnType = std::move(returnType);
+  decl.body = std::move(body);
+  decl.mustUse = attributes.mustUse;
   decl.isAsync = isAsync;
   decl.isExport = isExport;
   decl.isTest = attributes.test;
@@ -1866,7 +1870,10 @@ StmtPtr Parser::parseNativeDecl(AttributeSet attributes) {
                        peek().line, peek().col};
   }
   consume(Tok::Semicolon, "expected ';' after the 'native fn' declaration");
-  FnDeclStmt decl{name.lexeme, std::move(params), std::move(returnType), nullptr};
+  FnDeclStmt decl{};
+  decl.name = name.lexeme;
+  decl.params = std::move(params);
+  decl.returnType = std::move(returnType);
   decl.isNative = true;
   decl.mustUse = attributes.mustUse;
   decl.deprecated = attributes.deprecated;
@@ -1917,7 +1924,10 @@ StmtPtr Parser::parseAsmDecl() {
   }
   consume(Tok::RBrace, "expected '}' to close the 'asm fn' body");
   match(Tok::Semicolon);
-  FnDeclStmt decl{name.lexeme, std::move(params), std::move(returnType), nullptr};
+  FnDeclStmt decl{};
+  decl.name = name.lexeme;
+  decl.params = std::move(params);
+  decl.returnType = std::move(returnType);
   decl.isNative = true;
   decl.isAsm = true;
   decl.cVariadic = cVariadic;
@@ -2068,7 +2078,7 @@ StmtPtr Parser::parseExternDecl() {
   if (match(Tok::Fn)) {
     std::vector<FnDeclStmt> decls;
     decls.push_back(parseExternFnDecl(blockDoc));
-    ExternBlockStmt block{"C", std::move(decls)};
+    ExternBlockStmt block{"C", std::move(decls), DocComment{}};
     block.doc = std::move(blockDoc);
     return makeStmt(std::move(block), keyword.line, keyword.col);
   }
@@ -2091,7 +2101,7 @@ StmtPtr Parser::parseExternDecl() {
   if (match(Tok::Fn)) {
     std::vector<FnDeclStmt> decls;
     decls.push_back(parseExternFnDecl(blockDoc));
-    ExternBlockStmt block{abi, std::move(decls)};
+    ExternBlockStmt block{abi, std::move(decls), DocComment{}};
     block.doc = std::move(blockDoc);
     return makeStmt(std::move(block), keyword.line, keyword.col);
   }
@@ -2110,7 +2120,7 @@ StmtPtr Parser::parseExternDecl() {
   }
   consume(Tok::RBrace, "expected '}' to close the 'extern' block");
 
-  ExternBlockStmt block{abi, std::move(decls)};
+  ExternBlockStmt block{abi, std::move(decls), DocComment{}};
   block.doc = std::move(blockDoc);
   return makeStmt(std::move(block), keyword.line, keyword.col);
 }
@@ -2139,7 +2149,10 @@ FnDeclStmt Parser::parseExternFnDecl(DocComment doc) {
                          name.line, name.col};
     }
   }
-  FnDeclStmt decl{name.lexeme, std::move(params), std::move(returnType), nullptr};
+  FnDeclStmt decl{};
+  decl.name = name.lexeme;
+  decl.params = std::move(params);
+  decl.returnType = std::move(returnType);
   decl.isNative = true;
   decl.cVariadic = cVariadic;
   decl.doc = std::move(doc);
