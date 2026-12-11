@@ -96,6 +96,20 @@
     ],
     "description": "A switch over literals and ranges. There is no fallthrough."
   },
+  "Match": {
+    "prefix": ["match"],
+    "body": [
+      "match (${1:subject}) {",
+      "\tcase ${2:0}: {",
+      "\t\t$0",
+      "\t}",
+      "\tdefault: {",
+      "\t\t",
+      "\t}",
+      "}"
+    ],
+    "description": "A match over types, ranges and destructured shapes. It must be exhaustive."
+  },
   "Import module": {
     "prefix": ["import"],
     "body": ["import ${1:std.math};"],

@@ -86,7 +86,7 @@ fn expandPaths(patterns: array): array {
           continue;
         }
         let candidate = std.path.normalize(entry);
-        if (std.glob.match(normalized, candidate)) {
+        if (std.glob.matches(normalized, candidate)) {
           found.push(candidate);
         }
       }

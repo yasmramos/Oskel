@@ -10,6 +10,16 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`match` pattern matching (PHASE 6.10.1).** `match (value) { case ...: }`
+  dispatches on the shape of a value: literals, `const`/enum values, integer
+  ranges, type names, `error(e)`, struct/class destructuring, array
+  destructuring with `...rest`, `let`/`_`, or-patterns and guards. A type
+  pattern narrows the subject inside its arm, so a union becomes usable at a
+  call site. The match is checked for exhaustiveness at compile time, and a
+  pattern after a catch-all is rejected. It is sugar over existing opcodes, so
+  the VM, a compiled image and WebAssembly agree by construction.
+  `std.glob.match` and `std.regex.match` are renamed to `matches`, because
+  `match` is now a keyword.
 - **arm64 scalar lowering, globals, calls and `print` (PHASE 10.3f.3c).**
   `arm64::lowerArm64Program` emits a complete image: `oskel_fail`, the integer
   arithmetic and comparison helpers, `oskel_call`, a `print` over

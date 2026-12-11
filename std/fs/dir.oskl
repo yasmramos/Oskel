@@ -156,7 +156,7 @@ fn find(path: string, pattern: string): array {
   let glob = _glob.compile(pattern);
   let out = [];
   for entry in files(path) {
-    if (_glob.match(glob, _path.basename(entry))) {
+    if (_glob.matches(glob, _path.basename(entry))) {
       out.push(entry);
     }
   }

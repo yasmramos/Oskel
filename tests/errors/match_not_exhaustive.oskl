@@ -1,0 +1,14 @@
+// expect-exit: 65
+// expect-message: is not exhaustive
+// A `match` must cover every alternative: `int | string` with only `int`
+// leaves `string` unhandled, which the compiler reports instead of letting the
+// value fall through at run time.
+
+fn describe(v: int | string): string {
+  var out = "";
+  match (v) {
+    case int: { out = "int"; }
+  }
+  return out;
+}
+print(describe(1));

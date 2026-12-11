@@ -583,6 +583,13 @@ class Parser {
   StmtPtr parseDefer();
   StmtPtr parseImport();
   StmtPtr parseSwitch();
+  StmtPtr parseMatch();
+  // A `match` pattern (PHASE 6.10.1). `shorthand` is set inside a destructuring
+  // pattern, where a bare name binds the value instead of naming a constant.
+  PatternPtr parsePattern(bool shorthand = false);
+  PatternPtr parseStructPattern(const Token& name);
+  PatternPtr parseArrayPattern();
+  ExprPtr parsePatternValue();
   std::string parseImportPath();
   StmtPtr parseBlock();
   StmtPtr parseExpressionStatement();
