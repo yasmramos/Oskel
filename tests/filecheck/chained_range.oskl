@@ -1,0 +1,13 @@
+let r = 1..2..3;
+print(r);
+
+// A range bound that is itself a range is rejected, and the message names the
+// way out: build the second range from a variable holding the first, which
+// `let first = 1..2; let second = first..3;` compiles.
+//
+// RUN: %oskel -c %s
+// EXIT: 65
+// CHECK: {{.*}}:1:13: error: range bounds cannot be ranges (use a variable for a chained range), found '..'
+// CHECK-NEXT:   |
+// CHECK-NEXT: 1 | let r = 1..2..3;
+// CHECK-NEXT:   |             ^
