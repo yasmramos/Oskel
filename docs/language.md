@@ -144,6 +144,7 @@ The language surface this reference documents is implemented on the development 
    - [12.37 Glob patterns](#1237-glob-patterns)
    - [12.38 SQL text](#1238-sql-text)
    - [12.39 Database API](#1239-database-api)
+   - [12.40 Compression](#1240-compression)
 13. [Errors and diagnostics](#13-errors-and-diagnostics)
    - [13.1 Recovering from an error: `pcall`](#131-recovering-from-an-error-pcall)
    - [13.2 Errors as values](#132-errors-as-values)
@@ -6097,7 +6098,7 @@ driver-writing guide.
 
 ---
 
-### 12.31 Compression
+### 12.40 Compression
 
 `std.compress` reads and writes the DEFLATE formats: `inflate` is the raw
 RFC 1951 payload, `zlibDecode`/`gzipDecode` add the RFC 1950 / RFC 1952
