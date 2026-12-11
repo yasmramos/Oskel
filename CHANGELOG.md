@@ -10,6 +10,21 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **NetBeans: Format Document.** The module registers a `ReformatTask` for
+  `text/x-oskel`, so `Alt-Shift-F` formats the buffer with the compiler's own
+  `oskel fmt` instead of a second formatter written in Java. The text travels
+  through stdin and comes back through stdout — nothing is written beside the
+  user's tree, and the buffer is what gets formatted, so an unsaved edit is
+  formatted as it is — and only the smallest replacement that turns the old text
+  into the new one reaches the document, which keeps the caret, the selection and
+  a single `Ctrl-Z`. The formatter is file-scoped, because the compiler re-emits
+  the whole token stream, so a selection formats its file and the status bar says
+  so. A buffer the compiler cannot read is left untouched and the reason appears
+  in the status bar. `netbeans_module` asserts the `@MimeRegistration`, the
+  `editor.indent` dependency, the stdin form of the command and the built jar's
+  `ReformatTask.Factory` entry; `OskelSelfTest` pins the formatting, the
+  idempotence, the error wording and the diff (including a change inside a
+  surrogate pair).
 - **NetBeans: the language server.** The module now starts `oskel-lsp` through
   the IDE's own `org.netbeans.modules.lsp.client`, so the editor gains
   completion (with the documentation pane), diagnostics that appear while the

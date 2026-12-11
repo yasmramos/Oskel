@@ -13,9 +13,9 @@ import java.util.List;
  * {@code nbjunit} module, which a binary distribution does not ship. The classes
  * this drives ({@code OskelCompiler}, {@code OskelLanguageServer},
  * {@code OskelDiagnostics}, {@code OskelPairing}, {@code OskelIndentation},
- * {@code OskelComments} and {@code OskelFolding}) import nothing from NetBeans
- * on purpose, so plain
- * {@code javac} and {@code java} exercise them; {@code tests/check_netbeans_module.cmake}
+ * {@code OskelComments}, {@code OskelFolding} and {@code OskelFormatter})
+ * import nothing from NetBeans on purpose, so plain {@code javac} and
+ * {@code java} exercise them; {@code tests/check_netbeans_module.cmake}
  * compiles this file against the real compiler and runs it.
  *
  * <p>The diagnostic expectations are <b>not</b> hard-coded columns: the compiler
@@ -47,6 +47,7 @@ public final class OskelSelfTest {
         indentation();
         comments();
         folding();
+        format(compiler);
         diagnosticsOf(compiler, "plain",
                 "fn main(): void {\n  let x: int = 1;\n  x = \"no\";\n}\n");
         diagnosticsOf(compiler, "multibyte",
@@ -173,6 +174,62 @@ public final class OskelSelfTest {
         String once = apply("    let x = 1;\n", OskelComments.toggle("    let x = 1;\n", 0, 0));
         check("    let x = 1;\n".equals(apply(once, OskelComments.toggle(once, 0, 0))),
                 "toggling twice restores the original text");
+    }
+
+    /**
+     * The formatter is the compiler's own, over standard input and output: the
+     * buffer is what gets formatted, and a source that does not lex leaves the
+     * document alone.
+     */
+    private static void format(File compiler) {
+        String messy = "let  x=1;\nfn  f( a : int ) : int {return a+1;}\n";
+        String canonical = "let x = 1;\nfn f(a: int): int {return a + 1;}\n";
+        try {
+            String once = OskelFormatter.format(compiler, null, messy, "x.oskl");
+            check(canonical.equals(once), "the buffer is formatted: got [" + once + "]");
+            check(canonical.equals(OskelFormatter.format(compiler, null, once, "x.oskl")),
+                    "formatting an already canonical buffer changes nothing");
+        } catch (OskelFormatter.FormatException ex) {
+            check(false, "the formatter failed: " + ex.getMessage());
+        }
+        try {
+            OskelFormatter.format(compiler, null, "let s = \"unterminated\n", "broken.oskl");
+            check(false, "a source that does not lex must be reported");
+        } catch (OskelFormatter.FormatException ex) {
+            check(ex.getMessage().startsWith("broken.oskl:"),
+                    "the diagnostic names the buffer, not standard input: " + ex.getMessage());
+        }
+        File missing = new File(System.getProperty("java.io.tmpdir", "/tmp"), "oskel-not-installed");
+        try {
+            OskelFormatter.format(missing, null, "let x = 1\n", "x.oskl");
+            check(false, "a compiler that is not there must be reported");
+        } catch (OskelFormatter.FormatException ex) {
+            check(ex.getMessage().contains("cannot run"),
+                    "a missing compiler is reported: " + ex.getMessage());
+        }
+        edits();
+    }
+
+    private static void edits() {
+        OskelFormatter.Edit edit = OskelFormatter.edit("abc", "axc");
+        check(edit.getStart() == 1 && edit.getRemoved() == 1 && "x".equals(edit.getText()),
+                "the edit keeps the common prefix and suffix");
+        OskelFormatter.Edit none = OskelFormatter.edit("same", "same");
+        check(none.getRemoved() == 0 && none.getText().isEmpty(), "identical texts need no edit");
+        OskelFormatter.Edit grow = OskelFormatter.edit("let x = 1", "let x = 1\n");
+        check(grow.getStart() == 9 && grow.getRemoved() == 0 && "\n".equals(grow.getText()),
+                "a missing trailing newline is one insertion");
+        String before = "a\uD83D\uDE00b";
+        String after = "a\uD83D\uDE01b";
+        OskelFormatter.Edit astral = OskelFormatter.edit(before, after);
+        check(astral.getStart() == 1 && astral.getRemoved() == 2,
+                "a change inside a surrogate pair replaces the whole pair");
+        check(after.equals(applyEdit(before, astral)), "the edit reproduces the new text");
+    }
+
+    private static String applyEdit(String text, OskelFormatter.Edit edit) {
+        return text.substring(0, edit.getStart()) + edit.getText()
+                + text.substring(edit.getStart() + edit.getRemoved());
     }
 
     private static void checkToggle(String text, int selStart, int selEnd, String expected, String what) {
