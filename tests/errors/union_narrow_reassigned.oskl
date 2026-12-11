@@ -1,0 +1,12 @@
+// expect-exit: 65
+// expect-message: cannot assign 'string' to 'int' in 'n'
+// Assigning a different alternative inside the branch replaces the narrowed
+// type, so the narrowing does not survive the write.
+fn f(v: int | string): int {
+  if (type(v) == "int") {
+    v = "s";
+    let n: int = v;
+    return n;
+  }
+  return 0;
+}

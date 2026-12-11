@@ -299,6 +299,20 @@ class Compiler {
     std::vector<StmtPtr> defers;
   };
 
+  // Flow-sensitive narrowing (PHASE 6.7.4). `if (type(x) == "int")` narrows
+  // `x` inside the branch, so a union value can be used where one alternative
+  // is required. Locals are keyed by slot -- unique per frame and never reused
+  // while the binding is live, so a shadowing `let` inside the branch cannot
+  // inherit the outer narrowing -- and globals by name. This is compile-time
+  // metadata only: annotations are erased, so the bytecode is identical with
+  // or without it. A nested function starts from an empty state (its slots
+  // restart at zero and it may run later), and an assignment to a binding
+  // replaces or clears its entry.
+  struct NarrowingState {
+    std::unordered_map<int, TypeRef> locals;
+    std::unordered_map<std::string, TypeRef> globals;
+  };
+
   // One suspension point of a generated async step (PHASE 11.2.3). The step
   // dispatch jumps here by `pc`; `regs`/`locals` say how much of the frame the
   // suspend path spilled, and `resumeOffset` is the instruction the dispatch
@@ -418,6 +432,11 @@ class Compiler {
   int maxLocal_ = 0;
 
   std::vector<Scope> scopes_;
+  // Flow-sensitive narrowing in force at the current point (see `NarrowingState`).
+  // `compileIf` saves it, installs the then/else states around the branches and
+  // restores it afterwards; `compileFunctionProto` and `importModule` clear it
+  // for the body and restore the caller's state on the way out.
+  NarrowingState narrowing_;
   std::vector<Loop> loops_;
   // One entry per `defer` body currently being emitted (innermost last). A
   // `break`/`continue` that would leave the innermost defer boundary is
@@ -690,6 +709,24 @@ class Compiler {
   // (a literal, or a variable whose type is known). Returns an empty TypeRef
   // when the type cannot be determined, which means "no check".
   TypeRef inferExprType(const Expr& expr) const;
+
+  // Flow-sensitive narrowing (PHASE 6.7.4). `collectNarrowing` reads the
+  // boolean shape of an `if` condition -- `type(x) == "T"`, `isError(x)`,
+  // `x == nil`, `!`, `&&`, `||` -- and adds the alternatives each branch
+  // proves to `state`. `narrowTo` records one variable's alternative;
+  // `complementFor` answers the union with one member removed, and
+  // `withoutNullability` drops the `?`. A target that is not a simple variable,
+  // a name that is an upvalue, or a type that cannot be subtracted contributes
+  // nothing: the declared type stays as it was.
+  void collectNarrowing(const Expr& condition, bool positive, NarrowingState& state) const;
+  void narrowTo(NarrowingState& state, const Expr& target, const TypeRef& type) const;
+  // The type a simple variable has in `state`, falling back to `inferExprType`.
+  // Reading the state being built is what lets `&&` compose two checks on one
+  // variable (`type(v) != "int" && type(v) != "string"`).
+  TypeRef narrowedTypeOf(const Expr& target, const NarrowingState& state) const;
+  TypeRef complementFor(const Expr& target, const std::string& member,
+                        const NarrowingState& state) const;
+  TypeRef withoutNullability(const Expr& target, const NarrowingState& state) const;
 
   // Rejects indexing, slicing, iteration and member access on a `Future`-typed
   // value (PHASE 11.2.1). A future is a map at run time, so without this check

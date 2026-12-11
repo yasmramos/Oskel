@@ -523,6 +523,7 @@ numbers are stable and never reused.
 - #6 — `compileTry`/`compileReturn` emit `emitDeferredBlocks(1)` before `RETURN`; the interaction of `try` inside a block with a `defer` was untested. (closed).
 - #7 — `compileCatch` does not emit `emitDeferredBlocks` on the fallback path; whether a fallback block's `defer` runs was undefined. (closed).
 - #8 — `compileExternBlock` does not reject a symbol that collides with a builtin (`print`, `len`, ...), which then shadows it silently. (closed).
+- #18 — Unions have no consumer: flow-sensitive narrowing landed on `type`/`isError`/`nil` checks in an `if`, so a union alternative can be used where a single type is required (docs/language.md §4.5). (closed).
 
 ### 5. JIT (`src/runtime/jit/jit.cpp`)
 
@@ -851,7 +852,8 @@ traceable.
 - `docs/language.md` §4.3 assigned `2` to a `let` binding, which the compiler
   rejects (`cannot assign to immutable variable 'x'`), and §4.5's union example
   used `try` at the top level, where it is also rejected. Both examples now use
-  `var` and a function body, and §4.5 states that a union is not narrowed.
+  `var` and a function body, and §4.5 states that a union is not narrowed
+  (superseded: unions narrow along an `if` now; see §4.5).
 - `DEVELOPMENT.md` PHASE 6.8 said two instances compare unequal; the
   implemented rule (and `docs/language.md` §3.2) is structural over the declared
   fields, with the class name in the identity. The development note is corrected
