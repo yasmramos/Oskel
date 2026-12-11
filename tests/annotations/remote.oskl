@@ -1,0 +1,8 @@
+// An annotation provider imported by sample.oskl: an annotation may be declared
+// in another module and used here.
+
+/// A note attached from another module.
+@interface Remote {
+  /// The note text.
+  note: string = "none";
+}

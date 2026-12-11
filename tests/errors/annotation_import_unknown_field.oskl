@@ -1,0 +1,7 @@
+// expect-exit: 65
+// A use of an imported annotation is validated against the provider's fields,
+// so a field it does not declare is an error here, not at the provider.
+import { Route } from mods.route_a;
+
+@Route(path = "/x", nope = 1)
+fn handler(): void {}

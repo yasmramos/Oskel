@@ -1,0 +1,8 @@
+// expect-exit: 65
+// Two providers declare `Tag`, so an unqualified use names no declaration and
+// the parser must report the ambiguity instead of picking one.
+import mods.route_a.*;
+import mods.route_b.*;
+
+@Tag
+fn use(): void {}

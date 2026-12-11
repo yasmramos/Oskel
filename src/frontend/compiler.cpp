@@ -3418,17 +3418,27 @@ void Compiler::compileImport(const ImportStmt& import, int line, int col) {
         interfaces.insert(entry.first);
       }
     }
+    // An annotation is a compile-time export too: the parser already made its
+    // name visible, and importing it binds nothing.
+    std::unordered_set<std::string> annotations;
+    if (annotationScanner_) {
+      for (const auto& entry : annotationScanner_(import.module)) {
+        annotations.insert(entry.first);
+      }
+    }
     for (const std::string& name : names) {
       const bool isValue = std::find(module.symbols.begin(), module.symbols.end(), name) !=
                            module.symbols.end();
       if (!isValue && module.enums.find(name) == module.enums.end() &&
-          interfaces.find(name) == interfaces.end()) {
+          interfaces.find(name) == interfaces.end() &&
+          annotations.find(name) == annotations.end()) {
         fail("module '" + import.module + "' has no export named '" + name + "'", line, col);
       }
     }
     names.erase(std::remove_if(names.begin(), names.end(),
                                [&](const std::string& name) {
-                                 return interfaces.find(name) != interfaces.end();
+                                 return interfaces.find(name) != interfaces.end() ||
+                                        annotations.find(name) != annotations.end();
                                }),
                 names.end());
   }

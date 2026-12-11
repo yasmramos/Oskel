@@ -961,6 +961,7 @@ if(BUILD_TESTING)
   oskel_add_cpp_test(lexer_test)
   oskel_add_cpp_test(format_test)
   oskel_add_cpp_test(docs_test)
+  oskel_add_cpp_test(annotations_test)
   add_executable(frontend_c_test
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/frontend_c_test.cpp")
   target_link_libraries(frontend_c_test PRIVATE oskel_frontend_c)
@@ -1270,6 +1271,16 @@ if(BUILD_TESTING)
       "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/docs_json"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/docs_json.cmake")
+
+  # The user annotations model: every `@interface` with its defaults resolved
+  # and every use with its arguments folded, so a processor can read what the
+  # parser validated instead of parsing Oskel again.
+  add_test(NAME oskel.annotations_json
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKELC=$<TARGET_FILE:oskelc>"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/annotations_json"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/annotations_json.cmake")
 
   add_test(NAME oskel.docs_erasure
     COMMAND ${CMAKE_COMMAND}
@@ -4139,6 +4150,7 @@ if(BUILD_TESTING)
       85_std_http 85_std_mem 92_generics 93_std_regex 99_bound_method_cache 100_map_index_threshold 101_std_sql 104_std_sql_builder 102_shared_method_table native_build_cli native_build_hash native_build_http native_build_log native_build_log_file
       native_build_net native_build_regex native_build_semver native_build_shared_methods native_build_string_iteration native_build_terminal native_build_url native_build_uuid
       103_lambda_inference native_build_concat_chain 105_language_features 106_labeled_loops
+      109_annotations_import
     )
     foreach(oskel_parity_fixture IN LISTS oskel_aot_parity_fixtures)
       add_test(NAME oskel.build_binary_${oskel_parity_fixture}
