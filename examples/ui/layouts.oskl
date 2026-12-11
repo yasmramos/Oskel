@@ -1,4 +1,4 @@
-// Every layout container on one surface: `FlexLayout`, `GridLayout`,
+// The six core layout containers on one surface: `FlexLayout`, `GridLayout`,
 // `StackLayout`, `CenterLayout`, `SplitLayout` and `Overlay`. Each card shows
 // one container in isolation, while the page shell itself is a flex column
 // over a grid.

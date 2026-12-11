@@ -40,11 +40,13 @@
 // Layout is deliberately small: a column stacks its children, a row places
 // them side by side, `FlexLayout`/`GridLayout`/`StackLayout` cover flex, grid
 // and overlay composition, `CenterLayout` centers one child, `SplitLayout`
-// divides a box into two panes, padding insets one child, and a panel paints a
-// surface around one child. `layout` measures text with a fixed 0.6 advance per
-// character and a 1.4 line height, which keeps a headless layout
-// deterministic. A renderer that owns a real font passes its own measurer to
-// `layoutWith`; the tree itself never calls a graphics API.
+// divides a box into two panes, `BorderLayout` names five regions,
+// `DockLayout` docks children to the edges, `FlowLayout` wraps a line and
+// `AspectRatioLayout` locks one child to a ratio; padding insets one child,
+// and a panel paints a surface around one child. `layout` measures text with a
+// fixed 0.6 advance per character and a 1.4 line height, which keeps a
+// headless layout deterministic. A renderer that owns a real font passes its
+// own measurer to `layoutWith`; the tree itself never calls a graphics API.
 
 import std.ui.widgets.Component as ComponentClass;
 import std.ui.widgets.Window as WindowClass;
@@ -211,6 +213,10 @@ let StackLayout = layoutModule.StackLayout;
 let Overlay = layoutModule.Overlay;
 let CenterLayout = layoutModule.CenterLayout;
 let SplitLayout = layoutModule.SplitLayout;
+let BorderLayout = layoutModule.BorderLayout;
+let DockLayout = layoutModule.DockLayout;
+let FlowLayout = layoutModule.FlowLayout;
+let AspectRatioLayout = layoutModule.AspectRatioLayout;
 let Theme = themeModule.Theme;
 let lightTheme = themeModule.light;
 let darkTheme = themeModule.dark;
