@@ -29,6 +29,16 @@ may change between minor versions.
   `@param` that names no parameter or a `@return` on a void function
   (`--strict` turns that into a failure). It ships in every package beside
   `oskelp`.
+- **The fourth widget batch example.** `examples/ui/widgets_batch4.oskl` closes
+  the visual coverage of the widget set: a `MenuBar`, a `Slider` and a
+  `DoubleSlider`, a `Rating`, a `Tabs` strip, a success `Alert`, a `Pagination`,
+  a `RadioGroup`, a `Stepper`, an `Expander`, a `TreeView` and an `Image`
+  placeholder share one dark surface. `tests/native_build_ui_batch4.oskl` drives
+  the same widgets on the VM, `oskel build` and WebAssembly.
+- **`JsonLines` in `std.json`.** A newline-framed reader over chunks:
+  `feed(text)`, `hasNext()`, `next()`, `close()` and `eof()`, so JSON Lines
+  (NDJSON) is parsed one value at a time; a chunk may split a line anywhere and
+  blank lines are skipped.
 - **Carousel.** `std.ui.Carousel` shows one slide at a time with `<`/`>`
   controls and an `n / total` label. `next()`, `previous()` and `goTo(i)` wrap
   in both directions, `current()`, `count()` and `index` read it, and
@@ -106,6 +116,11 @@ may change between minor versions.
   binary links with `--link-lib pq`. A freestanding or WebAssembly build
   refuses a used `PQ*` symbol with exit 65. CI installs PostgreSQL on every
   matrix runner so `tests/108_std_postgres.oskl` runs instead of skipping.
+
+- **More `std.math` helpers.** `sign`, `log2`, `log10`, `hypot`, `lerp`,
+  `approxEqual`, `isNaN`, `isFinite`, `isInfinite`, `roundTo`, `gcd` and `lcm`,
+  plus the `TAU`, `LN2`, `LN10`, `INFINITY` and `NAN` constants; `log2`/`log10`
+  are `log` ratios, so they need no new host symbol.
 
 - **Time picker.** `std.ui.TimePicker` is a `TextField` for `HH:MM`:
   `hour`/`minute`, `setTime`, `withStep` and Up/Down stepping that wraps at

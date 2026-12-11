@@ -80,6 +80,14 @@ async fn main(): void {
   let g = double;
   assertEq(await g(7), 14);
 
+  // An async lambda declared inside an async body lives among that body's
+  // boxed locals; its step closure must be boxed with them.
+  let twice = async (x: int) => {
+    await sleep(1);
+    return x * 2;
+  };
+  assertEq(await twice(21), 42);
+
   // Async methods return futures too.
   let c = Counter();
   assertEq(await c.bump(5), 5);

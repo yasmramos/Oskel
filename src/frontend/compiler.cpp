@@ -4743,7 +4743,13 @@ int Compiler::compileAsyncFunctionValue(const std::string& name, const std::vect
   int stepReg = allocReg();
   emit(OpCode::CLOSURE, stepReg, stepChild);
   int stepSlot = declareLocal("$asyncStep", false, TypeRef{"function", false});
-  emit(OpCode::DECLLOCAL, stepReg, stepSlot);
+  if (boxLocals_) {
+    int box = emitBoxNew(stepReg, line, col);
+    emit(OpCode::DECLLOCAL, box, stepSlot);
+    freeReg();
+  } else {
+    emit(OpCode::DECLLOCAL, stepReg, stepSlot);
+  }
   freeReg();
 
   // The factory is what the function name binds to. It builds the pending

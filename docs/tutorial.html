@@ -1,0 +1,2196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oskel by Feature — A Practical Tutorial</title>
+<meta name="description" content="A feature-by-feature, hands-on tutorial for the Oskel programming language, with verified examples and a print-ready layout.">
+<style>
+:root{
+  --fg:#1f2328; --muted:#59636e; --bg:#ffffff; --panel:#f6f8fa; --border:#d1d9e0;
+  --accent:#0969da; --accent-2:#8250df; --green:#1a7f37; --amber:#9a6700; --red:#cf222e;
+  --code-bg:#f6f8fa; --out-bg:#f2fbf5; --out-border:#2da44e;
+  --kw:#cf222e; --type:#953800; --builtin:#0550ae; --str:#0a7d33; --num:#0550ae;
+  --com:#6e7781; --def:#8250df; --call:#0969da; --ann:#9a6700; --op:#57606a; --interp:#cf222e;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);
+  font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.wrap{max-width:960px;margin:0 auto;padding:0 28px 96px}
+code,pre,kbd{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+  font-variant-ligatures:none;font-size:.92em}
+p code,li code,td code,th code{background:var(--panel);border:1px solid var(--border);border-radius:5px;padding:.08em .35em;white-space:nowrap}
+kbd{background:var(--panel);border:1px solid var(--border);border-bottom-width:2px;border-radius:5px;padding:.05em .4em}
+h1,h2,h3,h4{line-height:1.25;margin:2.2em 0 .7em;font-weight:650;letter-spacing:-.01em}
+h2{font-size:1.75rem;border-bottom:1px solid var(--border);padding-bottom:.35em;display:flex;align-items:baseline;gap:.6rem}
+h3{font-size:1.22rem;margin-top:1.8em}
+h4{font-size:1.02rem;margin-top:1.4em;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.num{display:inline-flex;align-items:center;justify-content:center;min-width:2.1rem;height:2.1rem;
+  background:var(--accent);color:#fff;border-radius:999px;font-size:.95rem;font-weight:700;padding:0 .5rem}
+p,ul,ol,table,aside,pre{margin:0 0 1.05em}
+li{margin:.25em 0}
+hr{border:0;border-top:1px solid var(--border);margin:2.5em 0}
+/* cover */
+.cover{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:64px 28px;
+  background:radial-gradient(1200px 600px at 20% -10%,#ddf4ff 0%,transparent 60%),
+             radial-gradient(900px 500px at 100% 10%,#fbefff 0%,transparent 55%),#fff;border-bottom:1px solid var(--border)}
+.cover-inner{max-width:840px}
+.kicker{display:inline-block;font-size:.8rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;
+  color:var(--accent);background:#ddf4ff;border:1px solid #b6e3ff;border-radius:999px;padding:.35rem .8rem;margin:0 0 1.2rem}
+.cover h1{font-size:clamp(2.6rem,6vw,4.6rem);margin:0 0 .3em;letter-spacing:-.03em}
+.cover h1 span{color:var(--accent)}
+.subtitle{font-size:1.3rem;color:var(--muted);margin:0 0 1.6em;max-width:44rem}
+.meta{font-size:.95rem;color:var(--muted);margin:0 0 2em}
+.cover-points{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:.7rem}
+.cover-points li{background:#fff;border:1px solid var(--border);border-radius:10px;padding:.7rem .9rem;font-size:.95rem}
+.cover-points b{display:block;font-size:.78rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:.15rem}
+/* toolbar */
+.toolbar{position:fixed;top:14px;right:14px;z-index:50;display:flex;gap:.5rem;align-items:center}
+.toolbar button,.toolbar a{background:#fff;border:1px solid var(--border);border-radius:8px;padding:.5rem .8rem;
+  font:600 .85rem/1 inherit;color:var(--fg);cursor:pointer;box-shadow:0 2px 10px rgba(31,35,40,.08)}
+.toolbar button:hover,.toolbar a:hover{background:var(--panel);text-decoration:none}
+/* toc */
+.toc{margin:3rem 0 1rem;padding:1.4rem 1.6rem;background:var(--panel);border:1px solid var(--border);border-radius:14px}
+.toc-title{margin:0 0 .8rem;border:0;padding:0;font-size:1.2rem;display:block}
+.toc-list{list-style:none;margin:0;padding:0;columns:2;column-gap:2.5rem}
+.toc-list li{break-inside:avoid;margin:.3rem 0}
+.toc-list a{display:flex;gap:.55rem;align-items:baseline;color:var(--fg)}
+.toc-list a:hover{color:var(--accent)}
+.toc-num{display:inline-block;min-width:1.6rem;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
+/* examples */
+.example{margin:1.1rem 0 1.4rem}
+.block-title{font:600 .78rem/1 inherit;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 .4rem}
+pre.code{background:var(--code-bg);border:1px solid var(--border);border-radius:10px;padding:14px 16px;
+  overflow-x:auto;margin:0;box-shadow:inset 0 1px 0 rgba(255,255,255,.7)}
+pre.code code{white-space:pre;display:block}
+pre.out{position:relative;background:var(--out-bg);border:1px solid #b7e4c7;border-left:4px solid var(--out-border);
+  border-radius:0 10px 10px 0;padding:26px 16px 12px;margin:-2px 0 0;overflow-x:auto}
+pre.out::before{content:attr(data-label);position:absolute;top:6px;left:14px;font:700 .68rem/1 inherit;
+  letter-spacing:.1em;text-transform:uppercase;color:var(--green)}
+pre.out code{white-space:pre;display:block}
+/* inline token colours */
+.tok-kw{color:var(--kw);font-weight:600}
+.tok-const{color:#0550ae;font-weight:600}
+.tok-type{color:var(--type)}
+.tok-builtin{color:var(--builtin)}
+.tok-str{color:var(--str)}
+.tok-num{color:var(--num)}
+.tok-com{color:var(--com);font-style:italic}
+.tok-def{color:var(--def);font-weight:600}
+.tok-call{color:var(--call)}
+.tok-ann{color:var(--ann);font-weight:600}
+.tok-op{color:var(--op)}
+.tok-interp{color:var(--interp);font-weight:700}
+/* notes */
+.note{border:1px solid var(--border);border-left:5px solid var(--accent);background:#f6fbff;
+  border-radius:0 10px 10px 0;padding:.85rem 1rem;margin:1.2rem 0}
+.note .note-title{font-weight:700;font-size:.8rem;letter-spacing:.08em;text-transform:uppercase;margin-bottom:.25rem;color:var(--accent)}
+.note.tip{border-left-color:var(--green);background:#f3fbf5}
+.note.tip .note-title{color:var(--green)}
+.note.warn{border-left-color:var(--amber);background:#fffaf0}
+.note.warn .note-title{color:var(--amber)}
+.note.gotcha{border-left-color:var(--red);background:#fff5f5}
+.note.gotcha .note-title{color:var(--red)}
+.note p:last-child{margin-bottom:0}
+/* tables */
+table{width:100%;border-collapse:collapse;font-size:.94rem}
+th,td{text-align:left;vertical-align:top;padding:.5rem .65rem;border-bottom:1px solid var(--border)}
+th{background:var(--panel);font-weight:650;font-size:.82rem;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+tbody tr:nth-child(even){background:#fbfcfd}
+td code{white-space:nowrap}
+/* feature map */
+.feature-map{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:.6rem;margin:1rem 0 1.4rem}
+.feature-map div{border:1px solid var(--border);border-radius:10px;padding:.6rem .8rem;background:#fff}
+.feature-map b{display:block;font-size:.95rem}
+.feature-map span{color:var(--muted);font-size:.85rem}
+/* footer */
+.footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--border);color:var(--muted);font-size:.9rem}
+@media (max-width:720px){.toc-list{columns:1}.wrap{padding:0 18px 64px}h2{font-size:1.45rem}}
+@media print{
+  .no-print{display:none!important}
+  body{font-size:10.5pt;line-height:1.5}
+  .wrap{max-width:none;padding:0}
+  .cover{min-height:auto;page-break-after:always;padding:2cm 1cm;border:0}
+  .cover h1{font-size:3.2rem}
+  .chapter{page-break-before:always}
+  .chapter:first-of-type{page-break-before:auto}
+  h2,h3,h4{page-break-after:avoid}
+  pre,table,aside,.example,.note{page-break-inside:avoid}
+  pre.code,pre.out{overflow:visible;white-space:pre-wrap}
+  pre.code code,pre.out code{white-space:pre-wrap;word-break:break-word}
+  a{color:inherit;text-decoration:none}
+  .toc-list{columns:1}
+  .toolbar{display:none}
+  @page{size:A4;margin:17mm 15mm 20mm;
+    @bottom-center{content:counter(page) " / " counter(pages);font-size:9pt;color:#6e7781}}
+}
+</style>
+</head>
+<body>
+<div class="toolbar no-print">
+  <a href="#toc">Contents</a>
+  <button type="button" onclick="window.print()">Print / Save as PDF</button>
+</div>
+
+<header class="cover">
+  <div class="cover-inner">
+    <p class="kicker">Oskel 0.7.0 &middot; Language tutorial</p>
+    <h1>Oskel <span>by Feature</span></h1>
+    <p class="subtitle">A hands-on tour of the language, one feature at a time. Every example in this
+      tutorial was executed against the reference engine, and the output shown is the real output.</p>
+    <p class="meta">Written for the Oskel repository &middot; December 2026 &middot; Print-ready (A4)</p>
+    <ul class="cover-points">
+      <li><b>Learn by running</b>Small, complete programs with their exact output.</li>
+      <li><b>Feature by feature</b>Types, control flow, functions, classes, errors, modules, async, FFI, threads.</li>
+      <li><b>Two engines, one language</b>When the VM and a compiled binary differ, the tutorial says so.</li>
+      <li><b>No dependencies</b>This HTML file is self-contained: CSS, syntax highlighter and print styles are embedded.</li>
+    </ul>
+  </div>
+</header>
+
+<main class="wrap">
+
+<nav class="toc" id="toc"><h2 class="toc-title">Contents</h2><ol class="toc-list"><li><a href="#s1"><span class="toc-num">1</span>Getting started</a></li><li><a href="#s2"><span class="toc-num">2</span>Program structure</a></li><li><a href="#s3"><span class="toc-num">3</span>Values and types</a></li><li><a href="#s4"><span class="toc-num">4</span>Variables and scope</a></li><li><a href="#s5"><span class="toc-num">5</span>Operators</a></li><li><a href="#s6"><span class="toc-num">6</span>Strings</a></li><li><a href="#s7"><span class="toc-num">7</span>Control flow</a></li><li><a href="#s8"><span class="toc-num">8</span>Functions and closures</a></li><li><a href="#s9"><span class="toc-num">9</span>Arrays</a></li><li><a href="#s10"><span class="toc-num">10</span>Maps</a></li><li><a href="#s11"><span class="toc-num">11</span>Ranges</a></li><li><a href="#s12"><span class="toc-num">12</span>Structs and generics</a></li><li><a href="#s13"><span class="toc-num">13</span>Classes, inheritance and interfaces</a></li><li><a href="#s14"><span class="toc-num">14</span>Enums</a></li><li><a href="#s15"><span class="toc-num">15</span>Errors and recovery</a></li><li><a href="#s16"><span class="toc-num">16</span>Nullability and unions</a></li><li><a href="#s17"><span class="toc-num">17</span>Modules and imports</a></li><li><a href="#s18"><span class="toc-num">18</span>Annotations and testing</a></li><li><a href="#s19"><span class="toc-num">19</span>Async and futures</a></li><li><a href="#s20"><span class="toc-num">20</span>The standard library</a></li><li><a href="#s21"><span class="toc-num">21</span>FFI and systems programming</a></li><li><a href="#s22"><span class="toc-num">22</span>Real threads</a></li><li><a href="#s23"><span class="toc-num">23</span>Building and shipping</a></li><li><a href="#s24"><span class="toc-num">24</span>Coming from other languages</a></li><li><a href="#s25"><span class="toc-num">25</span>A complete program</a></li><li><a href="#sa"><span class="toc-num">A</span>Builtin reference</a></li><li><a href="#sb"><span class="toc-num">B</span>Command-line reference</a></li><li><a href="#sc"><span class="toc-num">C</span>Standard library index</a></li></ol></nav>
+<section class="chapter" id="s1"><h2><span class="num">1</span>Getting started</h2>
+
+<p>Oskel is a dynamic, general-purpose programming language implemented from scratch in C++17. The
+repository contains the whole pipeline: a lexer, a recursive-descent parser, an AST, a bytecode
+compiler, a register-based virtual machine, an ahead-of-time (AOT) backend that emits native
+x86-64 images, a WebAssembly backend, a standard library written in Oskel, and the tooling around
+them. There are no third-party runtime dependencies.</p>
+
+<p>The language deliberately keeps a small, familiar surface: braces and semicolons, <code>fn</code>
+for functions, <code>let</code>/<code>var</code>/<code>const</code> for bindings, and expressions
+that mostly look like C, JavaScript or Java. Under that surface, a few decisions are different, and
+this tutorial points them out as they appear.</p>
+
+<h3 id="s1-install">Build the engine</h3>
+<p>You need CMake 3.20 or newer and a C++17 compiler. From the repository root:</p>
+
+<div class="example"><pre class="code"><code class="language-bash">cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j4</code></pre></div>
+
+<p>The development engine is <code>build/oskel</code>; the compiler without the interpreter is
+<code>build/oskelc</code>. Add <code>build/</code> to your <code>PATH</code>, or call the binary by
+its path. The rest of this tutorial writes <code>oskel</code> for the development engine.</p>
+
+<h3 id="s1-first">Your first program</h3>
+<p>Create <code>hello.oskl</code>:</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">fn greet(name: string): string {
+  return &quot;Hello, ${name}!&quot;;
+}
+
+let languages = [&quot;C++&quot;, &quot;Oskel&quot;];
+for language in languages {
+  print(greet(language));
+}</code></pre></div><pre class="out" data-label="Output"><code>Hello, C++!
+Hello, Oskel!</code></pre>
+
+<p>Run it with <code>oskel hello.oskl</code>. The pipeline compiles the source to bytecode and runs it
+on the register VM. There is no separate build step during development.</p>
+
+<div class="example"><pre class="code"><code class="language-bash">oskel hello.oskl            # run a script
+oskel -e &#x27;print(6 * 7);&#x27;    # run a one-liner
+oskel -c hello.oskl         # compile and check, do not run (exit 65 on an error)</code></pre></div>
+
+<h3 id="s1-engines">The engines</h3>
+<p>The same source can run on three engines. Choosing one is a deployment decision, never a change
+to the program:</p>
+
+<table><thead><tr><th>Command</th><th>Engine</th><th>What it is for</th></tr></thead><tbody><tr><td><code>oskel file.oskl</code></td><td>VM + JIT</td><td>Development, REPL, fast iteration. Hot integer loops are JIT-compiled.</td></tr><tr><td><code>oskel build file.oskl</code></td><td>AOT, freestanding</td><td>A self-contained native executable with no libc or dynamic dependencies.</td></tr><tr><td><code>oskel build --mode hosted</code></td><td>AOT, hosted</td><td>A native executable linked against the host C library; required for FFI.</td></tr><tr><td><code>oskel build --target wasm32-freestanding-wasm</code></td><td>WebAssembly</td><td>A <code>.wasm</code> module run by a small JavaScript host.</td></tr></tbody></table>
+<aside class="note tip"><div class="note-title">Every example is verified</div><p>The HTML you are reading was generated by a script that runs each runnable example with the real engine and embeds its stdout. If an example and its output disagree, the tutorial cannot be built. Snippets that are deliberately fragments (a declaration shown in isolation, a command line) are marked as code only and have no output block.</p></aside>
+</section><section class="chapter" id="s2"><h2><span class="num">2</span>Program structure</h2>
+
+<p>An Oskel program is a UTF-8 text file with the <code>.oskl</code> extension. Statements execute
+from top to bottom in the global scope. A simple statement ends with <code>;</code>; a statement
+with a block (<code>if</code>, <code>while</code>, <code>for</code>, <code>fn</code>) closes with
+<code>}</code> and may optionally be followed by <code>;</code>.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">let a = 1;
+if (a == 1) {
+  print(&quot;one&quot;);
+}; // the semicolon after the block is optional</code></pre></div><pre class="out" data-label="Output"><code>one</code></pre>
+
+<h3 id="s2-comments">Comments</h3>
+<p>Line comments start with <code>//</code>. Block comments use <code>/* ... */</code> and nest.
+There is no integer-division comment ambiguity: <code>//</code> always starts a comment.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">// A line comment.
+
+/* A block comment.
+   /* Block comments nest. */
+*/</code></pre></div>
+
+<h3 id="s2-names">Identifiers and reserved words</h3>
+<p>Identifiers start with an ASCII letter or <code>_</code>, and continue with ASCII letters, digits
+or <code>_</code>. They are case-sensitive. The convention is <code>camelCase</code> for variables,
+functions and methods; type names and annotations are <code>PascalCase</code>.</p>
+<p>These words are reserved and cannot be used as names:</p>
+
+<div class="example"><pre class="code"><code class="language-text">asm    async  await  break  case   catch  class  const  continue  default  defer
+do     else   enum   extern extends false  fn     for    if       implements import
+in     interface let  native nil    return spawn  struct super    switch   trait
+try    true   var    while  yield   export</code></pre></div>
+
+<p>Contextual words such as <code>as</code> and <code>from</code> are only special in an
+<code>import</code>; <code>export</code> is a keyword from 0.1.0 on.</p>
+
+<h3 id="s2-blocks">Blocks and scope</h3>
+<p>Every <code>{ ... }</code> introduces a new scope. Declarations are visible from their point of
+declaration to the end of the enclosing block, except function declarations, which are hoisted
+within their block so recursion and mutual recursion work.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">let x = 1;
+{
+  let x = 2;      // shadows the outer x
+  print(x);       // 2
+}
+print(x);         // 1</code></pre></div><pre class="out" data-label="Output"><code>2
+1</code></pre>
+<aside class="note gotcha"><div class="note-title">Module-level declarations</div><p><code>import</code>, <code>struct</code>, <code>class</code>, <code>interface</code>, <code>enum</code>, <code>extern "C"</code>, <code>native fn</code> and <code>asm fn</code> are module-level metadata. They are only allowed at the top level of a file; nesting one is a compile error.</p></aside>
+</section><section class="chapter" id="s3"><h2><span class="num">3</span>Values and types</h2>
+
+<p>Oskel is dynamically typed: a value carries its type at run time, and <code>type(value)</code>
+names it. There are eleven value types:</p>
+
+<table><thead><tr><th>Type</th><th>Values</th><th>Notes</th></tr></thead><tbody><tr><td><code>nil</code></td><td><code>nil</code></td><td>Absence of a value. The only other falsy value besides <code>false</code>.</td></tr><tr><td><code>bool</code></td><td><code>true</code>, <code>false</code></td><td>Logical values.</td></tr><tr><td><code>int</code></td><td>64-bit signed integers</td><td>Arithmetic wraps on overflow (two's complement).</td></tr><tr><td><code>float</code></td><td>IEEE 754 binary32</td><td>Written with an <code>f</code>/<code>F</code> suffix: <code>1.5f</code>.</td></tr><tr><td><code>double</code></td><td>IEEE 754 binary64</td><td>The default for a fractional literal: <code>1.5</code>.</td></tr><tr><td><code>string</code></td><td>UTF-8 text</td><td>Immutable. Length and indexes count code points.</td></tr><tr><td><code>error</code></td><td><code>error(message, code?)</code></td><td>An immutable value with <code>.message</code> and <code>.code</code>.</td></tr><tr><td><code>array</code></td><td>Ordered sequence</td><td>Mutable, by reference.</td></tr><tr><td><code>map</code></td><td>String-keyed collection</td><td>Mutable, by reference, insertion-ordered.</td></tr><tr><td><code>function</code></td><td>Named functions, lambdas, builtins</td><td>First-class values.</td></tr><tr><td><code>range</code></td><td><code>1..5</code>, <code>1..=5</code></td><td>An integer interval; immutable and lazy when iterated.</td></tr></tbody></table>
+<div class="example"><pre class="code"><code class="language-oskel">print(type(nil), type(true), type(1), type(1.5), type(1.5f), type(&quot;x&quot;));
+print(type([]), type({}), type(() =&gt; 0), type(0..1));
+print(type(error(&quot;boom&quot;)));</code></pre></div><pre class="out" data-label="Output"><code>nil bool int double float string
+array map function range
+error</code></pre>
+
+<h3 id="s3-truth">Truthiness: only <code>false</code> and <code>nil</code> are falsy</h3>
+<p>This is the first place where Oskel differs from Python, JavaScript and Lua. <code>0</code>,
+<code>0.0</code>, <code>""</code>, <code>[]</code> and <code>{}</code> are all <strong>truthy</strong>.
+There is no coercion: <code>0 == false</code> is <code>false</code>, and <code>??</code> falls back
+only on <code>nil</code>, never on a falsy value.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">if (0) { print(&quot;0 is truthy&quot;); }
+if ([]) { print(&quot;[] is truthy&quot;); }
+print(0 == false, nil == nil, 1 == 1.0);
+print(0 ?? 5, nil ?? 5);</code></pre></div><pre class="out" data-label="Output"><code>0 is truthy
+[] is truthy
+false true true
+0 5</code></pre>
+<aside class="note gotcha"><div class="note-title">Do not test emptiness with <code>if (items)</code></div><p><code>if (items)</code> is a nil check, not an emptiness check: an empty array is truthy, so the branch always runs. Write <code>if (len(items) &gt; 0)</code> or <code>if (items != nil)</code> when that is what you mean. The opt-in <code>truthy-condition</code> lint reports a condition that tests a known non-boolean: <code>oskelint --enable truthy-condition src/*.oskl</code>.</p></aside>
+<h3 id="s3-eq">Equality and identity</h3>
+
+<p><code>==</code> is structural for containers and classes, numeric across the numeric types, and by
+content for strings and errors. Functions and pointers compare by identity. Structural equality is
+cycle-safe: a value that contains itself can be compared without looping forever.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">print(1 == 1.0, &quot;a&quot; == &quot;a&quot;, [1, 2] == [1, 2], {a: 1} == {a: 1});
+let a = [1];
+a.push(a);
+let b = [1];
+b.push(b);
+print(a == a, a == b);
+let f = () =&gt; 0;
+print(f == f, f == (() =&gt; 0));</code></pre></div><pre class="out" data-label="Output"><code>true true true true
+true true
+true false</code></pre>
+
+<h3 id="s3-ref">Mutability and references</h3>
+<p>Assigning an array or a map to another variable does <strong>not</strong> copy it: both variables
+point to the same value. Use <code>.clone()</code> for a shallow copy. Strings are immutable, so
+they behave like values.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">let a = [1];
+let b = a;
+b.push(2);
+print(a);          // the same array
+
+let c = a.clone();
+c.push(3);
+print(a, c);       // the clone is independent</code></pre></div><pre class="out" data-label="Output"><code>[1, 2]
+[1, 2] [1, 2, 3]</code></pre>
+
+<h3 id="s3-numbers">Number literals</h3>
+<p>Integers accept decimal, hexadecimal (<code>0x2A</code>), binary (<code>0b101010</code>), octal
+(<code>0o52</code>) and <code>_</code> separators (<code>1_000_000</code>). A fractional literal is a
+<code>double</code> unless it carries an <code>f</code>/<code>F</code> suffix, which makes it a
+<code>float</code>; the suffix also turns an integer-looking literal into a float (<code>1f</code>).
+Scientific notation is accepted (<code>1.5e3</code>).</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">print(0x2A, 0b101010, 0o52, 1_000_000);
+print(type(1.5), type(1.5f), type(1f));
+print(1.5e3, 2E-2);</code></pre></div><pre class="out" data-label="Output"><code>42 42 42 1000000
+double float float
+1500 0.02</code></pre>
+<aside class="note warn"><div class="note-title">Integer division and the remainder</div><p>Division of two <code>int</code>s truncates toward zero: <code>7 / 2</code> is <code>3</code> and <code>-7 / 2</code> is <code>-3</code>. The remainder takes the sign of the dividend: <code>-7 % 3</code> is <code>-1</code>. Dividing by zero is a runtime error for floating-point types too.</p></aside>
+</section><section class="chapter" id="s4"><h2><span class="num">4</span>Variables and scope</h2>
+
+<p>Three keywords declare bindings, and the difference is enforced by both the compiler and the
+engine:</p>
+
+<table><thead><tr><th>Keyword</th><th>Reassignable</th><th>Initializer</th><th>Evaluated</th></tr></thead><tbody><tr><td><code>var</code></td><td>yes</td><td>optional; defaults to <code>nil</code></td><td>runtime</td></tr><tr><td><code>let</code></td><td>no</td><td>required</td><td>runtime</td></tr><tr><td><code>const</code></td><td>no</td><td>required</td><td>compile time (folded)</td></tr></tbody></table>
+<div class="example"><pre class="code"><code class="language-oskel">const MAX = 10 * 2;
+let greeting = &quot;hi&quot;;
+var counter = 0;
+
+{
+  let greeting = &quot;inner&quot;;
+  counter = 1;
+  print(greeting, counter, MAX);
+}
+print(greeting, counter);</code></pre></div><pre class="out" data-label="Output"><code>inner 1 20
+hi 1</code></pre>
+
+<p><code>const</code> initializers must be compile-time constant expressions: literals, arithmetic,
+comparisons, boolean operators and references to other top-level constants (including forward
+references). The parser folds them to a literal, so a use costs nothing at run time. If an initializer
+cannot be folded, the parser reports an error instead of silently evaluating it at run time.</p>
+
+<h3 id="s4-scope">Assignment and shadowing</h3>
+<p>Assignment looks the name up in the current scope and then in the parents; it never creates a new
+variable. Only a <code>var</code> may be assigned after its declaration. Shadowing creates a new
+binding and does not make the outer one mutable.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">var x = 1;
+{
+  x = 2;        // modifies the outer x
+}
+print(x);       // 2
+
+let y = 1;
+{
+  y = 2;        // compile error: cannot assign to immutable variable &#x27;y&#x27;
+}</code></pre></div>
+<aside class="note tip"><div class="note-title">Immutability is also a runtime guarantee</div><p>A hand-built <code>.oskc</code> image, or an assignment from another compilation unit, cannot rebind a <code>let</code> either: the write mode travels with the instruction, and the VM raises <code>cannot assign to immutable variable 'x'</code>.</p></aside>
+<h3 id="s4-annotations">Type annotations and the signature rule</h3>
+
+<p>Annotations are compile-time metadata. They are checked and then erased, so the bytecode is
+identical with or without them and the VM never sees a type. A named <code>fn</code> must spell out
+every parameter and return type; write <code>any</code> when a value really is dynamic. A lambda is
+exempt because it infers its parameter types from context.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">fn add(a: int, b: int): int { return a + b; }   // ok
+fn greet(name: string): string { return &quot;Hi &quot; + name; }
+fn identity(x: any): any { return x; }          // dynamic on purpose
+fn logLine(msg: string): void { print(msg); }   // no value
+
+// fn loose(a, b) { return a + b; }             // error: &#x27;a&#x27; needs a type
+
+let double = n =&gt; n * 2;                        // a lambda infers, so no annotation
+let typed = (n: int) =&gt; n * 2;                  // an explicit parameter is checked</code></pre></div>
+
+<p>A file that predates the rule opts out once, in its leading comment block, with
+<code>// oskel: loose-types</code>. <code>--loose-types</code> does the same for one run, and
+<code>--strict-types</code> ignores the marker so CI can measure the migration. The marker travels
+with the file: a strict program imports a loose module and vice versa.</p>
+<p>The accepted type names are the primitives reported by <code>type()</code> — <code>nil</code>,
+<code>bool</code>, <code>int</code>, <code>float</code>, <code>double</code>, <code>string</code>,
+<code>error</code>, <code>array</code>, <code>map</code>, <code>function</code>, <code>range</code> —
+plus <code>any</code>, <code>void</code> (return type only), the FFI vocabulary
+(<code>ptr</code>, <code>cstring</code>, the fixed-width integers, <code>size_t</code>), and the
+name of a declared <code>struct</code> or <code>class</code>. Nullability is written
+<code>T?</code>, and a union with <code>|</code> (section 16).</p>
+
+<h3 id="s4-inference">Local inference and widening</h3>
+
+<p>With no annotation, the compiler infers a local's type from its initializer when that is evident,
+and then checks later assignments. Numeric widening follows Java: <code>int</code> →
+<code>float</code> → <code>double</code>; the reverse needs an explicit conversion. A
+<code>nil</code> initializer does not pin a type.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">var n = 0;
+n = 1;          // ok
+// n = &quot;text&quot;;  // compile error: cannot assign &#x27;string&#x27; to &#x27;int&#x27;
+
+let a: float = 3;       // ok: int widens to float
+let b: double = 1.5f;   // ok: float widens to double
+// let c: float = 1.5;  // compile error: double does not narrow to float</code></pre></div>
+<aside class="note gotcha"><div class="note-title">Builtins are ordinary globals</div><p><code>print</code>, <code>len</code>, <code>str</code> and the rest are globals installed before the program runs. Declaring a variable with a builtin's name replaces it for the rest of the scope, and the mistake surfaces only when you call it: <code>var print = 5; print("hi");</code> raises <em>cannot call a value of type 'int'</em>. Because an initializer is evaluated before the new binding exists, <code>let time = time;</code> re-exports the builtin under its own name.</p></aside>
+</section><section class="chapter" id="s5"><h2><span class="num">5</span>Operators</h2>
+
+<p>Oskel has the operator set you expect from a C-family language, with two twists worth knowing:
+<code>&amp;&amp;</code> and <code>||</code> return one of their operands (not a boolean), and the
+null-safe operators work on <code>nil</code>, not on falsy values. This is the full precedence table,
+from tightest to loosest:</p>
+
+<table><thead><tr><th>Precedence</th><th>Operators</th><th>Associativity</th></tr></thead><tbody><tr><td>1</td><td><code>()</code> <code>[]</code> <code>.</code> <code>?.</code> <code>!!</code> <code>++</code> <code>--</code> (postfix)</td><td>left</td></tr><tr><td>2</td><td><code>**</code></td><td>right</td></tr><tr><td>3</td><td><code>!</code> <code>-</code> <code>+</code> <code>~</code> <code>++</code> <code>--</code> (prefix), <code>try</code></td><td>right</td></tr><tr><td>4</td><td><code>*</code> <code>/</code> <code>%</code></td><td>left</td></tr><tr><td>5</td><td><code>+</code> <code>-</code></td><td>left</td></tr><tr><td>6</td><td><code>..</code> <code>..=</code></td><td>left</td></tr><tr><td>7</td><td><code>&lt;&lt;</code> <code>&gt;&gt;</code></td><td>left</td></tr><tr><td>8</td><td><code>&lt;</code> <code>&lt;=</code> <code>&gt;</code> <code>&gt;=</code> <code>in</code></td><td>left</td></tr><tr><td>9</td><td><code>==</code> <code>!=</code></td><td>left</td></tr><tr><td>10–12</td><td><code>&amp;</code>, then <code>^</code>, then <code>|</code></td><td>left</td></tr><tr><td>13–14</td><td><code>&amp;&amp;</code>, then <code>||</code></td><td>left</td></tr><tr><td>15</td><td><code>??</code></td><td>left</td></tr><tr><td>16</td><td><code>catch</code></td><td>left</td></tr><tr><td>17</td><td><code>?:</code></td><td>right</td></tr><tr><td>18</td><td>assignment and compound assignment</td><td>right</td></tr></tbody></table>
+<h3 id="s5-arithmetic">Arithmetic</h3>
+<div class="example"><pre class="code"><code class="language-oskel">print(7 / 2, -7 / 2, -7 % 3, 2 ** 10);
+print(2 ** 3 ** 2);          // right-associative: 2 ** (3 ** 2)
+print(-2 ** 2);              // unary minus is looser than **: -(2 ** 2)
+print(1 + 1.5, type(1.5f + 1.5f), type(1.5f + 1.5));
+print(&quot;a&quot; + &quot;b&quot;, [1] + [2]);</code></pre></div><pre class="out" data-label="Output"><code>3 -3 -1 1024
+512
+-4
+2.5 float double
+ab [1, 2]</code></pre>
+
+<p>If both operands are <code>int</code>, <code>+ - * / %</code> produce an <code>int</code>. If an
+operand is a <code>float</code>, the result is a <code>float</code>; a <code>double</code> wins over a
+<code>float</code>. <code>**</code> returns an <code>int</code> when base and exponent are integers and
+the exponent is not negative; otherwise it returns a <code>double</code>. <code>+</code> also
+concatenates two strings or two arrays (creating a new array).</p>
+
+<h3 id="s5-comparison">Comparison, logic and membership</h3>
+
+<div class="example"><pre class="code"><code class="language-oskel">print(2 &lt; 3, &quot;apple&quot; &lt; &quot;banana&quot;, false &lt; true);
+print(!false, nil || &quot;default&quot;, &quot;value&quot; || &quot;default&quot;, true &amp;&amp; 123);
+print(6 &amp; 3, 6 | 3, 6 ^ 3, 1 &lt;&lt; 4, 256 &gt;&gt; 3, ~0);
+print(&quot;ell&quot; in &quot;hello&quot;, 2 in [1, 2, 3], &quot;a&quot; in {a: 1}, 5 in 1..=5);</code></pre></div><pre class="out" data-label="Output"><code>true true true
+true default value 123
+2 7 5 16 32 -1
+true true true true</code></pre>
+<aside class="note tip"><div class="note-title"><code>&amp;&amp;</code> and <code>||</code> are value-producing</div><p><code>a || b</code> evaluates to <code>a</code> when <code>a</code> is truthy, otherwise to <code>b</code>; <code>a &amp;&amp; b</code> evaluates to <code>a</code> when <code>a</code> is falsy, otherwise to <code>b</code>. The right operand is evaluated only when needed, so <code>name || "anonymous"</code> is a nil-and-false fallback, not a boolean.</p></aside>
+
+<p>Comparisons do not chain: <code>1 &lt; 2 &lt; 3</code> compares a boolean with an integer and
+raises an error. <code>in</code> checks an array element by structural equality, a map key (the left
+side must be a string), a substring (both sides strings) or range membership (the left side must be an
+integer).</p>
+
+<h3 id="s5-ternary">Ternary and assignment</h3>
+
+<div class="example"><pre class="code"><code class="language-oskel">let age = 20;
+let label = age &gt;= 18 ? &quot;adult&quot; : &quot;minor&quot;;
+print(label);
+
+var x = 0;
+let y = (x = 5);          // assignment is an expression
+print(x, y);
+
+var n = 1;
+print(n++, n, ++n, n--, --n);</code></pre></div><pre class="out" data-label="Output"><code>adult
+5 5
+1 2 3 3 1</code></pre>
+
+<p>Compound assignment covers the arithmetic, bitwise and logical forms:
+<code>+= -= *= /= %= **= &amp;= |= ^= &lt;&lt;= &gt;&gt;= &amp;&amp;= ||= ??=</code>. The logical
+compounds short-circuit exactly like their binary forms and write the target only when the right side
+is evaluated. They work on indexes and members too.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">var name = nil;
+name ??= &quot;anon&quot;;
+print(name);
+
+var data = [1, 2];
+data[0] += 10;
+data[0] &lt;&lt;= 1;
+print(data);
+
+var person = {age: 36};
+person.age += 1;
+print(person.age);</code></pre></div><pre class="out" data-label="Output"><code>anon
+[22, 2]
+37</code></pre>
+<aside class="note gotcha"><div class="note-title">Only <code>nil</code> triggers <code>??</code> and <code>?.</code></div><p>They are null-safe, not truthiness-safe: <code>0 ?? 5</code> is <code>0</code> and <code>"" ?? "x"</code> is <code>""</code>. The full set (<code>??</code>, <code>?.</code>, <code>!!</code>) is covered in section 16.</p></aside>
+</section><section class="chapter" id="s6"><h2><span class="num">6</span>Strings</h2>
+
+<p>Strings are double-quoted, immutable, UTF-8, and may span several lines. There are no single-quoted
+or raw strings. Length, indexing and slicing count <strong>code points</strong>, not bytes, so
+<code>len("áé")</code> is <code>2</code> even though the text is four bytes long.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">let name = &quot;Ada&quot;;
+let age = 36;
+print(&quot;${name} is ${age} years old&quot;);
+print(&quot;nested: ${&quot;inner ${1 + 1}&quot;}&quot;);
+print(&quot;2 + 3 = ${2 + 3}&quot;);
+print(&quot;literal: \${not evaluated}&quot;);</code></pre></div><pre class="out" data-label="Output"><code>Ada is 36 years old
+nested: inner 2
+2 + 3 = 5
+literal: ${not evaluated}</code></pre>
+
+<p>Escape sequences are <code>\n</code>, <code>\t</code>, <code>\r</code>, <code>\0</code>,
+<code>\\</code>, <code>\"</code>, <code>\$</code>, <code>\xNN</code> and
+<code>\uXXXX</code>. A <code>\uXXXX</code> escape must name a Unicode scalar value, so a lone
+surrogate is a compile error.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">let s = &quot;  Hello, World!  &quot;;
+print(s.trim().upper());
+print(&quot;a,b,c&quot;.split(&quot;,&quot;));
+print(&quot;abc&quot;.chars());
+print(&quot;abcdef&quot;.substr(1, 3));
+print(&quot;abc&quot;.reversed());
+print(&quot;5&quot;.padStart(3, &quot;0&quot;));
+print(&quot;áé&quot;.length, &quot;áé&quot;.byteLength);
+print(&quot;hello&quot;[1:3], &quot;hello&quot;[::-1]);</code></pre></div><pre class="out" data-label="Output"><code>HELLO, WORLD!
+[&quot;a&quot;, &quot;b&quot;, &quot;c&quot;]
+[&quot;a&quot;, &quot;b&quot;, &quot;c&quot;]
+bcd
+cba
+005
+2 4
+el olleh</code></pre>
+<h3 id="s6-methods">String methods</h3>
+<table><thead><tr><th>Method</th><th>What it does</th></tr></thead><tbody><tr><td><code>upper()</code>, <code>lower()</code></td><td>Unicode simple case mapping (one code point to one code point).</td></tr><tr><td><code>trim()</code>, <code>trimStart()</code>, <code>trimEnd()</code></td><td>Removes ASCII whitespace.</td></tr><tr><td><code>split(sep?)</code></td><td>Without an argument, splits on whitespace runs; with <code>""</code>, into characters.</td></tr><tr><td><code>lines()</code></td><td>Splits on <code>\n</code> (no extra empty trailing line).</td></tr><tr><td><code>replace(a, b)</code>, <code>replaceFirst(a, b)</code></td><td>Replace all / the first occurrence.</td></tr><tr><td><code>startsWith</code>, <code>endsWith</code>, <code>contains</code></td><td>Affix and substring tests.</td></tr><tr><td><code>indexOf(text)</code></td><td>Code-point index of the first occurrence, or <code>-1</code>.</td></tr><tr><td><code>substr(start, length?)</code></td><td>Substring; a negative start counts from the end.</td></tr><tr><td><code>repeat(n)</code>, <code>reversed()</code></td><td>Repetition and reversal.</td></tr><tr><td><code>padStart(w, fill?)</code>, <code>padEnd(w, fill?)</code></td><td>Pads to a width in code points.</td></tr><tr><td><code>byteAt(i)</code>, <code>byteIndexOf(b, start?)</code>, <code>byteSlice(a, b)</code></td><td>Byte-oriented access for parsers (no allocation for <code>byteAt</code>).</td></tr><tr><td><code>parseIntAt(i)</code>, <code>parseDoubleAt(i)</code></td><td>Parse a number at a byte offset without a substring.</td></tr></tbody></table>
+<aside class="note tip"><div class="note-title">Byte offsets vs code-point indexes</div><p><code>s[i]</code>, <code>len(s)</code> and <code>substr</code> count code points and may scan from the start of the string. A parser that walks a large buffer in a loop should use <code>byteIndexOf</code> plus <code>byteSlice</code>, and <code>parseIntAt</code> / <code>parseDoubleAt</code>, which work in physical UTF-8 bytes. <code>byteLength</code> is a property, not a method.</p></aside>
+</section><section class="chapter" id="s7"><h2><span class="num">7</span>Control flow</h2>
+
+<p><code>if</code> takes a parenthesized condition. A body may be a block or a single statement; the
+brace-less form is wrapped in a block, so it has its own scope and its own <code>defer</code> exit.
+The dangling <code>else</code> binds to the nearest <code>if</code>, as in C.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">fn classify(n: int): string {
+  if (n &lt; 0) return &quot;negative&quot;;
+  else if (n == 0) return &quot;zero&quot;;
+  else return &quot;positive&quot;;
+}
+print(classify(-2), classify(0), classify(7));</code></pre></div><pre class="out" data-label="Output"><code>negative zero positive</code></pre>
+
+<p><code>while</code> tests before each iteration; <code>do { ... } while (cond);</code> tests after,
+so the body runs at least once. A classic <code>for</code> has three optional clauses. The loop
+variable declared in the initializer lives in a scope of its own.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">var sum = 0;
+for (var i = 1; i &lt;= 5; i += 1) { sum += i; }
+print(sum);
+
+var n = 0;
+do { n += 1; } while (n &lt; 3);
+print(n);
+
+for (;;) { break; }
+print(&quot;left the infinite loop&quot;);</code></pre></div><pre class="out" data-label="Output"><code>15
+3
+left the infinite loop</code></pre>
+<h3 id="s7-forin"><code>for ... in</code></h3>
+
+<p><code>for x in iterable</code> walks arrays by value, strings by code point, maps by key (or by
+key/value with <code>for k, v in map</code>) and ranges lazily. The iterable is evaluated once.
+Arrays and maps are iterated <strong>live</strong>: mutating them inside the body changes what the
+loop sees, so iterate over a copy when the body mutates.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">for n in [10, 20, 30] { print(n); }
+for c in &quot;ab&quot; { print(c.upper()); }
+for k, v in {a: 1, b: 2} { print(&quot;${k} = ${v}&quot;); }
+for i in 1..=3 { print(i); }
+for i in 3..0 { print(i); }     // ranges can descend</code></pre></div><pre class="out" data-label="Output"><code>10
+20
+30
+A
+B
+a = 1
+b = 2
+1
+2
+3
+3
+2
+1</code></pre>
+<h3 id="s7-break">Labels, <code>break</code> and <code>continue</code></h3>
+
+<p><code>break</code> and <code>continue</code> affect the innermost loop. A loop may be named with a
+label, and a jump may name an outer loop:</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">var found = -1;
+search: for row in 0..3 {
+  for col in 0..3 {
+    if (row * 3 + col == 5) {
+      found = row * 3 + col;
+      break search;
+    }
+  }
+}
+print(found);</code></pre></div><pre class="out" data-label="Output"><code>5</code></pre>
+<h3 id="s7-switch"><code>switch</code>: no fallthrough</h3>
+
+<p><code>switch</code> evaluates its subject once and compares it with each label in order. A label may
+be a literal, an integer range, a <code>const</code> or an enum member. The first match runs and then
+control leaves the switch: there is no fallthrough, so a forgotten <code>break</code> cannot cause a
+bug. Several labels may share one body.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">fn classify(n: int): string {
+  switch (n) {
+    case 0: { return &quot;zero&quot;; }
+    case 1: case 2: case 3: { return &quot;small&quot;; }
+    case 10..=20: { return &quot;teens&quot;; }
+    default: { return &quot;big&quot;; }
+  }
+}
+print(classify(0), classify(2), classify(15), classify(99));</code></pre></div><pre class="out" data-label="Output"><code>zero small teens big</code></pre>
+<h3 id="s7-defer"><code>defer</code></h3>
+
+<p><code>defer { ... }</code> registers a block to run when the enclosing scope exits: normally, through
+<code>return</code>, or through a <code>break</code>/<code>continue</code> that leaves it. Deferred
+blocks in one scope run in LIFO order. It is the idiomatic way to release a resource, and it adds no
+opcode: the compiler inlines the block at every exit.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">fn lifo(): array {
+  var log = [];
+  defer { log.push(&quot;first&quot;); }
+  defer { log.push(&quot;second&quot;); }
+  log.push(&quot;body&quot;);
+  return log;
+}
+print(lifo());</code></pre></div><pre class="out" data-label="Output"><code>[&quot;body&quot;, &quot;second&quot;, &quot;first&quot;]</code></pre>
+<aside class="note warn"><div class="note-title"><code>defer</code> placement</div><p><code>defer</code> may only appear inside a function body, and its body must be a block. A deferred block cannot contain a <code>return</code>, <code>break</code> or <code>continue</code> that would leave the block itself. A loop or a nested function declared inside it is a fresh boundary, so its own jumps are allowed.</p></aside>
+</section><section class="chapter" id="s8"><h2><span class="num">8</span>Functions and closures</h2>
+
+<p>A named function is declared with <code>fn</code>. Its parameters and return type must be written
+out (the signature rule); a function with a single expression may use the <code>=&gt;</code> short form.
+Function declarations are hoisted within their block, so they may be called before their line.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">fn add(a: int, b: int): int { return a + b; }
+fn square(x: int): int =&gt; x * x;
+print(add(2, 3), square(4));</code></pre></div><pre class="out" data-label="Output"><code>5 16</code></pre>
+<h3 id="s8-lambdas">Lambdas and closures</h3>
+
+<p>A lambda is written with <code>=&gt;</code>. One parameter needs no parentheses; zero or several do.
+The body is an expression (its value is returned) or a block. Because a <code>{</code> after
+<code>=&gt;</code> starts a block, a lambda that returns a map literal wraps it in parentheses:
+<code>x =&gt; ({value: x})</code>.</p>
+<p>Closures capture their environment <strong>by reference</strong> and keep it alive. Each call to a
+factory creates a fresh captured binding.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">let double = (x: int) =&gt; x * 2;
+print(double(21));
+
+fn makeCounter(): function {
+  var n = 0;
+  return () =&gt; {
+    n += 1;
+    return n;
+  };
+}
+let c1 = makeCounter();
+let c2 = makeCounter();
+print(c1(), c1(), c1());
+print(c2());</code></pre></div><pre class="out" data-label="Output"><code>42
+1 2 3
+1</code></pre>
+<h3 id="s8-recursion">Recursion and variadic functions</h3>
+
+<p>Recursion works in declared functions and in named lambdas (the name is resolved when the lambda is
+called). A trailing <code>rest...</code> parameter collects the extra arguments into an array; it must
+be last, and there are no default parameters. A direct call is checked at compile time for arity and
+argument types while the name still refers to its declaration.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">fn fact(n: int): int {
+  if (n &lt;= 1) { return 1; }
+  return n * fact(n - 1);
+}
+print(fact(5));
+
+let power = (base: int, exp: int) =&gt;
+  exp == 0 ? 1 : base * power(base, exp - 1);
+print(power(2, 10));
+
+fn sum(first: int, rest: int...): int {
+  var total = first;
+  for x in rest { total += x; }
+  return total;
+}
+print(sum(1), sum(1, 2, 3), sum(1, 2, 3, 4));</code></pre></div><pre class="out" data-label="Output"><code>120
+1024
+1 6 10</code></pre>
+<h3 id="s8-higher">Higher-order functions</h3>
+<div class="example"><pre class="code"><code class="language-oskel">fn apply(f: function, x: int): int {
+  return f(x);
+}
+print(apply((x: int) =&gt; x * x, 9));
+
+let numbers = [1, 2, 3, 4];
+print(numbers.map(x =&gt; x * 2));
+print(numbers.filter(x =&gt; x &gt; 2));
+print(numbers.reduce((acc, x) =&gt; acc + x, 0));</code></pre></div><pre class="out" data-label="Output"><code>81
+[2, 4, 6, 8]
+[3, 4]
+10</code></pre>
+<h3 id="s8-mustuse"><code>@MustUse</code></h3>
+
+<p>A function may be declared <code>@MustUse</code>. Calling it as a statement, and therefore throwing
+the result away, produces a warning that names the function. Assigning the result to <code>_</code> is
+the explicit acknowledgement. A warning never changes the exit code.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">@MustUse
+fn parse(input: string): int | error {
+  if (len(input) == 0) { return error(&quot;empty&quot;); }
+  return 42;
+}
+
+parse(&quot;x&quot;);        // warning: the result ... is discarded
+_ = parse(&quot;x&quot;);    // ok: the discard is deliberate</code></pre></div>
+<aside class="note tip"><div class="note-title">Call depth</div><p>The VM keeps interpreted frames on the heap and limits the call depth to 100000. Calls that re-enter the VM through a host builtin or callback (a recursive <code>pcall</code>, a sort comparator, an FFI callback) are additionally capped at 1000 to keep the C++ stack safe.</p></aside>
+</section><section class="chapter" id="s9"><h2><span class="num">9</span>Arrays</h2>
+
+<p>An array is an ordered, mutable sequence. Literals use square brackets, a trailing comma is allowed,
+and negative indexes count from the end. A slice <code>a[start:end:step]</code> returns a new array
+over the half-open range <code>[start, end)</code>; every part may be omitted, and a negative step
+walks backwards.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">let nums = [3, 1, 2];
+print(nums.length, nums[0], nums[-1]);
+
+let a = [10, 20, 30, 40, 50];
+print(a[1:3], a[2:], a[:2], a[-2:]);
+print(a[::2], a[::-1], a[3:0:-1]);
+
+let b = [1, 2];
+b[0] = 10;
+b.push(3);
+print(b);</code></pre></div><pre class="out" data-label="Output"><code>3 3 2
+[20, 30] [30, 40, 50] [10, 20] [40, 50]
+[10, 30, 50] [50, 40, 30, 20, 10] [40, 30, 20]
+[10, 2, 3]</code></pre>
+<h3 id="s9-methods">Array methods</h3>
+<table><thead><tr><th>Method</th><th>What it does</th></tr></thead><tbody><tr><td><code>push(v, ...)</code></td><td>Appends one or more values and returns the array (chainable).</td></tr><tr><td><code>pop()</code>, <code>shift()</code></td><td>Removes and returns the last / first element, or <code>nil</code>.</td></tr><tr><td><code>unshift(v)</code>, <code>insert(i, v)</code>, <code>removeAt(i)</code></td><td>Insert at the start or an index; remove by index.</td></tr><tr><td><code>slice(a?, b?)</code>, <code>concat(other)</code>, <code>join(sep?)</code></td><td>New array / new array / string.</td></tr><tr><td><code>sort(cmp?)</code>, <code>sorted(cmp?)</code></td><td>In place / a sorted copy; stable. The comparator returns <code>true</code> when <code>a</code> comes before <code>b</code>.</td></tr><tr><td><code>reversed()</code>, <code>contains(v)</code>, <code>indexOf(v)</code></td><td>Reversed copy, membership, first index or <code>-1</code>.</td></tr><tr><td><code>map(f)</code>, <code>filter(f)</code>, <code>reduce(f, init?)</code></td><td>Transform, select, fold.</td></tr><tr><td><code>each(f)</code>, <code>find(f)</code>, <code>any(f)</code>, <code>all(f)</code></td><td>Side effects, first match, quantifiers.</td></tr><tr><td><code>sum()</code>, <code>clear()</code>, <code>clone()</code></td><td>Numeric sum, empty the array, shallow copy.</td></tr></tbody></table>
+<div class="example"><pre class="code"><code class="language-oskel">let nums = [3, 1, 2];
+print(nums.map(x =&gt; x * 2));
+print(nums.filter(x =&gt; x &gt; 1));
+print(nums.reduce((a, x) =&gt; a + x, 0));
+print(nums.sorted());
+print(nums.sorted((a, b) =&gt; a &gt; b));     // descending
+print(nums.sum(), nums.contains(2), nums.indexOf(2));
+
+let chain = [1].push(2).push(3);         // mutators return the receiver
+print(chain);</code></pre></div><pre class="out" data-label="Output"><code>[6, 2, 4]
+[3, 2]
+6
+[1, 2, 3]
+[3, 2, 1]
+6 true 2
+[1, 2, 3]</code></pre>
+<aside class="note tip"><div class="note-title">Mutators return the receiver; removers return the element</div><p><code>push</code>, <code>unshift</code>, <code>insert</code>, <code>sort</code> and <code>clear</code> return the array so calls chain. <code>pop</code>, <code>shift</code> and <code>removeAt</code> return the removed element, because that is the value the caller wants. <code>sort</code> and <code>sorted</code> commit only on success: a comparator that raises leaves the receiver untouched.</p></aside>
+</section><section class="chapter" id="s10"><h2><span class="num">10</span>Maps</h2>
+
+<p>A map is a mutable, insertion-ordered collection whose keys are always strings. Keys in a literal
+may be identifiers, string literals, scalar literals (canonicalized to their string form) or computed
+expressions in brackets. A repeated key keeps the last value but the first position.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">let person = {name: &quot;Ada&quot;, age: 36};
+print(person.name, person[&quot;age&quot;], person.length);
+
+person.age = 37;
+person[&quot;city&quot;] = &quot;London&quot;;
+print(person.has(&quot;name&quot;), person.get(&quot;missing&quot;, 0));
+print(person.keys(), person.values(), person.entries());
+
+let coded = {1: &quot;one&quot;, 1.5: &quot;one and a half&quot;, true: &quot;yes&quot;, nil: &quot;nothing&quot;};
+print(coded[&quot;1&quot;], coded[&quot;1.5&quot;], coded[&quot;true&quot;], coded[&quot;nil&quot;]);
+
+let n = 2;
+let dyn = {[n * 10]: &quot;twenty&quot;, [&quot;a&quot; + str(n)]: &quot;a2&quot;};
+print(dyn[&quot;20&quot;], dyn[&quot;a2&quot;]);</code></pre></div><pre class="out" data-label="Output"><code>Ada 36 2
+true 0
+[&quot;name&quot;, &quot;age&quot;, &quot;city&quot;] [&quot;Ada&quot;, 37, &quot;London&quot;] [[&quot;name&quot;, &quot;Ada&quot;], [&quot;age&quot;, 37], [&quot;city&quot;, &quot;London&quot;]]
+one one and a half yes nothing
+twenty a2</code></pre>
+
+<p>Accessing a missing key returns <code>nil</code>, with both <code>.</code> and <code>[]</code>.
+Iterating a map produces its keys in insertion order; the key/value form walks entries without
+building an intermediate array. A key named like a method (for example <code>"keys"</code>) takes
+priority over the method.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">let m = {a: 1};
+m.set(&quot;b&quot;, 2);
+print(m.keys(), m.get(&quot;z&quot;, 0));
+print(m.delete(&quot;a&quot;), m);
+print(m.merge({c: 3}));
+for k, v in m { print(&quot;${k} -&gt; ${v}&quot;); }</code></pre></div><pre class="out" data-label="Output"><code>[&quot;a&quot;, &quot;b&quot;] 0
+true {&quot;b&quot;: 2}
+{&quot;b&quot;: 2, &quot;c&quot;: 3}
+b -&gt; 2
+c -&gt; 3</code></pre>
+<h3 id="s10-methods">Map methods</h3>
+<table><thead><tr><th>Method</th><th>What it does</th></tr></thead><tbody><tr><td><code>keys()</code>, <code>values()</code>, <code>entries()</code></td><td>Insertion-ordered arrays; entries are <code>[key, value]</code> pairs.</td></tr><tr><td><code>has(k)</code>, <code>get(k, default?)</code></td><td>Membership and safe read.</td></tr><tr><td><code>set(k, v)</code></td><td>Assigns and returns the map (chainable).</td></tr><tr><td><code>delete(k)</code></td><td>Removes a key; returns whether it existed.</td></tr><tr><td><code>clear()</code>, <code>merge(other)</code>, <code>clone()</code></td><td>Empty, copy entries in, shallow copy.</td></tr></tbody></table>
+<aside class="note gotcha"><div class="note-title">Map keys are strings</div><p>A literal key such as <code>1</code> is stored as <code>"1"</code>, and an index of the wrong type is an error. Map equality does not depend on order: two maps with the same keys and values are equal even if they were built in a different order.</p></aside>
+</section><section class="chapter" id="s11"><h2><span class="num">11</span>Ranges</h2>
+
+<p>A range is a lightweight integer interval. <code>a..b</code> excludes <code>b</code>;
+<code>a..=b</code> includes it. Bounds may descend, and a range of equal bounds is empty (or holds one
+element when inclusive). Ranges are immutable and store only their bounds.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">print((1..4).toArray(), (1..=3).toArray());
+print((3..0).toArray(), (3..=0).toArray());
+print(len(0..5), 2 in 1..5, 5 in 1..5, 5 in 1..=5);
+print(range(3).toArray(), range(2, 5).toArray());
+print((1..3) == (1..=3), (1..3).contains(2));</code></pre></div><pre class="out" data-label="Output"><code>[1, 2, 3] [1, 2, 3]
+[3, 2, 1] [3, 2, 1, 0]
+5 true false true
+[0, 1, 2] [2, 3, 4]
+false true</code></pre>
+<aside class="note tip"><div class="note-title">Iteration is lazy; materialization is capped</div><p><code>for i in 0..1000000000</code> runs in constant memory because no array is built. Operations that need every element at once, such as <code>toArray()</code>, materialize them and are capped at 10,000,000 elements. A range wider than <code>INT64_MAX</code> elements reports a saturated <code>.length</code>.</p></aside>
+</section><section class="chapter" id="s12"><h2><span class="num">12</span>Structs and generics</h2>
+
+<p>A <code>struct</code> is a named, data-only shape: a fixed set of fields with optional annotations.
+It has no methods and no inheritance; a <code>class</code> (section 13) is the method-carrying form. A
+struct value <strong>is a map at run time</strong>, so member access, <code>in</code>, <code>len</code>,
+iteration and structural equality all work on it, and <code>type(p)</code> reports
+<code>"map"</code>.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">struct Point { x: int; y: int; }
+
+fn origin(): Point { return Point { x: 0, y: 0 }; }
+
+let p = Point { x: 1, y: 2 };
+print(p.x, p.y, type(p));
+print(origin());
+
+let x = 1;
+let y = 2;
+print(Point { x, y });        // field shorthand</code></pre></div><pre class="out" data-label="Output"><code>1 2 map
+{&quot;x&quot;: 0, &quot;y&quot;: 0}
+{&quot;x&quot;: 1, &quot;y&quot;: 2}</code></pre>
+
+<p>The compiler checks a struct literal against the declaration: every declared field must be present
+exactly once, and an unknown field is a compile error (a typo cannot silently create a second field).
+A field annotation is checked with the same rules as every other annotation.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">struct Vec { x: float; y: float; }
+
+let ok = Vec { x: 1, y: 2.5 };   // int widens to float
+// let bad1 = Vec { x: 1 };         // error: missing field &#x27;y&#x27;
+// let bad2 = Vec { x: 1, z: 2 };   // error: unknown field &#x27;z&#x27;
+// let bad3 = Vec { x: 1, y: &quot;no&quot; };// error: cannot assign &#x27;string&#x27; to &#x27;float&#x27;</code></pre></div>
+<h3 id="s12-generics">Generics (type erasure)</h3>
+
+<p>A <code>fn</code> or <code>struct</code> may declare type parameters after its name. They are
+compile-time names the body may use as annotations, and every call or literal substitutes them. This
+is <strong>type erasure</strong>, not monomorphization: the function is compiled once, a generic struct
+value is still a plain map, and no engine path is specialized. Inference works from the annotated
+parameters or fields; write the arguments explicitly when a parameter does not appear in any
+parameter.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">struct Box&lt;T&gt; { value: T; }
+struct Pair&lt;A, B&gt; { first: A; second: B; }
+
+fn identity&lt;T&gt;(x: T): T { return x; }
+fn boxOf&lt;T&gt;(value: T): Box&lt;T&gt; { return Box&lt;T&gt; { value: value }; }
+
+print(identity(1), identity(&quot;text&quot;), identity&lt;int&gt;(2));
+print(Box { value: 7 });
+print(Pair { first: 1, second: &quot;one&quot; });
+
+let boxed = boxOf(3);
+let n: int = boxed.value;
+print(n);</code></pre></div><pre class="out" data-label="Output"><code>1 text 2
+{&quot;value&quot;: 7}
+{&quot;first&quot;: 1, &quot;second&quot;: &quot;one&quot;}
+3</code></pre>
+<aside class="note warn"><div class="note-title">Current limits of generics</div><p>Generic classes are not supported, a generic type may not appear inside a union, and generic declarations are not exported by <code>import</code> (export a constructor function, as a struct module does). A struct name is local to its file: an importer receives a plain map and cannot write <code>Point { ... }</code> unless it declares its own struct.</p></aside>
+</section><section class="chapter" id="s13"><h2><span class="num">13</span>Classes, inheritance and interfaces</h2>
+
+<p>A <code>class</code> is a named shape with methods. It is deliberately pure sugar: the parser
+rewrites it into a top-level constructor function that builds a map of fields plus a table of closures
+capturing an explicit <code>self</code>. A class therefore adds no AST node, no opcode and no engine
+code, and the VM, the AOT backend and WebAssembly run it identically.</p>
+<p>Three rules define the design:</p>
+<ul>
+  <li><strong>Instantiation is calling the class name</strong> — <code>Point(3, 4)</code>, no
+  <code>new</code>. The class name is a function value and can be passed around.</li>
+  <li><strong><code>self</code> is explicit</strong> — a method reaches its receiver through
+  <code>self</code>, never an implicit <code>this</code>.</li>
+  <li><strong>Single inheritance, explicitly requested</strong> — <code>extends</code> one parent and
+  reach it with <code>super</code>; <code>implements</code> accepts several interfaces.</li>
+</ul>
+
+<div class="example"><pre class="code"><code class="language-oskel">class Point {
+  x: int;
+  y: int;
+
+  fn init(x: int, y: int) {
+    self.x = x;
+    self.y = y;
+  }
+
+  fn lenSquared(): int {
+    return self.x * self.x + self.y * self.y;
+  }
+}
+
+let p = Point(3, 4);
+print(p.x, p.y, p.lenSquared(), type(p));
+
+class Config {
+  port: int = 8080;
+  host: string = &quot;localhost&quot;;
+  fn init() {}
+}
+print(Config().port, Config().host);</code></pre></div><pre class="out" data-label="Output"><code>3 4 25 Point
+8080 localhost</code></pre>
+
+<p><code>init</code> is optional and defines the constructor's parameters. Without it the fields keep
+their defaults (or <code>nil</code>) and the constructor takes no arguments. A field may carry a
+default, evaluated per instance. Every non-nullable annotated field must be set by <code>init</code>
+(or have a default); a forgotten field is a compile error instead of a <code>nil</code> in a slot the
+annotation says is never nil.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">class Counter {
+  n: int;                       // no default
+  fn init() { self.n += 1; }    // error: reads the field before writing it
+}
+
+class Fixed {
+  n: int = 0;
+  fn init() { self.n += 1; }    // ok: the default seeds it
+}</code></pre></div>
+
+<p>A method is a key of the instance map, so it can be replaced, but only by a function of the declared
+arity; a non-function or a different arity is a compile error. A class instance is <strong>closed</strong>
+over its declared fields: writing a key the class never declared is a runtime error naming the class
+and the field. Instances compare structurally over their declared fields, and the class name is part of
+the identity, so an instance is never equal to a plain map or to an instance of a different class.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">class Counter {
+  n: int;
+  fn init() { self.n = 0; }
+  fn get(): int { return self.n; }
+}
+
+let a = Counter();
+let b = Counter();
+a.n = 3;
+print(a.get(), b.get(), a == b);
+print(type(a), len(a));
+
+let c = Counter();
+c.get = () =&gt; 42;      // a function of the declared arity
+print(c.get());</code></pre></div><pre class="out" data-label="Output"><code>3 0 false
+Counter 1
+42</code></pre>
+<h3 id="s13-inheritance"><code>extends</code> and <code>super</code></h3>
+
+<p>A child inherits every parent field and method, may add its own, and may override a method with the
+same arity and async-ness. <code>super(...)</code> runs the parent's <code>init</code>;
+<code>super.method(...)</code> reads the parent's method table lexically. A child instance is
+assignable to its ancestors and their interfaces, while <code>type(instance)</code> reports the
+most-derived class name.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">class Animal {
+  name: string;
+  fn init(name: string) { self.name = name; }
+  fn speak(): string { return &quot;...&quot;; }
+  fn describe(): string { return self.name + &quot;:&quot; + self.speak(); }
+}
+
+class Dog extends Animal {
+  fn init(name: string) { super(name); }
+  fn speak(): string { return &quot;woof&quot;; }
+}
+
+class Puppy extends Dog {
+  fn speak(): string { return &quot;yip&quot;; }
+  fn parentSpeak(): string { return super.speak(); }
+}
+
+let a: Animal = Dog(&quot;Rex&quot;);
+print(a.describe());
+print(Puppy(&quot;Bit&quot;).describe());
+print(Puppy(&quot;Bit&quot;).parentSpeak());
+print(type(Puppy(&quot;Bit&quot;)));</code></pre></div><pre class="out" data-label="Output"><code>Rex:woof
+Bit:yip
+woof
+Puppy</code></pre>
+<h3 id="s13-interfaces"><code>interface</code> and <code>trait</code></h3>
+
+<p>An <code>interface</code> (or its alias <code>trait</code>) is a compile-time contract: a set of
+method names and arities, with abstract methods or default bodies. A class states what it provides with
+<code>implements</code>, and the parser rejects a class that does not. Interfaces add no runtime value
+and no bytecode; a class instance is still the class desugaring.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">interface Shape {
+  fn area(): double;
+  fn name(): string;
+}
+
+trait Describable {
+  fn describe(): string { return self.name() + &quot;:&quot; + str(self.area()); }
+}
+
+class Circle implements Shape, Describable {
+  r: double;
+  fn init(r: double) { self.r = r; }
+  fn area(): double { return 3.0 * self.r * self.r; }
+  fn name(): string { return &quot;circle&quot;; }
+}
+
+let s: Shape = Circle(2.0);
+print(s.name(), s.area(), s.describe());</code></pre></div><pre class="out" data-label="Output"><code>circle 12 circle:12</code></pre>
+<aside class="note gotcha"><div class="note-title">A class instance is closed</div><p>Writing a key the class never declared (<code>p.added = ...</code>) is a runtime error naming the class and the field, so a typo cannot silently add a second field while every read of the real one keeps returning its old value. Method calls dispatch dynamically: a list may hold instances of different classes and each call uses the receiver's own method table.</p></aside>
+<aside class="note tip"><div class="note-title">Structural equality includes the class name</div><p>Two instances of the same class compare over their declared fields; the method table does not take part. The class name is part of the identity, so an instance is never equal to a plain map or to an instance of a different class — including a subclass against its parent.</p></aside>
+</section><section class="chapter" id="s14"><h2><span class="num">14</span>Enums</h2>
+
+<p>An <code>enum</code> declares a scoped set of integer constants. It is compile-time metadata: each
+use folds to the integer it names, and the enum name exists only in the type checker. Members start at
+<code>0</code> and continue from the previous one; an explicit <code>= constant</code> restarts the
+sequence.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">enum Color { RED, GREEN, BLUE }
+enum Status { OK = 200, NOT_FOUND = 404, SERVER_ERROR }
+enum Flags { NONE = 0, READ = 1, WRITE = 2, ALL = READ | WRITE }
+
+print(Color.RED, Color.BLUE);
+print(Status.NOT_FOUND, Status.SERVER_ERROR);
+print(Flags.ALL);
+
+fn name(c: Color): string {
+  switch (c) {
+    case Color.RED: { return &quot;red&quot;; }
+    case GREEN: { return &quot;green&quot;; }      // bare member: only one enum owns it
+    case BLUE: { return &quot;blue&quot;; }
+  }
+  return &quot;?&quot;;
+}
+print(name(Color.GREEN));</code></pre></div><pre class="out" data-label="Output"><code>0 2
+404 405
+3
+green</code></pre>
+
+<p>An enum is a type: the name annotates a binding, parameter or return type, and only the same enum
+accepts its value. A member is an <code>int</code> at run time (<code>Color.RED + 1</code> is
+<code>1</code>), but <code>let n: int = Color.GREEN</code> is a compile error; use
+<code>int(Color.GREEN)</code> for an explicit conversion. A nullable <code>Color?</code> accepts
+<code>nil</code>. Two different enums are different types even though both are integers at run time.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">fn paint(c: Color): string { return c == Color.RED ? &quot;red&quot; : &quot;other&quot;; }
+
+let c: Color = Color.GREEN;      // ok
+// let n: int = Color.GREEN;     // error: an enum value is not an int
+let m: int = int(Color.GREEN);   // ok: explicit conversion</code></pre></div>
+</section><section class="chapter" id="s15"><h2><span class="num">15</span>Errors and recovery</h2>
+
+<p>Oskel separates compile errors from runtime errors, and its error handling is <strong>value-based</strong>.
+There are no catchable exceptions and no <code>try</code>/<code>catch</code> statement. Instead the
+language provides four tools: <code>error(...)</code> values, <code>pcall</code> for raised runtime
+errors, the <code>try</code>/<code>catch</code> operators for error values, and
+<code>panic</code>/<code>assert</code> for unrecoverable failures.</p>
+
+<table><thead><tr><th>Kind</th><th>Detected</th><th>Recover with</th></tr></thead><tbody><tr><td>Compile error</td><td>Lexer or parser, before the program runs</td><td>Fix the source (exit 65).</td></tr><tr><td>Runtime error</td><td>While the program runs</td><td><code>pcall(fn, ...)</code> turns it into a value.</td></tr><tr><td>Error value</td><td>Built by <code>error(...)</code>; it does not raise</td><td><code>isError</code>, <code>try</code>, <code>catch</code>.</td></tr></tbody></table>
+<h3 id="s15-values">Errors as values</h3>
+<div class="example"><pre class="code"><code class="language-oskel">let failure = error(&quot;not found&quot;, 404);
+print(type(failure), failure.message, failure.code);
+print(&quot;${failure}&quot;, repr(failure), isError(failure), isError(5));
+print(failure == error(&quot;not found&quot;, 404));</code></pre></div><pre class="out" data-label="Output"><code>error not found 404
+not found error(&quot;not found&quot;, 404) true false
+true</code></pre>
+
+<p>The message is the display form, so <code>print(err)</code> and <code>"${err}"</code> render the
+text; <code>repr</code> shows the constructor form. Two errors are equal when their message and code
+match. <code>isError</code> is exact: a user map such as <code>{ok: false, error: "x"}</code> is never
+mistaken for an error.</p>
+
+<h3 id="s15-pcall"><code>pcall</code>: catching a raised runtime error</h3>
+<p><code>pcall(fn, args...)</code> calls the function and returns a map
+<code>{ok, value, error}</code>. On success <code>ok</code> is <code>true</code> and
+<code>value</code> holds the result; on failure <code>ok</code> is <code>false</code> and
+<code>error</code> is an error value. Every runtime error is catchable, including
+<code>panic</code>, an out-of-range index, an undefined variable and a failure deep in the call
+stack.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">let result = pcall(() =&gt; 1 / 0);
+print(result.ok, result.error.message, result.error.code);
+
+let sum = pcall((a, b) =&gt; a + b, 2, 3);
+print(sum.ok, sum.value);
+
+let nested = pcall(() =&gt; pcall(() =&gt; panic(&quot;inner&quot;)));
+print(nested.ok, nested.value.ok, nested.value.error.message);</code></pre></div><pre class="out" data-label="Output"><code>false division by zero 0
+true 5
+true false inner</code></pre>
+<h3 id="s15-trycatch"><code>try</code> and <code>catch</code></h3>
+
+<p>These two operators work on error <strong>values</strong>. <code>try expr</code> is Rust's
+<code>?</code>: if <code>expr</code> is an error value, the enclosing function returns it immediately;
+otherwise the expression is yielded unchanged. <code>expr catch default</code> is Zig's
+<code>catch</code>: an error value becomes <code>default</code>, and anything else is kept.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">fn parse(s: string): int | error {
+  if (len(s) == 0) { return error(&quot;empty input&quot;); }
+  return 42;
+}
+
+print(parse(&quot;&quot;) catch 0);
+print(parse(&quot;x&quot;) catch 0);
+
+fn double(s: string): int | error {
+  let n = try parse(s);
+  return n * 2;
+}
+let r = double(&quot;&quot;);
+print(isError(r), r.message);
+print(double(&quot;x&quot;));</code></pre></div><pre class="out" data-label="Output"><code>0
+42
+true empty input
+84</code></pre>
+<aside class="note gotcha"><div class="note-title"><code>catch</code> does not catch a raised error</div><p><code>catch</code> only recovers error <strong>values</strong>. A raised runtime error — <code>1 / 0</code>, <code>panic(...)</code>, an out-of-range index — is not a value, so <code>(1 / 0) catch 0</code> still aborts; use <code>pcall</code> for those. <code>try</code> needs a function to return from, and it is rejected inside a <code>defer</code> block.</p></aside>
+<h3 id="s15-exit">Exit codes</h3>
+<table><thead><tr><th>Code</th><th>Meaning</th></tr></thead><tbody><tr><td><code>0</code></td><td>Success.</td></tr><tr><td><code>64</code></td><td>Incorrect command-line usage.</td></tr><tr><td><code>65</code></td><td>Compile, type-check or lowering error.</td></tr><tr><td><code>66</code></td><td>The file could not be read.</td></tr><tr><td><code>69</code></td><td>A required compiler or tool was not found (<code>oskel build</code>).</td></tr><tr><td><code>70</code></td><td>Runtime error.</td></tr><tr><td><code>74</code></td><td>The output could not be written.</td></tr><tr><td>other</td><td>The code given to <code>exit(n)</code>.</td></tr></tbody></table>
+
+<p><code>assert(cond, msg?)</code> fails the program when the condition is falsy;
+<code>assertEq(expected, actual, msg?)</code> also prints both values. <code>panic(msg?)</code> raises
+an error whose text is the argument's <code>str</code> form.</p>
+
+</section><section class="chapter" id="s16"><h2><span class="num">16</span>Nullability and unions</h2>
+
+<p>A trailing <code>?</code> marks a type that also accepts <code>nil</code>. Without it, assigning
+<code>nil</code> is a compile error. Three operators work on nullable values, and all of them react to
+<code>nil</code> alone — never to <code>0</code>, <code>false</code> or <code>""</code>:</p>
+
+<table><thead><tr><th>Operator</th><th>Form</th><th>Result</th></tr></thead><tbody><tr><td>Null coalescing</td><td><code>a ?? b</code></td><td><code>a</code> unless it is <code>nil</code>, then <code>b</code>.</td></tr><tr><td>Safe access</td><td><code>a?.b</code></td><td><code>nil</code> when <code>a</code> is <code>nil</code>, else <code>a.b</code> (read-only).</td></tr><tr><td>Non-null assertion</td><td><code>a!!</code></td><td><code>a</code>, or a runtime error when <code>a</code> is <code>nil</code>.</td></tr></tbody></table>
+<div class="example"><pre class="code"><code class="language-oskel">let maybe: string? = nil;
+print(maybe ?? &quot;default&quot;);
+
+let b: string? = &quot;hi&quot;;
+print(b ?? &quot;default&quot;);
+
+let m: map? = {k: 1};
+print(m?.k);
+let empty: map? = nil;
+print(empty?.k);
+
+let s: string? = &quot;ok&quot;;
+print(s!!);</code></pre></div><pre class="out" data-label="Output"><code>default
+hi
+1
+nil
+ok</code></pre>
+
+<p><code>??</code> short-circuits, so its right-hand side is evaluated only when the left is
+<code>nil</code>. <code>a?.b</code> cannot be an assignment target. <code>!!</code> binds tightest,
+next to member access, so <code>a?.b!!</code> asserts on the result of the access.</p>
+
+<h3 id="s16-unions">Union types</h3>
+
+<p>A type may be a union of alternatives, written with <code>|</code>. The annotation is checked and
+then erased, so it adds no opcode and no runtime value. <code>nil</code> is not written as a union
+member: <code>int | nil</code> is the same type as <code>int?</code>.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">var value: int | string = 1;
+value = &quot;text&quot;;
+print(value);
+
+let x: int | string = 1;
+let y: float | string = 1;          // int widens to float
+let wide: int | string | bool = x;  // every member fits
+print(x, y, wide);
+
+fn pick(): int | string { return 7; }
+let v = pick();
+if (type(v) == &quot;string&quot;) {
+  print(v.upper());
+} else {
+  print(v + 1);
+}</code></pre></div><pre class="out" data-label="Output"><code>text
+1 1 1
+8</code></pre>
+<aside class="note warn"><div class="note-title">A union constrains storage, not use</div><p>Annotations are erased, so after the assignment the value keeps its runtime type and there is no compile-time narrowing: <code>if (type(x) == "int")</code> does not make <code>x</code> an <code>int</code> for the checker. A union is a documentation-and-assignment aid, not a closed sum type. When the caller must branch on the alternative, model it as an <code>error</code> result or keep the alternatives in separate variables. A union has no C representation, so it is rejected in <code>extern "C"</code>, <code>native fn</code> and struct fields.</p></aside>
+</section><section class="chapter" id="s17"><h2><span class="num">17</span>Modules and imports</h2>
+
+<p>Imports are Java-style: the module is a dotted path without quotes, and <code>std.</code> is
+reserved for the standard library. There are four forms:</p>
+
+<table><thead><tr><th>Form</th><th>Binds</th><th>Access</th></tr></thead><tbody><tr><td><code>import a.b;</code></td><td>The namespace <code>a.b</code>, plus the short name <code>b</code> when free</td><td><code>a.b.name</code> or <code>b.name</code></td></tr><tr><td><code>import a.b.*;</code></td><td>Every public name in the current scope</td><td><code>name</code></td></tr><tr><td><code>import a.b as c;</code></td><td>The namespace under the alias <code>c</code></td><td><code>c.name</code></td></tr><tr><td><code>import { x, y } from a.b;</code></td><td>Only <code>x</code> and <code>y</code></td><td><code>x</code>, <code>y</code></td></tr></tbody></table>
+
+<p>A module is a <code>.oskl</code> file. Its top-level declarations are its public names; a binding
+whose name starts with <code>_</code> is private. The module body runs exactly once no matter how many
+times it is imported, and its exported table is shared by every import. A module's own imports are
+private to that module.</p>
+
+<div class="example"><div class="block-title">geometry.oskl</div><pre class="code"><code class="language-oskel">const PI = 3.141592653589793;
+
+fn circleArea(r: double): double {
+  return PI * r * r;
+}
+
+fn _hidden(): int { return 1; }</code></pre></div><div class="example"><div class="block-title">main.oskl</div><pre class="code"><code class="language-oskel">import geometry;
+import { circleArea } from geometry;
+
+print(geometry.circleArea(2.0));
+print(circleArea(1.0));</code></pre></div><pre class="out" data-label="Output"><code>12.566370614359172
+3.141592653589793</code></pre>
+
+<p>Conflicts are caught at compile time, not resolved by shadowing. Two imports that bind the same name
+are an error that suggests the qualified form; the implicit short name participates too, so
+<code>import a.util;</code> followed by <code>import b.util;</code> is an error until one gets an
+<code>as</code>. A name the importing module declares itself wins over an imported one, whatever the
+order of declarations.</p>
+
+<div class="example"><pre class="code"><code class="language-text">// module &#x27;X&#x27; not found
+// cyclic import detected: a -&gt; b -&gt; a
+// &#x27;sqrt&#x27; is ambiguous between std.math and std.stats;
+//   use &#x27;std.math.sqrt&#x27; or &#x27;std.stats.sqrt&#x27; to disambiguate</code></pre></div>
+<h3 id="s17-resolution">Resolution</h3>
+
+<p>A dotted path <code>a.b.c</code> maps to the file <code>a/b/c.oskl</code>. A <code>std.*</code>
+path resolves in the standard library directory; anything else resolves in the project directory
+first, then in the installed packages (<code>$OSKEL_PACKAGES</code>, or
+<code>$HOME/.oskel/packages</code>). <code>$OSKEL_STDLIB</code> overrides the standard-library search.
+A module that imports itself, directly or through a chain, is a compile error.</p>
+
+<h3 id="s17-class">Class modules</h3>
+
+<p>A module whose last path segment is <strong>PascalCase</strong> is a class module: it exports
+exactly one public name, the file name. <code>import std.io.StringReader;</code> binds the class
+itself, not a namespace, so <code>StringReader(...)</code> constructs one. A lowercase module keeps
+the namespace semantics. The compiler enforces the shape: a PascalCase module with zero or several
+public names, or a single name that does not match the file, is a compile error.</p>
+
+<h3 id="s17-export"><code>export fn</code>: a C entry point</h3>
+
+<p><code>export fn</code> marks a function that is also an entry point of a library build, callable
+from C. It is an ordinary function in every other respect. The signature must be C-representable
+(<code>int</code>, <code>double</code>, <code>bool</code>, <code>cstring</code> or <code>ptr</code>
+parameters; one of those except <code>ptr</code>, or nothing, as a return), and a variadic tail is
+rejected. <code>oskel build --mode hosted --emit-object</code> turns the module into a library object
+with one C entry per <code>export fn</code> plus <code>oskel_module_init</code>, and no
+<code>main</code>.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">export fn add(a: int, b: int): int {
+  return a + b;
+}
+
+export fn greet(name: cstring): cstring {
+  return cstring(&quot;Hello, &quot; + cstr(name));
+}</code></pre></div>
+</section><section class="chapter" id="s18"><h2><span class="num">18</span>Annotations and testing</h2>
+
+<p>An attribute starts with <code>@</code> and precedes a declaration. <code>@MustUse</code> and
+<code>@Test</code> are built in; any other attribute must be declared with <code>@interface</code>.
+Annotations are compile-time metadata: they emit no bytecode and cannot be read at run time.</p>
+
+<h3 id="s18-user">User-defined annotations</h3>
+<div class="example"><pre class="code"><code class="language-oskel">@interface Route {
+  path: string = &quot;/&quot;;
+  level: int = 1;
+}
+
+@interface Tag {}
+
+@Route(path = &quot;/users&quot;)
+fn handler(): void {}
+
+@Route(level = 2)
+struct User { name: string; }
+
+@Tag
+fn smoke(): void {}
+
+print(&quot;annotations are metadata; nothing runs for them&quot;);
+handler();</code></pre></div><pre class="out" data-label="Output"><code>annotations are metadata; nothing runs for them</code></pre>
+
+<p>A use supplies fields by name. Omitted fields take their default; a field with no default is
+required. The parser validates every use: the annotation must exist, every argument must name a field,
+a field cannot be supplied twice, a required field must be present, and every value must be a
+compile-time constant assignable to the field's type. A use may appear before its
+<code>@interface</code> declaration, because the whole module is scanned first.</p>
+
+<h3 id="s18-test">Testing with <code>@Test</code> and <code>std.test</code></h3>
+
+<p><code>@Test</code> marks a top-level function with no parameters and a <code>void</code> (or
+omitted) return type. The function is ordinary code; the annotation only tells the harness to call it.
+<code>oskel --list-tests file.oskl</code> prints the names, one per line, and
+<code>oskelp test [filter]</code> runs one process per function so a panic does not hide its
+siblings.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">@Test
+fn adds(): void {
+  assertEq(2, 1 + 1);
+}
+
+@Test
+fn joins(): void {
+  assertEq(&quot;ab&quot;, &quot;a&quot; + &quot;b&quot;);
+}</code></pre></div><pre class="out" data-label="Output"><code>adds
+joins</code></pre>
+
+<p><code>std.test</code> is the explicit, in-language framework. It needs no annotation processor: a
+file registers cases with <code>test</code>, wraps them in <code>run</code>, and the framework
+catches each failure with <code>pcall</code>, prints a report and exits <code>1</code> when something
+failed. A file that uses <code>run</code> is an ordinary program, so <code>oskelp test</code> runs it
+whole.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">import {
+  run, suite, test, beforeEach, afterEach,
+  assertEqual, assertPanics
+} from std.test;
+
+run(&quot;arithmetic&quot;, () =&gt; {
+  var value = 0;
+
+  beforeEach(() =&gt; { value = 1; });
+  afterEach(() =&gt; { value = 0; });
+
+  test(&quot;adds&quot;, () =&gt; {
+    assertEqual(2, value + 1);
+  });
+
+  test(&quot;division by zero&quot;, () =&gt; {
+    assertPanics(() =&gt; 1 / 0);
+  });
+
+  suite(&quot;nested&quot;, () =&gt; {
+    test(&quot;inherits the parent hooks&quot;, () =&gt; {
+      assertEqual(1, value);
+    });
+  });
+});</code></pre></div><pre class="out" data-label="Output"><code>test arithmetic::adds ... ok
+test arithmetic::division by zero ... ok
+test arithmetic::nested::inherits the parent hooks ... ok
+
+test result: ok. 3 passed; 0 failed</code></pre>
+<table><thead><tr><th>Function</th><th>Purpose</th></tr></thead><tbody><tr><td><code>run(name, body)</code></td><td>Registers the root suite, executes it and reports the result (once per file).</td></tr><tr><td><code>suite(name, body)</code></td><td>A nested suite; inherits the parent hooks.</td></tr><tr><td><code>test(name, body)</code></td><td>A case in the current suite.</td></tr><tr><td><code>beforeAll</code>, <code>afterAll</code></td><td>Run once around the suite and its children.</td></tr><tr><td><code>beforeEach</code>, <code>afterEach</code></td><td>Run around every case in the suite and its descendants.</td></tr><tr><td><code>assertTrue</code>, <code>assertFalse</code>, <code>assertEqual</code>, <code>assertNotEqual</code></td><td>Value checks with both values in the failure message.</td></tr><tr><td><code>assertNil</code>, <code>assertNotNil</code>, <code>assertContains</code>, <code>assertPanics</code></td><td>More checks; <code>assertPanics</code> requires the body to raise.</td></tr><tr><td><code>fail(message)</code></td><td>Fails with a custom message.</td></tr></tbody></table>
+<aside class="note warn"><div class="note-title">Do not mix the two styles</div><p>A file may use <code>@Test</code> functions or the <code>std.test</code> runner, but not both. The order is deterministic: <code>beforeAll</code> runs before the suite's own cases, the parent <code>beforeEach</code> runs before the child one, and child suites run after the parent's own cases.</p></aside>
+</section><section class="chapter" id="s19"><h2><span class="num">19</span>Async and futures</h2>
+
+<p><code>async fn</code> is the <strong>cooperative</strong> layer: a call returns a pending
+<code>Future</code> and enqueues a task on a single-threaded scheduler. <code>await</code> suspends the
+current task until the future settles and yields its payload; the declared return type is the payload
+type. The scheduler and the state-machine splitter are ordinary Oskel over maps, arrays and closures,
+so the VM, <code>oskel build</code> and WebAssembly agree by construction. This is not
+<code>std.thread</code> (section 22), which runs real OS threads.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">async fn fetchName(id: int): string {
+  yield();                       // let other ready tasks run
+  return &quot;user-&quot; + str(id);
+}
+
+async fn greet(id: int): string {
+  let name: string = await fetchName(id);
+  return &quot;hello, &quot; + name;
+}
+
+async fn main(): void {
+  let a = spawn greet(7);
+  let b = spawn greet(8);
+  print(await a);
+  print(await b);
+}
+
+main();</code></pre></div><pre class="out" data-label="Output"><code>hello, user-7
+hello, user-8</code></pre>
+
+<p><code>spawn f()</code> enqueues an async call explicitly; <code>await f()</code> also starts a
+pending future. <code>yield()</code> puts the current task at the back of the ready queue.
+<code>await</code> is valid inside an <code>async fn</code> and at the top level of a program or
+module; it is rejected inside any other function body, including a non-async lambda. A script drains
+its queue before exiting, so <code>async fn main</code> needs no top-level <code>await</code>.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">async fn fetchName(id: int): string {
+  yield();
+  return &quot;user-&quot; + str(id);
+}
+
+let name = await fetchName(7);   // top-level await
+print(name);</code></pre></div><pre class="out" data-label="Output"><code>user-7</code></pre>
+<h3 id="s19-sleep">Cooperative timers and cancellation</h3>
+
+<p><code>sleep(ms)</code> is an <code>async fn</code>, not a blocking call: it publishes a deadline
+and yields, so the other ready tasks keep running. The drain loop parks the whole process in the
+host's wait hook until the earliest deadline, so a sleeping task costs no CPU. <code>cancel(f)</code>
+(or <code>f.cancel()</code>) retires a task and reports whether it was still pending; a cancelled
+future settles with <code>error("async task cancelled")</code>.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">async fn slow(): int {
+  await sleep(50);
+  return 1;
+}
+
+async fn main(): void {
+  let f = slow();
+  print(f.cancel());          // true: it had not started
+  print(cancel(f));           // false: it is settled
+  print(isError(await f));    // true
+  print((await f).message);   // async task cancelled
+  print(type(f));             // Future
+}
+
+main();</code></pre></div><pre class="out" data-label="Output"><code>true
+false
+true
+async task cancelled
+Future</code></pre>
+<h3 id="s19-combinators">Chaining and combinators</h3>
+
+<p><code>future.then(cb)</code> returns a future for the callback's result, propagating an error value
+without calling <code>cb</code>. <code>future.catch(cb)</code> is the recovery path.
+<code>joinAll(futures)</code> awaits every future in order and returns an array of results;
+<code>race(futures)</code> returns the first settled value. An async lambda is its own async context,
+so <code>await</code>, <code>spawn</code> and <code>yield</code> work inside it.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">async fn inc(x: int): int {
+  await sleep(1);
+  return x + 1;
+}
+
+async fn main(): void {
+  let value = inc(1).then((v) =&gt; v * 2).then((v) =&gt; v + 1);
+  print(await value);
+
+  let both = await joinAll([inc(1), inc(2)]);
+  print(both);
+
+  let first = await race([inc(5), inc(6)]);
+  print(first);
+}
+
+main();</code></pre></div><pre class="out" data-label="Output"><code>5
+[2, 3]
+6</code></pre>
+<div class="example"><pre class="code"><code class="language-oskel">let twice = async (x: int) =&gt; {
+  await sleep(1);
+  return x * 2;
+};
+print(await twice(21));</code></pre></div><pre class="out" data-label="Output"><code>42</code></pre>
+<p>A method may also be declared <code>async</code>: calling it returns a <code>Future</code>, and <code>await obj.m()</code> reads the payload. A replacement method must keep the method's async-ness.</p>
+<aside class="note tip"><div class="note-title">A <code>Future</code> is opaque to the type checker</div><p><code>let f: Future = fetchName(1);</code> is valid, and the same future may be awaited more than once. Indexing, slicing, iterating or reading a member on a <code>Future</code>-typed value is a compile error; only <code>await</code> reads the payload. At run time a future is a class-tagged map (<code>type(f) == "Future"</code>) with private <code>$</code>-prefixed fields, so an <code>any</code>-erased future cannot index it.</p></aside>
+</section><section class="chapter" id="s20"><h2><span class="num">20</span>The standard library</h2>
+
+<p>The standard library ships as Oskel modules under <code>std/</code>. Most are written in plain Oskel
+over the portable primitive surface, so they behave identically on the VM, in a compiled binary and
+on WebAssembly. Modules under <code>std.internal/</code> are implementation details of a public module
+(SDL3, Skia, sockets); import the public module instead.</p>
+
+<table><thead><tr><th>Area</th><th>Modules</th></tr></thead><tbody><tr><td>Core</td><td><code>std.math</code>, <code>std.collections</code>, <code>std.strings</code>, <code>std.bytes</code>, <code>std.hash</code>, <code>std.uuid</code>, <code>std.semver</code>, <code>std.stats</code>, <code>std.rand</code>, <code>std.decimal</code></td></tr><tr><td>Data formats</td><td><code>std.json</code>, <code>std.toml</code>, <code>std.ini</code>, <code>std.csv</code>, <code>std.regex</code>, <code>std.glob</code></td></tr><tr><td>Paths and time</td><td><code>std.path</code>, <code>std.datetime</code></td></tr><tr><td>I/O and system</td><td><code>std.io</code>, <code>std.fs</code>, <code>std.os</code>, <code>std.cli</code>, <code>std.terminal</code>, <code>std.log</code></td></tr><tr><td>Systems</td><td><code>std.mem</code>, <code>std.ffi</code>, <code>std.clib</code>, <code>std.thread</code></td></tr><tr><td>Network and web</td><td><code>std.net</code>, <code>std.url</code>, <code>std.http</code>, <code>std.http.client</code></td></tr><tr><td>Data stores</td><td><code>std.sql</code>, <code>std.sqlite</code>, <code>std.database</code> (drivers: <code>std.database.sqlite</code>, <code>std.database.postgres</code>)</td></tr><tr><td>UI</td><td><code>std.ui</code>, <code>std.ui.window</code></td></tr><tr><td>Testing</td><td><code>std.test</code></td></tr></tbody></table>
+<h3 id="s20-math"><code>std.math</code> and the math builtins</h3>
+
+<p>Some math functions are host builtins and always in scope: <code>floor</code>, <code>ceil</code>,
+<code>round</code>, <code>sqrt</code>, <code>pow</code>, <code>sin</code>, <code>cos</code>,
+<code>tan</code>, <code>log</code> and <code>exp</code>. <code>abs</code>, <code>min</code>,
+<code>max</code>, <code>clamp</code> and the constants <code>PI</code> and <code>E</code> live in
+<code>std.math</code> and must be imported.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">import std.math.*;
+
+print(abs(-7), min(3, 1, 2), max(3, 1, 2), clamp(15, 0, 10));
+print(sqrt(81), pow(2, 5), floor(3.7), ceil(3.2), round(2.5));
+print(PI);</code></pre></div><pre class="out" data-label="Output"><code>7 1 3 10
+9 32 3 4 3
+3.141592653589793</code></pre>
+<h3 id="s20-collections"><code>std.collections</code></h3>
+
+<p>The free functions take a <strong>new</strong> array or map and never mutate the input, so they
+chain freely and avoid the per-call closure a method value can allocate on some backends. The array
+methods (<code>xs.map</code>, <code>xs.filter</code>, ...) remain the shorter form.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">import std.collections.*;
+
+let nums = [5, 3, 8, 1, 9, 2, 8, 1];
+print(filter(nums, x =&gt; x &gt; 4));
+print(fold(nums, (acc, x) =&gt; acc + x, 0));
+print(sort(nums));
+print(unique(nums));
+print(groupBy(nums, x =&gt; x % 3));
+print(take(sortBy(nums, (a, b) =&gt; a &gt; b), 3));
+print(zip([&quot;a&quot;, &quot;b&quot;], [1, 2]));
+print(chunk(nums, 3));</code></pre></div><pre class="out" data-label="Output"><code>[5, 8, 9, 8]
+37
+[1, 1, 2, 3, 5, 8, 8, 9]
+[5, 3, 8, 1, 9, 2]
+{&quot;2&quot;: [5, 8, 2, 8], &quot;0&quot;: [3, 9], &quot;1&quot;: [1, 1]}
+[9, 8, 8]
+[[&quot;a&quot;, 1], [&quot;b&quot;, 2]]
+[[5, 3, 8], [1, 9, 2], [8, 1]]</code></pre>
+<h3 id="s20-strings"><code>std.strings</code></h3>
+
+<p><code>std.strings</code> adds helpers the string methods do not express: word splitting, blank
+tests, occurrence counting, padding, truncation, affix stripping, capitalization and common
+prefix/suffix. Every length and index is a code-point count.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">import std.collections.*;
+import std.strings.*;
+
+let lines = [&quot;  a long line that needs shortening  &quot;, &quot;  short  &quot;];
+print(map(lines, l =&gt; truncate(l.trim(), 12, &quot;...&quot;)));
+print(words(&quot;  one two   three &quot;));
+print(capitalize(&quot;oskel&quot;), title(&quot;hello world&quot;));
+print(padBoth(&quot;ab&quot;, 5, &quot; &quot;), countOf(&quot;aaaa&quot;, &quot;aa&quot;));</code></pre></div><pre class="out" data-label="Output"><code>[&quot;a long li...&quot;, &quot;short&quot;]
+[&quot;one&quot;, &quot;two&quot;, &quot;three&quot;]
+Oskel Hello World
+ ab   2</code></pre>
+<h3 id="s20-json"><code>std.json</code></h3>
+
+<p>JSON maps onto Oskel's own values: <code>null</code> is <code>nil</code>, an object is a
+<code>map</code>, an array is an <code>array</code>, and a number is an <code>int</code> when it is an
+integer in the 64-bit range and a <code>double</code> otherwise. <code>parse</code> raises on a
+malformed document; <code>tryParse</code> answers <code>{ok, value, error}</code>. The module also
+implements JSON Pointer (RFC 6901) and JSON Patch (RFC 6902), and every patch function is pure.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">import std.json.*;
+
+let doc = {&quot;name&quot;: &quot;Ada&quot;, &quot;age&quot;: 36, &quot;tags&quot;: [&quot;a&quot;, &quot;b&quot;]};
+let text = stringify(doc);
+print(text);
+print(parse(text).age);
+print(stringify([1, 2], 2));
+print(isValid(&quot;{bad}&quot;));
+
+let d2 = parse(&quot;{\&quot;a\&quot;: {\&quot;b\&quot;: [10, 20]}}&quot;);
+print(pointer(d2, &quot;/a/b/1&quot;), hasPointer(d2, &quot;/a/b/2&quot;));</code></pre></div><pre class="out" data-label="Output"><code>{&quot;name&quot;:&quot;Ada&quot;,&quot;age&quot;:36,&quot;tags&quot;:[&quot;a&quot;,&quot;b&quot;]}
+36
+[
+  1,
+  2
+]
+false
+20 false</code></pre>
+<h3 id="s20-datetime"><code>std.datetime</code></h3>
+
+<p><code>std.datetime</code> works with civil dates and wall-clock times. A <code>Date</code> or
+<code>DateTime</code> is an ordinary map, so it prints as a map and compares by value. The UTC offset
+is <strong>data</strong>, not a timezone rule: the module never consults a timezone database, so a
+value is the same on every machine.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">import std.datetime.*;
+
+let d = date(2024, 2, 29);
+print(iso(d), daysInMonth(2024, 2), toDays(d));
+print(iso(addDays(d, 1)), weekdayName(d));
+
+let dt = datetime(2024, 1, 2, 3, 4, 5, -300);
+print(iso(dt), toEpoch(dt));
+print(iso(fromEpoch(0)));
+print(format(dt, &quot;%Y-%m-%d %A&quot;));</code></pre></div><pre class="out" data-label="Output"><code>2024-02-29 29 19782
+2024-03-01 Thursday
+2024-01-02T03:04:05-05:00 1704182645
+1970-01-01T00:00:00Z
+2024-01-02 Tuesday</code></pre>
+<h3 id="s20-path"><code>std.path</code></h3>
+
+<p>A path is an ordinary string, not a new type, so a result feeds the file builtins directly. The
+separator is <code>/</code> on every platform and a <code>\</code> is folded on the way in, so the
+module is deterministic across Linux, macOS and Windows.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">import std.path.*;
+
+print(join(&quot;a&quot;, &quot;b&quot;, &quot;c&quot;));
+print(join(&quot;/&quot;, &quot;usr&quot;, &quot;local&quot;, &quot;bin&quot;));
+print(basename(&quot;/a/b/c.txt&quot;), dirname(&quot;/a/b/c.txt&quot;));
+print(extension(&quot;a.tar.gz&quot;), stem(&quot;/a/b/c.txt&quot;));
+print(split(&quot;/a/b&quot;));
+print(normalize(&quot;/a/./b/../c&quot;), relative(&quot;/a&quot;, &quot;/a/b/c&quot;));</code></pre></div><pre class="out" data-label="Output"><code>a/b/c
+/usr/local/bin
+c.txt /a/b
+.gz c
+[&quot;/&quot;, &quot;a&quot;, &quot;b&quot;]
+/a/c b/c</code></pre>
+<h3 id="s20-regex"><code>std.regex</code></h3>
+
+<p><code>std.regex</code> is a pure-Oskel backtracking engine. A compiled pattern is an ordinary map,
+so the module adds no runtime type. It supports the portable core: literals, classes, <code>\d</code>
+/ <code>\w</code> / <code>\s</code>, anchors, word boundaries, groups (named too), backreferences,
+alternation and greedy/lazy quantifiers. Lookaround and inline flag groups are not implemented; flags
+<code>i</code>, <code>m</code> and <code>s</code> are passed to <code>compileWith</code>.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">import std.regex.*;
+
+print(test(&quot;^\\w+$&quot;, &quot;oskel&quot;));
+let m = find(&quot;(?&lt;word&gt;\\w+)-(\\d+)&quot;, &quot;id-42&quot;);
+print(m.text, m.named.word.text, m.groups[1].text);
+print(replaceAll(&quot;\\s+&quot;, &quot;a  b\tc&quot;, &quot; &quot;));
+print(split(&quot;,+&quot;, &quot;a,,b,&quot;));</code></pre></div><pre class="out" data-label="Output"><code>true
+id-42 id 42
+a b c
+[&quot;a&quot;, &quot;b&quot;, &quot;&quot;]</code></pre>
+<h3 id="s20-io"><code>std.io</code></h3>
+
+<p><code>std.io</code> is <strong>in-memory text streams</strong>, not file I/O:
+<code>StringReader</code> walks a string by code point and <code>StringWriter</code> accumulates text.
+Both are ordinary classes, and the module also provides <code>splitLines</code>/<code>joinLines</code>.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">import std.io.*;
+
+let text = &quot;alpha\r\nbeta\ngamma\n&quot;;
+print(splitLines(text));
+print(joinLines([&quot;a&quot;, &quot;b&quot;]));
+
+let r = StringReader(text);
+print(r.readLine());
+print(r.readLine());
+print(r.eof());
+print(repr(r.readAll()));
+
+let w = StringWriter();
+w.write(&quot;a&quot;).write(&quot;b&quot;).writeln(&quot;c&quot;);
+print(repr(w.toString()), w.size());</code></pre></div><pre class="out" data-label="Output"><code>[&quot;alpha&quot;, &quot;beta&quot;, &quot;gamma&quot;]
+a
+b
+alpha
+beta
+false
+&quot;gamma\n&quot;
+&quot;abc\n&quot; 4</code></pre>
+<h3 id="s20-fs"><code>std.fs</code></h3>
+
+<p><code>std.fs</code> is the disk counterpart. The streaming half is deliberately small and works on
+both engines: <code>open</code>/<code>File</code>, <code>readText</code>, <code>writeText</code>,
+<code>appendText</code>, <code>copyFile</code>, <code>readLines</code>, <code>writeLines</code>,
+<code>exists</code>. The directory half lives in <code>std.fs.dir</code> (<code>listDir</code>,
+<code>walk</code>, <code>makePath</code>, <code>removeTree</code>, <code>stat</code>, ...). Use
+<code>defer</code> so a <code>panic</code> still closes a handle.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">import std.fs;
+
+fn main(): void {
+  std.fs.writeText(&quot;notes.txt&quot;, &quot;one\n&quot;);
+  std.fs.appendText(&quot;notes.txt&quot;, &quot;two\n&quot;);
+
+  let file = std.fs.open(&quot;notes.txt&quot;, &quot;r&quot;);
+  defer { file.close(); }
+  print(file.readLine());
+  print(file.size());
+  print(std.fs.readLines(&quot;notes.txt&quot;));
+}
+main();</code></pre></div><pre class="out" data-label="Output"><code>one
+8
+[&quot;one&quot;, &quot;two&quot;]</code></pre>
+<h3 id="s20-log"><code>std.log</code></h3>
+
+<p><code>std.log</code> builds a leveled logger as a map of closures over a small mutable state. A
+record below the level is dropped before the message producer runs, the clock is read or an appender
+is called. Passing <code>clock</code> and <code>sink</code> makes a test deterministic.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">import std.log.*;
+
+let lines = [];
+let logger = create({
+  name: &quot;app&quot;,
+  level: &quot;info&quot;,
+  clock: () =&gt; 1700000000,
+  sink: (rec) =&gt; { lines.push(format(rec)); },
+});
+logger.info(&quot;started&quot;);
+logger.warn(&quot;slow request&quot;, {ms: 120, path: &quot;/a&quot;});
+let db = logger.child(&quot;db&quot;);
+db.error(&quot;failed&quot;, {code: 500});
+for line in lines { print(line); }</code></pre></div><pre class="out" data-label="Output"><code>22:13:20.000 [main] INFO  app - started
+22:13:20.000 [main] WARN  app - slow request ms=120 path=/a
+22:13:20.000 [main] ERROR app.db - failed code=500</code></pre>
+<h3 id="s20-net">Network text and HTTP</h3>
+
+<p><code>std.net</code> is the network <strong>text</strong> surface: an IPv4 address is an
+<code>int</code>, an IPv6 address is eight groups, and CIDR, <code>host:port</code> and the default
+port table are plain functions. It opens no socket, so it runs on every engine.
+<code>std.url</code> owns RFC 3986 on top of it, and <code>std.http</code> builds and parses HTTP/1.1
+messages. The transport is the separate, hosted-only <code>std.http.client</code>.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">import std.url.*;
+
+let u = parse(&quot;https://ada:secret@example.com:8443/a/b?q=1&amp;x=2#top&quot;);
+print(u.scheme, u.user, u.host, u.port, u.path);
+print(format(u));
+print(parseQueryMap(u.query));
+print(resolve(&quot;https://example.com/a/b&quot;, &quot;../c&quot;));
+print(origin(&quot;https://example.com:8443/a&quot;), isAbsolute(&quot;/a/b&quot;));</code></pre></div><pre class="out" data-label="Output"><code>https ada example.com 8443 /a/b
+https://ada:secret@example.com:8443/a/b?q=1&amp;x=2#top
+{&quot;q&quot;: &quot;1&quot;, &quot;x&quot;: &quot;2&quot;}
+https://example.com/c
+https://example.com:8443 false</code></pre>
+<div class="example"><pre class="code"><code class="language-oskel">import std.net.*;
+
+print(isIPv4(&quot;192.168.1.1&quot;), parseIPv4(&quot;192.168.1.1&quot;), formatIPv4(3232235777));
+print(isIPv6(&quot;::1&quot;), splitHostPort(&quot;example.com:8080&quot;));
+print(joinHostPort(&quot;::1&quot;, 80), defaultPort(&quot;https&quot;));</code></pre></div><pre class="out" data-label="Output"><code>true 3232235777 192.168.1.1
+true {&quot;host&quot;: &quot;example.com&quot;, &quot;port&quot;: 8080}
+[::1]:80 443</code></pre>
+<div class="example"><pre class="code"><code class="language-oskel">import std.http.*;
+
+let req = Request(&quot;GET&quot;, &quot;https://example.com/a?b=1&quot;);
+req.setHeader(&quot;Accept&quot;, &quot;text/plain&quot;);
+print(req.text());
+
+let res = Response(200, &quot;hi&quot;);
+res.setHeader(&quot;Content-Type&quot;, &quot;text/plain&quot;);
+print(res.text());</code></pre></div><pre class="out" data-label="Output"><code>GET /a?b=1 HTTP/1.1
+Host: example.com
+Accept: text/plain
+
+
+HTTP/1.1 200 OK
+Content-Type: text/plain
+Content-Length: 2
+
+hi</code></pre>
+<aside class="note warn"><div class="note-title">HTTP without a socket, and no TLS</div><p><code>std.http</code> is the message layer only: it builds, parses and serializes the text of a request or a response, and it never opens a connection. The transport lives in <code>std.http.client</code>, which imports <code>std.internal.net</code> and therefore needs a hosted image; it frames a reply with <code>Connection: close</code> and supports <code>http</code> only. TLS is out of scope (BACKLOG §6 item 40).</p></aside>
+<h3 id="s20-ui">Declarative UI</h3>
+
+<p><code>std.ui</code> is a widget tree over ordinary maps: <code>Window</code>, <code>Column</code>,
+<code>Row</code>, <code>Padding</code>, <code>Text</code>, <code>Button</code>,
+<code>Checkbox</code>, <code>TextField</code>, <code>Scroll</code> and <code>Image</code> construct
+maps, <code>layout</code> attaches a frame and <code>commands</code> returns a display list
+(<code>rect</code>, <code>text</code>, <code>focus</code>, <code>image</code>, <code>clip</code>).
+It is pure Oskel and headless, so a test can assert the display list without a window; only
+<code>std.ui.window</code> pulls in SDL3 and Skia.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">import std.ui as ui;
+
+let root = ui.Window(&quot;Demo&quot;, 320, 200, ui.Column(8, [
+  ui.Text(&quot;Hello&quot;, 24),
+  ui.Button(&quot;OK&quot;, () =&gt; print(&quot;clicked&quot;)),
+]));
+
+ui.layout(root, 320, 200);
+for cmd in ui.commands(root) {
+  print(cmd.kind);
+}</code></pre></div><pre class="out" data-label="Output"><code>rect
+text
+rect
+text</code></pre>
+</section><section class="chapter" id="s21"><h2><span class="num">21</span>FFI and systems programming</h2>
+
+<p>Oskel reaches C through <code>extern "C"</code> declarations. Three spellings compile to the same
+thing: a block with an explicit ABI, a single-line <code>extern fn</code> (implicit <code>"C"</code>),
+and a single-line <code>extern "C" fn</code>. Each entry is a bodyless <code>fn ...;</code>, and the
+declaration emits no bytecode of its own.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">extern &quot;C&quot; {
+  fn strlen(s: cstring): size_t;
+  fn sqrt(x: double): double;
+  fn free(p: ptr): void;
+}
+
+extern fn abs(x: int): int;              // implicit &quot;C&quot;
+extern &quot;C&quot; fn pow(base: double, exp: double): double;</code></pre></div>
+
+<p>The FFI vocabulary adds pointers and fixed-width integers to the type names: <code>ptr</code>
+(<code>void *</code>), <code>cstring</code> (<code>const char *</code>), <code>int8</code> …
+<code>int64</code>, <code>uint8</code> … <code>uint64</code>, <code>uint</code>, <code>size_t</code>,
+and <code>fn(P...): R</code> for a C callback. A <code>ptr</code>/<code>cstring</code> is an opaque
+handle, never a machine address the program can dereference. A Oskel <code>string</code> is a valid
+<code>cstring</code> argument: the engine copies it into a NUL-terminated buffer, so C writing through
+the pointer cannot mutate the Oskel string. A <code>string</code> is not a valid return type; a C
+function that returns text returns a <code>cstring</code>.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">extern &quot;C&quot; {
+  fn strlen(s: cstring): size_t;
+}
+
+print(strlen(&quot;hello&quot;));
+
+let buf = buffer(4);
+storeByte(buf, 0, 65);
+print(loadByte(buf, 0), byteLen(buf));
+free(buf);
+
+native fn sqrt(x: double): double;
+print(sqrt(9.0));</code></pre></div><pre class="out" data-label="Output"><code>5
+65 4
+3</code></pre>
+
+<p>A <code>native fn</code> is the typed way to name a host-provided function, such as a builtin; it
+is bodyless and binds the name at run time. A <code>struct</code> of scalar fields can cross by value,
+and a parameter typed <code>fn(...): R</code> is a C callback whose Oskel function C can call. A
+trailing bare <code>...</code> declares a C variadic.</p>
+
+<aside class="note warn"><div class="note-title">FFI under <code>oskel build</code> is hosted-only</div><p><code>oskel build</code> resolves an <code>extern "C"</code> symbol only in <code>--mode hosted</code>, where the image is linked against the host C library. The default freestanding image has no host to resolve a symbol against, so it reports the symbol and exits 65 instead of emitting a broken binary. The development VM resolves through <code>Platform::lookupSymbol</code> and runs the same program either way. A third-party library is named with <code>--link-lib</code> (for example <code>--link-lib SDL3</code>).</p></aside>
+<h3 id="s21-asm"><code>asm fn</code>: inline assembly</h3>
+
+<p><code>asm fn</code> declares a native binding whose body is x86-64 assembly written in Oskel source,
+with no macro layer. It is module-level metadata and a <strong>native-only</strong> escape hatch: the VM
+binds a trap, and the WebAssembly backend rejects a used declaration. The compiler emits the prologue
+and epilogue, so a body must not <code>ret</code> or <code>leave</code>, nor write
+<code>rbp</code>/<code>rsp</code>.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">asm fn add(a: int64, b: int64): int64 {
+  mov rax, rdi;
+  add rax, rsi;
+}
+
+asm fn waitReady(): void {
+  mov dx, 0x3FD;
+@poll:
+  in al, dx;
+  test al, 0x20;
+  jz @poll;
+}</code></pre></div>
+
+<p>Arguments follow the System V registers on every target (a Win64 build remaps them before the body
+runs): integer and pointer arguments in <code>rdi</code>, <code>rsi</code>, <code>rdx</code>,
+<code>rcx</code>, <code>r8</code>, <code>r9</code>; <code>float</code>/<code>double</code> arguments
+in <code>xmm0</code>, <code>xmm1</code>, ...; an integer result in <code>rax</code> and a floating
+result in <code>xmm0</code>. The supported surface covers the GPRs and sub-registers, scalar SSE
+double operations, memory operands with an index and scale, labels and the <code>jcc</code> family,
+<code>syscall</code>, port I/O and <code>cpuid</code>/<code>rdtsc</code>. A struct or callback
+parameter and a C variadic are rejected.</p>
+
+<h3 id="s21-mem"><code>std.mem</code>: safe buffers</h3>
+
+<p><code>std.mem</code> is a library layer over the pointer builtins, not a new language type.
+<code>Buffer</code> owns a <code>buffer(n)</code> handle, <code>Span</code> is a non-owning view
+returned by <code>Buffer.slice</code>, and <code>Reader</code>/<code>Writer</code> are cursors over any
+<code>ByteView</code>. The typed accessors use an explicit endianness suffix
+(<code>u16LE</code>, <code>u32BE</code>, <code>setI64LE</code>, <code>f64LE</code>, ...), so the host
+byte order never leaks into the representation.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">import std.mem.*;
+
+let b = Buffer(8);
+b.setU32LE(0, 3735928559);
+print(b.u32LE(0), b.length());
+
+let s = b.slice(0, 4);
+print(s.u32LE(0));
+
+let r = Reader(b);
+print(r.readU32LE(), r.remaining());
+b.close();</code></pre></div><pre class="out" data-label="Output"><code>3735928559 8
+3735928559
+3735928559 4</code></pre>
+<h3 id="s21-dyn">Dynamic FFI: <code>std.ffi</code></h3>
+
+<p><code>std.ffi</code> is the named layer over <code>dlopen</code>/<code>dlsym</code>/<code>cfn</code>:
+<code>process</code>, <code>open</code>, <code>openOrNil</code>, <code>has</code>,
+<code>symbol</code>, <code>symbolOrNil</code>, <code>bind</code>, <code>bindNamed</code> and
+<code>resolve</code>. The signature is the same C prototype an <code>extern "C"</code> declaration
+spells, so a dynamic call is not a second, weaker ABI. A library is never unloaded: a bound function
+keeps its code mapped for the life of the process.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">import std.ffi;
+
+let libc = std.ffi.process();
+let strlen = std.ffi.resolve(libc, &quot;strlen&quot;, &quot;size_t(cstring)&quot;);
+print(strlen(&quot;hello&quot;));
+
+print(std.ffi.has(libc, &quot;strlen&quot;), std.ffi.has(libc, &quot;no_such_symbol_xyz&quot;));</code></pre></div><pre class="out" data-label="Output"><code>5
+true false</code></pre>
+<aside class="note warn"><div class="note-title">Dynamic FFI is hosted-only</div><p>A hosted native image backs all three builtins, so <code>open</code>, <code>symbol</code>, <code>has</code>, <code>bind</code> and <code>resolve</code> work in <code>oskel build --mode hosted</code> on Linux, macOS x86-64 and Windows. A freestanding image and WebAssembly refuse them, because their C symbols are link-time relocations — exactly what an <code>extern "C"</code> block produces. <code>openOrNil</code>, <code>symbolOrNil</code> and <code>has</code> answer <code>nil</code>/<code>false</code> instead of raising, so a version probe costs no <code>pcall</code>.</p></aside>
+<h3 id="s21-clib"><code>std.clib</code>: the C error surface</h3>
+
+<p><code>errno</code> is a macro, not a symbol, and its accessor has a different name on every C
+library. The <code>cErrno()</code>/<code>cSetErrno(n)</code> builtins are the compiler's answer: the
+VM reads and writes the slot in process, and the AOT backend calls the accessor the target's C library
+names. <code>std.clib</code> is a thin wrapper over the pair.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">import std.clib;
+
+cSetErrno(2);
+print(cErrno());</code></pre></div><pre class="out" data-label="Output"><code>2</code></pre>
+</section><section class="chapter" id="s22"><h2><span class="num">22</span>Real threads</h2>
+
+<p><code>std.thread</code> is the <strong>real-thread</strong> layer: a <code>Thread</code> is an OS
+thread, two workers can execute at the same time, and they share the program's heap and global table,
+like Java threads share the JVM heap. There is no global interpreter lock. This is not
+<code>async fn</code> (section 19), whose tasks are cooperative and run on one thread.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">import std.thread;
+
+let counter = { n: 0 };
+let mutex = thread.Mutex();
+
+let workers = [];
+var i = 0;
+while (i &lt; 4) {
+  workers.push(thread.start(() =&gt; {
+    mutex.with(() =&gt; {
+      counter.n = counter.n + 1;
+    });
+    return counter.n;
+  }));
+  i = i + 1;
+}
+thread.scope(workers);
+print(counter.n);</code></pre></div><pre class="out" data-label="Output"><code>4</code></pre>
+<table><thead><tr><th>API</th><th>Meaning</th></tr></thead><tbody><tr><td><code>thread.start(body)</code>, <code>startWith(body, args)</code></td><td>Starts <code>body</code> on a new OS thread; returns a <code>Thread</code>.</td></tr><tr><td><code>Thread.id()</code>, <code>isAlive()</code>, <code>join()</code></td><td>Identifier, liveness, and blocking join (a second join returns an error).</td></tr><tr><td><code>thread.currentId()</code>, <code>yieldNow()</code>, <code>pause(ms)</code></td><td>Calling thread's id, CPU yield, sleep.</td></tr><tr><td><code>thread.Mutex()</code></td><td>Non-reentrant mutex: <code>lock</code>, <code>unlock</code>, <code>with(body)</code> (unlocks even on a raise).</td></tr><tr><td><code>thread.Channel(capacity)</code></td><td>FIFO queue; <code>0</code> is unbounded, a positive capacity blocks <code>send</code> while full. <code>send</code>, <code>receive</code>, <code>close</code>.</td></tr><tr><td><code>thread.Atomic(value)</code></td><td>Mutex-backed shared value: <code>load</code>, <code>store</code>, <code>exchange</code>, <code>compareExchange</code>, <code>add</code>, <code>sub</code>, <code>increment</code>, <code>decrement</code>.</td></tr><tr><td><code>thread.Condition()</code></td><td>Condition variable over a mutex: <code>wait(lock)</code>, <code>signal()</code>, <code>broadcast()</code>.</td></tr><tr><td><code>thread.RwLock()</code></td><td>Readers-writer lock: <code>readLock</code>/<code>readUnlock</code>, <code>writeLock</code>/<code>writeUnlock</code>, <code>withRead</code>/<code>withWrite</code>.</td></tr><tr><td><code>thread.scope(threads)</code></td><td>Joins every thread when the block exits, including through a raised error.</td></tr></tbody></table>
+<div class="example"><pre class="code"><code class="language-oskel">import std.thread;
+
+let ch = thread.Channel(1);
+let producer = thread.start(() =&gt; {
+  ch.send(&quot;a&quot;);
+  ch.send(&quot;b&quot;);
+  ch.close();
+  return nil;
+});
+
+print(ch.receive(), ch.receive());
+print(isError(ch.receive()));   // the channel is closed and drained
+thread.scope([producer]);</code></pre></div><pre class="out" data-label="Output"><code>a b
+true</code></pre>
+<aside class="note warn"><div class="note-title">Threads need synchronization and a hosted image</div><p>A worker may read and write any captured local, global, array or map, but an unsynchronized write from two workers is a data race and a program error, exactly as in Java. <code>Mutex</code>, <code>Channel</code>, <code>Atomic</code>, <code>Condition</code> and <code>RwLock</code> are the synchronization points; <code>Atomic</code> is mutex-backed rather than lock-free. The whole surface exists in a <strong>hosted</strong> AOT image; freestanding and WebAssembly reject <code>std.thread</code> with a dedicated message and exit 65. A worker must not join itself, and a <code>Mutex</code> is not recursive.</p></aside>
+</section><section class="chapter" id="s23"><h2><span class="num">23</span>Building and shipping</h2>
+
+<p><code>oskel build</code> runs the whole AOT pipeline — lex, parse, compile to bytecode, lower to
+machine code, wrap in an executable. The mode is a deployment choice on the command line, never syntax
+in the source:</p>
+
+<div class="example"><pre class="code"><code class="language-bash">oskel build app.oskl                       # freestanding (default on Linux/Windows)
+oskel build app.oskl --mode hosted         # links libc; required for FFI
+oskel build app.oskl -o app                # choose the output path
+oskel build app.oskl --target x86_64-windows-win64 -o app.exe
+oskel build app.oskl --target wasm32-freestanding-wasm -o app.wasm</code></pre></div>
+
+<p>The freestanding image carries its own runtime and talks to the kernel directly: no libc, no
+<code>libstdc++</code>, no dynamic loader. The hosted image links the host C library, which is what
+makes an <code>extern "C"</code> symbol resolve. Targets are
+<code>x86_64-linux-sysv</code>, <code>x86_64-windows-win64</code>,
+<code>x86_64-macos-sysv</code>, the bare-metal <code>x86_64-freestanding-sysv</code> and
+<code>wasm32-freestanding-wasm</code>, with short aliases (<code>linux-x64</code>,
+<code>windows-x64</code>, <code>macos-x64</code>, <code>baremetal-x64</code>, <code>wasm32</code>). An
+unsupported target/mode pair is reported, never emitted.</p>
+
+<div class="example"><pre class="code"><code class="language-bash">$ oskel build src/buildme.oskl -o buildme
+$ ./buildme
+built by oskel
+$ ldd buildme
+        not a dynamic executable</code></pre></div>
+
+<p>A compiled binary supports the standard-library builtins that need no libm, variadic functions,
+<code>pcall</code>, error values, the collection methods and the portable standard library. A runtime
+error in an image names the source position (<code>oskel: FILE:LINE:COL: message</code>), quotes the
+failing line with the VM's caret when <code>--source-snippet</code> is on, and prints the same bounded
+stack trace, so a failure is locatable without a debugger. <code>--no-source-positions</code> drops
+the position, the trace and the snippet and reproduces the historical freestanding image byte for
+byte.</p>
+
+<h3 id="s23-hosted">Hosted builds and FFI</h3>
+<div class="example"><pre class="code"><code class="language-bash">$ oskel build src/ffi.oskl --mode hosted -o ffi_bin
+$ ./ffi_bin
+5
+65 4
+3
+$ ldd ffi_bin | head -2
+        linux-vdso.so.1 (0x00007ffcb1319000)
+        libc.so.6 =&gt; /usr/lib/x86_64-linux-gnu/libc.so.6 (0x00007b93727b8000)</code></pre></div>
+
+<p><code>--link-lib &lt;name&gt;</code> adds a third-party library to the hosted link as
+<code>-l&lt;name&gt;</code>; <code>-L</code>/<code>--library-path</code> says where to find it. A
+program that imports <code>std.ui</code> does not need either: the compiler records the requirement and
+adds the bundled SDL3 and Skia shim itself.</p>
+
+<h3 id="s23-oskelc"><code>oskelc</code>, <code>.oskc</code> and <code>oskelld</code></h3>
+
+<p><code>oskelc</code> is the same compiler without the interpreter. Both entry points call the same
+pipeline, so the emitted image is byte for byte identical. It also writes and consumes the
+<code>.oskc</code> bytecode image and can emit a relocatable object for the project's own linker.</p>
+
+<div class="example"><pre class="code"><code class="language-bash">oskelc app.oskl -o app                     # freestanding (default)
+oskelc app.oskl --mode hosted -o app       # links libc (FFI)
+oskelc app.oskl -c -o app.oskc             # compile to bytecode
+oskelc app.oskc -o app                     # lower the image to a binary
+
+oskel build app.oskl --mode hosted --emit-object -o app.o
+oskelld app.o -o app                       # close the object with the own linker
+oskelld -r a.o b.o -o combined.o           # combine relocatable objects</code></pre></div>
+
+<p><code>--linker host</code> (the default) closes a hosted image with <code>$CC</code>;
+<code>--linker own</code> uses the project's linker, which is opt-in on
+<code>x86_64-linux-sysv</code>, <code>x86_64-windows-win64</code> and
+<code>x86_64-macos-sysv</code>. The own linker emits a non-PIE <code>ET_EXEC</code> at
+<code>0x400000</code> on Linux, a non-PIE PE32+ image on Windows and a signed Mach-O executable on
+macOS. Determinism is a test: two builds are byte-identical.</p>
+
+<h3 id="s23-oskelp"><code>oskelp</code>: projects and packages</h3>
+
+<p><code>oskelp</code> is the project and package manager, implemented in Oskel. It drives
+<code>oskel</code>/<code>oskelc</code> as child processes and links no engine code. A new project has a
+manifest, a package source tree and a test file:</p>
+
+<div class="example"><pre class="code"><code class="language-bash">$ oskelp new demo --vcs none
+created demo (package demo)
+
+demo/
+  oskel.toml
+  src/demo/main.oskl
+  src/demo/greeting.oskl
+  tests/smoke.oskl</code></pre></div>
+<div class="example"><pre class="code"><code class="language-toml">[package]
+name = &quot;demo&quot;
+version = &quot;0.1.0&quot;
+entry = &quot;src/demo/main.oskl&quot;
+
+[dependencies]</code></pre></div>
+<div class="example"><pre class="code"><code class="language-bash">$ cd demo
+$ oskelp run
+Hello, world!
+$ oskelp test
+test tests/smoke.oskl::greets ... ok
+
+test result: ok. 1 passed; 0 failed
+$ oskelp build
+built target/demo
+$ oskelp build
+up to date target/demo</code></pre></div>
+
+<p>A module inside a package is imported as <code>&lt;package&gt;.&lt;module&gt;</code>, so
+<code>main.oskl</code> writes <code>import { message } from demo.greeting;</code>. The package manager
+generates <code>oskel.lock</code>, <code>target/</code> and <code>.oskel/deps/</code>; the last two
+belong in <code>.gitignore</code>, while <code>oskel.lock</code> is committed.</p>
+
+<table><thead><tr><th>Command</th><th>What it does</th></tr></thead><tbody><tr><td><code>oskelp new</code>, <code>init</code></td><td>Create a package or initialise one in place.</td></tr><tr><td><code>oskelp build</code>, <code>run [--native]</code></td><td>Build through <code>oskelc</code> (cached in <code>target/.oskelp</code>) or run on the VM.</td></tr><tr><td><code>oskelp test [filter]</code>, <code>bench [filter]</code></td><td>Run <code>tests/**/*.oskl</code> or <code>benches/**/*.oskl</code>; the filter matches a path or a <code>@Test</code> name.</td></tr><tr><td><code>oskelp add</code>, <code>remove</code></td><td>Edit <code>[dependencies]</code> as text, preserving comments, blank lines and CRLF.</td></tr><tr><td><code>oskelp update</code>, <code>outdated</code></td><td>Upgrade the lockfile, or report the highest allowed version without writing.</td></tr><tr><td><code>oskelp metadata</code></td><td>Print the project graph as JSON; <code>--no-deps</code> reads only the manifests.</td></tr><tr><td><code>oskelp publish</code>, <code>yank</code></td><td>Copy a package into the local registry, or withdraw a version.</td></tr></tbody></table>
+<aside class="note tip"><div class="note-title">Dependencies and workspaces</div><p>A dependency is either a <code>path</code> table or a version requirement resolved from the local registry named by <code>$OSKEL_REGISTRY</code>. A <code>[workspace]</code> root owns one <code>oskel.lock</code>, one <code>.oskel/deps</code> and one <code>target/</code>; <code>build</code>, <code>check</code> and <code>test</code> cover every member, while <code>run</code>, <code>add</code>, <code>remove</code> and <code>publish</code> need <code>--package</code> (or the invoked member, or the only member).</p></aside>
+<h3 id="s23-tools">Tooling</h3>
+<table><thead><tr><th>Tool</th><th>Purpose</th></tr></thead><tbody><tr><td><code>oskel fmt</code></td><td>Canonical formatter; <code>--check</code> reports instead of rewriting.</td></tr><tr><td><code>oskelint</code></td><td>Linter: warns about builtin shadowing and, opt-in, truthiness conditions (<code>--enable truthy-condition</code>).</td></tr><tr><td><code>oskel-lsp</code></td><td>Language server: diagnostics, completion, signature help, hover, definition, references, rename, symbols, folding and formatting.</td></tr><tr><td><code>bindgen</code></td><td>Generates Oskel <code>extern "C"</code> bindings from a C header; <code>--target</code>/<code>--abi</code> select the data model and destination ABI.</td></tr><tr><td><code>bindgen --cxx</code></td><td>Generates a C++ bridge (a descriptor, a shim and an Oskel module); the C++ compiler checks the descriptor.</td></tr><tr><td>VS Code extension</td><td>TextMate grammar, snippets, folding and on-save <code>oskel -c</code> diagnostics, with no npm dependency.</td></tr><tr><td>NetBeans module</td><td>The same grammar, auto-closing pairs, indentation, templates, folding, toggle comment and diagnostics.</td></tr></tbody></table>
+
+<p>Every packaging format ships <code>oskel</code>, <code>oskelc</code>, <code>oskelp</code>,
+<code>oskelld</code> and <code>bindgen</code>, and keeps the layout <code>bin/oskel</code> +
+<code>share/oskel/std</code> (or <code>/usr/bin</code> + <code>/usr/share/oskel/std</code>), so
+<code>import std.math</code> resolves from any unpacked archive with no environment variable. The
+release artifacts are built on Linux, Windows and macOS, and the UI bundle installs SDL3 and the Skia
+shim under <code>lib/oskel/ui</code>.</p>
+
+</section><section class="chapter" id="s24"><h2><span class="num">24</span>Coming from other languages</h2>
+
+<p>Most of Oskel reads like a C-family language, so the fastest way to become productive is to know
+the handful of places where it deliberately differs. Each row below is a real source of bugs when the
+habit comes from another language.</p>
+
+<table><thead><tr><th>If you expect...</th><th>Oskel does...</th></tr></thead><tbody><tr><td>Python/JS truthiness</td><td>Only <code>false</code> and <code>nil</code> are falsy. <code>0</code>, <code>""</code>, <code>[]</code> and <code>{}</code> are truthy. Use <code>len(x) &gt; 0</code>.</td></tr><tr><td>Untyped function signatures</td><td>A named <code>fn</code> must spell out every parameter and return type; write <code>any</code> for a dynamic value. A lambda infers its parameters.</td></tr><tr><td>Exceptions and <code>try</code>/<code>catch</code></td><td>Error handling is value-based: <code>error(...)</code>, <code>pcall</code>, <code>try</code>/<code>catch</code> operators. A raised runtime error is not a value and only <code>pcall</code> catches it.</td></tr><tr><td>Default parameters</td><td>There are none. Use a trailing <code>rest...</code> parameter and handle the extras.</td></tr><tr><td>Floating division by default</td><td><code>7 / 2</code> is <code>3</code> (truncating integer division); write <code>7 / 2.0</code> for <code>3.5</code>.</td></tr><tr><td>Non-string map keys</td><td>Map keys are always strings; a literal key such as <code>1</code> is stored as <code>"1"</code>.</td></tr><tr><td>Mutable <code>let</code></td><td><code>let</code> and <code>const</code> are immutable, and the rule is enforced at run time as well as compile time.</td></tr><tr><td>Reference equality for containers</td><td><code>==</code> on arrays, maps and class instances is structural (and cycle-safe).</td></tr><tr><td><code>new Class()</code> and implicit <code>this</code></td><td>Instantiation is <code>Class(...)</code>; the receiver is the explicit <code>self</code>.</td></tr><tr><td>C/Java <code>switch</code> fallthrough</td><td>There is no fallthrough: the first matching case runs and control leaves the switch.</td></tr><tr><td>Inclusive ranges everywhere</td><td><code>a..b</code> excludes <code>b</code>; <code>a..=b</code> includes it.</td></tr><tr><td>Byte indexes for text</td><td>Indexing, slicing, <code>len</code> and most string methods count code points. Use <code>byteAt</code>/<code>byteSlice</code>/<code>byteIndexOf</code> for physical bytes.</td></tr><tr><td>Reference-returning mutators</td><td>Array and map mutators return the receiver (<code>a.push(1).push(2)</code>); removers return the removed element.</td></tr><tr><td>Async means threads</td><td><code>async fn</code> is cooperative on one thread; <code>std.thread</code> is the real OS-thread layer.</td></tr></tbody></table>
+<aside class="note tip"><div class="note-title">The compiler is your ally</div><p><code>oskel -c file.oskl</code> runs the lexer, parser, compiler and import resolution without executing anything, so syntax errors, type errors and a missing module are reported in CI. The compiler also rejects an assignment to a <code>let</code>, a wrong arity or argument type on a direct call, an unknown struct field, a missing class field in <code>init</code> and a <code>switch</code> label that is not a fixed value.</p></aside>
+</section><section class="chapter" id="s25"><h2><span class="num">25</span>A complete program</h2>
+
+<p>Two small programs that use the features together. The first counts words with functions, maps,
+<code>entries</code>, a comparator and string interpolation:</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">fn countWords(text: string): map {
+  let counts = {};
+  for word in text.lower().split() {
+    counts[word] = counts.get(word, 0) + 1;
+  }
+  return counts;
+}
+
+let text = &quot;one two two three three three four four four four&quot;;
+let counts = countWords(text);
+let pairs = counts.entries();
+pairs.sort((a, b) =&gt; a[1] &gt; b[1]);
+
+for pair in pairs {
+  print(&quot;${pair[0]}: ${pair[1]}&quot;);
+}</code></pre></div><pre class="out" data-label="Output"><code>four: 4
+three: 3
+two: 2
+one: 1</code></pre>
+
+<p>The second is a small task list built from a class, an array of instances and a callback method.
+It shows the class desugaring in practice: <code>Task(...)</code> is a constructor call, methods read
+<code>self</code>, and an instance flows through <code>filter</code> like any other value.</p>
+
+<div class="example"><pre class="code"><code class="language-oskel">class Task {
+  title: string;
+  done: bool;
+
+  fn init(title: string) {
+    self.title = title;
+    self.done = false;
+  }
+
+  fn complete(): Task {
+    self.done = true;
+    return self;
+  }
+
+  fn label(): string {
+    return self.done ? &quot;[x] &quot; + self.title : &quot;[ ] &quot; + self.title;
+  }
+}
+
+let tasks = [Task(&quot;write&quot;), Task(&quot;test&quot;), Task(&quot;ship&quot;)];
+tasks[0].complete();
+tasks[2].complete();
+
+for t in tasks { print(t.label()); }
+let pending = tasks.filter(t =&gt; !t.done);
+print(&quot;pending:&quot;, len(pending));</code></pre></div><pre class="out" data-label="Output"><code>[x] write
+[ ] test
+[x] ship
+pending: 1</code></pre>
+</section><section class="chapter" id="sa"><h2><span class="num">A</span>Builtin reference</h2>
+
+<p>Builtins are ordinary globals installed before the program runs, so a declaration with the same name
+replaces one for the rest of the scope. The table groups them by area; the modules in appendix C add
+their own functions.</p>
+
+<table><thead><tr><th>Area</th><th>Builtins</th></tr></thead><tbody><tr><td>Console</td><td><code>print</code>, <code>write</code>, <code>eprint</code>, <code>input</code></td></tr><tr><td>Types</td><td><code>type</code>, <code>str</code>, <code>repr</code>, <code>int</code>, <code>float</code>, <code>double</code>, <code>bool</code></td></tr><tr><td>Collections</td><td><code>len</code>, <code>chr</code>, <code>ord</code>, <code>range</code>, <code>args</code></td></tr><tr><td>Math</td><td><code>floor</code>, <code>ceil</code>, <code>round</code>, <code>sqrt</code>, <code>pow</code>, <code>sin</code>, <code>cos</code>, <code>tan</code>, <code>log</code>, <code>exp</code></td></tr><tr><td>Random and time</td><td><code>random</code>, <code>seed</code>, <code>clock</code>, <code>time</code>, <code>platform</code>, <code>arch</code>, <code>memSize</code></td></tr><tr><td>Files</td><td><code>readFile</code>, <code>writeFile</code>, <code>fileExists</code></td></tr><tr><td>Assertions and control</td><td><code>assert</code>, <code>assertEq</code>, <code>panic</code>, <code>pcall</code>, <code>error</code>, <code>isError</code>, <code>exit</code></td></tr><tr><td>Pointers and buffers</td><td><code>cstring</code>, <code>cstr</code>, <code>cstrAt</code>, <code>buffer</code>, <code>bufferPtrAt</code>, <code>byteLen</code>, <code>loadByte</code>, <code>storeByte</code>, <code>intToPtr</code>, <code>ptrToInt</code>, <code>free</code></td></tr><tr><td>Bit casts</td><td><code>doubleBits</code>, <code>bitsDouble</code>, <code>floatBits</code>, <code>bitsFloat</code></td></tr><tr><td>C error slot</td><td><code>cErrno</code>, <code>cSetErrno</code></td></tr><tr><td>Arena scopes</td><td><code>arenaMark</code>, <code>arenaRelease</code></td></tr><tr><td>Async</td><td><code>sleep</code>, <code>cancel</code>, <code>joinAll</code>, <code>allFutures</code>, <code>race</code>, <code>awaitReady</code></td></tr></tbody></table>
+<table><thead><tr><th>Builtin</th><th>Signature / meaning</th></tr></thead><tbody><tr><td><code>print(v, ...)</code> / <code>write</code> / <code>eprint</code></td><td>Print values separated by spaces, with / without a newline, to stdout / stderr.</td></tr><tr><td><code>input(prompt?)</code></td><td>Reads a line; <code>nil</code> at end of input.</td></tr><tr><td><code>type(v)</code></td><td>The value's type name.</td></tr><tr><td><code>str(v)</code> / <code>repr(v)</code></td><td>Text form / text form with strings quoted.</td></tr><tr><td><code>int(v)</code> / <code>float(v)</code> / <code>double(v)</code> / <code>bool(v)</code></td><td>Conversions; <code>int</code> truncates, <code>bool</code> applies truthiness.</td></tr><tr><td><code>len(v)</code></td><td>Code points of a string, entries of an array/map, span of a range.</td></tr><tr><td><code>chr(n)</code> / <code>ord(s)</code></td><td>Code point to string / first code point of a one-character string.</td></tr><tr><td><code>range(end)</code> / <code>range(start, end)</code></td><td>Exclusive range from 0 / from start.</td></tr><tr><td><code>args()</code></td><td>The script arguments as an array of strings.</td></tr><tr><td><code>random()</code> / <code>random(high)</code> / <code>random(low, high)</code></td><td>Draw from the seeded mt19937_64 stream.</td></tr><tr><td><code>seed(n)</code></td><td>Reseeds the generator.</td></tr><tr><td><code>clock()</code> / <code>time()</code></td><td>Monotonic elapsed seconds / Unix epoch seconds.</td></tr><tr><td><code>platform()</code> / <code>arch()</code> / <code>memSize()</code></td><td>Host OS, architecture, total RAM in bytes.</td></tr><tr><td><code>readFile(p)</code> / <code>writeFile(p, s)</code> / <code>fileExists(p)</code></td><td>Whole-file helpers.</td></tr><tr><td><code>assert(c, msg?)</code> / <code>assertEq(e, a, msg?)</code></td><td>Fail the program on a falsy / unequal result.</td></tr><tr><td><code>panic(msg?)</code></td><td>Raise a runtime error whose text is the argument's <code>str</code> form.</td></tr><tr><td><code>pcall(f, args...)</code></td><td>Call and turn a raised error into <code>{ok, value, error}</code>.</td></tr><tr><td><code>error(msg, code?)</code> / <code>isError(v)</code></td><td>Build an error value / test for one.</td></tr><tr><td><code>exit(code?)</code></td><td>End the process.</td></tr><tr><td><code>cstring(s)</code> / <code>cstr(p)</code></td><td>String to a NUL-terminated handle / handle back to text.</td></tr><tr><td><code>buffer(n)</code> / <code>bufferPtrAt(p, i)</code></td><td>Zero-initialised byte storage / a borrowed pointer into it.</td></tr><tr><td><code>byteLen</code> / <code>loadByte</code> / <code>storeByte</code> / <code>free</code></td><td>Byte access and release.</td></tr><tr><td><code>intToPtr</code> / <code>ptrToInt</code></td><td>Wrap / read the opaque integer token of a handle.</td></tr><tr><td><code>doubleBits</code> / <code>bitsDouble</code> / <code>floatBits</code> / <code>bitsFloat</code></td><td>Move an IEEE-754 bit pattern to and from an <code>int</code>.</td></tr><tr><td><code>cErrno()</code> / <code>cSetErrno(n)</code></td><td>Read / write the C library's per-thread error slot (hosted only).</td></tr><tr><td><code>arenaMark()</code> / <code>arenaRelease(m)</code></td><td>Explicit arena scope; a mark is not comparable across engines.</td></tr></tbody></table>
+</section><section class="chapter" id="sb"><h2><span class="num">B</span>Command-line reference</h2>
+<table><thead><tr><th>Command</th><th>Purpose</th></tr></thead><tbody><tr><td><code>oskel</code></td><td>Start the REPL.</td></tr><tr><td><code>oskel file.oskl [args...]</code></td><td>Run a script on the VM; everything after the file is a script argument.</td></tr><tr><td><code>oskel -e "code" [args...]</code></td><td>Run code from the command line.</td></tr><tr><td><code>oskel -c file.oskl</code></td><td>Compile and check without running.</td></tr><tr><td><code>oskel build file.oskl [options]</code></td><td>AOT-compile to a native executable.</td></tr><tr><td><code>oskel --list-tests file.oskl</code></td><td>List the top-level <code>@Test</code> function names.</td></tr><tr><td><code>oskel fmt file.oskl...</code></td><td>Rewrite files into the canonical layout; <code>--check</code> reports instead of writing.</td></tr><tr><td><code>oskelc</code></td><td>The same compiler without the interpreter; also writes/consumes <code>.oskc</code>.</td></tr><tr><td><code>oskelld</code></td><td>The project's own linker: objects and <code>ar</code> archives to an executable, or <code>-r</code> to combine objects.</td></tr><tr><td><code>oskelp</code></td><td>Project and package manager (new, build, run, test, bench, add, remove, update, outdated, metadata, publish, yank).</td></tr><tr><td><code>oskelint</code></td><td>Linter.</td></tr><tr><td><code>bindgen</code></td><td>C binding generator; <code>--cxx</code> generates a C++ bridge.</td></tr></tbody></table>
+<table><thead><tr><th>Option</th><th>Meaning</th></tr></thead><tbody><tr><td><code>-h</code>, <code>--help</code> / <code>-v</code>, <code>--version</code></td><td>Help / version.</td></tr><tr><td><code>-e</code>, <code>--eval &lt;code&gt;</code></td><td>Code to run.</td></tr><tr><td><code>-c</code>, <code>--check</code></td><td>Compile without running.</td></tr><tr><td><code>--list-tests</code></td><td>Print <code>@Test</code> names.</td></tr><tr><td><code>-o</code>, <code>--output &lt;file&gt;</code></td><td>Output path for <code>build</code>/<code>oskelc</code>/<code>--list-tests</code>.</td></tr><tr><td><code>--target &lt;name&gt;</code></td><td>Build target (default: the host).</td></tr><tr><td><code>--mode freestanding|hosted</code></td><td>Link mode for a build (default: freestanding on Linux/Windows, hosted on macOS).</td></tr><tr><td><code>--linker host|own</code></td><td>How a hosted build is closed (default: <code>host</code>, via <code>$CC</code>).</td></tr><tr><td><code>--link-lib &lt;name&gt;</code> / <code>-L &lt;dir&gt;</code></td><td>Third-party library and its search directory for a hosted link (repeatable).</td></tr><tr><td><code>--link-object &lt;file&gt;</code></td><td>Extra object or archive for the hosted link.</td></tr><tr><td><code>--emit-object</code></td><td>Write the hosted relocatable object instead of an executable (requires <code>--mode hosted</code>).</td></tr><tr><td><code>--source-table</code> / <code>--inline-source-positions</code></td><td>Keep source positions in a side table (default) or inline (larger image).</td></tr><tr><td><code>--source-snippet</code></td><td>Embed the failing source line and caret in a runtime error.</td></tr><tr><td><code>--no-source-positions</code></td><td>Drop positions, trace and snippet (reproduces the frozen freestanding image).</td></tr><tr><td><code>--no-jit</code></td><td>Disable the JIT (development engine only).</td></tr><tr><td><code>--loose-types</code> / <code>--strict-types</code></td><td>Ignore the signature rule for one run / ignore the <code>loose-types</code> marker.</td></tr><tr><td><code>--deps-file &lt;file&gt;</code></td><td>Write the files the build read, one absolute path per line.</td></tr><tr><td><code>--</code></td><td>End of options; the next argument is the file.</td></tr></tbody></table>
+</section><section class="chapter" id="sc"><h2><span class="num">C</span>Standard library index</h2>
+
+<p>The public modules under <code>std/</code>. Import one with <code>import std.name;</code> (qualified),
+<code>import std.name.*;</code> (unqualified), <code>import std.name as n;</code> (alias) or
+<code>import { x } from std.name;</code> (selective). Modules under <code>std.internal/</code> are
+implementation details; import the public module that owns them.</p>
+
+<table><thead><tr><th>Module</th><th>What it provides</th></tr></thead><tbody><tr><td><code>std.math</code></td><td><code>abs</code>, <code>min</code>, <code>max</code>, <code>clamp</code>, <code>PI</code>, <code>E</code>.</td></tr><tr><td><code>std.collections</code></td><td>Non-mutating functional helpers over arrays and maps.</td></tr><tr><td><code>std.strings</code></td><td>Word, padding, truncation, affix and capitalization helpers.</td></tr><tr><td><code>std.bytes</code></td><td>UTF-8 byte arrays, hex/base64 and text conversion.</td></tr><tr><td><code>std.hash</code></td><td>Non-cryptographic hashes (CRC, FNV, xxHash-style).</td></tr><tr><td><code>std.uuid</code></td><td>UUID v4/v7 generation, parsing and formatting.</td></tr><tr><td><code>std.semver</code></td><td>SemVer 2.0.0 parsing, comparison and range matching.</td></tr><tr><td><code>std.stats</code></td><td>Mean, median, variance, percentiles and related statistics.</td></tr><tr><td><code>std.rand</code></td><td>Uniform, chance, pick, shuffle, sample and distributions over <code>random()</code>.</td></tr><tr><td><code>std.decimal</code></td><td>Exact decimal arithmetic.</td></tr><tr><td><code>std.json</code></td><td>JSON parsing, serialization, Pointer and Patch.</td></tr><tr><td><code>std.toml</code></td><td>TOML parsing/rendering and comment-preserving edits.</td></tr><tr><td><code>std.ini</code></td><td>INI parsing and rendering.</td></tr><tr><td><code>std.csv</code></td><td>CSV/TSV parsing and writing.</td></tr><tr><td><code>std.regex</code></td><td>Pure-Oskel backtracking regular expressions.</td></tr><tr><td><code>std.glob</code></td><td>Glob pattern matching (<code>*</code>, <code>?</code>, <code>[...]</code>, <code>{a,b}</code>, <code>**</code>).</td></tr><tr><td><code>std.path</code></td><td>Portable path manipulation with <code>/</code> as the canonical separator.</td></tr><tr><td><code>std.datetime</code></td><td>Civil dates, wall-clock times, ISO-8601 and calendar arithmetic.</td></tr><tr><td><code>std.io</code></td><td>In-memory <code>StringReader</code>/<code>StringWriter</code> and line helpers.</td></tr><tr><td><code>std.fs</code></td><td>Streaming files (<code>File</code>) and the <code>std.fs.dir</code> directory namespace.</td></tr><tr><td><code>std.os</code></td><td>Environment, working directory, process exit and platform information.</td></tr><tr><td><code>std.os.process</code></td><td>Hosted-only <code>getenv</code>/<code>system</code> helpers (<code>env</code>, <code>exec</code>).</td></tr><tr><td><code>std.cli</code></td><td>Argument parsing for command-line tools.</td></tr><tr><td><code>std.terminal</code></td><td>ANSI styling and terminal capabilities.</td></tr><tr><td><code>std.log</code></td><td>Leveled logging with appenders, child loggers and formatting.</td></tr><tr><td><code>std.mem</code></td><td>Owned <code>Buffer</code>, borrowed <code>Span</code>, <code>Reader</code>/<code>Writer</code>.</td></tr><tr><td><code>std.ffi</code></td><td>Dynamic loader layer: <code>open</code>, <code>symbol</code>, <code>bind</code>, <code>resolve</code>.</td></tr><tr><td><code>std.clib</code></td><td>The C <code>errno</code> surface.</td></tr><tr><td><code>std.thread</code></td><td>OS threads, <code>Mutex</code>, <code>Channel</code>, <code>Atomic</code>, <code>Condition</code>, <code>RwLock</code>.</td></tr><tr><td><code>std.net</code></td><td>Network text: IPv4/IPv6, CIDR, <code>host:port</code>, classification (no sockets).</td></tr><tr><td><code>std.url</code></td><td>RFC 3986 URL parsing and building.</td></tr><tr><td><code>std.http</code></td><td>HTTP/1.1 message parsing, building and serialization.</td></tr><tr><td><code>std.http.client</code></td><td>The socket transport half of HTTP (hosted, no TLS).</td></tr><tr><td><code>std.sql</code></td><td>SQL text helpers.</td></tr><tr><td><code>std.sqlite</code></td><td>The hand-written SQLite wrapper.</td></tr><tr><td><code>std.database</code></td><td>The driver-neutral database contract; <code>std.database.sqlite</code> and <code>std.database.postgres</code> are drivers.</td></tr><tr><td><code>std.test</code></td><td>The explicit test runner and assertions.</td></tr><tr><td><code>std.ui</code></td><td>Declarative widgets, layout and a display list (pure Oskel, headless).</td></tr><tr><td><code>std.ui.window</code></td><td>The SDL3 window and event loop (hosted, pulls in Skia).</td></tr><tr><td><code>std.sys</code></td><td>Re-exports <code>time</code>, <code>clock</code>, <code>arch</code>, <code>platform</code> and <code>exit</code>; adds <code>pointerSize</code> and <code>is64Bit</code>.</td></tr><tr><td><code>std.internal.net</code> / <code>net_async</code></td><td>POSIX/Winsock socket binding and its asynchronous reads.</td></tr><tr><td><code>std.internal.sdl</code> / <code>skia*</code></td><td>The low-level SDL3 and Skia backends for the UI.</td></tr></tbody></table>
+
+</section>
+</main>
+
+<footer class="footer">
+  <p><strong>Oskel by Feature</strong> — a practical tutorial for Oskel 0.7.0. Every runnable example
+  was executed against the reference engine and its output embedded verbatim; snippets that are
+  deliberately fragments are shown as code only.</p>
+  <p>Continue with the <a href="language.md">language reference</a>, the
+  <a href="tutorial-cli.md">native CLI tutorial</a>, the architecture notes in
+  <a href="../DEVELOPMENT.md">DEVELOPMENT.md</a>, and the guides for
+  <a href="oskelp.md">oskelp</a>, <a href="oskelint.md">oskelint</a>, <a href="ui.md">std.ui</a>,
+  <a href="bindgen.md">bindgen</a>, <a href="cxxbind.md">cxxbind</a> and
+  <a href="library.md">library builds</a>. The <code>examples/</code> directory has complete programs,
+  and <code>tests/</code> shows every feature under test.</p>
+  <p>This document is a single self-contained HTML file: the styles, the Oskel syntax highlighter and
+  the print layout are embedded, so it can be read offline and exported to PDF with the
+  <em>Print / Save as PDF</em> button (A4, page breaks before chapters).</p>
+</footer>
+
+<script>
+(function(){
+  var KEYWORDS=new Set("async await break case catch class const continue default defer do else enum extern extends false fn for if implements import in interface let native nil return spawn struct super switch trait try true var while yield export as from".split(" "));
+  var TYPES=new Set("any array bool cstring double error float function int int8 int16 int32 int64 map nil ptr range size_t string uint uint8 uint16 uint32 uint64 void Future".split(" "));
+  var BUILTINS=new Set("print write eprint input type str repr int float double bool len chr ord range args readFile writeFile fileExists assert assertEq panic pcall error isError exit random seed clock time platform arch memSize floor ceil round sqrt pow sin cos tan log exp cstring cstr cstrAt buffer bufferPtrAt byteLen loadByte storeByte intToPtr ptrToInt doubleBits bitsDouble floatBits bitsFloat free cErrno cSetErrno arenaMark arenaRelease".split(" "));
+  var OPS=["??=","..=","**=","<<=",">>=","&&=","||=","==","!=","<=",">=","&&","||","??","?.","!!","++","--","+=","-=","*=","/=","%=","&=","|=","^=","<<",">>","**","..","=>"];
+  function esc(s){return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
+  function span(c,s){return '<span class="tok-'+c+'">'+esc(s)+'</span>';}
+  function findInterpEnd(src,start){
+    var depth=0,i=start;
+    while(i<src.length){
+      var c=src[i];
+      if(c==='"'){i++;while(i<src.length){if(src[i]==='\\'){i+=2;continue;}if(src[i]==='"'){i++;break;}i++;}continue;}
+      if(c==='{'){depth++;i++;continue;}
+      if(c==='}'){depth--;i++;if(depth===0)return i;continue;}
+      i++;
+    }
+    return src.length;
+  }
+  function scanString(src,start){
+    var out='',buf='',i=start+1;
+    while(i<src.length){
+      var c=src[i];
+      if(c==='\\'){buf+=src.slice(i,i+2);i+=2;continue;}
+      if(c==='"'){i++;break;}
+      if(c==='$'&&src[i+1]==='{'){
+        if(buf){out+=span('str',buf);buf='';}
+        var end=findInterpEnd(src,i+1);
+        out+='<span class="tok-interp">${</span>'+highlight(src.slice(i+2,end-1))+'<span class="tok-interp">}</span>';
+        i=end;continue;
+      }
+      buf+=c;i++;
+    }
+    if(buf)out+=span('str',buf);
+    return ['"'+out+'"',i];
+  }
+  function highlight(src){
+    var out='',i=0,lastWord='';
+    while(i<src.length){
+      var c=src[i];
+      if(c==='/'&&src[i+1]==='/'){var j=src.indexOf('\n',i);if(j<0)j=src.length;out+=span('com',src.slice(i,j));i=j;continue;}
+      if(c==='/'&&src[i+1]==='*'){var d=1,j=i+2;while(j<src.length&&d>0){if(src[j]==='/'&&src[j+1]==='*'){d++;j+=2;}else if(src[j]==='*'&&src[j+1]==='/'){d--;j+=2;}else j++;}out+=span('com',src.slice(i,j));i=j;continue;}
+      if(c==='"'){var r=scanString(src,i);out+=r[0];i=r[1];continue;}
+      if(c==='@'){var j=i+1;while(j<src.length&&/[A-Za-z0-9_]/.test(src[j]))j++;out+=span('ann',src.slice(i,j));i=j;continue;}
+      if(/[0-9]/.test(c)){
+        var rest=src.slice(i);
+        var m=rest.match(/^0[xX][0-9a-fA-F_]+|^0[bB][01_]+|^0[oO][0-7_]+|^[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9]+)?[fF]?/);
+        var tok=m?m[0]:c;out+=span('num',tok);i+=tok.length;continue;
+      }
+      if(/[A-Za-z_]/.test(c)){
+        var j=i+1;while(j<src.length&&/[A-Za-z0-9_]/.test(src[j]))j++;
+        var w=src.slice(i,j),cls='';
+        if(KEYWORDS.has(w))cls=(w==='true'||w==='false'||w==='nil')?'const':'kw';
+        else if(TYPES.has(w))cls='type';
+        else if(lastWord==='fn'||lastWord==='class'||lastWord==='struct'||lastWord==='interface'||lastWord==='trait'||lastWord==='enum')cls='def';
+        else if(BUILTINS.has(w))cls='builtin';
+        else{var k=j;while(k<src.length&&/\s/.test(src[k]))k++;if(src[k]==='(')cls='call';else if(/^[A-Z]/.test(w))cls='type';}
+        out+=cls?span(cls,w):esc(w);lastWord=w;i=j;continue;
+      }
+      var matched=false;
+      for(var q=0;q<OPS.length;q++){if(src.startsWith(OPS[q],i)){out+=span('op',OPS[q]);i+=OPS[q].length;matched=true;break;}}
+      if(matched)continue;
+      if('+-*/%&|^~!=<>?:.,;()[]{}'.indexOf(c)>=0){out+=span('op',c);i++;continue;}
+      out+=esc(c);i++;
+    }
+    return out;
+  }
+  document.querySelectorAll('pre.code > code.language-oskel').forEach(function(el){
+    el.innerHTML=highlight(el.textContent);
+  });
+})();
+</script>
+</body>
+</html>

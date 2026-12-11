@@ -24,6 +24,15 @@ print("max =", max(3, 1, 2), max(1.5, 2.5), max(4));
 print("clamp =", clamp(5, 0, 3), clamp(-1, 0, 3), clamp(2, 0, 3));
 print("PI =", PI);
 print("E =", E);
+print("sign =", sign(-7), sign(0), sign(3.5));
+print("log2 =", log2(8), abs(log10(1000) - 3) < 1e-12);
+print("hypot =", hypot(3, 4), "lerp =", lerp(0, 10, 0.25));
+print("approx =", approxEqual(0.1 + 0.2, 0.3, 1e-9), approxEqual(1.0, 1.1, 0.01));
+print("nan =", isNaN(NAN), isNaN(1.0), "finite =", isFinite(1.0), isFinite(INFINITY));
+print("infinite =", isInfinite(-INFINITY));
+print("roundTo =", roundTo(3.14159, 2));
+print("gcd =", gcd(12, 18), gcd(-12, 18), "lcm =", lcm(4, 6), lcm(0, 5));
+print("TAU =", TAU, "deg =", toRadians(180.0), toDegrees(PI));
 
 // The `sqrt` stub: the operand may be an int, a float or a double, and the
 // result is always a double, matching the hosted builtin. A `float` operand
