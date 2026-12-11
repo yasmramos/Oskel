@@ -26,7 +26,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 6 | 3 | 9 | 9 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 3 | 0 | 9 | 4 |
-| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 5 | 1 | 45 | 13 |
+| 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 6 | 1 | 45 | 14 |
 | 7 | FFI (`src/runtime/ffi.cpp`) | 0 | 0 | 0 | 0 | 22 | 0 |
 | 8 | GC (`src/core/gc.cpp`) | 0 | 0 | 0 | 0 | 7 | 0 |
 | 9 | Value (`src/core/value.cpp`, `src/core/value.h`) | 0 | 0 | 4 | 5 | 0 | 9 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 11 | 4 |
 | 20 | Tooling and project | 0 | 0 | 9 | 2 | 19 | 11 |
-| | **Total** | **0** | **10** | **43** | **28** | **175** | **81** |
+| | **Total** | **0** | **10** | **44** | **28** | **175** | **82** |
 
 <!-- backlog-dashboard:end -->
 
@@ -1061,6 +1061,20 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       `_loop_scope` prove the growth and rewind paths on Windows now.
 
     A native JSON scanner would only move the allocation.
+
+50. **[P2] `std.zstd` decodes the frame layer, not compressed blocks.**
+    `std/zstd.oskl` reads the frame header (content size, checksum, window,
+    dictionary id), raw and RLE blocks, skippable frames and concatenated
+    frames, and verifies the XXH64 checksum; `encode` writes raw/RLE blocks.
+    A block of type 2 is refused with `std.zstd.decode: compressed blocks are
+    not supported yet` (exit 70) instead of being guessed. What is missing is
+    the compressed block: the literals section (Huffman weights, the 1- and
+    4-stream backward bitstreams) and the sequences section (FSE table
+    descriptions, the predefined LL/ML/OF distributions, the repeat offsets
+    and the sequence execution). The reference implementation is already
+    wired in `tests/check_zstd_interop.py` (Python's `zstandard`), so the
+    fixture flips from "expect the refusal" to "expect the payload" as the
+    decoder lands.
 
 ---
 
