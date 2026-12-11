@@ -32,10 +32,12 @@ class Menu extends List {
   scrollbarWidth: int = 3;
   scrollbarColor: int = 0xFF9CA3AF;
 
+  /** Creates the widget. */
   fn init(items: array, onSelect: function) {
     super(items, -1, onSelect);
   }
 
+  /** Returns the menu with its colours set. */
   fn withMenuStyle(background: int, activeBackground: int, color: int,
                    activeColor: int) {
     self.background = background;
@@ -46,6 +48,7 @@ class Menu extends List {
     return self;
   }
 
+  /** Returns the widget with its `disabled` flag set from `enabled`. */
   fn withDisabled(enabled: bool) {
     super.withDisabled(enabled);
     if (enabled) {
@@ -58,6 +61,7 @@ class Menu extends List {
     return self;
   }
 
+  /** Returns the list with item `index` disabled. */
   fn withDisabledItem(index: int, disabled: bool) {
     super.withDisabledItem(index, disabled);
     self.pendingMenu = nil;
@@ -73,6 +77,7 @@ class Menu extends List {
   // A popup menu renders its submenus as floating panels instead of inline
   // rows. Attach it to `Window.withOverlay` so the panel paints above the
   // content tree.
+  /** Returns the widget with `popup` set. */
   fn withPopup(enabled: bool) {
     _ = self.dismissPopups();
     self.popup = enabled;
@@ -83,10 +88,12 @@ class Menu extends List {
     return self;
   }
 
+  /** True when the widget is shown as a popup. */
   fn isPopup(): bool {
     return self.popup;
   }
 
+  /** Returns the menu with `menu` as the submenu of item `index`. */
   fn withSubmenu(index: int, menu: Menu) {
     if (index < 0 || index >= len(self.items) || self.isSeparator(index) ||
         menu == self) {
@@ -102,14 +109,17 @@ class Menu extends List {
     return self;
   }
 
+  /** True when item `index` has a submenu. */
   fn hasSubmenu(index: int): bool {
     return self.submenus[str(index)] != nil;
   }
 
+  /** Returns the submenu of item `index`, or `nil`. */
   fn submenuAt(index: int): any {
     return self.submenus[str(index)];
   }
 
+  /** Returns the popup's child, or `nil`. */
   fn popupChild(): any {
     if (!self.popup || self.openIndex < 0) {
       return nil;
@@ -117,6 +127,7 @@ class Menu extends List {
     return self.submenuAt(self.openIndex);
   }
 
+  /** Returns the menu with the submenu of item `index` expanded or collapsed. */
   fn withSubmenuExpanded(index: int, expanded: bool) {
     if (!self.hasSubmenu(index)) {
       return self;
@@ -133,10 +144,12 @@ class Menu extends List {
     return self;
   }
 
+  /** Returns the menu with the submenu of item `index` collapsed. */
   fn withSubmenuCollapsed(index: int) {
     return self.withSubmenuExpanded(index, false);
   }
 
+  /** True when the submenu of item `index` is expanded. */
   fn isSubmenuExpanded(index: int): bool {
     if (!self.hasSubmenu(index)) {
       return false;
@@ -144,6 +157,7 @@ class Menu extends List {
     return self.expanded[str(index)] != false;
   }
 
+  /** Toggles the submenu of item `index`; true when it changed. */
   fn toggleSubmenu(index: int): bool {
     if (self.disabled || self.isItemDisabled(index)) {
       return false;
@@ -167,6 +181,7 @@ class Menu extends List {
     return true;
   }
 
+  /** Expands the submenu of item `index`; true when it opened. */
   fn openSubmenu(index: int): bool {
     if (!self.popup || index < 0 || index >= len(self.items) ||
         self.isSeparator(index) || !self.hasSubmenu(index) ||
@@ -198,6 +213,7 @@ class Menu extends List {
     return true;
   }
 
+  /** Closes the popup; true when one was open. */
   fn closePopup(): bool {
     if (self.openIndex < 0) {
       return false;
@@ -218,6 +234,7 @@ class Menu extends List {
     return true;
   }
 
+  /** Closes any open popup; true when one was open. */
   fn dismissPopups(): bool {
     var changed = false;
     if (self.popup && self.openIndex >= 0) {
@@ -232,6 +249,7 @@ class Menu extends List {
     return changed;
   }
 
+  /** Returns the widget with `separator` between items. */
   fn withSeparator(index: int, separator: bool) {
     if (index < 0 || index >= len(self.items)) {
       return self;
@@ -245,6 +263,7 @@ class Menu extends List {
     return self;
   }
 
+  /** Returns the list with separators after `indexes`. */
   fn withSeparators(indexes: array) {
     for index in indexes {
       _ = self.withSeparator(index, true);
@@ -252,6 +271,7 @@ class Menu extends List {
     return self;
   }
 
+  /** True when item `index` is a separator. */
   fn isSeparator(index: int): bool {
     if (index < 0 || index >= len(self.items)) {
       return false;
@@ -259,6 +279,7 @@ class Menu extends List {
     return self.separators[str(index)] == true;
   }
 
+  /** Returns the list with item `index` checked. */
   fn withCheckedItem(index: int, checked: bool) {
     if (index < 0 || index >= len(self.items)) {
       return self;
@@ -267,6 +288,7 @@ class Menu extends List {
     return self;
   }
 
+  /** Returns the list with `indexes` checked. */
   fn withCheckedItems(indexes: array) {
     for index in indexes {
       _ = self.withCheckedItem(index, true);
@@ -274,10 +296,12 @@ class Menu extends List {
     return self;
   }
 
+  /** True when item `index` is checked. */
   fn isItemChecked(index: int): bool {
     return self.checkedItems[str(index)] == true;
   }
 
+  /** True when item `index` can be checked. */
   fn isItemCheckable(index: int): bool {
     return self.checkedItems[str(index)] != nil;
   }
@@ -402,6 +426,7 @@ class Menu extends List {
     return -1;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     return [self.preferredWidth,
             self._rowCount() * self.rowHeight + self.padding * 2];
@@ -445,6 +470,7 @@ class Menu extends List {
     }
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     let maxScroll = self._maxScroll();
@@ -508,6 +534,7 @@ class Menu extends List {
     child.place(popupX, popupY, popupW, popupH, measure);
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     let background = self.disabled ? self.disabledBackground : self.background;
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, background,
@@ -627,6 +654,7 @@ class Menu extends List {
     }
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (self.disabled) {
       return nil;
@@ -646,6 +674,7 @@ class Menu extends List {
     return nil;
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     if (self.disabled) {
       return super.setHover(x, y);
@@ -754,6 +783,7 @@ class Menu extends List {
   // `activate` performs on release. The pending pair survives `clearPressed`
   // (the pointer-up path clears `pressed` before calling `activate`); moving
   // outside the menu or pressing another row drops it.
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     var changed = false;
     if (self.popup && self.openIndex >= 0) {
@@ -805,6 +835,7 @@ class Menu extends List {
     return changed;
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     var changed = super.clearPressed();
     if (self.popup && self.openIndex >= 0) {
@@ -817,6 +848,7 @@ class Menu extends List {
   }
 
   // The highlight is the menu's active row; changing it never runs the action.
+  /** Selects item `index`; true when it changed. */
   fn select(index: int): bool {
     if (self.disabled || self._rowCount() == 0) {
       return false;
@@ -839,6 +871,7 @@ class Menu extends List {
     return true;
   }
 
+  /** Selects the first item; true when it changed. */
   fn selectFirst(): bool {
     if (self.popup && self.openIndex >= 0 && self.popupFocus) {
       let child = self.submenuAt(self.openIndex);
@@ -850,6 +883,7 @@ class Menu extends List {
     return super.selectFirst();
   }
 
+  /** Selects the last item; true when it changed. */
   fn selectLast(): bool {
     if (self.popup && self.openIndex >= 0 && self.popupFocus) {
       let child = self.submenuAt(self.openIndex);
@@ -861,6 +895,7 @@ class Menu extends List {
     return super.selectLast();
   }
 
+  /** Adjusts the value by `delta`; true when it changed. */
   fn adjust(delta: int): bool {
     if (self.disabled || delta == 0) {
       return false;
@@ -884,6 +919,7 @@ class Menu extends List {
     return super.adjust(delta);
   }
 
+  /** Expands the focused node; true when it was collapsed. */
   fn expand(): bool {
     if (self.disabled) {
       return false;
@@ -930,6 +966,7 @@ class Menu extends List {
     return true;
   }
 
+  /** Collapses the focused node; true when it was expanded. */
   fn collapse(): bool {
     if (self.disabled) {
       return false;
@@ -957,6 +994,7 @@ class Menu extends List {
     return true;
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     if (self.pendingMenu != nil) {
       let menu = self.pendingMenu;

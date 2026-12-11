@@ -24,32 +24,38 @@ class Link extends Component implements contracts.Interactive {
   underline: bool = true;
   labelWidth: int = 0;
 
+  /** Creates the widget. */
   fn init(label: string, onClick: function) {
     self.label = label;
     self.onClick = onClick;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(color: int, hoverColor: int) {
     self.color = color;
     self.hoverColor = hoverColor;
     return self;
   }
 
+  /** Returns the widget with its padding and font size set. */
   fn withSize(size: int) {
     self.size = size > 0 ? size : 14;
     return self;
   }
 
+  /** Returns the link underlined or not. */
   fn withUnderline(enabled: bool) {
     self.underline = enabled;
     return self;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     self.labelWidth = measure(self.label, self.size);
     return [self.labelWidth, int(self.size * 1.4)];
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     var textColor = self.hover ? self.hoverColor : self.color;
     if (self.disabled) {
@@ -68,6 +74,7 @@ class Link extends Component implements contracts.Interactive {
     }
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     if (self.disabled) {
       return false;

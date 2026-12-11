@@ -35,6 +35,7 @@ class ColorPicker extends Component implements contracts.Interactive {
   hoverIndex: int = -1;
   pressedIndex: int = -1;
 
+  /** Creates the widget. */
   fn init(selected: int, onChange: function) {
     self.colors = _PALETTE;
     self.selected = selected;
@@ -55,23 +56,27 @@ class ColorPicker extends Component implements contracts.Interactive {
     }
   }
 
+  /** Returns the picker with `colors`. */
   fn withPalette(colors: array) {
     self.colors = colors;
     self._clamp();
     return self;
   }
 
+  /** Returns the widget with `columns` columns. */
   fn withColumns(columns: int) {
     self.columns = columns > 0 ? columns : 1;
     return self;
   }
 
+  /** Returns the widget with its padding and font size set. */
   fn withSize(swatch: int, gap: int) {
     self.swatch = swatch > 0 ? swatch : 28;
     self.gap = gap > 0 ? gap : 0;
     return self;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(background: int, borderColor: int, markColor: int) {
     self.background = background;
     self.borderColor = borderColor;
@@ -86,6 +91,7 @@ class ColorPicker extends Component implements contracts.Interactive {
     return int((len(self.colors) + self.columns - 1) / self.columns);
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     let width = self.columns * self.swatch + (self.columns - 1) * self.gap +
                 self.padding * 2;
@@ -97,6 +103,7 @@ class ColorPicker extends Component implements contracts.Interactive {
     return [width, height];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     return self;
@@ -125,6 +132,7 @@ class ColorPicker extends Component implements contracts.Interactive {
     return index;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
           self.background, "", 0, self.radius);
@@ -155,6 +163,7 @@ class ColorPicker extends Component implements contracts.Interactive {
     }
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (self.disabled || !internal.contains(self, x, y)) {
       return nil;
@@ -162,6 +171,7 @@ class ColorPicker extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     var changed = super.setHover(x, y);
     let next = self.disabled ? -1 : self._indexAt(x, y);
@@ -172,6 +182,7 @@ class ColorPicker extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     var changed = super.setPressed(x, y);
     let next = self.disabled ? -1 : self._indexAt(x, y);
@@ -182,6 +193,7 @@ class ColorPicker extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     let index = self.pressedIndex;
     self.pressedIndex = -1;
@@ -196,6 +208,7 @@ class ColorPicker extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Selects item `index`; true when it changed. */
   fn select(index: int): bool {
     if (self.disabled || index < 0 || index >= len(self.colors) ||
         index == self.selected) {
@@ -206,6 +219,7 @@ class ColorPicker extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Returns the colour of the selected item. */
   fn selectedColor(): int {
     if (self.selected < 0 || self.selected >= len(self.colors)) {
       return 0;
@@ -213,6 +227,7 @@ class ColorPicker extends Component implements contracts.Interactive {
     return self.colors[self.selected];
   }
 
+  /** Adjusts the value by `delta`; true when it changed. */
   fn adjust(delta: int): bool {
     if (self.disabled || delta == 0) {
       return false;
@@ -220,10 +235,12 @@ class ColorPicker extends Component implements contracts.Interactive {
     return self.select(self.selected + delta);
   }
 
+  /** Selects the first item; true when it changed. */
   fn selectFirst(): bool {
     return self.select(0);
   }
 
+  /** Selects the last item; true when it changed. */
   fn selectLast(): bool {
     return self.select(len(self.colors) - 1);
   }

@@ -44,6 +44,7 @@ class Calendar extends Component implements contracts.Interactive {
   pressedNav: int = 0;
   measureFn: any = nil;
 
+  /** Creates the widget. */
   fn init(year: int, month: int, selected: int, onChange: function) {
     self.year = year;
     self.month = month;
@@ -83,15 +84,18 @@ class Calendar extends Component implements contracts.Interactive {
     return dt.date(self.year, self.month, self.selected);
   }
 
+  /** Returns the selected date, or `nil`. */
   fn selectedDate(): any {
     return self._date();
   }
 
+  /** Returns the widget with its padding and font size set. */
   fn withSize(cellSize: int) {
     self.cellSize = cellSize > 0 ? cellSize : 32;
     return self;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(background: int, borderColor: int, color: int,
                selectedBackground: int, selectedColor: int) {
     self.background = background;
@@ -102,6 +106,7 @@ class Calendar extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     let width = self.cellSize * 7 + self.padding * 2;
     let height = self.headerHeight + self.weekdayHeight +
@@ -109,6 +114,7 @@ class Calendar extends Component implements contracts.Interactive {
     return [width, height];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     self.measureFn = measure;
@@ -208,6 +214,7 @@ class Calendar extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Selects day `day` of the month; true when it changed. */
   fn selectDay(day: int): bool {
     if (self.disabled || day < 1 || day > self._days() || day == self.selected) {
       return false;
@@ -217,6 +224,7 @@ class Calendar extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Selects item `index`; true when it changed. */
   fn select(year: int, month: int, day: int): bool {
     if (self.disabled || month < 1 || month > 12 || day < 1 ||
         day > dt.daysInMonth(year, month)) {
@@ -229,6 +237,7 @@ class Calendar extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
           self.background, "", 0, self.radius);
@@ -299,6 +308,7 @@ class Calendar extends Component implements contracts.Interactive {
     }
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (self.disabled || !internal.contains(self, x, y)) {
       return nil;
@@ -306,6 +316,7 @@ class Calendar extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     var changed = super.setHover(x, y);
     let day = self.disabled ? 0 : self._dayAt(x, y);
@@ -321,6 +332,7 @@ class Calendar extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     var changed = super.setPressed(x, y);
     let day = self.disabled ? 0 : self._dayAt(x, y);
@@ -336,6 +348,7 @@ class Calendar extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     if (self.disabled) {
       return false;
@@ -353,6 +366,7 @@ class Calendar extends Component implements contracts.Interactive {
     return false;
   }
 
+  /** Adjusts the value by `delta`; true when it changed. */
   fn adjust(delta: int): bool {
     if (self.disabled || delta == 0) {
       return false;
@@ -360,6 +374,7 @@ class Calendar extends Component implements contracts.Interactive {
     return self._moveDay(delta);
   }
 
+  /** Selects the first item; true when it changed. */
   fn selectFirst(): bool {
     if (self.disabled || self.selected == 1) {
       return false;
@@ -369,6 +384,7 @@ class Calendar extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Selects the last item; true when it changed. */
   fn selectLast(): bool {
     let last = self._days();
     if (self.disabled || self.selected == last) {

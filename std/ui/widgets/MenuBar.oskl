@@ -34,6 +34,7 @@ class MenuBar extends Component implements contracts.Interactive {
   labelX: array = [];
   popupBounds: array = [];
 
+  /** Creates the widget. */
   fn init(labels: array, menus: array) {
     self.labels = labels;
     self.menus = menus;
@@ -67,6 +68,7 @@ class MenuBar extends Component implements contracts.Interactive {
     }
   }
 
+  /** Returns the menu with its colours set. */
   fn withMenuStyle(background: int, activeBackground: int,
                    hoverBackground: int, color: int, activeColor: int) {
     self.background = background;
@@ -77,6 +79,7 @@ class MenuBar extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the widget with its `disabled` flag set from `enabled`. */
   fn withDisabled(enabled: bool) {
     super.withDisabled(enabled);
     if (enabled) {
@@ -104,6 +107,7 @@ class MenuBar extends Component implements contracts.Interactive {
     self.popupBounds = [x, y, w, h];
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     var width = self.padding * 2;
     var i = 0;
@@ -117,6 +121,7 @@ class MenuBar extends Component implements contracts.Interactive {
     return [width, self.height];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     self.labelWidths = [];
@@ -233,6 +238,7 @@ class MenuBar extends Component implements contracts.Interactive {
     return false;
   }
 
+  /** Opens the menu of item `index`; true when it opened. */
   fn openMenu(index: int): bool {
     if (self._menuDisabled(index) || self.openIndex == index) {
       return false;
@@ -251,6 +257,7 @@ class MenuBar extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Closes the open menu; true when one was open. */
   fn closeMenu(): bool {
     if (self.openIndex < 0) {
       return false;
@@ -270,6 +277,7 @@ class MenuBar extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Toggles the menu of item `index`; true when it changed. */
   fn toggleMenu(index: int): bool {
     if (self.openIndex == index) {
       return self.closeMenu();
@@ -277,10 +285,12 @@ class MenuBar extends Component implements contracts.Interactive {
     return self.openMenu(index);
   }
 
+  /** Closes any open popup; true when one was open. */
   fn dismissPopups(): bool {
     return self.closeMenu();
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     let background = self.disabled ? self.disabledBackground : self.background;
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, background,
@@ -317,6 +327,7 @@ class MenuBar extends Component implements contracts.Interactive {
     }
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (self.disabled) {
       return nil;
@@ -336,6 +347,7 @@ class MenuBar extends Component implements contracts.Interactive {
     return nil;
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     if (self.disabled) {
       return super.setHover(x, y);
@@ -395,6 +407,7 @@ class MenuBar extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     var changed = false;
     if (self.openIndex >= 0) {
@@ -439,6 +452,7 @@ class MenuBar extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     var changed = false;
     if (self.pressed) {
@@ -454,6 +468,7 @@ class MenuBar extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     if (self.disabled) {
       return false;
@@ -489,6 +504,7 @@ class MenuBar extends Component implements contracts.Interactive {
     return false;
   }
 
+  /** Adjusts the value by `delta`; true when it changed. */
   fn adjust(delta: int): bool {
     if (self.disabled || delta == 0) {
       return false;
@@ -503,6 +519,7 @@ class MenuBar extends Component implements contracts.Interactive {
     return self._moveSelected(delta);
   }
 
+  /** Expands the focused node; true when it was collapsed. */
   fn expand(): bool {
     if (self.disabled) {
       return false;
@@ -516,6 +533,7 @@ class MenuBar extends Component implements contracts.Interactive {
     return false;
   }
 
+  /** Collapses the focused node; true when it was expanded. */
   fn collapse(): bool {
     if (self.disabled) {
       return false;

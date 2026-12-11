@@ -15,26 +15,31 @@ class Skeleton extends Component {
   height: int;
   color: int = 0xFFE5E7EB;
 
+  /** Creates the widget. */
   fn init(width: int, height: int) {
     self.width = width;
     self.height = height > 0 ? height : 12;
   }
 
+  /** Returns the widget with its padding and font size set. */
   fn withSize(width: int, height: int) {
     self.width = width > 0 ? width : 0;
     self.height = height > 0 ? height : 12;
     return self;
   }
 
+  /** Returns the widget with `color`. */
   fn withColor(color: int) {
     self.color = color;
     return self;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     return [self.width > 0 ? self.width : maxWidth, self.height];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     var actualWidth = self.width > 0 ? self.width : w;
     if (actualWidth > w) {
@@ -44,11 +49,13 @@ class Skeleton extends Component {
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,
           self.color, "", 0, self.radius);
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     return nil;
   }

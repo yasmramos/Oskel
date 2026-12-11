@@ -25,6 +25,7 @@ class SplitButton extends Button {
   pendingOutside: bool = false;
   hoverArrow: bool = false;
 
+  /** Creates the widget. */
   fn init(label: string, onClick: function, items: array, onSelect: function) {
     super(label, onClick);
     self.items = items;
@@ -36,12 +37,14 @@ class SplitButton extends Button {
     self.menu.preferredWidth = self.menuWidth;
   }
 
+  /** Returns the widget with `width` menu width. */
   fn withMenuWidth(width: int) {
     self.menuWidth = width > 0 ? width : 0;
     self.menu.preferredWidth = self.menuWidth;
     return self;
   }
 
+  /** Returns the dropdown with its arrow colours. */
   fn withArrowStyle(background: int, hoverBackground: int) {
     self.arrowBackground = background;
     self.arrowHoverBackground = hoverBackground;
@@ -62,11 +65,13 @@ class SplitButton extends Button {
            y >= self.y && y < self.y + self.h;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     let size = super.measure(maxWidth, measure);
     return [size[0] + self.arrowWidth, size[1]];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     self.menu.withViewport(self.viewX, self.viewY, self.viewW, self.viewH);
@@ -103,6 +108,7 @@ class SplitButton extends Button {
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     var fill = self.background;
     if (self.disabled) {
@@ -141,6 +147,7 @@ class SplitButton extends Button {
     }
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (self.open) {
       let hit = self.menu.hitTest(x, y);
@@ -157,6 +164,7 @@ class SplitButton extends Button {
     return nil;
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     var changed = false;
     if (self.menu.setHover(x, y)) {
@@ -175,6 +183,7 @@ class SplitButton extends Button {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     if (self.disabled) {
       return false;
@@ -207,6 +216,7 @@ class SplitButton extends Button {
     return changed;
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     var changed = self.menu.clearPressed();
     if (self.pressed) {
@@ -220,6 +230,7 @@ class SplitButton extends Button {
     return changed;
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     if (self.disabled) {
       return false;
@@ -243,6 +254,7 @@ class SplitButton extends Button {
     return true;
   }
 
+  /** Closes the widget. */
   fn close(): bool {
     if (!self.open) {
       return false;
@@ -252,6 +264,7 @@ class SplitButton extends Button {
     return true;
   }
 
+  /** Closes any open popup; true when one was open. */
   fn dismissPopups(): bool {
     return self.close();
   }

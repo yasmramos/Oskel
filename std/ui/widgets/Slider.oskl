@@ -36,6 +36,7 @@ class Slider extends Component implements contracts.Interactive {
   tickStep: int = 0;
   tickColor: int = 0xFF111827;
 
+  /** Creates the widget. */
   fn init(min: int, max: int, value: int, onChange: function) {
     self.min = min;
     self.max = max;
@@ -52,6 +53,7 @@ class Slider extends Component implements contracts.Interactive {
     }
   }
 
+  /** Returns the widget with its step set. */
   fn withStep(step: int) {
     self.step = step;
     if (self.step < 1) {
@@ -61,6 +63,7 @@ class Slider extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the widget vertical. */
   fn withVertical(enabled: bool) {
     if (self.vertical != enabled) {
       let width = self.preferredWidth;
@@ -71,6 +74,7 @@ class Slider extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the widget with ticks every `step`. */
   fn withTicks(step: int) {
     self.tickStep = step;
     if (self.tickStep < 0) {
@@ -79,11 +83,13 @@ class Slider extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the widget with `color` tick colour. */
   fn withTickColor(color: int) {
     self.tickColor = color;
     return self;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(trackColor: int, fillColor: int, thumbColor: int) {
     self.trackColor = trackColor;
     self.fillColor = fillColor;
@@ -91,10 +97,12 @@ class Slider extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     return [self.preferredWidth, self.preferredHeight];
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     var thumb = self.thumbColor;
     if (self.disabled) {
@@ -186,6 +194,7 @@ class Slider extends Component implements contracts.Interactive {
     }
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     if (self.disabled || !self.contains(x, y)) {
       return false;
@@ -196,6 +205,7 @@ class Slider extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Drags to `x, y`; true when the drag continued. */
   fn dragTo(x: int, y: int): bool {
     if (self.disabled || !self.dragging) {
       return false;
@@ -203,6 +213,7 @@ class Slider extends Component implements contracts.Interactive {
     return self._setFromPosition(x, y);
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     var changed = false;
     if (self.pressed) {
@@ -218,6 +229,7 @@ class Slider extends Component implements contracts.Interactive {
 
   // Moves the value by `delta` steps; the window loop maps the arrow keys to
   // this when the focused widget is a Slider.
+  /** Adjusts the value by `delta`; true when it changed. */
   fn adjust(delta: int): bool {
     if (self.disabled || delta == 0) {
       return false;
@@ -235,6 +247,7 @@ class Slider extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     return false;
   }

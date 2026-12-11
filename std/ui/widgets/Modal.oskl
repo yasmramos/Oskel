@@ -37,6 +37,7 @@ class Modal extends Component implements contracts.Interactive {
   pressedIndex: int = -1;
   hoverClose: bool = false;
 
+  /** Creates the widget. */
   fn init(title: string, child, width: int, height: int, onClose: any) {
     self.title = title;
     self.child = child;
@@ -45,22 +46,26 @@ class Modal extends Component implements contracts.Interactive {
     self.onClose = onClose;
   }
 
+  /** Returns the widget with its padding and font size set. */
   fn withSize(width: int, height: int) {
     self.width = width > 0 ? width : 320;
     self.height = height > 0 ? height : 200;
     return self;
   }
 
+  /** Returns the widget dismissing on an outside click or not. */
   fn withDismissible(dismissible: bool) {
     self.dismissible = dismissible;
     return self;
   }
 
+  /** Returns the widget with `padding` pixels of inner space. */
   fn withPadding(padding: int) {
     self.padding = padding > 0 ? padding : 0;
     return self;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(background: int, borderColor: int, color: int,
                mutedColor: int) {
     self.background = background;
@@ -70,26 +75,31 @@ class Modal extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the overlay with its scrim colour. */
   fn withScrim(color: int) {
     self.scrimColor = color;
     return self;
   }
 
+  /** Returns the widget shown or hidden. */
   fn withVisible(visible: bool) {
     self.visible = visible;
     return self;
   }
 
+  /** Shows the widget. */
   fn show() {
     self.visible = true;
     return self;
   }
 
+  /** Hides the widget. */
   fn hide() {
     self.visible = false;
     return self;
   }
 
+  /** Returns the widget with its `disabled` flag set from `enabled`. */
   fn withDisabled(enabled: bool) {
     self.disabled = enabled;
     _ = self.child.withDisabled(enabled);
@@ -116,6 +126,7 @@ class Modal extends Component implements contracts.Interactive {
            y >= rect[1] && y < rect[1] + rect[3];
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     if (!self.visible) {
       return [0, 0];
@@ -130,6 +141,7 @@ class Modal extends Component implements contracts.Interactive {
     return [width, self.height];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     if (!self.visible) {
@@ -159,6 +171,7 @@ class Modal extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     if (!self.visible) {
       return;
@@ -187,6 +200,7 @@ class Modal extends Component implements contracts.Interactive {
     self.child.collect(out);
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (!self.visible || !internal.contains(self, x, y)) {
       return nil;
@@ -198,6 +212,7 @@ class Modal extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     if (!self.visible) {
       return false;
@@ -214,6 +229,7 @@ class Modal extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     if (!self.visible) {
       return false;
@@ -235,6 +251,7 @@ class Modal extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     var changed = super.clearPressed();
     if (self.child.clearPressed()) {
@@ -243,6 +260,7 @@ class Modal extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Closes the widget. */
   fn close(): bool {
     if (self.onClose == nil) {
       return false;
@@ -254,6 +272,7 @@ class Modal extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     let index = self.pressedIndex;
     self.pressedIndex = -1;

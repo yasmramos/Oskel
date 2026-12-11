@@ -12,11 +12,13 @@ class Column extends Component {
   gap: int;
   children: array;
 
+  /** Creates the widget. */
   fn init(gap: int, children: array) {
     self.gap = gap;
     self.children = children;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     var width = 0;
     var height = 0;
@@ -34,6 +36,7 @@ class Column extends Component {
     return [width, height];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     var cursor = y;
@@ -45,12 +48,14 @@ class Column extends Component {
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     for child in self.children {
       child.collect(out);
     }
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (!internal.contains(self, x, y)) {
       return nil;
@@ -64,6 +69,7 @@ class Column extends Component {
     return nil;
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     var changed = false;
     for child in self.children {
@@ -74,6 +80,7 @@ class Column extends Component {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     var changed = false;
     for child in self.children {
@@ -84,6 +91,7 @@ class Column extends Component {
     return changed;
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     var changed = false;
     for child in self.children {

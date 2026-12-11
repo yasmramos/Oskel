@@ -13,22 +13,26 @@ class FormField extends Column {
   label: string;
   content;
 
+  /** Creates the widget. */
   fn init(label: string, child) {
     self.label = label;
     self.content = child;
     super(6, [Text(label, 12).withColor(0xFF374151), child]);
   }
 
+  /** Returns the widget with `gap` pixels between children. */
   fn withGap(gap: int) {
     self.gap = gap > 0 ? gap : 0;
     return self;
   }
 
+  /** Returns the field with `size` label size. */
   fn withLabelSize(size: int) {
     self.children[0].size = size > 0 ? size : 12;
     return self;
   }
 
+  /** Returns the widget with `color` label colour. */
   fn withLabelColor(color: int) {
     _ = self.children[0].withColor(color);
     return self;

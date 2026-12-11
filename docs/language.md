@@ -3115,8 +3115,36 @@ A user annotation may precede a `fn`, `async fn`, `native fn`, `struct`,
 `class` or `enum` declaration, at the top level only. A use may appear before
 its `@interface` declaration, because the whole module is scanned first.
 
-The parser validates every use against the declaration: the annotation must
-exist, every argument must name a field, a field cannot be supplied twice, a
+An annotation declared in another module is importable, through the same four
+forms as any other module member (§18.1). A plain spelling binds the name the
+import makes visible; a qualified import binds it under the alias:
+
+```oskel
+// lib/routes.oskl
+@interface Route { path: string; level: int = 1; }
+
+// app.oskl
+import { Route } from lib.routes;   // @Route(path = "/a")
+import lib.routes.*;                // @Route(path = "/b")
+import lib.routes as routes;        // @routes.Route(path = "/c")
+```
+
+An imported annotation is validated against the declaration the provider wrote:
+its fields, its required fields and its defaults. A provider's private
+annotation (a name starting with `_`) is never exported. A declaration in this
+module owns its plain name, so `@Route` names the local one even when an import
+binds a `Route` too; use the qualified spelling to reach the imported one. Two
+imports that bind one plain name to declarations from different modules make the
+use **ambiguous**, and the parser reports it with the module names instead of
+picking one silently:
+
+```text
+error: ambiguous annotation '@Tag': declared by modules 'a' and 'b'; import one
+of them with an alias and qualify the use by its alias
+```
+
+The parser validates every use against the declaration (local or imported): the
+annotation must exist, every argument must name a field, a field cannot be supplied twice, a
 required field must be present, and every value (and every default) must be a
 compile-time constant assignable to the field's type. An enum member is
 accepted for an enum-typed field.
@@ -3124,8 +3152,27 @@ accepted for an enum-typed field.
 Both the declaration and its uses are **compile-time metadata**: they emit no
 bytecode, so the bytecode of a program is identical with and without them, and
 the VM and the AOT backend behave the same. Annotations are therefore not
-values and cannot be read at run time; they are the input a tool such as
-`oskelp` reads from the AST.
+values and cannot be read at run time.
+
+They are readable at **compile time** through a front-end query, so a processor
+can act on them without parsing Oskel again:
+
+```sh
+oskel --annotations-json app.oskl      # or the oskelc twin
+```
+
+The JSON carries every `@interface` this module declared, with each field's
+default folded to its constant value, and every use with the declaration it
+targets (`function`, `struct`, `class` or `enum`, plus the function modifiers)
+and each argument's folded value and position. A use of an imported annotation
+also names the module that declares it, so a processor reads that module's model
+for the fields. `docs/annotations.md` documents the schema. The query lowers nothing and writes no binary, so it cannot change
+what the program does.
+
+One limit is deliberate today: there is no `oskelp` step that runs a processor
+automatically, so a tool consumes the model itself. It does not change the
+metadata contract and can be lifted without the bytecode learning about
+annotations.
 
 `@Test` is a built-in annotation, like `@MustUse` and `@Deprecated`, and the
 name `Test` is reserved. It marks a top-level function with no parameters and a

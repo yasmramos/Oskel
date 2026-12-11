@@ -34,11 +34,13 @@ class Popover extends Component implements contracts.Interactive {
   panelH: int = 0;
   pressedOutside: bool = false;
 
+  /** Creates the widget. */
   fn init(content: any, anchor: any) {
     self.content = content;
     self.anchor = anchor;
   }
 
+  /** Returns the widget placed on `placement`. */
   fn withPlacement(placement: string) {
     if (placement == "bottom-start" || placement == "bottom-end" ||
         placement == "top-start" || placement == "top-end") {
@@ -47,32 +49,38 @@ class Popover extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the widget with `gap` pixels between children. */
   fn withGap(gap: int) {
     self.gap = gap >= 0 ? gap : 0;
     return self;
   }
 
+  /** Returns the widget offset by `x, y`. */
   fn withOffset(x: int, y: int) {
     self.offsetX = x;
     self.offsetY = y;
     return self;
   }
 
+  /** Returns the widget with `padding` pixels of inner space. */
   fn withPadding(padding: int) {
     self.padding = padding > 0 ? padding : 0;
     return self;
   }
 
+  /** Returns the widget dismissing on an outside click or not. */
   fn withDismissOnOutside(dismissible: bool) {
     self.dismissOnOutside = dismissible;
     return self;
   }
 
+  /** Registers the close callback. */
   fn withOnClose(callback: any) {
     self.onClose = callback;
     return self;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(background: int, borderColor: int, shadowColor: int) {
     self.background = background;
     self.borderColor = borderColor;
@@ -80,18 +88,21 @@ class Popover extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Shows the widget. */
   fn show() {
     self.open = true;
     self.pressedOutside = false;
     return self;
   }
 
+  /** Hides the widget. */
   fn hide() {
     self.open = false;
     self.pressedOutside = false;
     return self;
   }
 
+  /** Toggles item `index`; true when it changed. */
   fn toggle() {
     if (self.open) {
       return self.hide();
@@ -99,6 +110,7 @@ class Popover extends Component implements contracts.Interactive {
     return self.show();
   }
 
+  /** Closes the widget. */
   fn close(): bool {
     if (!self.open) {
       return false;
@@ -110,6 +122,7 @@ class Popover extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Dismisses the widget. */
   fn dismiss(): bool {
     if (!self.open || !self.dismissOnOutside) {
       return false;
@@ -127,6 +140,7 @@ class Popover extends Component implements contracts.Interactive {
     return [self.anchor.x, self.anchor.y, self.anchor.w, self.anchor.h];
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     if (!self.open) {
       return [0, 0];
@@ -137,6 +151,7 @@ class Popover extends Component implements contracts.Interactive {
     return self.content.measure(maxWidth, measure);
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     if (!self.open) {
@@ -207,6 +222,7 @@ class Popover extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     if (!self.open) {
       return;
@@ -228,6 +244,7 @@ class Popover extends Component implements contracts.Interactive {
            y >= self.panelY && y < self.panelY + self.panelH;
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (!self.open) {
       return nil;
@@ -242,6 +259,7 @@ class Popover extends Component implements contracts.Interactive {
     return nil;
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     if (!self.open) {
       return false;
@@ -253,6 +271,7 @@ class Popover extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     if (!self.open) {
       return false;
@@ -270,6 +289,7 @@ class Popover extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     var changed = super.clearPressed();
     if (self.content.clearPressed()) {
@@ -278,6 +298,7 @@ class Popover extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     if (!self.open) {
       return false;

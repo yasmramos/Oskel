@@ -15,15 +15,18 @@ class SearchField extends TextField {
   clearWidth: int = 30;
   pendingClear: bool = false;
 
+  /** Creates the widget. */
   fn init(value: string, placeholder: string, onChange: function) {
     super(value, placeholder, onChange);
   }
 
+  /** Registers the search callback. */
   fn withSearch(callback: function) {
     self.onSearch = callback;
     return self;
   }
 
+  /** Clears the widget's content; true when it changed. */
   fn clear(): bool {
     if (self.value == "") {
       return false;
@@ -35,6 +38,7 @@ class SearchField extends TextField {
     return true;
   }
 
+  /** Submits the current value; true when handled. */
   fn submit(): bool {
     var searched = false;
     if (self.onSearch != nil) {
@@ -49,6 +53,7 @@ class SearchField extends TextField {
            int((self.clearWidth - 8) / 2);
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     super.collect(out);
     if (self.value != "" && !self.disabled) {
@@ -63,6 +68,7 @@ class SearchField extends TextField {
            x < self.x + self.w && y >= self.y && y < self.y + self.h;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     if (self.disabled) {
       return false;
@@ -75,6 +81,7 @@ class SearchField extends TextField {
     return super.setPressed(x, y);
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     var changed = super.clearPressed();
     if (self.pressed) {
@@ -84,6 +91,7 @@ class SearchField extends TextField {
     return changed;
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     if (self.pendingClear) {
       self.pendingClear = false;
