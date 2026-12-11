@@ -498,9 +498,21 @@ previous one.
   and a pattern after a catch-all is rejected. It compiles to the existing
   `EQ`/`IN`/`GETTABLE`/`LT`/`JMP` opcodes plus the `type`/`len`/`$slice`
   builtins, so it adds no opcode and runs identically on the VM, the AOT backend
-  and WebAssembly. `match` is a keyword, so the standard library's matchers are
+  and WebAssembly. The same node in **expression** position (`return match (...)`,
+  `let x = match (...)`, an argument) answers the expression of its first
+  matching arm instead of running a block; `MatchArm` carries the `body` of the
+  statement form and the `value` of the expression form, and the two forms share
+  `checkMatchArms`/`checkMatchExhaustive`, the narrowing and the code layout
+  (`compileMatch` / `compileMatchExpr`). A `{ ... }` in an expression arm is a map
+  literal, so a block written there is reported by `looksLikeBlock` rather than by
+  the map grammar. The suspension analysis (`exprContainsAsync` /
+  `exprContainsSuspension`) walks the new node, and its `else` is now a
+  `static_assert`: an expression that hides an `await` used to leave the body
+  unsplit, and the arm's registers were clobbered on resume.
+  `match` is a keyword, so the standard library's matchers are
   now `std.glob.matches` and `std.regex.matches`. See `docs/language.md`
-  §6.10.1, `tests/149_match.oskl` and `tests/errors/match_*.oskl`.
+  §6.10.1, `tests/149_match.oskl`, `tests/150_match_expr.oskl` and
+  `tests/errors/match_*.oskl`.
 - **`native fn`** for internal FFI (stdlib in Oskel) — **done**: a bodyless,
   module-level declaration (`native fn sqrt(x: float): float;`) that binds a
   name to a function the host provides. It emits no bytecode and adds no

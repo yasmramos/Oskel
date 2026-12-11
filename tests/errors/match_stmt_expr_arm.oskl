@@ -1,0 +1,15 @@
+// expect-exit: 65
+// expect-message: a match statement takes a
+// The statement form runs a block per arm; an expression there is the other
+// form, and the parser points at `return match (...)` instead of failing on
+// the missing brace.
+
+fn describe(n: int): string {
+  var out = "";
+  match (n) {
+    case 1: out = "one";
+    default: out = "other";
+  }
+  return out;
+}
+print(describe(1));

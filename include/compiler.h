@@ -1092,6 +1092,8 @@ class Compiler {
   void compileForIn(const ForInStmt& stmt);
   void compileSwitch(const SwitchStmt& stmt);
   void compileMatch(const MatchStmt& stmt);
+  // `match` used as a value: the first matching arm's expression is the value.
+  int compileMatchExpr(const MatchExpr& expr);
   // Emits the tests for one pattern against `subject`, which holds the value
   // being matched. Returns true when the pattern is irrefutable. A test that
   // fails jumps to `failJumps` (patched by the caller to the next pattern or the
@@ -1102,7 +1104,12 @@ class Compiler {
   // A fixed pattern value: a literal, a signed literal, an immutable binding or
   // an enum member. Returns a register holding it and rejects anything else.
   int compilePatternValue(const Expr& value, int line, int col);
-  void checkMatchExhaustive(const MatchStmt& stmt, const TypeRef& subjectType);
+  // The two checks every `match` runs before it emits code, shared by the
+  // statement and the expression form: an or-pattern may not bind, nothing may
+  // follow a catch-all, and the patterns must cover the subject's type.
+  void checkMatchArms(const std::vector<MatchArm>& arms);
+  void checkMatchExhaustive(const Expr& subject, const std::vector<MatchArm>& arms, bool hasDefault,
+                            const TypeRef& subjectType);
   // The type a pattern proves for the subject, so the arm body sees it narrowed.
   TypeRef patternNarrowType(const Pattern& pattern) const;
   // A pattern calls a builtin (`type`, `len`, `$slice`); a program-level binding

@@ -31,8 +31,11 @@ may change between minor versions.
   destructuring with `...rest`, `let`/`_`, or-patterns and guards. A type
   pattern narrows the subject inside its arm, so a union becomes usable at a
   call site. The match is checked for exhaustiveness at compile time, and a
-  pattern after a catch-all is rejected. It is sugar over existing opcodes, so
-  the VM, a compiled image and WebAssembly agree by construction.
+  pattern after a catch-all is rejected. Where a value is expected (`return`,
+  a `let`, an argument) each arm is an expression instead of a block, so
+  `return match (v) { case int: v + 1; ... };` answers a value. It is sugar over
+  existing opcodes, so the VM, a compiled image and WebAssembly agree by
+  construction.
   `std.glob.match` and `std.regex.match` are renamed to `matches`, because
   `match` is now a keyword.
 - **arm64 top-level functions and closures (PHASE 10.3f.3d).**

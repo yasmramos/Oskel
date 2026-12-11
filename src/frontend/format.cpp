@@ -124,7 +124,11 @@ bool isPrefixUpdate(Tok type, bool hasPrevious, Tok previous) {
 }
 
 bool isPostfixUpdate(Tok type, bool hasPrevious, Tok previous) {
-  if (type == Tok::BangBang || type == Tok::Ellipsis) return true;
+  if (type == Tok::BangBang) return true;
+  // `...` is postfix in a variadic parameter (`rest...`) and prefix in a spread
+  // (`[first, ...rest]`), so the token before it decides. Treating it as always
+  // postfix rewrote a rest pattern to `[first,... rest]`.
+  if (type == Tok::Ellipsis) return hasPrevious && isValueEnd(previous);
   if (type != Tok::PlusPlus && type != Tok::MinusMinus) return false;
   return hasPrevious && isValueEnd(previous);
 }
@@ -210,6 +214,8 @@ bool needsSpace(Tok previous, Tok beforePrevious, bool hasPrevious, bool hasBefo
     return spaceBefore;
   }
   if (isPostfixUpdate(current, hasPrevious, previous)) return false;
+  // A prefix `...` hugs the name it spreads (`[...rest]`).
+  if (previous == Tok::Ellipsis) return false;
   if (current == Tok::RBrace) return spaceBefore;
   if (previous == Tok::LBrace) return spaceBefore;
   if (current == Tok::LBrace) {

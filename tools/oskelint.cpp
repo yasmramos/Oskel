@@ -275,6 +275,29 @@ class LintWalker {
             const ValueKind thenKind = kindOf(node.thenExpr);
             const ValueKind elseKind = kindOf(node.elseExpr);
             return thenKind == elseKind ? thenKind : ValueKind::Unknown;
+          } else if constexpr (std::is_same_v<T, MatchExpr>) {
+            // Every arm has to answer the same kind for the value to have one.
+            ValueKind common = ValueKind::Unknown;
+            bool first = true;
+            for (const MatchArm& arm : node.arms) {
+              if (!arm.value) return ValueKind::Unknown;
+              const ValueKind armKind = kindOf(arm.value);
+              if (first) {
+                common = armKind;
+                first = false;
+              } else if (armKind != common) {
+                return ValueKind::Unknown;
+              }
+            }
+            if (node.defaultValue) {
+              const ValueKind defaultKind = kindOf(node.defaultValue);
+              if (first) {
+                common = defaultKind;
+              } else if (defaultKind != common) {
+                return ValueKind::Unknown;
+              }
+            }
+            return common;
           } else if constexpr (std::is_same_v<T, MemberExpr>) {
             if (node.name == "length") return ValueKind::Number;
             return ValueKind::Unknown;
@@ -543,6 +566,16 @@ class LintWalker {
             checkTruthy(node.condition, "ternary");
             walkExpr(node.thenExpr);
             walkExpr(node.elseExpr);
+          } else if constexpr (std::is_same_v<T, MatchExpr>) {
+            walkExpr(node.subject);
+            for (const MatchArm& arm : node.arms) {
+              pushScope();
+              for (const PatternPtr& pattern : arm.patterns) walkPattern(pattern);
+              walkExpr(arm.guard);
+              walkExpr(arm.value);
+              popScope();
+            }
+            walkExpr(node.defaultValue);
           } else if constexpr (std::is_same_v<T, CallExpr>) {
             walkExpr(node.callee);
             for (const ExprPtr& arg : node.args) walkExpr(arg);
