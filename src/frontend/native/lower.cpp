@@ -691,6 +691,18 @@ struct ValuePair {
 constexpr ValuePair kLeftPair{X64Reg::Rdi, X64Reg::Rsi};
 constexpr ValuePair kRightPair{X64Reg::Rdx, X64Reg::Rcx};
 
+// An `int` constant a `LOADK` immediately before its only use defined, folded
+// into the consumer's fast path. The `LOADK` is not emitted at all: the value
+// is dead after the consumer, so nothing reads the slot and the two stores that
+// would have put it there go with it. The consumer then takes the constant as
+// an immediate instead of loading it and type-checking it, which is four
+// memory accesses and a `cmp` fewer for `x + 1`.
+struct IntOperand {
+  bool folded = false;
+  int reg = -1;  // the register the constant was defined in
+  std::int64_t value = 0;
+};
+
 // Moves a value from the pair it lives in to the pair a runtime helper expects.
 // The pairs used here never overlap the destination in a conflicting order, so
 // the two moves are independent; the defaults make it a no-op.
@@ -733,32 +745,63 @@ enum class IntArith { Add, Sub, Mul };
 
 void emitIntArith(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst, IntArith op,
                   std::int64_t selector, bool lhsInRegs, ValuePair lhsPair = kLeftPair,
-                  ValuePair rhsPair = kRightPair) {
+                  ValuePair rhsPair = kRightPair, IntOperand lhsImm = {}, IntOperand rhsImm = {}) {
   CodeGen::Label slow = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
-  if (!lhsInRegs) loadValue(cg, lhs, lhsPair.tag, lhsPair.payload);
-  loadValue(cg, rhs, rhsPair.tag, rhsPair.payload);
-  cg.cmpImm32(lhsPair.tag, static_cast<std::int32_t>(AotTag::Int));
-  cg.jcc(Jcc::Ne, slow);
-  cg.cmpImm32(rhsPair.tag, static_cast<std::int32_t>(AotTag::Int));
-  cg.jcc(Jcc::Ne, slow);
+  if (!lhsInRegs && !lhsImm.folded) loadValue(cg, lhs, lhsPair.tag, lhsPair.payload);
+  if (!rhsImm.folded) loadValue(cg, rhs, rhsPair.tag, rhsPair.payload);
+  if (!lhsImm.folded) {
+    cg.cmpImm32(lhsPair.tag, static_cast<std::int32_t>(AotTag::Int));
+    cg.jcc(Jcc::Ne, slow);
+  }
+  if (!rhsImm.folded) {
+    cg.cmpImm32(rhsPair.tag, static_cast<std::int32_t>(AotTag::Int));
+    cg.jcc(Jcc::Ne, slow);
+  }
+  if (lhsImm.folded) {
+    // The tag is `Int` by construction and the result pair carries it out.
+    cg.movImm(lhsPair.tag, static_cast<std::int64_t>(AotTag::Int));
+    cg.movImm(lhsPair.payload, lhsImm.value);
+  }
+  const bool rhsFits = rhsImm.value >= -2147483648LL && rhsImm.value <= 2147483647LL;
+  if (rhsImm.folded && !rhsFits) cg.movImm(rhsPair.payload, rhsImm.value);
   switch (op) {
     case IntArith::Add:
-      cg.addReg(lhsPair.payload, rhsPair.payload);
+      if (rhsImm.folded && rhsFits)
+        cg.addImm32(lhsPair.payload, static_cast<std::int32_t>(rhsImm.value));
+      else
+        cg.addReg(lhsPair.payload, rhsPair.payload);
       break;
     case IntArith::Sub:
-      cg.subReg(lhsPair.payload, rhsPair.payload);
+      if (rhsImm.folded && rhsFits)
+        cg.subRegImm32(lhsPair.payload, static_cast<std::int32_t>(rhsImm.value));
+      else
+        cg.subReg(lhsPair.payload, rhsPair.payload);
       break;
     case IntArith::Mul:
-      cg.imulReg(lhsPair.payload, rhsPair.payload);
+      if (rhsImm.folded && rhsFits)
+        cg.imulImm32(lhsPair.payload, lhsPair.payload, static_cast<std::int32_t>(rhsImm.value));
+      else
+        cg.imulReg(lhsPair.payload, rhsPair.payload);
       break;
   }
   cg.jmp(done);
   cg.bind(slow);
   // The helper reads the canonical pair; the result comes back in rax:rdx and
-  // returns to the pair this function answers in.
-  movePairTo(cg, lhsPair, kLeftPair);
-  movePairTo(cg, rhsPair, kRightPair);
+  // returns to the pair this function answers in. A folded operand is
+  // materialized here as the tagged value the helper expects.
+  if (lhsImm.folded) {
+    cg.movImm(kLeftPair.tag, static_cast<std::int64_t>(AotTag::Int));
+    cg.movImm(kLeftPair.payload, lhsImm.value);
+  } else {
+    movePairTo(cg, lhsPair, kLeftPair);
+  }
+  if (rhsImm.folded) {
+    cg.movImm(kRightPair.tag, static_cast<std::int64_t>(AotTag::Int));
+    cg.movImm(kRightPair.payload, rhsImm.value);
+  } else {
+    movePairTo(cg, rhsPair, kRightPair);
+  }
   cg.movImm(X64Reg::R8, selector);
   cg.callLabel(helper);
   if (lhsPair.tag != X64Reg::Rax) cg.movReg(lhsPair.tag, X64Reg::Rax);
@@ -772,25 +815,46 @@ void emitIntArith(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst,
 // pair (numbers of mixed type, strings, bools, the error) stays in the helper.
 void emitIntCompare(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst,
                     std::int64_t selector, Jcc cond, bool lhsInRegs, ValuePair lhsPair = kLeftPair,
-                    ValuePair rhsPair = kRightPair) {
+                    ValuePair rhsPair = kRightPair, IntOperand lhsImm = {},
+                    IntOperand rhsImm = {}) {
   CodeGen::Label slow = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
-  if (!lhsInRegs) loadValue(cg, lhs, lhsPair.tag, lhsPair.payload);
-  loadValue(cg, rhs, rhsPair.tag, rhsPair.payload);
-  cg.cmpImm32(lhsPair.tag, static_cast<std::int32_t>(AotTag::Int));
-  cg.jcc(Jcc::Ne, slow);
-  cg.cmpImm32(rhsPair.tag, static_cast<std::int32_t>(AotTag::Int));
-  cg.jcc(Jcc::Ne, slow);
+  if (!lhsInRegs && !lhsImm.folded) loadValue(cg, lhs, lhsPair.tag, lhsPair.payload);
+  if (!rhsImm.folded) loadValue(cg, rhs, rhsPair.tag, rhsPair.payload);
+  if (!lhsImm.folded) {
+    cg.cmpImm32(lhsPair.tag, static_cast<std::int32_t>(AotTag::Int));
+    cg.jcc(Jcc::Ne, slow);
+  }
+  if (!rhsImm.folded) {
+    cg.cmpImm32(rhsPair.tag, static_cast<std::int32_t>(AotTag::Int));
+    cg.jcc(Jcc::Ne, slow);
+  }
+  if (lhsImm.folded) cg.movImm(lhsPair.payload, lhsImm.value);
+  const bool rhsFits = rhsImm.value >= -2147483648LL && rhsImm.value <= 2147483647LL;
+  if (rhsImm.folded && !rhsFits) cg.movImm(rhsPair.payload, rhsImm.value);
   cg.xorReg(X64Reg::Rax, X64Reg::Rax);  // xor first: it writes the flags
-  cg.cmpReg(lhsPair.payload, rhsPair.payload);
+  if (rhsImm.folded && rhsFits)
+    cg.cmpImm32(lhsPair.payload, static_cast<std::int32_t>(rhsImm.value));
+  else
+    cg.cmpReg(lhsPair.payload, rhsPair.payload);
   cg.setcc(cond, X64Reg::Rax);
   cg.movzx(X64Reg::Rax, X64Reg::Rax);
   cg.movReg(X64Reg::Rdx, X64Reg::Rax);
   cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Bool));
   cg.jmp(done);
   cg.bind(slow);
-  movePairTo(cg, lhsPair, kLeftPair);
-  movePairTo(cg, rhsPair, kRightPair);
+  if (lhsImm.folded) {
+    cg.movImm(kLeftPair.tag, static_cast<std::int64_t>(AotTag::Int));
+    cg.movImm(kLeftPair.payload, lhsImm.value);
+  } else {
+    movePairTo(cg, lhsPair, kLeftPair);
+  }
+  if (rhsImm.folded) {
+    cg.movImm(kRightPair.tag, static_cast<std::int64_t>(AotTag::Int));
+    cg.movImm(kRightPair.payload, rhsImm.value);
+  } else {
+    movePairTo(cg, rhsPair, kRightPair);
+  }
   cg.movImm(X64Reg::R8, selector);
   cg.callLabel(helper);
   cg.bind(done);
@@ -3333,6 +3397,50 @@ ProtoSlots buildProtoSlots(const Bytecode& proto, const oskel::native::RegisterP
   return slots;
 }
 
+struct FoldedConstants {
+  std::vector<char> skip;           // the `LOADK`: emitted by nobody
+  std::vector<IntOperand> operand;  // the consumer's immediate, when folded
+};
+
+// `blocked` names the instructions the fold must not touch: a concat chain
+// stages its parts by reading their slots, so a `LOADK` inside a chain -- or one
+// feeding a chain's `ADD` -- still has to store.
+FoldedConstants foldedConstants(const Bytecode& proto, const oskel::native::RegisterPlan& plan,
+                                const std::unordered_set<std::size_t>& jumpTargets,
+                                const std::vector<char>& blocked) {
+  FoldedConstants out;
+  const std::size_t count = proto.code.size();
+  out.skip.assign(count, 0);
+  out.operand.assign(count, IntOperand{});
+  if (count < 2) return out;
+  std::unordered_map<std::uint64_t, std::size_t> lastOf;
+  for (const oskel::native::ValueInterval& value : plan.values) {
+    lastOf[(static_cast<std::uint64_t>(value.def) << 32) | static_cast<std::uint32_t>(value.reg)] =
+        value.last;
+  }
+  for (std::size_t k = 0; k + 1 < count; ++k) {
+    const Instruction& load = proto.code[k];
+    if (load.op != OpCode::LOADK) continue;
+    if (load.b < 0 || static_cast<std::size_t>(load.b) >= proto.constants.size()) continue;
+    const Value& constant = proto.constants[static_cast<std::size_t>(load.b)];
+    if (!constant.isInt()) continue;
+    // Another path may enter at either instruction, and the consumer has to be
+    // the value's only reader for its slot to be dead.
+    if (jumpTargets.count(k) != 0 || jumpTargets.count(k + 1) != 0) continue;
+    if (blocked[k] != 0 || blocked[k + 1] != 0) continue;
+    const Instruction& use = proto.code[k + 1];
+    const bool arith = use.op == OpCode::ADD || use.op == OpCode::SUB || use.op == OpCode::MUL;
+    if (!arith && !isCompareOp(use.op)) continue;
+    if (use.b != load.a && use.c != load.a) continue;
+    const auto last =
+        lastOf.find((static_cast<std::uint64_t>(k) << 32) | static_cast<std::uint32_t>(load.a));
+    if (last == lastOf.end() || last->second != k + 1) continue;
+    out.skip[k] = 1;
+    out.operand[k + 1] = IntOperand{true, load.a, constant.asInt()};
+  }
+  return out;
+}
+
 // The `GETGLOBAL` indices of `proto` whose read can observe a slot nothing has
 // assigned, so the lowering must route them through `oskel_global_get_checked`.
 //
@@ -3674,6 +3782,26 @@ std::unordered_map<std::size_t, ConcatStep> concatChains(
   return steps;
 }
 
+// The instructions a concat chain owns: it stages its parts by reading their
+// slots, so a `LOADK` inside the range -- or one feeding an `ADD` in it -- must
+// still store. The fold skips the `LOADK`, so the chain would stage a stale
+// slot.
+std::vector<char> chainedIndices(const Bytecode& proto,
+                                 const std::unordered_map<std::size_t, ConcatStep>& chains) {
+  std::vector<char> blocked(proto.code.size(), 0);
+  for (const auto& entry : chains) {
+    const ConcatChain& chain = entry.second.chain;
+    const std::size_t last = chain.adds.back();
+    for (std::size_t k = chain.replayFrom; k <= last && k < blocked.size(); ++k) blocked[k] = 1;
+    for (int part : chain.parts) {
+      if (part >= 0 && static_cast<std::size_t>(part) < blocked.size()) {
+        blocked[static_cast<std::size_t>(part)] = 1;
+      }
+    }
+  }
+  return blocked;
+}
+
 // Emits one instruction of a fused chain. The first one opens the staging
 // window and checks the accumulator's own part, every one stages its right
 // operand, and the last calls the helper and publishes the result.
@@ -3752,6 +3880,13 @@ bool keepsCarryPair(const Bytecode& proto, std::size_t index,
   }
 }
 
+// The immediate a consumer takes for `reg`, when the `LOADK` that defined it was
+// folded away for this instruction.
+IntOperand foldedOperand(const IntOperand& folded, int reg) {
+  if (!folded.folded || folded.reg != reg) return IntOperand{};
+  return folded;
+}
+
 // Lowers one instruction. `carrySlot` is the register slot whose value sits in
 // rdi:rsi, or -1: `emitIntArith` answers in that pair, so a later instruction
 // that reads the same slot as its left operand takes it from there instead of
@@ -3772,7 +3907,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
                       const std::vector<const Bytecode*>& directCall,
                       const std::unordered_map<const Bytecode*, CodeGen::Label>& scalarEntry,
                       const std::vector<std::vector<SlotTy>>& types, int& carrySlot,
-                      const ProtoSlots& slots) {
+                      const ProtoSlots& slots, const IntOperand& folded = IntOperand{}) {
   const int fileRegisters = frame.fileRegisters;
   const int carried = isJumpTarget ? -1 : carrySlot;
   carrySlot = -1;
@@ -3833,15 +3968,18 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
 
     case OpCode::ADD:
       emitIntArith(cg, rt.arithValues, instr.b, instr.c, instr.a, IntArith::Add,
-                   static_cast<std::int64_t>(AotArithOp::Add), lhsInRegs);
+                   static_cast<std::int64_t>(AotArithOp::Add), lhsInRegs, kLeftPair, kRightPair,
+                   foldedOperand(folded, instr.b), foldedOperand(folded, instr.c));
       break;
     case OpCode::SUB:
       emitIntArith(cg, rt.arithValues, instr.b, instr.c, instr.a, IntArith::Sub,
-                   static_cast<std::int64_t>(AotArithOp::Sub), lhsInRegs);
+                   static_cast<std::int64_t>(AotArithOp::Sub), lhsInRegs, kLeftPair, kRightPair,
+                   foldedOperand(folded, instr.b), foldedOperand(folded, instr.c));
       break;
     case OpCode::MUL:
       emitIntArith(cg, rt.arithValues, instr.b, instr.c, instr.a, IntArith::Mul,
-                   static_cast<std::int64_t>(AotArithOp::Mul), lhsInRegs);
+                   static_cast<std::int64_t>(AotArithOp::Mul), lhsInRegs, kLeftPair, kRightPair,
+                   foldedOperand(folded, instr.b), foldedOperand(folded, instr.c));
       break;
     case OpCode::DIV:
       callBinaryWithSelector(cg, rt.arithValues, instr.b, instr.c, instr.a,
@@ -3933,7 +4071,8 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
                        : instr.op == OpCode::GT  ? Jcc::Gt
                                                  : Jcc::Ge;
       emitIntCompare(cg, rt.compareValues, instr.b, instr.c, instr.a, static_cast<std::int64_t>(op),
-                     cond, lhsInRegs);
+                     cond, lhsInRegs, kLeftPair, kRightPair, foldedOperand(folded, instr.b),
+                     foldedOperand(folded, instr.c));
       break;
     }
 
@@ -5470,11 +5609,14 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     const std::vector<const Bytecode*> rootDirect =
         directCalls(proto, knownFunctions, functionWrites);
     const std::vector<PromotedLoop> rootPromoted = promotedLoops(proto, frame, jumpTargets);
-    const ProtoSlots rootSlots = buildProtoSlots(proto, oskel::native::computeRegisterPlan(proto),
-                                                 rootPromoted, jumpTargets, rootDirect, true);
+    const oskel::native::RegisterPlan rootPlan = oskel::native::computeRegisterPlan(proto);
+    const ProtoSlots rootSlots =
+        buildProtoSlots(proto, rootPlan, rootPromoted, jumpTargets, rootDirect, true);
     std::unordered_set<std::size_t> rootSkipped;
     const std::unordered_map<std::size_t, ConcatStep> rootChains =
         concatChains(proto, jumpTargets, rootTypes, cg, rootSkipped);
+    const FoldedConstants rootFolded =
+        foldedConstants(proto, rootPlan, jumpTargets, chainedIndices(proto, rootChains));
     int carrySlot = -1;
     for (std::size_t i = 0; i < proto.code.size(); ++i) {
       const PromotedLoop* entering = promotedLoopEntering(rootPromoted, i);
@@ -5532,10 +5674,16 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
         carrySlot = -1;
         continue;
       }
+      if (rootFolded.skip[i] != 0) {
+        // The consumer takes the constant as an immediate; nothing reads the
+        // slot afterwards, so the stores that would have filled it go too.
+        carrySlot = -1;
+        continue;
+      }
       lowerInstruction(i, proto.code[i], proto, cg, labels, rt, globals, frame, protoEntry,
                        displayOf, stringConstants, checked, lastPublishedLine, lastPublishedCol,
                        jumpTargets.count(i) != 0, rootFusedMembers, rootDirect, protoScalarEntry,
-                       rootTypes, carrySlot, rootSlots);
+                       rootTypes, carrySlot, rootSlots, rootFolded.operand[i]);
     }
     // Falling off the end of the root chunk is an implicit nil result.
     cg.bind(labels.back());
@@ -5611,8 +5759,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     }
     const std::vector<PromotedLoop> promoted = promotedLoops(fn, frame, jumpTargets);
     const std::vector<const Bytecode*> fnDirect = directCalls(fn, knownFunctions, functionWrites);
-    const ProtoSlots fnSlots = buildProtoSlots(fn, oskel::native::computeRegisterPlan(fn), promoted,
-                                               jumpTargets, fnDirect, !promoted.empty());
+    const oskel::native::RegisterPlan fnPlan = oskel::native::computeRegisterPlan(fn);
+    const ProtoSlots fnSlots =
+        buildProtoSlots(fn, fnPlan, promoted, jumpTargets, fnDirect, !promoted.empty());
     // A proto that promotes a loop or keeps a value in a callee-saved register
     // must preserve rbx/r12 for its caller: the root chunk pushes them at the
     // process boundary, a child function saves them in its own frame. Both
@@ -5758,6 +5907,8 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     std::unordered_set<std::size_t> fnSkipped;
     const std::unordered_map<std::size_t, ConcatStep> fnChains =
         concatChains(fn, jumpTargets, fnTypes, cg, fnSkipped);
+    const FoldedConstants fnFolded =
+        foldedConstants(fn, fnPlan, jumpTargets, chainedIndices(fn, fnChains));
     const std::vector<int> fnFusedMembers = fusedMemberCalls(fn, jumpTargets);
     int carrySlot = -1;
     for (std::size_t i = 0; i < fn.code.size(); ++i) {
@@ -5817,10 +5968,14 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
         carrySlot = -1;
         continue;
       }
+      if (fnFolded.skip[i] != 0) {
+        carrySlot = -1;
+        continue;
+      }
       lowerInstruction(i, fn.code[i], fn, cg, labels, rt, globals, frame, protoEntry, displayOf,
                        stringConstants, checked, lastPublishedLine, lastPublishedCol,
                        jumpTargets.count(i) != 0, fnFusedMembers, fnDirect, protoScalarEntry,
-                       fnTypes, carrySlot, fnSlots);
+                       fnTypes, carrySlot, fnSlots, fnFolded.operand[i]);
     }
     // Falling off the end of a function body is an implicit `return nil`.
     cg.bind(labels.back());
