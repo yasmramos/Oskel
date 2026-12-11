@@ -162,6 +162,47 @@ else()
   endif()
 endif()
 
+# Format Document is the third MIME-registered feature: the reformat task is
+# what the IDE's Format action and its "reformat on save" both call, and it is
+# reached only through the MIME lookup, so an unregistered task is an action
+# that does nothing. Its dependency is separate from the fold manager's because
+# the SPI lives in editor.indent.
+set(reformat_task "${module}/src/org/netbeans/modules/oskel/OskelReformatTask.java")
+if(NOT EXISTS "${reformat_task}")
+  list(APPEND problems "  the reformat task is missing")
+else()
+  file(READ "${reformat_task}" reformat_text)
+  if(NOT reformat_text MATCHES "@MimeRegistration\\(mimeType = OskelDataObject\\.MIME_TYPE, service = ReformatTask\\.Factory\\.class\\)")
+    list(APPEND problems
+      "  OskelReformatTask is not registered as a ReformatTask.Factory for the"
+      "  module's MIME type, so Format Document does nothing")
+  endif()
+  if(NOT reformat_text MATCHES "OskelFormatter\\.format\\(")
+    list(APPEND problems "  the reformat task does not run the compiler's formatter")
+  endif()
+  if(NOT project_text MATCHES "<code-name-base>org\\.netbeans\\.modules\\.editor\\.indent</code-name-base>")
+    list(APPEND problems "  the module does not declare the editor.indent dependency")
+  endif()
+endif()
+
+# The formatter is the compiler's own and the buffer is what it formats: the
+# text travels through standard input and output, so there is no temporary file
+# to write beside the user's tree and none to leave behind.
+set(formatter "${module}/src/org/netbeans/modules/oskel/OskelFormatter.java")
+if(NOT EXISTS "${formatter}")
+  list(APPEND problems "  the formatter is missing")
+else()
+  file(READ "${formatter}" formatter_text)
+  if(NOT formatter_text MATCHES "\"fmt\", \"-\"")
+    list(APPEND problems
+      "  OskelFormatter does not ask for `oskel fmt -`, so it would have to"
+      "  write the buffer to a file before formatting it")
+  endif()
+  if(formatter_text MATCHES "createTempFile")
+    list(APPEND problems "  OskelFormatter writes a temporary file; the buffer goes through stdin")
+  endif()
+endif()
+
 # --- 4. The code templates compile -----------------------------------------
 # A `;` is CMake's list separator and every template has one, so semicolons are
 # swapped for a placeholder before any list operation and restored afterwards.
@@ -299,6 +340,7 @@ else()
   execute_process(
     COMMAND "${OSKEL_JAVAC}" -encoding UTF-8 -d "${classes}"
             "${module}/src/org/netbeans/modules/oskel/OskelCompiler.java"
+            "${module}/src/org/netbeans/modules/oskel/OskelFormatter.java"
             "${module}/src/org/netbeans/modules/oskel/OskelLanguageServer.java"
             "${module}/src/org/netbeans/modules/oskel/OskelDiagnostics.java"
             "${module}/src/org/netbeans/modules/oskel/OskelPairing.java"
@@ -416,6 +458,11 @@ else()
         list(APPEND problems
           "  the built module registers no LanguageServerProvider, so the IDE"
           "  never starts oskel-lsp and the editor offers no completion")
+      endif()
+      if(NOT generated_layer MATCHES "instanceOf\" stringvalue=\"org\\.netbeans\\.modules\\.editor\\.indent\\.spi\\.ReformatTask\\$Factory\"")
+        list(APPEND problems
+          "  the built module registers no ReformatTask.Factory, so the Format"
+          "  action and reformat-on-save never reach the compiler's formatter")
       endif()
     endif()
     file(REMOVE_RECURSE "${unpacked}")
