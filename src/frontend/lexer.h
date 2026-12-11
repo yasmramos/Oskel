@@ -168,6 +168,11 @@ struct Token {
   std::string doc;
   int docLine = 0;
   int docCol = 0;
+  // The first doc comment of the file, set on the first token only. It is the
+  // module doc, even when a later doc comment precedes the first token.
+  std::string fileDoc;
+  int fileDocLine = 0;
+  int fileDocCol = 0;
 
   bool is(Tok t) const { return type == t; }
 };
