@@ -136,6 +136,9 @@ and links -- and escapes everything else, including a `<script>` written in a
 comment. A comment that needs a table or a nested list belongs in the Markdown
 output.
 
+A name that starts with `_` is private, so the Markdown and HTML pages leave it
+out; the JSON keeps it, because a tool may want the whole module.
+
 ## Warnings and `--strict`
 
 A `@param` that names no parameter of the function, or a `@return` on a function

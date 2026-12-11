@@ -15,9 +15,10 @@ may change between minor versions.
   enums, annotations, interfaces, variables, imports and `extern "C"` blocks.
   The body is Markdown with JavaDoc tags (`@param`, `@return`, `@raises`,
   `@since`, `@deprecated`, `@see`, `@example`) and inline `{@link X}`,
-  `{@code X}` and `{@literal X}`. The text is compile-time metadata: the
-  bytecode does not carry it, so a program with or without doc comments
-  produces the same image.
+  `{@code X}` and `{@literal X}`. A doc comment at the top of the file
+  documents the module; a later one documents its declaration. The text is
+  compile-time metadata: the bytecode does not carry it, so a program with or
+  without doc comments produces the same image.
 - **`oskel --docs-json` and `oskelc --docs-json`.** A front-end query that
   parses one module and writes its documentation model as JSON (format version
   1), with no lowering and no binary. `-o` writes it to a file.
@@ -27,8 +28,9 @@ may change between minor versions.
   tags as `<dl>` lists, no frames or layout tables) or back to JSON, writes one
   page per module plus an `index.md`/`index.html` with `--out`, and reports a
   `@param` that names no parameter or a `@return` on a void function
-  (`--strict` turns that into a failure). It ships in every package beside
-  `oskelp`.
+  (`--strict` turns that into a failure). Private names (a leading `_`) stay
+  out of the rendered page but remain in the JSON. It ships in every package
+  beside `oskelp`.
 - **The fourth widget batch example.** `examples/ui/widgets_batch4.oskl` closes
   the visual coverage of the widget set: a `MenuBar`, a `Slider` and a
   `DoubleSlider`, a `Rating`, a `Tabs` strip, a success `Alert`, a `Pagination`,

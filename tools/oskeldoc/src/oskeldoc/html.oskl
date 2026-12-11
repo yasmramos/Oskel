@@ -201,8 +201,9 @@ fn _doc(out: array, decl: any): void {
   _tags(out, doc);
 }
 
-fn _fields(out: array, fields: any): void {
-  if (type(fields) != "array" || len(fields) == 0) {
+fn _fields(out: array, all: any): void {
+  let fields = model.publicMembers(all);
+  if (len(fields) == 0) {
     return;
   }
   out.push("<h4>Fields</h4>");
@@ -223,8 +224,9 @@ fn _fields(out: array, fields: any): void {
   out.push("</ul>");
 }
 
-fn _methods(out: array, methods: any): void {
-  if (type(methods) != "array" || len(methods) == 0) {
+fn _methods(out: array, all: any): void {
+  let methods = model.publicMembers(all);
+  if (len(methods) == 0) {
     return;
   }
   out.push("<h4>Methods</h4>");
@@ -236,8 +238,9 @@ fn _methods(out: array, methods: any): void {
   }
 }
 
-fn _members(out: array, members: any): void {
-  if (type(members) != "array" || len(members) == 0) {
+fn _members(out: array, all: any): void {
+  let members = model.publicMembers(all);
+  if (len(members) == 0) {
     return;
   }
   out.push("<h4>Members</h4>");
@@ -347,7 +350,7 @@ fn renderModule(document: any, name: string): string {
   if (moduleDoc["body"] != "") {
     out.push(body(moduleDoc["body"]));
   }
-  let decls = model.declarations(document);
+  let decls = model.publicDeclarations(document);
   _section(out, decls, "class", "Classes");
   _section(out, decls, "struct", "Structs");
   _section(out, decls, "enum", "Enums");

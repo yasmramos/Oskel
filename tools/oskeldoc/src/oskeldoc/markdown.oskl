@@ -73,8 +73,9 @@ fn _body(lines: array, doc: map): void {
   _tags(lines, doc);
 }
 
-fn _fields(lines: array, fields: any): void {
-  if (type(fields) != "array" || len(fields) == 0) {
+fn _fields(lines: array, all: any): void {
+  let fields = model.publicMembers(all);
+  if (len(fields) == 0) {
     return;
   }
   lines.push("**Fields**");
@@ -95,8 +96,9 @@ fn _fields(lines: array, fields: any): void {
   lines.push("");
 }
 
-fn _methods(lines: array, methods: any): void {
-  if (type(methods) != "array" || len(methods) == 0) {
+fn _methods(lines: array, all: any): void {
+  let methods = model.publicMembers(all);
+  if (len(methods) == 0) {
     return;
   }
   lines.push("**Methods**");
@@ -108,8 +110,9 @@ fn _methods(lines: array, methods: any): void {
   }
 }
 
-fn _members(lines: array, members: any): void {
-  if (type(members) != "array" || len(members) == 0) {
+fn _members(lines: array, all: any): void {
+  let members = model.publicMembers(all);
+  if (len(members) == 0) {
     return;
   }
   lines.push("**Members**");
@@ -273,7 +276,7 @@ fn renderModule(document: any, name: string): string {
     lines.push(tags.inline(moduleDoc["body"]));
     lines.push("");
   }
-  let decls = model.declarations(document);
+  let decls = model.publicDeclarations(document);
   _sectionClasses(lines, decls);
   _sectionStructs(lines, decls);
   _sectionEnums(lines, decls);
