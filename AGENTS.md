@@ -235,6 +235,30 @@ what is not true rather than reporting it as a caveat:
   `.oskel/deps` (`prepareProject(..., materialize=false)`). Paths are normalized
   to forward slashes, and the schema is documented in `docs/oskelp.md`; keep the
   e2e assertions in `tests/run_oskelp_case.cmake` in step with it.
+- Annotation processors live in `tools/oskelp/src/oskelp/annotations.oskl` and
+  hang off `commands.oskl`'s `_prepareProject(manifestPath, locked, process)`,
+  which every compiling command calls; `metadata` and `annotations` pass
+  `process = false`, because they report the model instead of building it. The
+  hook is a module-level function, not a call inside `project.prepare`, because
+  `annotations.oskl` imports `project` for `run`/`findTool` and a reverse import
+  would be a cycle. The model is the compiler's: one `--annotations-json` per
+  module under `src/` into `target/annotations/`, merged by **string
+  concatenation** into `{"formatVersion", "package", "modules": [<doc>, ...]}`
+  (no second JSON writer), which is also what `oskelp annotations` prints. A
+  processor is an ordinary Oskel *program* (top-level code, not `fn main`,
+  which never runs) receiving `args()[0]` = the model and `args()[1]` = the
+  output directory, and it needs `$OSKEL` (the engine), not just `oskelc`. The
+  output directory must be strictly inside `src/` -- the one module root, and a
+  value naming `src/` itself would be deleted by the refresh -- and is cleared
+  on every run, so a stale generated module cannot survive. A generated module
+  keeps the class-module rule: a PascalCase file name must export exactly one
+  public name, so a generated namespace module is lowercase. A dependency
+  exposes exactly `src/<package>/` (materialised as `.oskel/deps/<name>/`), so
+  a package a consumer imports must generate inside `src/<name>/`; the default
+  `src/generated` is for an application. `oskelp publish` runs the member's
+  processors before copying and ships the processor files, so the published
+  copy is current and still builds on its own, and it refuses a processor that
+  lives outside the package directory.
 - The bare-metal boot tests need `qemu-system-x86_64` (`apt install
   qemu-system-x86` on Debian/Ubuntu, `brew install qemu` on macOS, `choco
   install qemu` on Windows). Without it `bare_metal_test` skips the
