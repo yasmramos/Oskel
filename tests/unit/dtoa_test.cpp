@@ -77,7 +77,8 @@ static std::string formatWith(FormatFn fn, void* scratch, std::uint64_t tag, dou
   char out[512];
   std::uint64_t bits;
   std::memcpy(&bits, &v, sizeof(bits));
-  std::int64_t n = fn(static_cast<std::int64_t>(tag), static_cast<std::int64_t>(bits), out, scratch);
+  std::int64_t n =
+      fn(static_cast<std::int64_t>(tag), static_cast<std::int64_t>(bits), out, scratch);
   return std::string(out, static_cast<std::size_t>(n));
 }
 
@@ -109,9 +110,8 @@ TEST(Dtoa, RandomDoubles) {
       }
     }
   }
-  check(mismatches == 0,
-        "double: " + std::to_string(total) + " values match to_chars (bad=" +
-            std::to_string(mismatches) + ")" + firstBad);
+  check(mismatches == 0, "double: " + std::to_string(total) + " values match to_chars (bad=" +
+                             std::to_string(mismatches) + ")" + firstBad);
   std::free(scratch);
 }
 
@@ -139,9 +139,8 @@ TEST(Dtoa, RandomFloats) {
       }
     }
   }
-  check(mismatches == 0,
-        "float: " + std::to_string(total) + " values match to_chars (bad=" +
-            std::to_string(mismatches) + ")" + firstBad);
+  check(mismatches == 0, "float: " + std::to_string(total) + " values match to_chars (bad=" +
+                             std::to_string(mismatches) + ")" + firstBad);
   std::free(scratch);
 }
 
