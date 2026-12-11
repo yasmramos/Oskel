@@ -1,0 +1,586 @@
+# Architecture — how Oskel works
+
+This is the map of the system: the value model, the runtime contract, the
+module ABI and the portability strategy. It is written for someone who has to
+*change* the engine, not for someone learning the language.
+
+| If you want… | read |
+| --- | --- |
+| to write Oskel code | [`language.md`](language.md) |
+| the rules, the phases and the conventions | [`../DEVELOPMENT.md`](../DEVELOPMENT.md) |
+| the traps that cost a debugging session each | [`../AGENTS.md`](../AGENTS.md) |
+| the open work | [`BACKLOG.md`](BACKLOG.md) |
+| one subsystem in depth | [`linker.md`](linker.md), [`bindgen.md`](bindgen.md), [`oskelp.md`](oskelp.md), [`ui.md`](ui.md), [`aot-diagnostics.md`](aot-diagnostics.md), … |
+
+`docs/PROJECT_ANALYSIS.md` is a point-in-time snapshot of the tree, kept for
+its historical diagnosis; it is **not** a description of the current design and
+its counts go stale. This file is the description that is meant to stay true.
+
+---
+
+## 1. The shape of the system
+
+```text
+.oskl source
+   │  lexer          tokens
+   │  parser         AST
+   │  compiler       Bytecode (register code + constants + protos)
+   ▼
+ .oskc image ─────────────────────────────────────────────┐
+   │                                                      │
+   ├─ VM          (the development engine, `oskel`)       │  same observable
+   ├─ JIT         (hot protos inside the VM)              │  behaviour on
+   ├─ AOT x86-64  (`oskel build`)                         │  every engine
+   └─ WASM        (`oskel build --target wasm32-…`)       │
+```
+
+Three engines, one language. The VM is the **reference**: when two engines
+disagree, the VM's answer is the one that is right, and the divergence is a bug
+in the other engine (`DEVELOPMENT.md` §3, `AGENTS.md` "VM/AOT parity").
+
+The engines do not share an execution core. They share the **front end**
+(`src/frontend/`), the **value vocabulary** (`src/core/value.h`) and the
+**contracts** this document describes. Each backend re-implements the runtime
+in its own terms: the VM in C++, the AOT backend as emitted machine code, WASM
+as emitted instructions over a linear-memory heap.
+
+### Sources of truth
+
+Every design decision has exactly one owner. When two files disagree, the one
+listed here wins.
+
+| Decision | Owner |
+| --- | --- |
+| what an opcode means | `include/bytecode.h` |
+| what a value is (hosted) | `src/core/value.h` (`VType`, `Value`) |
+| what a value is (native) | `include/native/value.h` (`AotTag`, `AotValue`) |
+| what the destination can do | `include/native/target.h` (`Target`, `LinkMode`) |
+| what an image may contain | `include/bytecode_io.h` (`kOskcVersion`) |
+| what a C signature may be | `include/ffi_types.h` (`AbiCapabilities`) |
+| what the type checker knows | `include/compiler.h` (`TypeDesc`) |
+| exit codes | `README.md` "Exit codes", implemented in `src/frontend/cli.cpp` |
+| the builtin vocabulary | `src/runtime/builtins.cpp` (`addNative`) |
+
+---
+
+## 2. The compilation pipeline
+
+**Lexer** (`src/frontend/lexer.cpp`) produces tokens; it also decides which
+comment documents which declaration (`Token::doc`, see `docs/oskeldoc.md`).
+
+**Parser** (`src/frontend/parser.cpp`) produces the AST in
+`src/frontend/ast.h`. It is hand-written and recursive-descent, with no
+operator-precedence table.
+
+**Compiler** (`src/frontend/compiler.cpp`) walks the AST and emits `Bytecode`:
+
+- Registers are a flat, per-proto array; the compiler allocates and frees them
+  in a stack discipline, so a call's argument window is contiguous.
+- A **local** is a *cell* (`DECLLOCAL` allocates one), not a slot, because a
+  closure captures the binding, not the value.
+- A **proto** is one function body: code, constants, children (nested protos),
+  upvalue descriptors, `extern` declarations, `native fn` names and the
+  `TypeDesc` of every parameter and of the return.
+- Globals are resolved by name (`GETGLOBAL`/`SETGLOBAL` with a string constant),
+  which is what lets a module be loaded after a function that uses it.
+
+**Bytecode** (`include/bytecode.h`) is 41 opcodes, deliberately low-level: each
+one lowers to one or two x86-64 instructions or to one call to a named runtime
+primitive. `kOpcodeCount <= 50` is a compile-time ceiling, and adding an opcode
+means retiring one first (`DEVELOPMENT.md` §3.3). The instruction is
+`{op, a, b, c, jump, d, e, line, col}`: a register triple plus a jump target,
+with `d`/`e` used only by `ITER` and the position used only for diagnostics.
+
+**The image** (`.oskc`) is the bytecode on disk, versioned, little-endian and
+validated on load — see §5.5.
+
+---
+
+## 3. The value model
+
+### 3.1 One type system, two representations
+
+A program's value has the same *meaning* in every engine, but a different
+*representation*:
+
+| kind | VM (`VType`) | native (`AotTag`) | WASM |
+| --- | --- | --- | --- |
+| `nil` | `Nil` | `Nil` | tag/payload pair |
+| `bool` | `Bool` | `Bool` | " |
+| `int` | `Int` (int64) | `Int` | " |
+| `float` | `Float` (binary32 widened) | `Float` | " |
+| `double` | `Double` | `Double` | " |
+| `string` | `Str` → refcounted `String` | `Str` → `AotString*` | " |
+| array | `Array` → refcounted | `Array` → `AotArray*` | " |
+| map | `Map` → refcounted | `Map` → `AotMap*` | " |
+| function | `Func` → refcounted closure | `Func` → `AotClosure*` | " |
+| range | `Range` → refcounted | `Range` → `AotRange*` | " |
+| error | `Error` → refcounted | `Error` → `AotError*` | " |
+| pointer | `Ptr` → refcounted | `Ptr` → `AotPtr*` | " |
+
+Two native tags exist that a program never sees:
+
+- **`Unset`** — a global slot nobody assigned. It cannot be `Nil`, because
+  `var g = nil` is a value a program may store; `GETGLOBAL` on `Unset` raises
+  the VM's `undefined variable '<name>'`.
+- **`Unbound`** — a method body stored in a shared class method table, whose
+  receiver is passed by the caller instead of captured. See §3.7.
+
+### 3.2 The hosted `Value`
+
+`Value` is 16 bytes: a `VType tag` plus a union. Numeric kinds live inline; a
+string, container, closure, range, error or pointer holds a `Ref<T>` handle to
+a refcounted object.
+
+`RefCounted` has an **atomic** reference count — a value can cross a thread
+boundary — and a per-type `destroy` function pointer instead of a virtual
+destructor, so the object has no vtable and a `Ref<T>` released through the
+base type still runs the derived cleanup. Destruction drains an explicit
+pending list, so tearing down a deep structure costs constant C++ stack.
+
+### 3.3 The native `AotValue`
+
+`AotValue` is `{u64 tag, u64 payload}`, asserted to be 16 bytes and trivially
+copyable: it is passed and returned in two registers, and a runtime helper takes
+and returns one without touching memory. The layout is frozen next to the tags
+because machine code depends on it.
+
+`Float` and `Double` carry the **IEEE-754 bit pattern**, never a reinterpreted
+integer: a helper moves the payload into an xmm register with `movq`. A `Float`
+holds the binary64 value of a binary32 number, so narrowing back is lossless.
+
+### 3.4 Numbers
+
+- `int` is a wrapping 64-bit integer; `INT64_MIN / -1` and division by zero are
+  runtime errors, not traps.
+- `double` is the default for a fractional literal; `float` is opt-in and is
+  stored widened everywhere, so `float` and `double` arithmetic agree.
+- Comparisons are signed for integers and IEEE for floats; `NaN` is not equal
+  to anything, including itself.
+
+### 3.5 Strings
+
+Strings are **UTF-8 and immutable**. `len`, indexing, slicing and iteration
+count **code points**; the runtime helpers work in **bytes** and convert at the
+boundary (`utf8Len`, `utf8CharAt`, `std.bytes.byteLength` when a program needs
+the byte count). A `for` loop over a string keeps a *byte offset* cursor and
+skips continuation bytes, which keeps it linear.
+
+Because a string is immutable, copying a value bumps a reference count instead
+of duplicating text.
+
+### 3.6 Collections
+
+- **Array** — a dense, growable vector of `Value`. Methods (`push`, `slice`,
+  `map`, `sort`, …) are bound at call time, not stored.
+- **Map** — insertion-ordered key/value entries. Keys must be strings. A map
+  with at most `Map::kIndexThreshold` (8) entries scans its entries; the ninth
+  key builds a hash index, and `erase` rebuilds or drops it. A record, a config
+  table and a class instance are small maps, and scanning beat hashing for them.
+- **Range** — `start`, `end`, `step`, closed. `.length` saturates instead of
+  wrapping, and `.toArray()` refuses an absurd count with the VM's message.
+
+Equality is structural for arrays, maps and ranges (cycle-safe in the VM and
+WASM), identity-based for functions and pointers.
+
+### 3.7 Functions, cells and closures
+
+A closure is a proto plus an array of upvalue **cells**. A cell is a one-slot
+box, which is why capturing a local and mutating it is visible to both sides.
+
+A **class** is parser sugar over maps: the constructor builds a map of fields
+plus a map of methods. When a class provably never reads a method as a value
+and never uses `super`, both engines replace the per-instance method table with
+one **shared** table (`src/frontend/native/method_table.cpp`, the single
+analysis both engines read). A shared table stores bodies tagged `Unbound`; a
+fused call (`obj.name(...)`) hands the receiver to the body directly, with no
+closure allocation. A method *read* as a value still binds a closure, because
+`obj.m == obj.m` must stay `false`.
+
+### 3.8 Errors and pointers
+
+An `error` value carries a message and a numeric code; it is a value, so it can
+be stored, returned and inspected. A **runtime error** is different: it is not a
+value and `try`/`catch` never sees it — see §4.4.
+
+A `ptr` is an opaque handle. `cstring` and `buffer` own bytes; a `void *` token
+is opaque to the VM and real to a native image.
+
+### 3.9 Lifetime in the VM: reference counting plus a cycle collector
+
+Reference counting frees acyclic garbage immediately. Cycles are reclaimed by a
+mark/sweep pass in `src/core/gc.cpp`, triggered by
+`gcThresholdFor(live) = clamp(live, 10 000, 1 048 576)`: the threshold grows with
+the live set so the collector's cost per allocation stays flat, and the **cap**
+bounds peak memory. The collector is **quiescent while a worker thread runs**
+(`runtimeThreadCount() > 0`), because it has no stop-the-world protocol.
+
+### 3.10 Lifetime in a native image: the arena
+
+A compiled program has no collector by default. It allocates from a **bump
+arena**: a chunk is mapped, `oskel_alloc` advances the cursor (`r13`) up to the
+limit (`r14`), and when a request does not fit, `oskel_arena_grow` maps a fresh
+chunk and repoints the pair. A chunk is
+`max(request + reserve, 1 MiB, 2 × the previous chunk)`, so a growing workload
+converges on a chunk size instead of mapping the same size forever. Each chunk
+carries a 16-byte footer at `[kAotArenaEnd]` (its base and its length).
+
+Memory is reclaimed in three ways, in increasing order of reach:
+
+1. **Per frame** — a proto whose body cannot let an allocation escape rewinds
+   the cursor to its entry mark on return (the returned value is checked by tag
+   before the rewind).
+2. **Per loop iteration** — `ARENA_MARK`/`ARENA_RELEASE` wrap a loop whose
+   iteration provably keeps its allocations to itself (the implicit loop mark),
+   and the release is emitted at the back edge *and* after the loop.
+3. **Explicitly** — `arenaMark()`/`arenaRelease(mark)` and `std.mem.scoped`.
+
+A mark is an integer, so passing a forged one is safe: a mark outside the
+current chunk restarts that chunk from its base. A mark is **not** comparable
+across engines and must never be printed — the VM's is always `0`.
+
+Anything that reaches a global, a caller's array or another thread outlives the
+frame and is not reclaimed; a native image has no collector for it
+(`BACKLOG` §6 tracks the remaining work).
+
+### 3.11 What a program can observe
+
+Only these, and every engine must agree on them: the printed text, `type()`,
+`len()`, equality, truthiness (`nil` and `false` are false, everything else is
+true), the ordering of map iteration (insertion order), error messages, and the
+exit code. Nothing else — not addresses, not arena marks, not handle ids — is
+part of the contract.
+
+---
+
+## 4. The runtime contract
+
+This is what a builtin, a runtime helper or an emitted thunk may assume. It is
+the part that is easiest to break silently, so each rule names what breaks when
+it is ignored.
+
+### 4.1 Frames, registers, locals
+
+A frame owns a register window `R[0..n)`, a locals array of cells, and the
+proto it is running. `CALL` reads its arguments out of the **caller's** register
+window (a contiguous window starting at the callee slot), so a call allocates
+nothing; the copy into the callee's window is deliberate, because a string or
+an array argument must still be usable in the caller after the call.
+
+In emitted code the window is read **downward**: `args[i]` sits at
+`args - 16 * i`, because the register file grows down. A `+16` read passes a
+smoke test whenever two arguments happen to be equal and fails otherwise.
+
+### 4.2 The emitted-helper conventions (x86-64)
+
+| Register | Holds | Rule |
+| --- | --- | --- |
+| `r13` | arena cursor | an allocation advances it; never restore it across a callback |
+| `r14` | arena end | paired with `r13` |
+| `r15` | globals table base | read-only after entry |
+| `rbx`, `r12` | callee-saved scratch | the only registers `oskel_call` preserves |
+
+- `oskel_alloc` clobbers **only** `rax` and the `r10`/`r11` scratch pair. That
+  is not the C ABI, and the emitted helpers are written against it; a helper
+  that needs System V across an allocation saves its own state first.
+- `rsp` is 16-byte aligned at every `call`. On Microsoft x64 the caller also
+  owns 32 bytes of shadow space, and caller state must never be parked there.
+- An argument window built for a callback is assembled **upward** in memory
+  (`window + 16 * j`) while the callee reads it downward.
+
+### 4.3 Builtins
+
+A builtin is a native function registered in `src/runtime/builtins.cpp`. Its
+contract:
+
+- **Check arity before reading `args[0]`.** The window grows down, so
+  `argc == 0` means that slot was never written; reading it is an out-of-bounds
+  read of the caller's frame, not a default.
+- **Never keep the argument vector.** The VM reuses one vector per native call
+  depth; a builtin that stores an argument must copy it.
+- **Never own its arguments.** Ownership stays with the caller's registers.
+- **Re-entry is allowed** (`map`, `filter`, a comparator): the nested call runs
+  one depth deeper and takes the next argument slot.
+- A builtin that the arena's rewind analysis treats as **pure** must not retain
+  its arguments; the list is `kPureBuiltins` in `lower.cpp`.
+
+### 4.4 Errors and `pcall`
+
+A runtime error is **not a value**: `try`/`catch` never sees one. The only
+boundary that turns an error into a value is `pcall`, and `exit()` leaves the
+process whatever is catching.
+
+- VM: the handler lives in the VM, one per call depth.
+- Hosted native image: the handler cannot live in the shared global table (two
+  workers would overwrite each other), so it lives in a thread-local key behind
+  a hidden `$pcallKey` slot.
+- WASM: `oskel.pcall` is a host trampoline; the host calls `__oskel_invoke`
+  inside a `try`.
+
+The **message text is part of the contract**: an AOT or WASM message must start
+with the VM's wording, because a program can observe it through `pcall`. The
+shared tails are `, got '<type>'`, ` '<type>'`, and the two-operand
+`cannot compare 'int' with 'string'` form. A new message starts from the VM's
+text, never from a new wording.
+
+### 4.5 Threads
+
+`std.thread` is a Java-style layer: real OS threads, a shared heap and a shared
+global table, no GIL. What the runtime guarantees is *ownership transfer* and a
+safe collector — not synchronization of arbitrary writes; that is `Mutex` and
+`Channel`. Per-execution state (registers, frames, locals) is per VM; anything
+program-wide lives in `VMShared` under a recursive mutex.
+
+---
+
+## 5. The module ABI
+
+### 5.1 Resolution
+
+A module is named by a dotted path. `ModuleResolver`
+(`src/frontend/module_resolver.cpp`) maps it to a file:
+
+1. `std.*` → the standard library (`<stdlibDir>/<rest>.oskl`); the prefix is
+   reserved.
+2. otherwise → the directory of the importing file, then the packages
+   directory (`<packagesDir>/<rest>.oskl`).
+3. before `<stem>.oskl`, it probes `<stem>.<platform>.oskl`, with the host name
+   for the VM and the destination OS for `oskel build`. `std.internal.net` is
+   the first user: one import path, a POSIX file and a Winsock file.
+
+`OSKEL_MODULE_ROOT` makes a package's `src/` the module root and
+`OSKEL_PACKAGES` points at a materialised dependency tree; both engines honour
+them, and `oskelp` sets them.
+
+### 5.2 What a module exports
+
+Every top-level declaration becomes a public name of the module; a binding
+whose name starts with `_` is private. There is no reflection and no
+registration hook, which is why importing a driver module *is* its discovery
+step (`import std.database.sqlite;`).
+
+An import binds a namespace table (`std.io.text.splitLines`) or, with `.*` or a
+selective list, individual names. A **class module** (last path segment in
+PascalCase) exports exactly one public name, the file name, and binds the class
+itself: `import std.io.StringReader;` makes `StringReader(...)` work. A
+parent module imported after one of its children **merges** into the existing
+namespace table instead of replacing it, so import order does not matter.
+
+### 5.3 Host requirements
+
+Some modules cannot exist on every destination. The compiler records the
+requirement on the module and the image header carries a bitset, so the refusal
+happens **by module name**, before the lowerer reaches a symbol:
+
+| Bit | Module | Refusal |
+| --- | --- | --- |
+| `kOskcNeedsSdl` | `std.internal.sdl` | freestanding: "requires a hosted binary" |
+| `kOskcNeedsSkia` | `std.internal.skia*` | same |
+| `kOskcNeedsSockets` | `std.internal.net` | freestanding / WASM |
+| `kOskcNeedsClib` | `std.clib` | freestanding / WASM |
+| `kOskcNeedsProcess` | `std.os.process` | freestanding / WASM |
+
+The refusal is exit 65 with a dedicated message and a fixture that pins it. It
+is never a silently different behaviour and never a mis-compiled image.
+
+### 5.4 The `.oskc` image
+
+```text
+magic "OSKC" | version u32 | flags u32 | abi u32 | needs u32 | root chunk
+```
+
+Version 10 today. Three invariants make it portable:
+
+1. Every field is written with an explicit little-endian encoding — no
+   `memcpy` of a C++ struct, no `sizeof`.
+2. No host ABI leaks in. What the chunk needs from the C boundary is recorded
+   as an `AbiCapabilities` bitset and checked against the **destination**, not
+   against the host that compiled the file.
+3. The loader validates every index (opcode, constant, child, upvalue, jump
+   target) before the VM or a backend sees it, so a truncated or hand-edited
+   file is a clean error.
+
+The format is versioned because the compiler and the image are shipped
+separately (`oskelc -c` writes one, `oskelc <image>` assembles it). A change to
+anything serialised — `AsmFunction`/`AsmOperand` included — bumps the version
+and the layout comment in `include/bytecode_io.h`.
+
+### 5.5 The C boundary
+
+Four declarations reach C, and they are not interchangeable:
+
+| Form | What it is | Where it works |
+| --- | --- | --- |
+| `extern "C" fn` | a C function the program calls | hosted only; validated against the **destination** ABI |
+| `native fn` | a host function the backend has a stub for | per target, with a dedicated message otherwise |
+| `asm fn` | an inline-assembly body, assembled by `src/frontend/native/asm.cpp` | x86-64 native only; VM raises, WASM refuses |
+| `export fn` | an Oskel function a C caller can call | hosted, `--emit-object` library build |
+
+The extern marshalling surface is a set of classes — scalar, `cstring`, `ptr`,
+struct by value (register class and MEMORY class), C variadic, callback — each
+implemented per ABI in the thunk, and each refused with a message where the
+destination cannot carry it. `bindgen` generates the Oskel declarations from a
+C header and `bindgen --cxx` generates the C++ shim plus its descriptor; the
+front end is also exposed as a C ABI (`include/oskel_frontend_c.h`, version 2)
+for the language server and the editor tooling.
+
+---
+
+## 6. Portability
+
+### 6.1 The target matrix
+
+A target is `(arch, os, abi)`; a **link mode** decides how the image is closed.
+
+| Target | Freestanding | Hosted | Container |
+| --- | --- | --- | --- |
+| `x86_64-linux-sysv` | ✅ default | ✅ `$CC` | ELF64 `ET_EXEC` / object + link |
+| `x86_64-windows-win64` | ✅ default | ✅ `cl` or mingw | PE32+ / COFF |
+| `x86_64-macos-sysv` | ❌ | ✅ default | Mach-O + ad-hoc signature |
+| `x86_64-bare-metal` | ✅ multiboot kernel | ❌ | flat image + `.bss` |
+| `wasm32-freestanding-wasm` | ✅ | ❌ | `.wasm` module |
+| `aarch64-macos-aapcs64` | ❌ | ❌ (lowering incomplete) | Mach-O (object + linker only) |
+
+An unsupported pair is **reported**, never emitted. macOS has no freestanding
+image, so `oskel build` defaults to hosted there and an explicit
+`--mode freestanding` is an error.
+
+### 6.2 What changes between freestanding and hosted
+
+The *program* code is identical; only the prelude and the closing step differ.
+
+- **Freestanding** — no libc, no linker, no dynamic loader. Linux talks to the
+  kernel through `syscall`; Windows through kernel32/ucrt imports the own PE
+  linker writes; bare metal writes to the serial port. `ldd` says "not a
+  dynamic executable".
+- **Hosted** — the image is an object plus a link against the host C library,
+  which is what makes `extern "C"`, `dlopen`/`dlsym`, `cfn` and the UI bundle
+  work. A C toolchain is a *build-time* dependency of this mode only.
+
+### 6.3 The platform layer
+
+The development engine reaches the operating system through `Platform`
+(`src/core/platform_posix.cpp`, `src/core/host_platform.cpp`), so the VM has no
+`#ifdef` in its hot paths. The native backend has no such layer: each target
+gets its own prelude (`src/frontend/native/entry.cpp`), because the way an
+image reaches the outside world *is* the prelude.
+
+### 6.4 The refusal contract
+
+A construct a destination cannot carry fails **cleanly**: exit 65, a message
+that names the construct and the reason, and a fixture under `tests/errors/`
+or `tests/aot/` that pins the text. Never a mis-compiled image, and never the
+generic "global 'X' is read but never assigned" — that message is what a typo
+produces, so a real builtin must not reach it.
+
+### 6.5 How parity is tested
+
+- **The VM is the reference.** `tests/build_binary.cmake` builds a fixture with
+  `oskel build`, runs both engines and compares stdout and the exit code byte
+  for byte.
+- `oskel_aot_parity_fixtures` in `CMakeLists.txt` lists every `tests/*.oskl`
+  the backend can compile; a script that is not on the list is invisible to the
+  backend, and the ones deliberately absent are named with their reason in
+  `BACKLOG.md` §19.
+- `tests/native_build_*.oskl` are the cross-engine fixtures; the WASM ones are
+  registered through the same lists.
+- `check_builtin_parity` compares the VM's `addNative` registry with the
+  backend's builtin map, so a builtin that exists in only one engine fails the
+  suite instead of a user's build.
+- Editor vocabulary is derived from the same sources (`vscode_grammar`), so a
+  new keyword, type or builtin cannot reach the compiler while the grammar
+  stays silent.
+
+### 6.6 Determinism
+
+Two builds of the same source are byte-identical: no timestamp, no build id,
+stable symbol order. `--no-source-positions` reproduces the historical
+freestanding image byte for byte, which is the escape hatch that keeps the
+determinism contract testable.
+
+### 6.7 arm64 today
+
+`include/native/arm64.h` has an encoder with two-pass labels, the Mach-O object
+writer and linker accept `aarch64-macos-aapcs64`, and
+`arm64::lowerArm64Program` lowers functions, closures, scalars, globals, calls
+and `print`. The CLI still rejects the target because the runtime is
+incomplete; a shape the lowering cannot handle throws instead of emitting a
+wrong image.
+
+---
+
+## 7. Types as hints
+
+Oskel is migrating to strong typing with `any` as the only dynamic type, and
+the compiled artifact already carries the annotations:
+
+- `TypeDesc` (`paramTypes`, `returnType`) rides on the proto and `.oskc` writes
+  it. The **VM ignores it** — that is what keeps the three engines comparable
+  by construction, and it must stay that way.
+- An **empty** type name means *unknown*, never `any`. A backend must take the
+  generic path for it; `any` is the explicit spelling and must never be
+  specialized.
+- The table is a **hint**, not a proof: a reassignment or an `any` can break an
+  annotation where the checker does not look, so a backend that specializes on
+  it must first prove the value holds the type. A mis-compiled binary is worse
+  than a slow one.
+- The signature rule rejects an unannotated `fn`/lambda; `// oskel: loose-types`
+  in a file's leading comment (and `--loose-types` for one run) is the escape
+  hatch during the migration, and `--strict-types` ignores the marker.
+
+---
+
+## 8. Where the code lives
+
+| Path | Owns |
+| --- | --- |
+| `src/core/` | `Value`, reference counting, cycle collector, the platform layer, Unicode case tables |
+| `src/frontend/` | lexer, parser, AST, compiler, `.oskc`, resolver, diagnostics, formatter, docs, CLI |
+| `src/frontend/native/` | the AOT backend: lowering, codegen, runtime prelude, containers, linkers, WASM |
+| `src/runtime/` | VM, JIT, operators, builtins, FFI marshalling, threads |
+| `include/` | the vocabulary the three engines share: bytecode, values, targets, FFI classes |
+| `std/` | the standard library, written in Oskel over the portable surface |
+| `tools/` | `oskelp`, `oskeldoc`, `oskelint`, `bindgen`, the language server — none of them links the engine |
+| `tests/` | fixtures: `*.oskl` programs, `native_build_*` parity, `errors/` refusals, C++ unit tests |
+
+A file dropped straight into `src/` is a configure error: the directory decides
+which library it belongs to (`core`, `frontend`, `runtime`), so nothing can
+silently default to the wrong one.
+
+---
+
+## 9. Invariants worth memorising
+
+Each one cost a real bug; `AGENTS.md` has the story behind it.
+
+1. **The VM never reads `TypeDesc`.** Parity depends on it.
+2. **A shape the backend cannot lower is exit 65**, never an image.
+3. **`oskel_alloc` clobbers only `rax`/`r10`/`r11`**; `r13`/`r14`/`r15` are not
+   scratch.
+4. **`args[i]` is *below* `args[0]`** in emitted code.
+5. **Check arity before `args[0]`.**
+6. **A builtin that retains its arguments is not a pure builtin** (arena rewind).
+7. **A mark is not comparable across engines** — never print one.
+8. **A runtime error message starts from the VM's text.**
+9. **A test that patches the artifact it checks hides the defect** (macOS
+   signature, Windows DLLs).
+10. **Every new builtin, keyword or type lands in every engine, the grammar and
+    a parity fixture in the same change.**
+
+---
+
+## 10. Glossary
+
+| Term | Meaning |
+| --- | --- |
+| **proto** | one function body: code, constants, children, upvalues, types |
+| **chunk** | a proto as stored in an image; the root chunk is `<main>` |
+| **prelude** | the emitted runtime a native image starts with (entry, allocator, I/O) |
+| **thunk** | generated code that adapts an Oskel call to a C signature |
+| **arena** | the bump allocator a native image allocates from |
+| **mark / release** | an arena cursor value and a rewind to it |
+| **bound method** | a closure over a receiver, as opposed to a fused direct call |
+| **class module** | a module whose single public name is the file name |
+| **host requirement** | a module that needs a hosted binary, refused by name |
+| **link mode** | `freestanding` (self-contained) or `hosted` (links libc) |
+| **parity fixture** | a program run on two or three engines and compared byte for byte |

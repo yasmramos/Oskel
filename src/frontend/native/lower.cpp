@@ -3074,16 +3074,22 @@ std::vector<std::vector<SlotTy>> slotTypes(const Bytecode& proto) {
           at(out, regs + in.b) = read(state[i], in.a);
         }
         break;
-      default:
-        // Every other opcode the promotion admits (a comparison, a jump) only
-        // defines a non-int result or none at all; a definition it makes is
-        // Other, which is the conservative direction.
-        if (in.a >= 0 && in.a < regs &&
-            (in.op == OpCode::LT || in.op == OpCode::LTE || in.op == OpCode::GT ||
-             in.op == OpCode::GTE || in.op == OpCode::EQ || in.op == OpCode::NEQ)) {
-          at(out, in.a) = SlotTy::Other;
-        }
+      default: {
+        // Every opcode the promotion does not model defines `R[a]` with a
+        // value it cannot name -- a call, a table read, a closure, a float
+        // division -- so the slot stops being provably an int. The opcodes
+        // that only *read* `R[a]` are listed here and keep it; one of them
+        // added to this list by mistake would let a non-int through the
+        // scalar entry, so the list stays closed.
+        const bool readsOnly =
+            in.op == OpCode::JMP || in.op == OpCode::JMP_IF_FALSE ||
+            in.op == OpCode::JMP_IF_TRUE || in.op == OpCode::SETGLOBAL ||
+            in.op == OpCode::SETLOCAL || in.op == OpCode::DECLLOCAL ||
+            in.op == OpCode::RETURN || in.op == OpCode::SETTABLE ||
+            in.op == OpCode::ARENA_RELEASE || in.op == OpCode::HALT;
+        if (!readsOnly && in.a >= 0 && in.a < regs) at(out, in.a) = SlotTy::Other;
         break;
+      }
     }
     auto push = [&](std::size_t target) {
       if (target >= size) return;

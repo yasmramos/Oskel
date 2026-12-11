@@ -39,16 +39,29 @@ may change between minor versions.
   `std.glob.match` and `std.regex.match` are renamed to `matches`, because
   `match` is now a keyword.
 - **arm64 top-level functions and closures (PHASE 10.3f.3d).**
-  `arm64::lowerArm64Program` lowers a `CLOSURE` in the root chunk: the closure
-  is the 32-byte `AotClosure` header in a reserved area of the root frame, and
-  the callee's prologue checks its arity, binds its parameters from the
-  caller's argument window and returns through `x0`/`x1`. Recursion, mutual
-  recursion, function values, early `return`s and `switch` all run; `==`/`!=`
-  became total over int, bool, nil and string (a mismatched pair is false
-  instead of a runtime error). A nested function, a captured local and a
-  variadic function are rejected with `LoweringError`, never mis-compiled.
+  `arm64::lowerArm64Program` lowers a `CLOSURE`: the closure is the 32-byte
+  `AotClosure` header (allocated on the heap), and the callee's prologue checks
+  its arity, binds its parameters from the caller's argument window and returns
+  through `x0`/`x1`. Recursion, mutual recursion, function values, early
+  `return`s and `switch` all run; `==`/`!=` became total over int, bool, nil
+  and string (a mismatched pair is false instead of a runtime error). A
+  variadic function is rejected with `LoweringError`, never mis-compiled.
   `arm64_runtime_test` adds a functions fixture (parameters, recursion, a loop,
   a string return, string equality and nil) and a wrong-arity fixture.
+- **arm64 closures with captures (PHASE 10.3f.3e).** A captured local lives in
+  a shared 16-byte cell and the closure is a 32-byte `AotClosure` header plus
+  one cell pointer per capture, allocated on the heap (`malloc`) so it can
+  outlive the frame that built it. `GETUPVAL`/`SETUPVAL` read and write the
+  cell through the closure, a nested function is lowered recursively, and a
+  grandchild re-exports the parent's upvalue. `arm64_runtime_test` adds a
+  captures fixture (a counter closure, two closures over one cell, and a
+  closure that survives its frame); a variadic function and a boxed async
+  upvalue are still rejected with `LoweringError`.
+- **arm64 arity message carries the count (PHASE 10.3f.3f).** A wrong-arity
+  call to an arm64 function now reports `name() expects N argument(s), got M`,
+  like the VM and the x86-64 backend: the prologue's guard tail-calls
+  `oskel_arity_fail`, which writes the fixed prefix, `, got ` and the count in
+  decimal (a small stack buffer, no libSystem formatting), and exits 70.
 - **`@Deprecated(forRemoval = true)`.** The built-in attribute takes Java's one
   field: `forRemoval` is a boolean, so a function that will disappear warns
   `function 'f' is deprecated and will be removed` instead of the plain
@@ -608,7 +621,9 @@ may change between minor versions.
   `whenExists`/`whenNotExists`, `union`/`unionAll`, `insertFrom` -- takes a
   builder or a built map, so an inner statement never needs `build()`. The
   column methods are variadic -- `select("id")`, `select("id", "name")` --
-  and an array argument is flattened, so `select(["id", "name"])` still works. The options-map functions stay public as the low-level
+  and an array argument is flattened, so `select(["id", "name"])` still works.
+  `whereExpr`/`andExpr`/`orExpr`/`havingExpr`/`onExpr`/`whenExpr` start a
+  condition on an expression (`lower(name) = ?1`) so the value is still bound. The options-map functions stay public as the low-level
   layer the builder produces, so an existing program is unchanged.
   `tests/104_std_sql_builder.oskl` and `oskel.build_binary_104_std_sql_builder`
   pin it on the VM and in a compiled binary.

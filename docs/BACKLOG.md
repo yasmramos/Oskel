@@ -346,16 +346,17 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     the container, the runtime prelude/entry and the scalar lowering are in the
     tree (`arm64::lowerArm64Program` emits the helpers, `oskel_call`, `print`,
     the globals table and `main`; `arm64_runtime_test` runs a hello, an
-    arithmetic, a loop, a bool/nil/branch and a functions fixture on an arm64
-    macOS host). Top-level functions now lower: a `CLOSURE` in the root chunk
-    builds the 32-byte `AotClosure` header in a reserved area of the root
-    frame, the callee checks its arity and binds its parameters from the
-    caller's argument window, and recursion, mutual recursion, function values
-    and early `return`s work. `==`/`!=` are total over int, bool, nil and
-    string. Still open: closures over captured locals (a nested function), the
-    variadic tail, collections, float/double arithmetic and printing, `str`/
-    `repr` of a function, and the `, got N` suffix on the arity message, so the
-    `aarch64-macos-aapcs64` target still fails with a dedicated message
+    arithmetic, a loop, a bool/nil/branch, a functions and a captures fixture on
+    an arm64 macOS host). Functions now lower: a `CLOSURE` builds the 32-byte
+    `AotClosure` header plus one cell pointer per captured local on the heap,
+    the callee checks its arity and binds its parameters from the caller's
+    argument window, and recursion, mutual recursion, function values, early
+    `return`s and captures (a nested function reading and writing a parent's
+    local through a shared cell) work. `==`/`!=` are total over int, bool, nil,
+    string and function identity, and a wrong-arity call appends `, got N` to
+    the function's message. Still open: the variadic tail, collections,
+    float/double arithmetic and printing, and `str`/`repr` of a function, so
+    the `aarch64-macos-aapcs64` target still fails with a dedicated message
     (exit 65, no output).
 
 32. **[P1]** `async`/`await` has a scheduler (PHASE 11.2.2), a resumable
@@ -759,8 +760,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     process. Closing this needs an ownership distinction on the handle
     (borrowed vs owned) or a `cstrFree` that carries the source address, in the
 
-28. **[P2] The library surface is emitted; a generated header and the arm64
-    block are not.** `oskel
+28. **[P2] The library surface is emitted; the arm64 block is not.** `oskel
     build --mode hosted --emit-object` now turns a module with `export fn` into a
     library object: one C entry point per export, `oskel_module_init`, and no
     `main` (`tests/hosted/export_fn_caller.c` calls every class, driven by
@@ -782,9 +782,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     linker has no `ET_DYN`, `SONAME` or GOT-based PIC yet; the Windows link
     names each export (a COFF object marks none) and the Linux link writes the
     soname. `oskel.build_library_shared{,_macos,_windows}` run the C caller
-    against the library. What remains: a generated header (the inverse of
-    `bindgen`), the arm64 Mach-O writer's ADRP/PAGEOFF12 pair for the state
-    block, and the Mach-O `-r` merge renaming each object's `oskel_data`.
+    against the library. `--emit-header <file>` writes the C header from the
+    chunk's own export list (the inverse of `bindgen`), so a caller does not
+    restate the prototypes; `oskel.build_library_header{,_macos,_windows}`
+    compile the caller from it. What remains: the arm64 Mach-O writer's
+    ADRP/PAGEOFF12 pair for the state block, and the Mach-O `-r` merge renaming
+    each object's `oskel_data`.
     Nothing here
     is VM-visible: `export fn` is an AOT build directive, and the VM runs such a
     function as an ordinary one.

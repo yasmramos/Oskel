@@ -109,7 +109,7 @@ jobs:
           # Prefer the formula the image already has: a transient Homebrew
           # download must not turn the job red before the tests run.
           PG_FORMULA="$(brew list --formula 2>/dev/null \
-            | grep -E '^postgresql(@[0-9]+)?$' | tail -1)"
+            | grep -E '^postgresql(@[0-9]+)?$' | tail -1 || true)"
           if [ -z "$PG_FORMULA" ]; then
             brew install postgresql@17
             PG_FORMULA=postgresql@17

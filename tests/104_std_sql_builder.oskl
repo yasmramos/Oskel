@@ -121,6 +121,53 @@ want("whereNotExists", table("t").select(["id"])
 want("whereRaw", table("t").select(["id"]).whereRaw("a IS NOT NULL").build(),
   "SELECT \"id\" FROM \"t\" WHERE a IS NOT NULL", []);
 
+
+// A condition on an expression: the left side is emitted as written and the
+// value is still bound.
+want("whereExpr", table("people").select("id")
+  .whereExpr("lower(name)").eq("ada").build(),
+  "SELECT \"id\" FROM \"people\" WHERE lower(name) = ?1", ["ada"]);
+want("andExpr", table("people").select("id").where("active").eq(true)
+  .andExpr("date(at)").eq("2026-01-01").build(),
+  "SELECT \"id\" FROM \"people\" WHERE (\"active\" = ?1 AND " +
+  "date(at) = ?2)", [true, "2026-01-01"]);
+want("orExpr", table("people").select("id").where("a").eq(1)
+  .orExpr("length(name)").gt(3).build(),
+  "SELECT \"id\" FROM \"people\" WHERE (\"a\" = ?1 OR length(name) > ?2)",
+  [1, 3]);
+want("exprBetween", table("t").select("id")
+  .whereExpr("json_extract(doc, '$.x')").between(1, 9).build(),
+  "SELECT \"id\" FROM \"t\" WHERE json_extract(doc, '$.x') " +
+  "BETWEEN ?1 AND ?2", [1, 9]);
+want("exprInList", table("t").select("id").whereExpr("lower(name)")
+  .inList(["ada", "bob"]).build(),
+  "SELECT \"id\" FROM \"t\" WHERE lower(name) IN (?1, ?2)", ["ada", "bob"]);
+want("exprIsNull", table("t").select("id").whereExpr("lower(name)")
+  .isNull().build(),
+  "SELECT \"id\" FROM \"t\" WHERE lower(name) IS NULL", []);
+want("exprInQuery", table("t").select("id").whereExpr("lower(name)")
+  .inQuery(table("u").select("name").where("y").eq(5)).build(),
+  "SELECT \"id\" FROM \"t\" WHERE lower(name) IN (SELECT \"name\" FROM " +
+  "\"u\" WHERE \"y\" = ?1)", [5]);
+want("onExpr", table("t").select("t.id").innerJoin("u", "x")
+  .onExpr("lower(x.kind)").eq("book").build(),
+  "SELECT \"t\".\"id\" FROM \"t\" INNER JOIN \"u\" AS \"x\" " +
+  "ON lower(x.kind) = ?1", ["book"]);
+want("havingExpr", table("t").select("role", {sql: "count(*)"})
+  .groupBy("role").havingExpr("count(*)").gt(3).build(),
+  "SELECT \"role\", count(*) FROM \"t\" GROUP BY \"role\" " +
+  "HAVING count(*) > ?1", [3]);
+want("whenExpr", table("t").select(case_("size")
+  .whenExpr("length(name)").gt(3).then("long").otherwise("short").build())
+  .build(),
+  "SELECT CASE WHEN length(name) > ?1 THEN ?2 ELSE ?3 END AS \"size\" " +
+  "FROM \"t\"", [3, "long", "short"]);
+// The same condition through the map layer.
+same("exprMapLayer", table("t").select("id").whereExpr("lower(name)")
+  .eq("ada").build(),
+  select({table: "t", columns: ["id"],
+    where: {op: "eq", expr: "lower(name)", value: "ada"}}));
+
 // Joins: the kind is a method name, and `on` starts a condition on the join.
 want("innerJoin", table("t").select(["id"])
   .innerJoin("u", "x").on("x.id").eqColumn("t.id").build(),

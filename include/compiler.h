@@ -295,10 +295,7 @@ class Compiler {
     bool isMustUse = false;
     // The binding's `@Deprecated` state. Every read of the name is a warning;
     // a local that shadows it is a different function and does not inherit the
-    // flag. `{}` so a `LocalVar{name, slot, immutable, type}` aggregate
-    // initialiser stays complete: without it GCC's `-Wmissing-field-initializers`
-    // (in `-Wextra`, so fatal under `OSKEL_WERROR`) fires on every such
-    // initialiser.
+    // flag.
     Deprecation deprecation{};
     // True when the cell holds a one-element array instead of the value itself
     // (PHASE 11.2.3). A local of an async body that can suspend is boxed so
