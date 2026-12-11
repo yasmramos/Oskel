@@ -2827,6 +2827,14 @@ JitFunction* Jit::get(const std::shared_ptr<const Bytecode>& proto) {
   auto it = functions_.find(key);
   if (it != functions_.end()) {
     Entry& entry = it->second;
+    if (entry.revision != proto->revision) {
+      // The caller edited the proto after this entry was compiled. Replace the
+      // body in place: the key keeps its single place in `order_`, so a stale
+      // duplicate cannot evict the fresh entry later.
+      entry.function = jitCompile(*proto);
+      entry.revision = proto->revision;
+      entry.attempted = true;
+    }
     if (!entry.attempted) {
       entry.function = jitCompile(*proto);
       entry.attempted = true;
@@ -2836,6 +2844,7 @@ JitFunction* Jit::get(const std::shared_ptr<const Bytecode>& proto) {
 
   Entry entry;
   entry.proto = proto;
+  entry.revision = proto->revision;
   entry.function = jitCompile(*proto);
   entry.attempted = true;
   JitFunction* result = entry.function.get();
@@ -2863,6 +2872,19 @@ JitFunction* Jit::getHot(const std::shared_ptr<const Bytecode>& proto) {
   auto it = functions_.find(key);
   if (it != functions_.end()) {
     Entry& entry = it->second;
+    if (entry.revision != proto->revision) {
+      // An edit makes the call count meaningless, so the tier starts over and
+      // the new body gets the same cold calls a fresh proto would.
+      entry = Entry{};
+      entry.proto = proto;
+      entry.revision = proto->revision;
+      entry.calls = 1;
+      if (protoHasLoop(*proto)) {
+        entry.function = jitCompile(*proto);
+        entry.attempted = true;
+      }
+      return entry.function.get();
+    }
     if (entry.attempted) return entry.function.get();
     if (++entry.calls < kHotThreshold) return nullptr;
     entry.function = jitCompile(*proto);
@@ -2875,6 +2897,7 @@ JitFunction* Jit::getHot(const std::shared_ptr<const Bytecode>& proto) {
   // cached, so a proto outside the subset is analyzed once.
   Entry entry;
   entry.proto = proto;
+  entry.revision = proto->revision;
   entry.calls = 1;
   if (protoHasLoop(*proto)) {
     entry.function = jitCompile(*proto);

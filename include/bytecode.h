@@ -262,6 +262,14 @@ struct Bytecode {
   // the chunk is shared as `const` while the value is a cache of a pure
   // function of the bytecode.
   mutable int sharedMethodSlot = -1;
+  // Revision of the proto's executable content. A cache keyed on the proto
+  // object (the JIT) compares it and compiles again when it moves, so an
+  // embedder that edits `code` or `constants` and runs the chunk again is not
+  // served the body compiled from the old content. The compiler and the loader
+  // fill a proto before it runs and leave this at zero; a mutator calls
+  // `touch()`.
+  std::uint64_t revision = 0;
+  void touch() { ++revision; }
   int numParams = 0;
   // True when the last parameter is variadic (`fn min(a, rest...)`). The frame
   // then accepts `numParams - 1` or more arguments and binds the last slot to

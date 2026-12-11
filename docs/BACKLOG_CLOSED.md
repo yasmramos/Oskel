@@ -63,6 +63,22 @@ the ones that only ever had a one-line record.
    `testCallReadsArgumentsFromTheWindow` pins the copy semantics and the
    variadic packing.
 
+7. **[P3]** `Jit::get`/`getHot` keyed an entry on the `Bytecode` object alone,
+   so a proto edited after it was compiled (an embedder rewriting `code` or
+   `constants` and running the chunk again) was served the body compiled from
+   the old content.
+
+   `Bytecode` gained a `revision` counter and a `touch()` that bumps it. The
+   cache entry records the revision it compiled, and a mismatch recompiles:
+   `get` replaces the body in place (the key keeps its single place in
+   `order_`, so a stale duplicate cannot evict the fresh entry) and `getHot`
+   restarts the call count, so the edited proto gets the same cold calls a
+   fresh one would. The compiler and the loader leave the counter at zero;
+   `VM::prepareSharedMethodTables` writes `sharedMethodSlot`, which the JIT
+   does not read, so it does not bump it. `tests/jit_test.cpp` rewrites
+   `add`'s `ADD` into `SUB`, calls `touch()` and checks the recompiled body
+   (42 -> -2), the single cache entry and the tiered reset.
+
 9. **[P1]** The dispatch loop re-read the current frame's chunk, its
    instruction count and its register window once per instruction, and every
    register or local access went through a bounds check that built its failure
@@ -454,6 +470,7 @@ numbers are stable and never reused.
 
 - #1 — `ITER` over a map yielded only the key; `for k, v` then did a `$mapValue` lookup per iteration. (closed).
 - #2 — `ITER` (and `compileForIn`) used `instruction.jump` as the output register. (closed).
+- #7 — `Jit::get`/`getHot` keyed on the `Bytecode` object alone; `Bytecode::revision`/`touch()` now makes an edited proto recompile (and restart the tier). (closed).
 
 ### 2. Parser (`src/frontend/parser.cpp`)
 
