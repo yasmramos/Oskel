@@ -416,6 +416,9 @@ class CodeGen {
   // rdx, r10, r8, r9 (System V order with r10 in place of rcx).
   void syscallInsn();
   void retInsn();
+  // `leave` is `mov rsp, rbp; pop rbp` in one byte: the frame teardown every
+  // function epilogue ends with.
+  void leaveInsn();
   void ud2();
 
   // Privileged and port-I/O instructions the bare-metal prelude needs. A
