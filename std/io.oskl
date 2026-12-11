@@ -24,3 +24,28 @@ fn splitLines(s: string): array {
 fn joinLines(lines: array): string {
   return text.joinLines(lines);
 }
+
+@MustUse
+fn splitOnce(s: string, separator: string): map {
+  return text.splitOnce(s, separator);
+}
+
+@MustUse
+fn indent(s: string, prefix: string): string {
+  return text.indent(s, prefix);
+}
+
+@MustUse
+fn dedent(s: string): string {
+  return text.dedent(s);
+}
+
+// Copies the rest of `reader` into `writer` and answers the number of code
+// points copied. Both are duck-typed: `reader` needs `readAll()` and `writer`
+// needs `write(text)`.
+@MustUse
+fn copy(reader: any, writer: any): int {
+  let chunk = reader.readAll();
+  writer.write(chunk);
+  return len(chunk);
+}

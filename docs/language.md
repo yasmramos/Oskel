@@ -4273,15 +4273,16 @@ binds the class itself.
 | Import | What it binds |
 | --- | --- |
 | `import std.io;` | The facade table (`std.io.splitLines`, `std.io.StringReader`, ...). |
-| `import std.io.*;` | `StringReader`, `StringWriter`, `splitLines` and `joinLines` directly. |
+| `import std.io.*;` | `StringReader`, `StringWriter`, `splitLines`, `joinLines`, `splitOnce`, `indent`, `dedent` and `copy` directly. |
 | `import std.io.StringReader;` | The class, as `StringReader(...)` and `std.io.StringReader(...)`. |
 | `import std.io.StringWriter;` | The class, as `StringWriter(...)` and `std.io.StringWriter(...)`. |
 | `import std.io.reader;` | The `reader` namespace (`reader.StringReader(...)`). |
 | `import std.io.writer;` | The `writer` namespace (`writer.StringWriter(...)`). |
-| `import std.io.text;` | The line helpers (`text.splitLines(...)`, `text.joinLines(...)`); `isSpace` and `stripCR` are public there for the class modules. |
+| `import std.io.text;` | The text helpers (`text.splitLines`, `text.joinLines`, `text.splitOnce`, `text.indent`, `text.dedent`); `isSpace` and `stripCR` are public there for the class modules. |
 
-`std/io.oskl` is the facade: it re-exports the two classes and wraps
-`splitLines`/`joinLines` over `std.io.text`. The class implementations live in
+`std/io.oskl` is the facade: it re-exports the two classes, wraps the text
+helpers (`splitLines`, `joinLines`, `splitOnce`, `indent`, `dedent`) over
+`std.io.text` and adds `copy`. The class implementations live in
 `std/io/StringReader.oskl` and `std/io/StringWriter.oskl`;
 `std/io/reader.oskl` and `std/io/writer.oskl` are namespace re-exports of those
 classes.
@@ -4296,6 +4297,10 @@ binary and on WebAssembly alike.
 | --- | --- |
 | `splitLines(text)` | Splits on `\n`, dropping one trailing `\r` per line. A trailing newline adds no empty line. |
 | `joinLines(lines)` | Joins with `\n` between the lines, without a trailing newline. |
+| `splitOnce(text, separator)` | `{found, head, tail}` at the first separator; a missing separator gives `head == text` and `tail == ""`. |
+| `indent(text, prefix)` | Prefixes every non-empty line. |
+| `dedent(text)` | Removes the common leading whitespace of the non-blank lines, keeping relative indentation. |
+| `copy(reader, writer)` | Copies the rest of a reader into a writer; answers the code points copied. |
 
 ```oskl
 import std.io.*;
@@ -4335,6 +4340,7 @@ let grouped = reader.StringReader("mundo"); // namespace module
 | `skip(count)` | Advances up to `count` code points; returns how many it skipped. |
 | `readWhile(pred)` / `skipWhile(pred)` | The run / the length of the run for which `pred` is truthy. |
 | `readToken()` | Skips ASCII whitespace, then reads to the next whitespace; `""` at the end. |
+| `readUntil(delimiter)` | Reads up to `delimiter` (excluded) and consumes it; the rest at the end; an empty delimiter reads nothing. |
 | `lines()` | The remaining lines (see `splitLines`), consuming all of them. |
 
 `StringWriter` methods:

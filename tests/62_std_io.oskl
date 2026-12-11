@@ -200,4 +200,39 @@ assertEq(std.io._isSpace, nil);
 assertEq(std.io._stripCR, nil);
 assertEq(std.io._concatRange, nil);
 
+// --- splitOnce, indent/dedent, readUntil and copy ---------------------------
+
+let once = splitOnce("a=b=c", "=");
+assertEq(once.found, true);
+assertEq(once.head, "a");
+assertEq(once.tail, "b=c");
+let none = splitOnce("abc", "=");
+assertEq(none.found, false);
+assertEq(none.head, "abc");
+assertEq(none.tail, "");
+assertEq(splitOnce(",a", ",").head, "");
+assertEq(splitOnce("a,", ",").tail, "");
+
+assertEq(indent("a\nb", "  "), "  a\n  b");
+assertEq(indent("a\n\nb", "> "), "> a\n\n> b");
+assertEq(dedent("  a\n    b\n"), "a\n  b");
+assertEq(dedent("a\nb"), "a\nb");
+assertEq(dedent(indent("a\n  b", "  ")), "a\n  b");
+
+let until = StringReader("a,b,c");
+assertEq(until.readUntil(","), "a");
+assertEq(until.readUntil(","), "b");
+assertEq(until.readUntil(","), "c");
+assertEq(until.eof(), true);
+let missingUntil = StringReader("abc");
+assertEq(missingUntil.readUntil(","), "abc");
+assertEq(missingUntil.eof(), true);
+let emptyUntil = StringReader("abc");
+assertEq(emptyUntil.readUntil(""), "");
+assertEq(emptyUntil.position(), 0);
+
+let sink = StringWriter();
+assertEq(copy(StringReader("hello"), sink), 5);
+assertEq(sink.toString(), "hello");
+
 print("std.io ok");
