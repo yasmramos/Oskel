@@ -104,6 +104,49 @@ fn _dependency(name: string, value: any): map {
   return {ok: false, error: "dependency '${name}' needs a 'path' or a 'version' requirement"};
 }
 
+// The `[annotations]` table: the programs that process the model, in order, and
+// the directory their generated modules are written to. `output` defaults to
+// `src/generated`; a package without the section has no processors.
+fn _annotationsSection(document: map, warnings: array): map {
+  let processors = [];
+  var output = "src/generated";
+  if (!document.has("annotations")) {
+    return {ok: true, error: "", value: {processors: processors, output: output}};
+  }
+  let section = document["annotations"];
+  if (type(section) != "map") {
+    return {ok: false, error: "[annotations] must be a table"};
+  }
+  if (section.has("processors")) {
+    let declared = section["processors"];
+    if (type(declared) != "array") {
+      return {ok: false, error: "[annotations] 'processors' must be an array of strings"};
+    }
+    for processor in declared {
+      if (type(processor) != "string" || len(processor) == 0) {
+        return {
+          ok: false,
+          error: "[annotations] 'processors' must be an array of non-empty strings"
+        };
+      }
+      processors.push(processor);
+    }
+  }
+  if (section.has("output")) {
+    let declaredOutput = section["output"];
+    if (type(declaredOutput) != "string" || len(declaredOutput) == 0) {
+      return {ok: false, error: "[annotations] 'output' must be a non-empty string"};
+    }
+    output = declaredOutput;
+  }
+  for key in section.keys().sorted() {
+    if (key != "processors" && key != "output") {
+      warnings.push("[annotations] unknown key '${key}'");
+    }
+  }
+  return {ok: true, error: "", value: {processors: processors, output: output}};
+}
+
 // Walks up from `directory` to the file system root looking for `oskel.toml`.
 /** Finds the manifest above `directory`. */
 fn findUpward(directory: string): string {
@@ -211,8 +254,14 @@ fn fromDocument(document: map, file: string): map {
     }
   }
 
+  let annotations = _annotationsSection(document, warnings);
+  if (!annotations.ok) {
+    return annotations;
+  }
+
   for key in document.keys().sorted() {
-    if (key != "package" && key != "dependencies" && key != "workspace") {
+    if (key != "package" && key != "dependencies" && key != "workspace" &&
+        key != "annotations") {
       warnings.push("unknown section '${key}'");
     }
   }
@@ -228,6 +277,7 @@ fn fromDocument(document: map, file: string): map {
       dir: path.dirname(file),
       path: file,
       deps: deps,
+      annotations: annotations.value,
       warnings: warnings
     }
   };

@@ -42,6 +42,8 @@ fn _usageLines(): array {
   lines.push("  oskelp bench [<filter>] [--native] [--target <name>] [--mode <name>]");
   lines.push("               [--iterations <n>] [--locked] [--package <name>]");
   lines.push("               [--manifest-path <file>]");
+  lines.push("  oskelp annotations [--package <name>] [--output <file>]");
+  lines.push("                    [--manifest-path <file>]");
   lines.push("  oskelp metadata [--no-deps] [--format-version 1] [--locked]");
   lines.push("                  [--package <name>] [--manifest-path <file>]");
   lines.push("  oskelp clean [--manifest-path <file>]");
@@ -68,6 +70,10 @@ fn _usageLines(): array {
   lines.push("wall-clock time; --iterations repeats each one before the best is kept.");
   lines.push("`oskelp metadata` prints the workspace, packages, targets and resolved");
   lines.push("dependencies as JSON; --no-deps skips dependency resolution.");
+  lines.push("`oskelp annotations` prints the project's annotation model: every module's");
+  lines.push("declared @interface and every use with its folded arguments. A package that");
+  lines.push("declares [annotations] processors runs them before every command that");
+  lines.push("compiles, over that same document.");
   lines.push("A [workspace] in oskel.toml shares one oskel.lock, one .oskel/deps and");
   lines.push("one target/ across its members; --package/-p selects one member when a");
   lines.push("command would otherwise be ambiguous.");
@@ -329,6 +335,12 @@ if (command == "new") {
                                parsed.flags.has("native"), cli.value(parsed, "target"),
                                cli.value(parsed, "mode"), parsed.flags.has("locked"),
                                iterations, cli.value(parsed, "package"));
+} else if (command == "annotations") {
+  let parsed = _parsed("annotations", arguments, ["package", "manifest-path", "output"],
+                       ["help", "package", "manifest-path", "output"], "unexpected");
+  _noPositionals("annotations", parsed);
+  code = commands.commandAnnotations(_manifestPath(parsed), cli.value(parsed, "package"),
+                                     cli.value(parsed, "output"));
 } else if (command == "metadata") {
   let parsed = _parsed("metadata", arguments,
                        ["format-version", "target", "mode", "package", "manifest-path"],

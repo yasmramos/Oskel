@@ -1,0 +1,210 @@
+/**
+ * Annotation processing: the project model and the processors `oskelp` runs
+ * before compiling.
+ *
+ * A package declares its processors in `oskel.toml`:
+ *
+ * ```toml
+ * [annotations]
+ * processors = ["processors/routes.oskl"]
+ * output = "src/generated"
+ * ```
+ *
+ * `prepare` writes the model of every module under `src/` (one
+ * `oskel --annotations-json` per file) into `target/annotations/`, merges them
+ * into one document and runs each processor with that document and the output
+ * directory. A processor is an ordinary Oskel program, so it reads the model the
+ * compiler produced and nothing parses Oskel a second time; it writes the
+ * modules it generates into `output`, which lives under `src/` so they are
+ * ordinary modules of the package.
+ *
+ * The contract of a processor, in one place:
+ *
+ * ```sh
+ * oskel --no-jit <processor.oskl> <model.json> <output-dir>
+ * ```
+ *
+ * `args()[0]` is the merged model (`formatVersion`, `package`, `modules`) and
+ * `args()[1]` is the directory to write into. A non-zero exit fails the
+ * command, and the compiler then sees whatever the processors wrote.
+ */
+
+import std.fs;
+import std.path as path;
+
+import oskelp.files as files;
+import oskelp.project as project;
+
+const kModelVersion = 1;
+
+// `oskelc` is enough for the query; the engine runs the processors themselves.
+fn _queryTool(): map {
+  let compiler = project.findTool("oskelc");
+  if (compiler != "") {
+    return {ok: true, error: "", program: compiler};
+  }
+  let engine = project.findTool("oskel");
+  if (engine != "") {
+    return {ok: true, error: "", program: engine};
+  }
+  return {ok: false, error: "cannot find 'oskelc' or 'oskel'; set $OSKELC or $OSKEL"};
+}
+
+/**
+ * The model file of one module: `src/app/routes.oskl` becomes
+ * `<modelDir>/app/routes.json`, so the tree mirrors the module tree.
+ */
+fn modelFile(modelDir: string, sourceDir: string, file: string): string {
+  let relative = path.relative(sourceDir, file);
+  return path.join(modelDir, path.withExtension(relative, ".json"));
+}
+
+// Whether `file` lives strictly under `directory`; both are absolute and
+// normalised. An empty relative path is the directory itself.
+fn _isInside(directory: string, file: string): bool {
+  let relative = path.relative(directory, file);
+  return relative != "" && !path.isAbsolute(relative) && relative != ".." &&
+         !relative.startsWith("../") && !relative.startsWith("..\\");
+}
+
+/**
+ * The document a processor reads: the package name and one entry per module,
+ * each the compiler's own model, in source order.
+ */
+fn document(packageName: string, modules: array): string {
+  return "{\"formatVersion\": ${kModelVersion}, \"package\": \"${packageName}\", " +
+         "\"modules\": [" + modules.join(", ") + "]}\n";
+}
+
+/**
+ * Writes one model per module under `src/` into `modelDir` and answers the
+ * merged document as `value`. `{ok, error, exit, value}`.
+ */
+fn collect(member: map, depsDir: string, modelDir: string): map {
+  let tool = _queryTool();
+  if (!tool.ok) {
+    return {ok: false, error: tool.error, exit: 1, value: ""};
+  }
+  let sourceDir = path.join(member.dir, "src");
+  // A build clears the output before collecting, so the model never describes
+  // a generated module; the query skips the same directory to answer the same
+  // document.
+  var generated = "";
+  if (len(member.annotations.processors) > 0) {
+    let output = outputDirectory(member);
+    if (output.ok) {
+      generated = output.value;
+    }
+  }
+  files.removeTree(modelDir);
+  files.makeDirs(modelDir);
+  let modules = [];
+  for file in files.sourceFiles(sourceDir) {
+    if (generated != "" && _isInside(generated, file)) {
+      continue;
+    }
+    let target = modelFile(modelDir, sourceDir, file);
+    files.makeDirs(path.dirname(target));
+    let code = project.run(tool.program, ["--annotations-json", file, "-o", target],
+                           project.environment(member, depsDir), member.dir);
+    if (code != 0) {
+      return {
+        ok: false,
+        error: "cannot read the annotations of '${file}' " +
+               "(the compiler exited with status ${code})",
+        exit: code,
+        value: ""
+      };
+    }
+    modules.push(fs.readText(target).trim());
+  }
+  let merged = document(member.name, modules);
+  // The merged document is what a processor is handed, so it is written beside
+  // the per-module models: a failed processor can be debugged by reading it.
+  fs.writeText(path.join(modelDir, "annotations.json"), merged);
+  return {ok: true, error: "", exit: 0, value: merged};
+}
+
+/**
+ * `output` must be strictly inside `src/`: that is the one directory the
+ * compiler searches for modules, so a generated module anywhere else could not
+ * be imported, and a value naming `src/` itself (or a parent) would be deleted
+ * wholesale by the refresh.
+ */
+fn outputDirectory(member: map): map {
+  let declared = member.annotations.output;
+  let sourceDir = path.normalize(path.join(member.dir, "src"));
+  let output = path.normalize(path.join(member.dir, declared));
+  if (!_isInside(sourceDir, output)) {
+    return {
+      ok: false,
+      error: "[annotations] 'output' must be a directory inside 'src/' so the " +
+             "generated modules can be imported: '${declared}'"
+    };
+  }
+  return {ok: true, error: "", value: output};
+}
+
+/**
+ * Runs one member's processors. A member without processors is a no-op.
+ * Answers `{ok, error, exit}`.
+ */
+fn prepareMember(member: map, depsDir: string): map {
+  let declared = member.annotations;
+  if (len(declared.processors) == 0) {
+    return {ok: true, error: "", exit: 0};
+  }
+  let output = outputDirectory(member);
+  if (!output.ok) {
+    return {ok: false, error: output.error, exit: 1};
+  }
+  let engine = project.findTool("oskel");
+  if (engine == "") {
+    return {
+      ok: false,
+      error: "annotation processors need the engine: cannot find 'oskel'; set $OSKEL",
+      exit: 1
+    };
+  }
+  let programs = [];
+  for processor in declared.processors {
+    let program = path.normalize(path.join(member.dir, processor));
+    if (!fs.exists(program)) {
+      return {ok: false, error: "annotation processor '${processor}' does not exist", exit: 1};
+    }
+    programs.push({program: program, spelling: processor});
+  }
+  let modelDir = path.join(path.join(member.dir, "target"), "annotations");
+  // The output directory belongs to the processors: a file from a previous run
+  // must not survive into this one, and it must not reach the model either.
+  files.removeTree(output.value);
+  files.makeDirs(output.value);
+  let collected = collect(member, depsDir, modelDir);
+  if (!collected.ok) {
+    return collected;
+  }
+  let modelPath = path.join(modelDir, "annotations.json");
+  for processor in programs {
+    let code = project.run(engine, [processor.program, modelPath, output.value],
+                           project.environment(member, depsDir), member.dir);
+    if (code != 0) {
+      return {
+        ok: false,
+        error: "annotation processor '${processor.spelling}' exited with status ${code}",
+        exit: code
+      };
+    }
+  }
+  return {ok: true, error: "", exit: 0};
+}
+
+/** Runs the processors of every member that declares them, in order. */
+fn prepare(workspace: map, depsDir: string): map {
+  for member in workspace.members {
+    let result = prepareMember(member, depsDir);
+    if (!result.ok) {
+      return result;
+    }
+  }
+  return {ok: true, error: "", exit: 0};
+}
