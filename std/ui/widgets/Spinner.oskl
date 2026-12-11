@@ -1,12 +1,16 @@
-// `std.ui.widgets.Spinner` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Spinner` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// A compact indeterminate loading indicator: three dots with the active dot
-// advancing on every `tick()`. It is display-only and never takes focus. The
-// window loop calls `ui.tickAnimations(root)` so a spinner animates without
-// user input; a headless test can call `tick()` directly.
+/**
+ * A compact indeterminate loading indicator: three dots with the active dot
+ * advancing on every `tick()`. It is display-only and never takes focus. The
+ * window loop calls `ui.tickAnimations(root)` so a spinner animates without
+ * user input; a headless test can call `tick()` directly.
+ */
 class Spinner extends Component {
   size: int = 24;
   gap: int = 4;

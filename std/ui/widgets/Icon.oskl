@@ -1,12 +1,16 @@
-// `std.ui.widgets.Icon` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Icon` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// A single glyph rendered with the same text primitive as `Text`. The widget
-// is display-only and takes no focus; `withSize` and `withColor` adjust it.
-// A renderer with an icon font can use the glyph as-is, and a caller without
-// one can use an emoji or a character from the host font.
+/**
+ * A single glyph rendered with the same text primitive as `Text`. The widget
+ * is display-only and takes no focus; `withSize` and `withColor` adjust it.
+ * A renderer with an icon font can use the glyph as-is, and a caller without
+ * one can use an emoji or a character from the host font.
+ */
 class Icon extends Component {
   glyph: string;
   size: int = 16;

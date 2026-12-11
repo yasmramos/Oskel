@@ -1,15 +1,19 @@
-// `std.ui.widgets.Breadcrumb` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Breadcrumb` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 import std.ui.widgets.Menu as Menu;
 
-// A horizontal trail of labels. `selected` is the active index; a click selects
-// the label under the pointer, Left/Right move the selection while focused and
-// Home/End jump to the first or last item. `onSelect(index)` runs on every
-// change. The labels and separators are text commands, so a trail works without
-// a backend change.
+/**
+ * A horizontal trail of labels. `selected` is the active index; a click selects
+ * the label under the pointer, Left/Right move the selection while focused and
+ * Home/End jump to the first or last item. `onSelect(index)` runs on every
+ * change. The labels and separators are text commands, so a trail works without
+ * a backend change.
+ */
 class Breadcrumb extends Component implements contracts.Interactive {
   labels: array;
   selected: int;

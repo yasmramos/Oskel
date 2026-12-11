@@ -1,13 +1,17 @@
-// `std.ui.widgets.TagInput` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.TagInput` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Chip as Chip;
 import std.ui.widgets.Column as Column;
 import std.ui.widgets.Row as Row;
 import std.ui.widgets.TextField as TextField;
 
-// A row of removable tag chips over a text entry. Typing a comma or pressing
-// Return commits the current word; a chip click removes it. `onTags(tags)`
-// sees a copy of the list after every change.
+/**
+ * A row of removable tag chips over a text entry. Typing a comma or pressing
+ * Return commits the current word; a chip click removes it. `onTags(tags)`
+ * sees a copy of the list after every change.
+ */
 class TagInput extends Column {
   tags: array = [];
   entry: any;

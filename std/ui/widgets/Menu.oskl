@@ -1,14 +1,18 @@
-// `std.ui.widgets.Menu` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Menu` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.List as List;
 import std.ui.widgets.internal as internal;
 
-// A vertical action menu. Hovering or moving with the arrow keys highlights a
-// row, and activating it (click, Return or Space) runs `onSelect(index)`. Unlike
-// `List`, the highlight is not a persistent selection: it follows the pointer
-// and the keyboard, and only activation calls back. A menu can also carry
-// separators, checked items and submenus, either inline or as a popup attached
-// to `Window.withOverlay`.
+/**
+ * A vertical action menu. Hovering or moving with the arrow keys highlights a
+ * row, and activating it (click, Return or Space) runs `onSelect(index)`. Unlike
+ * `List`, the highlight is not a persistent selection: it follows the pointer
+ * and the keyboard, and only activation calls back. A menu can also carry
+ * separators, checked items and submenus, either inline or as a popup attached
+ * to `Window.withOverlay`.
+ */
 class Menu extends List {
   submenus: map = {};
   expanded: map = {};

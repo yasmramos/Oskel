@@ -1,9 +1,13 @@
-// `std.ui.widgets.Row` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Row` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// A horizontal stack. `gap` is the space between two children.
+/**
+ * A horizontal stack. `gap` is the space between two children.
+ */
 class Row extends Component {
   gap: int;
   children: array;

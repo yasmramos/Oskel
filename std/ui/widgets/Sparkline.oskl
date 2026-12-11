@@ -1,13 +1,17 @@
-// `std.ui.widgets.Sparkline` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Sparkline` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// A small trend chart. `values` holds one number per sample; the widget scales
-// them into its box and draws either a continuous line (the default) or a row
-// of bars. It is display-only and takes no focus. `withRange` pins the vertical
-// scale, `withStyle` sets the line and background colours, and `withPadding`
-// insets the plot.
+/**
+ * A small trend chart. `values` holds one number per sample; the widget scales
+ * them into its box and draws either a continuous line (the default) or a row
+ * of bars. It is display-only and takes no focus. `withRange` pins the vertical
+ * scale, `withStyle` sets the line and background colours, and `withPadding`
+ * insets the plot.
+ */
 class Sparkline extends Component {
   values: array;
   width: int = 180;

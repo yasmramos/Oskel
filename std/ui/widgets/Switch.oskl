@@ -1,12 +1,16 @@
-// `std.ui.widgets.Switch` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Switch` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// An on/off switch with a sliding thumb. A click or Space toggles `checked`
-// and calls `onChange(checked)`; Left/Right while focused turn it off/on.
-// `withStyle` replaces the track, on and thumb colours.
+/**
+ * An on/off switch with a sliding thumb. A click or Space toggles `checked`
+ * and calls `onChange(checked)`; Left/Right while focused turn it off/on.
+ * `withStyle` replaces the track, on and thumb colours.
+ */
 class Switch extends Component implements contracts.Interactive {
   label: string;
   checked: bool;

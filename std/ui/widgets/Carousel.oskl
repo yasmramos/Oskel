@@ -1,4 +1,6 @@
-// `std.ui.widgets.Carousel` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Carousel` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Button as Button;
 import std.ui.widgets.Column as Column;
@@ -6,9 +8,11 @@ import std.ui.widgets.Padding as Padding;
 import std.ui.widgets.Row as Row;
 import std.ui.widgets.Text as Text;
 
-// One slide at a time with previous/next controls and a position label.
-// `goTo` wraps in both directions, so `next()` on the last slide returns to
-// the first. `onChange(index)` runs after every move.
+/**
+ * One slide at a time with previous/next controls and a position label.
+ * `goTo` wraps in both directions, so `next()` on the last slide returns to
+ * the first. `onChange(index)` runs after every move.
+ */
 class Carousel extends Column {
   slides: array = [];
   index: int = 0;

@@ -1,19 +1,23 @@
-// `std.ui.widgets.Dialog` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Dialog` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Column as Column;
 import std.ui.widgets.Modal as Modal;
 import std.ui.widgets.Row as Row;
 import std.ui.widgets.Text as Text;
 
-// A Modal with a message body and a caller-supplied button row. Build the
-// buttons after the dialog exists, so a handler can close it:
-//
-//   let dialog = ui.Dialog("Delete?", "This cannot be undone.", 380, 210,
-//                          close);
-//   dialog.withButtons([
-//     ui.Button("Cancel", () => dialog.close()),
-//     ui.Button("Delete", () => { remove(); dialog.close(); }),
-//   ]);
+/**
+ * A Modal with a message body and a caller-supplied button row. Build the
+ * buttons after the dialog exists, so a handler can close it:
+ *
+ * let dialog = ui.Dialog("Delete?", "This cannot be undone.", 380, 210,
+ * close);
+ * dialog.withButtons([
+ * ui.Button("Cancel", () => dialog.close()),
+ * ui.Button("Delete", () => { remove(); dialog.close(); }),
+ * ]);
+ */
 class Dialog extends Modal {
   message: string;
   messageText;

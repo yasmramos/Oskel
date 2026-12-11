@@ -1,12 +1,16 @@
-// `std.ui.widgets.MenuBar` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.MenuBar` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// A horizontal bar of top-level menus. Each label owns a popup `Menu`; the
-// open popup is painted after the window content and overlay, so a menu bar
-// attached with `Window.withMenuBar` never loses its panel behind a sibling.
+/**
+ * A horizontal bar of top-level menus. Each label owns a popup `Menu`; the
+ * open popup is painted after the window content and overlay, so a menu bar
+ * attached with `Window.withMenuBar` never loses its panel behind a sibling.
+ */
 class MenuBar extends Component implements contracts.Interactive {
   labels: array;
   menus: array;

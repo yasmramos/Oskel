@@ -1,15 +1,17 @@
-// Internal: present a `std.ui` tree through Skia and SDL3.
-//
-// `std.ui.window` is the public entry point. This module owns the SDL window,
-// the streaming texture and the raster Skia surface; it never appears in user
-// code or in the public documentation.
-//
-// A frame compares its display list with the previous one, clears and redraws
-// only the changed rectangle, copies that rectangle out of the snapshot and
-// uploads it to the SDL texture. The canvas keeps the rest of the frame, so a
-// hover repaints one widget instead of the window. A frame with no damage is
-// not presented. `maxFrames <= 0` runs until the user closes the window or
-// presses Escape; a positive value makes the loop finite for a headless test.
+/**
+ * Internal: present a `std.ui` tree through Skia and SDL3.
+ *
+ * `std.ui.window` is the public entry point. This module owns the SDL window,
+ * the streaming texture and the raster Skia surface; it never appears in user
+ * code or in the public documentation.
+ *
+ * A frame compares its display list with the previous one, clears and redraws
+ * only the changed rectangle, copies that rectangle out of the snapshot and
+ * uploads it to the SDL texture. The canvas keeps the rest of the frame, so a
+ * hover repaints one widget instead of the window. A frame with no damage is
+ * not presented. `maxFrames <= 0` runs until the user closes the window or
+ * presses Escape; a positive value makes the loop finite for a headless test.
+ */
 
 import std.internal.sdl as sdl;
 import std.internal.skia as skia;
@@ -21,12 +23,17 @@ fn measure(text: string, size: int): int {
   return skia_ui.measure(text, size);
 }
 
-// Owns the raster surface and the streaming texture that present one frame.
-// A resize recreates all of them together, so no frame can upload a buffer of
-// the old size into a texture of the new one.
+/**
+ * Owns the raster surface and the streaming texture that present one frame.
+ * A resize recreates all of them together, so no frame can upload a buffer of
+ * the old size into a texture of the new one.
+ */
 class Target {
   width: int;
   height: int;
+  logicalWidth: int;
+  logicalHeight: int;
+  scale: double;
   renderer: ptr;
   texture: ptr;
   surface;
@@ -39,6 +46,9 @@ class Target {
     self.renderer = renderer;
     self.width = width;
     self.height = height;
+    self.logicalWidth = width;
+    self.logicalHeight = height;
+    self.scale = 1.0;
     self.texture = nil;
     self.surface = nil;
     self.pixels = nil;
@@ -84,18 +94,39 @@ class Target {
     self.close();
     self.width = width;
     self.height = height;
+    self.logicalWidth = width;
+    self.logicalHeight = height;
+    self.scale = 1.0;
+    return self._create();
+  }
+
+  // A high-density window has a logical size and a larger pixel size. The
+  // surface and texture follow the pixels; layout and commands stay logical.
+  fn resizePixels(logicalWidth: int, logicalHeight: int,
+                  pixelWidth: int, pixelHeight: int): bool {
+    self.close();
+    self.logicalWidth = logicalWidth;
+    self.logicalHeight = logicalHeight;
+    self.width = pixelWidth;
+    self.height = pixelHeight;
+    if (logicalWidth > 0) {
+      self.scale = float(pixelWidth) / float(logicalWidth);
+    } else {
+      self.scale = 1.0;
+    }
     return self._create();
   }
 
   fn frame(root): bool {
     let commands = ui.commands(root);
-    let damage = ui.damage(self.previous, commands, self.width, self.height);
+    let damage = ui.damage(self.previous, commands, self.logicalWidth,
+                           self.logicalHeight);
     if (len(damage) == 0) {
       self.previous = commands;
       return true;
     }
 
-    skia_ui.renderDamage(commands, self.canvas, damage);
+    skia_ui.renderDamageScaled(commands, self.canvas, damage, self.scale);
     self.previous = commands;
 
     let image = self.surface.makeImageSnapshot();
@@ -107,14 +138,24 @@ class Target {
     let y = damage[1];
     let w = damage[2];
     let h = damage[3];
-    if (!skia.readPixelsRect(image, self.pixels, w * 4, x, y, w, h)) {
+    let px = int(float(x) * self.scale);
+    let py = int(float(y) * self.scale);
+    var pw = int(float(x + w) * self.scale) - px;
+    var ph = int(float(y + h) * self.scale) - py;
+    if (pw <= 0) {
+      pw = 1;
+    }
+    if (ph <= 0) {
+      ph = 1;
+    }
+    if (!skia.readPixelsRect(image, self.pixels, pw * 4, px, py, pw, ph)) {
       image.close();
       return false;
     }
     image.close();
 
-    if (!sdl.updateTextureRect(self.texture, x, y, w, h, self.pixels,
-                               w * 4)) {
+    if (!sdl.updateTextureRect(self.texture, px, py, pw, ph, self.pixels,
+                               pw * 4)) {
       return false;
     }
     if (!sdl.renderTexture(self.renderer, self.texture)) {
@@ -135,6 +176,17 @@ fn click(root: any, x: int, y: int): bool {
   return ui.click(root, x, y);
 }
 
+// The window's physical size. SDL3 reports a high-density window's logical
+// size through `SDL_GetWindowSize` and its backing pixels here.
+fn _windowPixelSize(window: ptr): array {
+  let w = buffer(4);
+  let h = buffer(4);
+  if (!sdl.SDL_GetWindowSizeInPixels(window, w, h)) {
+    return [0, 0];
+  }
+  return [sdl.loadU32(w, 0), sdl.loadU32(h, 0)];
+}
+
 fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
   if (!sdl.initVideo()) {
     panic("SDL_Init: " + sdl.lastError());
@@ -144,7 +196,8 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
   }
 
   let window = sdl.SDL_CreateWindow(title, width, height,
-                                    sdl.SDL_WINDOW_RESIZABLE);
+                                    sdl.SDL_WINDOW_RESIZABLE |
+                                    sdl.SDL_WINDOW_HIGH_PIXEL_DENSITY);
   if (window == nil) {
     panic("SDL_CreateWindow: " + sdl.lastError());
   }
@@ -164,7 +217,21 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
     sdl.SDL_DestroyRenderer(renderer);
   }
 
-  let target = Target(renderer, width, height);
+  let initialPixels = _windowPixelSize(window);
+  var pixelWidth = initialPixels[0];
+  var pixelHeight = initialPixels[1];
+  if (pixelWidth <= 0 || pixelHeight <= 0) {
+    pixelWidth = width;
+    pixelHeight = height;
+  }
+  let target = Target(renderer, pixelWidth, pixelHeight);
+  target.logicalWidth = width;
+  target.logicalHeight = height;
+  if (width > 0) {
+    target.scale = float(pixelWidth) / float(width);
+  } else {
+    target.scale = 1.0;
+  }
   if (target.texture == nil || target.surface == nil) {
     panic("Skia/SDL: could not create the frame target");
   }
@@ -406,17 +473,27 @@ fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
       if (kind == sdl.SDL_EVENT_WINDOW_EXPOSED) {
         target.invalidate();
       }
-      if (kind == sdl.SDL_EVENT_WINDOW_RESIZED) {
+      if (kind == sdl.SDL_EVENT_WINDOW_RESIZED ||
+          kind == sdl.SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
         let sizeW = buffer(4);
         let sizeH = buffer(4);
         if (sdl.SDL_GetWindowSize(window, sizeW, sizeH)) {
           let nextW = sdl.loadU32(sizeW, 0);
           let nextH = sdl.loadU32(sizeH, 0);
+          let nextPixels = _windowPixelSize(window);
+          var nextPixelW = nextPixels[0];
+          var nextPixelH = nextPixels[1];
+          if (nextPixelW <= 0 || nextPixelH <= 0) {
+            nextPixelW = nextW;
+            nextPixelH = nextH;
+          }
           if (nextW > 0 && nextH > 0 &&
-              (nextW != viewWidth || nextH != viewHeight)) {
+              (nextW != viewWidth || nextH != viewHeight ||
+               nextPixelW != target.width || nextPixelH != target.height)) {
             viewWidth = nextW;
             viewHeight = nextH;
-            if (!target.resize(viewWidth, viewHeight)) {
+            if (!target.resizePixels(viewWidth, viewHeight, nextPixelW,
+                                     nextPixelH)) {
               panic("Skia/SDL: could not resize the frame target");
             }
             ui.layoutWith(root, viewWidth, viewHeight, measure);

@@ -10,6 +10,19 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Custom fonts and high-density UI windows.** `Window.withFontFamily(name)`
+  selects an installed face and `Window.withFontFile(path)` loads a font file
+  for every text command in the tree; a file wins over a family, and a missing
+  face falls back to the backend default. The display list carries `family` and
+  `fontFile`, `ui.damage` treats a font change as damage, and the Skia measurer
+  reads the same selection so layout and drawing agree. The native window now
+  uses `SDL_WINDOW_HIGH_PIXEL_DENSITY`: layout and damage stay in logical
+  coordinates while the Skia surface, texture and pixel buffer follow
+  `SDL_GetWindowSizeInPixels` and `Target.scale`. The browser host applies
+  `family` as a CSS font family; `fontFile` is declared with `@font-face` there.
+  `examples/ui/fonts.oskl` shows the serif face,
+  `tests/native_build_ui_font.oskl` pins the display list on the VM,
+  `oskel build` and WebAssembly.
 - **`@Deprecated`.** A `fn` or `native fn` declared `@Deprecated` reports a
   warning (`function 'old' is deprecated`) with the position of every use of
   its name, not only of a call. It is compile-time metadata like `@MustUse`:
@@ -95,8 +108,11 @@ may change between minor versions.
 - **`std.compress`, DEFLATE/zlib/gzip.** `inflate` reads every RFC 1951 block
   kind (stored, fixed and dynamic Huffman, with the LZ77 window);
   `zlibDecode`/`gzipDecode` verify the Adler-32 / CRC-32 and size trailers, and
-  `zlibEncode`/`gzipEncode` write valid stored-block streams; `isZlib`,
-  `isGzip` and `adler32` complete the module.
+  `zlibEncode`/`gzipEncode` compress with greedy LZ77 matches over the fixed
+  Huffman tree (a 2 700-byte text becomes 87 bytes), falling back to stored
+  blocks when that is smaller; `isZlib`, `isGzip` and `adler32` complete the
+  module. `tests/check_compress_interop.py` decodes the output with Python's
+  gzip/zlib, so the bitstream is checked against an independent implementation.
 
 - **`std.http.client` decodes compressed replies.** A `Content-Encoding:
   gzip`/`x-gzip`/`deflate` body is decoded before the `Response` is returned

@@ -1,12 +1,16 @@
-// `std.ui.widgets.Component` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Component` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.contracts as contracts;
 
-// The common base for every widget. It owns bounds and pointer/focus state and
-// supplies the no-op defaults a subclass inherits; it deliberately stops at
-// the display list, so it never paints, listens for events or knows a backend.
-// A non-interactive widget overrides `hitTest` to return nil, which also keeps
-// the inherited pointer helpers inert.
+/**
+ * The common base for every widget. It owns bounds and pointer/focus state and
+ * supplies the no-op defaults a subclass inherits; it deliberately stops at
+ * the display list, so it never paints, listens for events or knows a backend.
+ * A non-interactive widget overrides `hitTest` to return nil, which also keeps
+ * the inherited pointer helpers inert.
+ */
 class Component implements contracts.Widget {
   x: int = 0;
   y: int = 0;

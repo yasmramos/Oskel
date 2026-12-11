@@ -423,4 +423,26 @@ popupImage.close();
 overlayCanvas.close();
 overlaySurface.close();
 
+// A custom family measures through the same Skia font manager, and a missing
+// family or file falls back to the default face instead of failing a frame.
+assert(skia.measureTextFamily("A", 24.0, "DejaVu Sans", "") > 0.0);
+assert(skia.measureTextFamily("A", 24.0, "NoSuchFamilyForOskel", "") > 0.0);
+let fallbackFont = skia.Font();
+assert(!fallbackFont.setFamily("NoSuchFamilyForOskel"));
+assert(!fallbackFont.setFile("/no/such/font.ttf"));
+fallbackFont.close();
+
+// The scaled damage path keeps logical commands and paints physical pixels.
+let scaledSurface = skia.Surfaces.raster(240, 160);
+let scaledCanvas = scaledSurface.getCanvas();
+skia_ui.renderDamageScaled(ui.commands(root), scaledCanvas, [0, 0, 120, 80],
+                           2.0);
+let scaledImage = scaledSurface.makeImageSnapshot();
+assertEq(scaledImage.width(), 240);
+assertEq(scaledImage.height(), 160);
+assertEq(skia.imagePixel(scaledImage, 200, 150), 0xFFFFFFFF);
+scaledImage.close();
+scaledCanvas.close();
+scaledSurface.close();
+
 print("skia ui ok");

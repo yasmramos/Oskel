@@ -1,52 +1,54 @@
-// Standard library: declarative widgets and a headless layout.
-//
-// Imported as `import std.ui as ui;` (qualified: `ui.Column`), as
-// `import std.ui.*;`, or with a selective import. The widget classes live in
-// their own class modules under `std/ui/widgets/`, and the primitives and
-// tree traversal they share in `std/ui/widgets/internal.oskl`; the layout
-// containers live in `std/ui/layout.oskl`; this file is the facade.
-// It re-exports the constructors and keeps the layout, display-list, focus
-// and pointer entry points.
-//
-// To extend the base class, import `std.ui.widgets.Component` directly; a class
-// re-exported through this facade is a value, not a parser-visible class.
-//
-// The module is pure Oskel over the portable primitive surface (classes,
-// arrays, maps, indexing, `len`, `int`, `for ... in`, closures and the
-// operators), so a widget tree behaves identically on the development VM and
-// under `oskel build`. It produces a display list; a backend (Skia, SDL, a
-// test) consumes the list. The module never calls a window or graphics API
-// itself.
-//
-// The display list carries `rect`, `text`, `focus`, `image`, `clip` and
-// `clipEnd` commands. `clip` opens a rectangular clip that stays active until
-// the matching `clipEnd`; a renderer must restore the previous clip there.
-// `Window.withOverlay` adds one overlay layer that is painted after the content
-// and hit-tested first, which is how a popup escapes the content tree.
-//
-//   import std.ui as ui;
-//
-//   let root = ui.Window("Demo", 320, 200,
-//     ui.Column(8, [
-//       ui.Text("Hello", 24),
-//       ui.Button("OK", () => print("clicked")),
-//       ui.Checkbox("Accept", false, (checked) => print(checked)),
-//     ]));
-//   ui.layout(root, 320, 200);
-//   for cmd in ui.commands(root) {
-//     // cmd.kind is "rect" or "text"; a backend draws it.
-//   }
-//
-// Layout is deliberately small: a column stacks its children, a row places
-// them side by side, `FlexLayout`/`GridLayout`/`StackLayout` cover flex, grid
-// and overlay composition, `CenterLayout` centers one child, `SplitLayout`
-// divides a box into two panes, `BorderLayout` names five regions,
-// `DockLayout` docks children to the edges, `FlowLayout` wraps a line and
-// `AspectRatioLayout` locks one child to a ratio; padding insets one child,
-// and a panel paints a surface around one child. `layout` measures text with a
-// fixed 0.6 advance per character and a 1.4 line height, which keeps a
-// headless layout deterministic. A renderer that owns a real font passes its
-// own measurer to `layoutWith`; the tree itself never calls a graphics API.
+/**
+ * Standard library: declarative widgets and a headless layout.
+ *
+ * Imported as `import std.ui as ui;` (qualified: `ui.Column`), as
+ * `import std.ui.*;`, or with a selective import. The widget classes live in
+ * their own class modules under `std/ui/widgets/`, and the primitives and
+ * tree traversal they share in `std/ui/widgets/internal.oskl`; the layout
+ * containers live in `std/ui/layout.oskl`; this file is the facade.
+ * It re-exports the constructors and keeps the layout, display-list, focus
+ * and pointer entry points.
+ *
+ * To extend the base class, import `std.ui.widgets.Component` directly; a class
+ * re-exported through this facade is a value, not a parser-visible class.
+ *
+ * The module is pure Oskel over the portable primitive surface (classes,
+ * arrays, maps, indexing, `len`, `int`, `for ... in`, closures and the
+ * operators), so a widget tree behaves identically on the development VM and
+ * under `oskel build`. It produces a display list; a backend (Skia, SDL, a
+ * test) consumes the list. The module never calls a window or graphics API
+ * itself.
+ *
+ * The display list carries `rect`, `text`, `focus`, `image`, `clip` and
+ * `clipEnd` commands. `clip` opens a rectangular clip that stays active until
+ * the matching `clipEnd`; a renderer must restore the previous clip there.
+ * `Window.withOverlay` adds one overlay layer that is painted after the content
+ * and hit-tested first, which is how a popup escapes the content tree.
+ *
+ *   import std.ui as ui;
+ *
+ *   let root = ui.Window("Demo", 320, 200,
+ *     ui.Column(8, [
+ *       ui.Text("Hello", 24),
+ *       ui.Button("OK", () => print("clicked")),
+ *       ui.Checkbox("Accept", false, (checked) => print(checked)),
+ *     ]));
+ *   ui.layout(root, 320, 200);
+ *   for cmd in ui.commands(root) {
+ *     // cmd.kind is "rect" or "text"; a backend draws it.
+ *   }
+ *
+ * Layout is deliberately small: a column stacks its children, a row places
+ * them side by side, `FlexLayout`/`GridLayout`/`StackLayout` cover flex, grid
+ * and overlay composition, `CenterLayout` centers one child, `SplitLayout`
+ * divides a box into two panes, `BorderLayout` names five regions,
+ * `DockLayout` docks children to the edges, `FlowLayout` wraps a line and
+ * `AspectRatioLayout` locks one child to a ratio; padding insets one child,
+ * and a panel paints a surface around one child. `layout` measures text with a
+ * fixed 0.6 advance per character and a 1.4 line height, which keeps a
+ * headless layout deterministic. A renderer that owns a real font passes its
+ * own measurer to `layoutWith`; the tree itself never calls a graphics API.
+ */
 
 import std.ui.widgets.Component as ComponentClass;
 import std.ui.widgets.Window as WindowClass;
@@ -1211,6 +1213,14 @@ fn _applyThemeNode(node: any, t: any): void {
   }
 }
 
+fn _applyRootFont(root: any): void {
+  if (type(root) == "Window") {
+    internal.setDefaultFont(root.fontFamily, root.fontFile);
+  } else {
+    internal.setDefaultFont("", "");
+  }
+}
+
 // Measures and places the tree with the default fixed advance.
 fn layout(root: any, width: int, height: int): void {
   layoutWith(root, width, height, internal.fixedAdvance);
@@ -1221,6 +1231,7 @@ fn layout(root: any, width: int, height: int): void {
 // it opted into `withResponsive()`; any other root uses the viewport passed
 // here.
 fn layoutWith(root: any, width: int, height: int, measure: function): void {
+  _applyRootFont(root);
   if (type(root) == "Window") {
     if (root.responsive && width > 0 && height > 0) {
       root.width = width;
@@ -1235,6 +1246,7 @@ fn layoutWith(root: any, width: int, height: int, measure: function): void {
 // The draw commands for a laid-out tree, in paint order.
 @MustUse
 fn commands(root: any): array {
+  _applyRootFont(root);
   let out = [];
   root.collect(out);
   return out;
@@ -1274,7 +1286,9 @@ fn damage(previous: any, current: array, width: int, height: int): array {
                before.y != after.y || before.w != after.w ||
                before.h != after.h || before.color != after.color ||
                before.text != after.text || before.size != after.size ||
-               before.radius != after.radius) {
+               before.radius != after.radius ||
+               before.family != after.family ||
+               before.fontFile != after.fontFile) {
       changed = true;
     }
     if (!changed) {

@@ -1,15 +1,19 @@
-// `std.ui.widgets.Popover` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Popover` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// A floating surface anchored to a widget or rectangle. Place it as
-// `Window.withOverlay(popover, 0, 0)`; `show()` opens it, and a click outside
-// closes it when `dismissOnOutside` is true. The preferred placement is
-// `"bottom-start"`, `"bottom-end"`, `"top-start"` or `"top-end"`; the widget
-// flips to the other side and clamps to the viewport when the preferred side
-// does not fit.
+/**
+ * A floating surface anchored to a widget or rectangle. Place it as
+ * `Window.withOverlay(popover, 0, 0)`; `show()` opens it, and a click outside
+ * closes it when `dismissOnOutside` is true. The preferred placement is
+ * `"bottom-start"`, `"bottom-end"`, `"top-start"` or `"top-end"`; the widget
+ * flips to the other side and clamps to the viewport when the preferred side
+ * does not fit.
+ */
 class Popover extends Component implements contracts.Interactive {
   content;
   anchor;

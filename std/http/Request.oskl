@@ -1,18 +1,20 @@
-// `std.http.Request` is a class module: one file, one public class. The
-// PascalCase file name is what makes `import std.http.Request;` bind the class
-// itself instead of the module table (docs/language.md §18.6).
-//
-// An HTTP/1.1 request message. The URL is classified once, so `host`, `port`
-// and `target` are ready for the request line and the `Host` field:
-//
-//   let r = Request("GET", "https://api.example.com/v1/items?limit=2");
-//   r.setHeader("Accept", "application/json");
-//   r.text()
-//
-// `text()` is the wire form: the request line, the header block with `Host` and
-// `Content-Length` (from the body's byte length) added when the message has no
-// explicit one, and the body. It never rewrites a field the caller set -- an
-// explicit `Host` or `Content-Length` is left exactly as it is.
+/**
+ * `std.http.Request` is a class module: one file, one public class. The
+ * PascalCase file name is what makes `import std.http.Request;` bind the class
+ * itself instead of the module table (docs/language.md §18.6).
+ *
+ * An HTTP/1.1 request message. The URL is classified once, so `host`, `port`
+ * and `target` are ready for the request line and the `Host` field:
+ *
+ *   let r = Request("GET", "https://api.example.com/v1/items?limit=2");
+ *   r.setHeader("Accept", "application/json");
+ *   r.text()
+ *
+ * `text()` is the wire form: the request line, the header block with `Host` and
+ * `Content-Length` (from the body's byte length) added when the message has no
+ * explicit one, and the body. It never rewrites a field the caller set -- an
+ * explicit `Host` or `Content-Length` is left exactly as it is.
+ */
 import std.bytes as _bytes;
 import std.http.headers as _headers;
 import std.http.target as _target;
@@ -31,6 +33,7 @@ class Request {
   // `url` is an absolute URL, an origin-form target (`/path?q`), `*` or an
   // authority (`host:port`, the form `CONNECT` sends). A malformed one is
   // rejected with the message `std.http.parseRequest` would report.
+  /** Builds a request for `method` and `url`. */
   fn init(method: string, url: any): void {
     if (!_headers.isValidName(method)) {
       panic("std.http.Request: '" + str(method) + "' is not a valid method");
@@ -49,6 +52,7 @@ class Request {
     self.body = "";
   }
 
+  /** Replaces the method. */
   fn setMethod(method: string): void {
     if (!_headers.isValidName(method)) {
       panic("std.http.Request: '" + str(method) + "' is not a valid method");
@@ -57,6 +61,7 @@ class Request {
   }
 
   // True when the message carries an authority to send a `Host` field for.
+  /** True when the request target carries an authority. */
   fn hasAuthority(): bool {
     return self.host != nil && str(self.host) != "";
   }
@@ -65,6 +70,7 @@ class Request {
   // one. An IPv6 address is always bracketed, port or not: a `Host` field has
   // to be `[::1]`, and `joinHostPort` only brackets the form that carries a
   // port.
+  /** Returns the authority of the target, or `nil`. */
   fn authority(): string? {
     if (!self.hasAuthority()) {
       return nil;
@@ -82,32 +88,39 @@ class Request {
     return _net.joinHostPort(host, self.port);
   }
 
+  /** Replaces every value of `name`. */
   fn setHeader(name: string, value: string): void {
     _headers.set(self.headers, name, value);
   }
 
   // Appends `name: value` even when the name is already there, for a
   // repeatable field.
+  /** Appends a value to `name`. */
   fn addHeader(name: string, value: string): void {
     _headers.append(self.headers, name, value);
   }
 
+  /** Returns the first value of `name`, or `nil`. */
   fn getHeader(name: string): string? {
     return _headers.get(self.headers, name);
   }
 
+  /** Returns every value of `name`. */
   fn getAllHeaders(name: string): array {
     return _headers.getAll(self.headers, name);
   }
 
+  /** True when `name` is present. */
   fn hasHeader(name: string): bool {
     return _headers.has(self.headers, name);
   }
 
+  /** Removes every value of `name` and returns how many it removed. */
   fn removeHeader(name: string): int {
     return _headers.remove(self.headers, name);
   }
 
+  /** Returns the field names in order, without duplicates. */
   fn headerNames(): array {
     return _headers.names(self.headers);
   }
@@ -115,6 +128,7 @@ class Request {
   // The wire text of the message. `Host` is added from the URL when the header
   // block has none, and `Content-Length` from the body's byte length when the
   // message declares neither `Content-Length` nor `Transfer-Encoding`.
+  /** Renders the request as HTTP/1.1 text. */
   fn text(): string {
     var out = self.method + " " + self.target + " " + self.version + "\r\n";
     if (self.hasAuthority() && !_headers.has(self.headers, "Host")) {

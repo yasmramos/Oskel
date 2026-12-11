@@ -1,9 +1,13 @@
-// `std.ui.widgets.Padding` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Padding` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// Insets one child by `all` pixels on every side.
+/**
+ * Insets one child by `all` pixels on every side.
+ */
 class Padding extends Component {
   all: int;
   child;

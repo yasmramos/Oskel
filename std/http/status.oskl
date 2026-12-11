@@ -1,15 +1,17 @@
-// Standard library: HTTP status codes (RFC 9110 §15).
-//
-// Imported as `import std.http.status;` (qualified: `std.http.status.isSuccess`),
-// `import std.http.status.*;` (unqualified: `isSuccess`) or with an alias.
-//
-// `statusText` is the registered reason phrase, so a response can be built
-// without repeating it, and the five predicates classify a code by its hundred.
-// A code this module does not know returns `""`; the code itself is still valid
-// and a caller may supply its own text.
-//
-// This is plain Oskel over `int` comparisons, so the VM, `oskel build` and
-// WebAssembly agree.
+/**
+ * Standard library: HTTP status codes (RFC 9110 §15).
+ *
+ * Imported as `import std.http.status;` (qualified: `std.http.status.isSuccess`),
+ * `import std.http.status.*;` (unqualified: `isSuccess`) or with an alias.
+ *
+ * `statusText` is the registered reason phrase, so a response can be built
+ * without repeating it, and the five predicates classify a code by its hundred.
+ * A code this module does not know returns `""`; the code itself is still valid
+ * and a caller may supply its own text.
+ *
+ * This is plain Oskel over `int` comparisons, so the VM, `oskel build` and
+ * WebAssembly agree.
+ */
 
 // The reason phrase of `code`, or `""` when the code is not one this module
 // knows. A code outside 100..599 is rejected.

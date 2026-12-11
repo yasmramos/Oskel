@@ -1,11 +1,15 @@
-// `std.ui.widgets.SplitButton` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.SplitButton` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Button as Button;
 import std.ui.widgets.Menu as Menu;
 import std.ui.widgets.internal as internal;
 
-// A primary button with a chevron that opens an action menu. The left side
-// runs `onClick`; the right side toggles `menu`. Selecting a row closes it.
+/**
+ * A primary button with a chevron that opens an action menu. The left side
+ * runs `onClick`; the right side toggles `menu`. Selecting a row closes it.
+ */
 class SplitButton extends Button {
   items: array;
   onSelect: function;

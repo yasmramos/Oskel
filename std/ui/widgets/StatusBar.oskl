@@ -1,11 +1,15 @@
-// `std.ui.widgets.StatusBar` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.StatusBar` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Row as Row;
 import std.ui.widgets.internal as internal;
 
-// A compact horizontal strip for status text and small controls, with a
-// top rule. It is a Row for layout and focus purposes; `withHeight` pins the
-// strip height and `withStyle` replaces the surface and the rule.
+/**
+ * A compact horizontal strip for status text and small controls, with a
+ * top rule. It is a Row for layout and focus purposes; `withHeight` pins the
+ * strip height and `withStyle` replaces the surface and the rule.
+ */
 class StatusBar extends Row {
   padding: int = 6;
   height: int = 24;

@@ -1,11 +1,15 @@
-// `std.ui.widgets.Button` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Button` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// A blue button with white text and distinct hover/pressed shades.
-// `withStyle` and `withStates` replace the colours after construction.
+/**
+ * A blue button with white text and distinct hover/pressed shades.
+ * `withStyle` and `withStates` replace the colours after construction.
+ */
 class Button extends Component implements contracts.Interactive {
   label: string;
   onClick: function;

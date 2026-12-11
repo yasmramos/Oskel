@@ -1,15 +1,19 @@
-// `std.ui.widgets.DoubleSlider` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.DoubleSlider` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.Slider as Slider;
 import std.ui.widgets.contracts as contracts;
 
-// A horizontal floating-point slider. It owns a `Slider` over a fixed integer
-// grid and maps that grid to `[min, max]`, so the drawing, pointer hit testing
-// and focus ring stay the same code path as the integer widget. `onChange`
-// receives the snapped `double` value after a pointer press, a drag or an
-// arrow key. `withStep` snaps to a grid, `withTicks` draws marks and
-// `withVertical` swaps the axes.
+/**
+ * A horizontal floating-point slider. It owns a `Slider` over a fixed integer
+ * grid and maps that grid to `[min, max]`, so the drawing, pointer hit testing
+ * and focus ring stay the same code path as the integer widget. `onChange`
+ * receives the snapped `double` value after a pointer press, a drag or an
+ * arrow key. `withStep` snaps to a grid, `withTicks` draws marks and
+ * `withVertical` swaps the axes.
+ */
 class DoubleSlider extends Component implements contracts.Interactive {
   min: double;
   max: double;

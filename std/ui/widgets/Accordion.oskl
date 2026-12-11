@@ -1,13 +1,17 @@
-// `std.ui.widgets.Accordion` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Accordion` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// A disclosure list of titled sections. Each item is `{title, child,
-// disabled?}`; a header click, Space or Return toggles it, the arrow keys move
-// the active header, and `onChange(openIndexes)` reports the new open set.
-// `withMultiple(true)` keeps several sections open at once.
+/**
+ * A disclosure list of titled sections. Each item is `{title, child,
+ * disabled?}`; a header click, Space or Return toggles it, the arrow keys move
+ * the active header, and `onChange(openIndexes)` reports the new open set.
+ * `withMultiple(true)` keeps several sections open at once.
+ */
 class Accordion extends Component implements contracts.Interactive {
   items: array = [];
   open: array = [];

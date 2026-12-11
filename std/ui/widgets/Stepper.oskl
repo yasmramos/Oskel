@@ -1,12 +1,16 @@
-// `std.ui.widgets.Stepper` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Stepper` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// A numeric value between a minus and a plus button. A click, Left/Right or
-// Up/Down adjusts `value` by `step` while focused, and `onChange(value)` runs
-// on every change. The value is clamped to `min..max`.
+/**
+ * A numeric value between a minus and a plus button. A click, Left/Right or
+ * Up/Down adjusts `value` by `step` while focused, and `onChange(value)` runs
+ * on every change. The value is clamped to `min..max`.
+ */
 class Stepper extends Component implements contracts.Interactive {
   value: int;
   min: int;

@@ -1,12 +1,15 @@
-// Internal Skia backend for the display list produced by `std.ui`.
-//
-// `std.ui.window` reaches this module through `std.internal.skia_window`; it
-// is not public API. The backend owns the Skia objects it creates and closes
-// them before it returns. It understands the commands `std.ui` emits: `rect`,
-// `text`, `focus`, `image`, `clip` and `clipEnd`.
+/**
+ * Internal Skia backend for the display list produced by `std.ui`.
+ *
+ * `std.ui.window` reaches this module through `std.internal.skia_window`; it
+ * is not public API. The backend owns the Skia objects it creates and closes
+ * them before it returns. It understands the commands `std.ui` emits: `rect`,
+ * `text`, `focus`, `image`, `clip` and `clipEnd`.
+ */
 
 import std.internal.skia as skia;
 import std.ui as ui;
+import std.ui.widgets.internal as internal;
 
 // Decoded images are shared across frames; a frame that draws the same path
 // does not decode the file again. `clearCache` releases them at shutdown.
@@ -37,10 +40,13 @@ fn _image(path: string): any {
   return _images[path];
 }
 
-// The advance width Skia uses for `text` at `size`. `std.ui.layoutWith` takes
-// this as its measurer, so layout and drawing share one font metric.
+// The advance width Skia uses for `text` at `size` with the window's selected
+// family or file. `std.ui.layoutWith` takes this as its measurer, so layout and
+// drawing share one font metric.
 fn measure(text: string, size: int): int {
-  return int(skia.measureText(text, size) + 0.5);
+  return int(skia.measureTextFamily(text, size,
+                                    internal.defaultFontFamily(),
+                                    internal.defaultFontFile()) + 0.5);
 }
 
 fn fillRect(canvas: skia.Canvas, paint: skia.Paint, x: int, y: int, w: int, h: int): void {
@@ -109,6 +115,15 @@ fn _drawCommand(cmd: map, canvas: skia.Canvas): void {
     paint.setAntiAlias(true);
     paint.setColor(cmd.color);
     let font = skia.Font();
+    let file = cmd.fontFile;
+    if (file != nil && file != "") {
+      _ = font.setFile(file);
+    } else {
+      let family = cmd.family;
+      if (family != nil && family != "") {
+        _ = font.setFamily(family);
+      }
+    }
     font.setSize(cmd.size);
     skia.drawText(canvas, cmd.text, cmd.x, cmd.y, font, paint);
     font.close();
@@ -176,6 +191,14 @@ fn renderClipped(commands: array, canvas: skia.Canvas, x: int, y: int, w: int, h
 // Repaint only `damage` (x, y, w, h): clear that rectangle to the window
 // background, then redraw every command that touches it, clipped to it.
 fn renderDamage(commands: array, canvas: skia.Canvas, damage: array): void {
+  renderDamageScaled(commands, canvas, damage, 1.0);
+}
+
+// The same repaint with the window's pixel ratio. Commands and damage stay in
+// logical coordinates; the canvas scale turns them into physical pixels, so a
+// high-density display gets sharp text without a second layout pass.
+fn renderDamageScaled(commands: array, canvas: skia.Canvas, damage: array,
+                      scale: double): void {
   if (len(damage) != 4) {
     return;
   }
@@ -187,6 +210,9 @@ fn renderDamage(commands: array, canvas: skia.Canvas, damage: array): void {
     return;
   }
   _ = canvas.save();
+  if (scale != 1.0) {
+    canvas.scale(float(scale), float(scale));
+  }
   let clip = skia.Rects.make(x, y, x + w, y + h);
   canvas.clipRect(clip);
   clip.close();

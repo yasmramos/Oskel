@@ -1,12 +1,16 @@
-// `std.ui.widgets.Chip` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Chip` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.contracts as contracts;
 import std.ui.widgets.internal as internal;
 
-// A compact toggle label, useful for filters and tags. A click or Space flips
-// `selected` and calls `onChange(selected)`; `withStyle` and `withSize` adjust
-// the colours and the padding. It is focusable and honours `withDisabled`.
+/**
+ * A compact toggle label, useful for filters and tags. A click or Space flips
+ * `selected` and calls `onChange(selected)`; `withStyle` and `withSize` adjust
+ * the colours and the padding. It is focusable and honours `withDisabled`.
+ */
 class Chip extends Component implements contracts.Interactive {
   label: string;
   selected: bool;

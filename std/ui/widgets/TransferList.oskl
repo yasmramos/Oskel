@@ -1,4 +1,6 @@
-// `std.ui.widgets.TransferList` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.TransferList` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Button as Button;
 import std.ui.widgets.Column as Column;
@@ -7,9 +9,11 @@ import std.ui.widgets.Row as Row;
 import std.ui.widgets.Text as Text;
 import std.ui.widgets.internal as internal;
 
-// Two lists with a set of buttons between them: the left list holds the items
-// that can be picked, the right list the picked ones. `onChange` receives the
-// selected items after every move.
+/**
+ * Two lists with a set of buttons between them: the left list holds the items
+ * that can be picked, the right list the picked ones. `onChange` receives the
+ * selected items after every move.
+ */
 class TransferList extends Row {
   available: array;
   picked: array;

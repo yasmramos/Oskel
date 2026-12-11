@@ -1,10 +1,14 @@
-// `std.ui.widgets.Badge` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Badge` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// A small coloured label for a count or a state. It is display-only and takes
-// no focus; `withStyle` and `withSize` adjust the colours and the text size.
+/**
+ * A small coloured label for a count or a state. It is display-only and takes
+ * no focus; `withStyle` and `withSize` adjust the colours and the text size.
+ */
 class Badge extends Component {
   label: string;
   size: int = 12;

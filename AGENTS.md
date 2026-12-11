@@ -45,6 +45,9 @@ not in `docs/BACKLOG.md` resolves in `docs/BACKLOG_CLOSED.md`.
   not yours to take), and it has to name what unblocks it.
 - Before opening the PR: build clean and the full CTest suite green
   (`ctest` in the build directory).
+- **Never block the session on a build or a test run.** The user gets an
+  answer while the compiler runs, not after it: start the build in the
+  background, keep working, and monitor the log (see Build and tests).
 
 ### A pull request is not finished until it is mergeable
 
@@ -136,6 +139,20 @@ what is not true rather than reporting it as a caveat:
 
 ## Build and tests
 
+- **A build or a test run never blocks the session.** `cmake --build` and
+  `ctest` take minutes on this tree, so running them in the foreground leaves
+  the user without a reply while the tool waits, and a soft timeout can abort
+  the build halfway. Start them in the background with the output redirected to
+  a log and the PID recorded:
+  `cmake --build build -j4 > /tmp/oskel-build.log 2>&1 & echo $! > /tmp/oskel-build.pid`,
+  and the same shape for the suite from the build directory:
+  `(cd build && ctest --parallel 4) > /tmp/oskel-ctest.log 2>&1 &`.
+  Keep working on the next step (read the diff, review a file, prepare the
+  commit) and poll with `tail`, `grep` and `kill -0`; report the result only
+  after the process has exited and the log's final status has been read. Never
+  `sleep`-loop on it, never call a suite green before seeing its summary, and
+  never leave a background build orphaned: a failed one is read, fixed and
+  restarted in the same session.
 - `cmake -S . -B build && cmake --build build -j4 && (cd build && ctest)`.
   The suite globs `tests/*.oskl` and `examples/*.oskl` at **configure time**, so
   a new example or test needs `cmake -S . -B build` again before `ctest` picks

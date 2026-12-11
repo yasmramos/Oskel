@@ -42,12 +42,10 @@
 
 namespace skia_bridge {
 
-// Modern Skia leaves a default-constructed `SkFont` without a typeface, so a
-// drawString call would render nothing. The platform font manager supplies the
-// default family once; every Font and measureText call shares it.
-inline sk_sp<SkTypeface> defaultTypeface() {
-  static const sk_sp<SkTypeface> typeface = [] {
-    sk_sp<SkFontMgr> manager;
+// The platform font manager. A missing manager is not fatal: every caller
+// falls back to `SkTypeface::MakeEmpty()`, so a frame still paints.
+inline sk_sp<SkFontMgr> fontManager() {
+  static const sk_sp<SkFontMgr> manager = [] {
 #if defined(_WIN32)
     // The shim is loaded into a host that never initializes COM, and
     // `DWriteCreateFactory` refuses a thread that has not: the manager comes
@@ -55,19 +53,30 @@ inline sk_sp<SkTypeface> defaultTypeface() {
     // reads 0 while drawing still works. Initializing the apartment here makes
     // the manager real; an already-initialized thread keeps its own model.
     ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    manager = SkFontMgr_New_DirectWrite();
-    if (manager == nullptr) {
+    sk_sp<SkFontMgr> created = SkFontMgr_New_DirectWrite();
+    if (created == nullptr) {
       // The vcpkg port can be built without the DirectWrite manager (its
       // `core` feature drops the port's defaults). GDI is compiled on every
       // Windows target and reads the same installed faces, so text keeps a
       // non-zero advance instead of falling back to an empty typeface.
-      manager = SkFontMgr_New_GDI();
+      created = SkFontMgr_New_GDI();
     }
+    return created;
 #elif defined(__APPLE__)
-    manager = SkFontMgr_New_CoreText(nullptr);
+    return SkFontMgr_New_CoreText(nullptr);
 #else
-    manager = SkFontMgr_New_FontConfig(nullptr, SkFontScanner_Make_FreeType());
+    return SkFontMgr_New_FontConfig(nullptr, SkFontScanner_Make_FreeType());
 #endif
+  }();
+  return manager;
+}
+
+// Modern Skia leaves a default-constructed `SkFont` without a typeface, so a
+// drawString call would render nothing. The platform font manager supplies the
+// default family once; every Font and measureText call shares it.
+inline sk_sp<SkTypeface> defaultTypeface() {
+  static const sk_sp<SkTypeface> typeface = [] {
+    sk_sp<SkFontMgr> manager = fontManager();
     if (manager == nullptr) {
       return SkTypeface::MakeEmpty();
     }
@@ -97,6 +106,37 @@ struct Font {
 
   Font() { font.setTypeface(defaultTypeface()); }
   void setSize(float size) { font.setSize(size); }
+
+  bool setFamily(const char* family) {
+    if (family == nullptr || family[0] == '\0') {
+      font.setTypeface(defaultTypeface());
+      return false;
+    }
+    sk_sp<SkFontMgr> manager = fontManager();
+    sk_sp<SkTypeface> match =
+        manager != nullptr ? manager->matchFamilyStyle(family, SkFontStyle()) : nullptr;
+    if (match == nullptr) {
+      font.setTypeface(defaultTypeface());
+      return false;
+    }
+    font.setTypeface(match);
+    return true;
+  }
+
+  bool setFile(const char* path) {
+    if (path == nullptr || path[0] == '\0') {
+      font.setTypeface(defaultTypeface());
+      return false;
+    }
+    sk_sp<SkFontMgr> manager = fontManager();
+    sk_sp<SkTypeface> typeface = manager != nullptr ? manager->makeFromFile(path) : nullptr;
+    if (typeface == nullptr) {
+      font.setTypeface(defaultTypeface());
+      return false;
+    }
+    font.setTypeface(typeface);
+    return true;
+  }
 };
 
 inline sk_sp<SkSurface> makeRaster(int width, int height) {
@@ -134,14 +174,22 @@ inline void drawImage(SkCanvas* canvas, SkImage* image, float x, float y, float 
   canvas->drawImageRect(image, SkRect::MakeXYWH(x, y, w, h), SkSamplingOptions(), &paint);
 }
 
-inline float measureText(const char* text, float size) {
+inline float measureTextFamily(const char* text, float size, const char* family, const char* file) {
   if (text == nullptr) {
     return 0.0f;
   }
-  SkFont font;
-  font.setTypeface(defaultTypeface());
+  Font font;
+  if (file != nullptr && file[0] != '\0') {
+    font.setFile(file);
+  } else if (family != nullptr && family[0] != '\0') {
+    font.setFamily(family);
+  }
   font.setSize(size);
-  return font.measureText(text, std::strlen(text), SkTextEncoding::kUTF8);
+  return font.font.measureText(text, std::strlen(text), SkTextEncoding::kUTF8);
+}
+
+inline float measureText(const char* text, float size) {
+  return measureTextFamily(text, size, nullptr, nullptr);
 }
 
 inline uint32_t readPixel(SkImage* image, int x, int y) {

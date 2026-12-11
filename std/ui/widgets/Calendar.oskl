@@ -1,4 +1,6 @@
-// `std.ui.widgets.Calendar` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Calendar` is a class module: one file, one public class.
+ */
 
 import std.datetime as dt;
 import std.ui.widgets.Component as Component;
@@ -7,10 +9,12 @@ import std.ui.widgets.internal as internal;
 
 let _WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
-// A month grid. `selected` is the selected day in the current month; a click
-// on a day selects it and calls `onChange(date)`, the header arrows change the
-// month, and Left/Right/Up/Down move the selection while focused. Home/End jump
-// to the first or last day of the month.
+/**
+ * A month grid. `selected` is the selected day in the current month; a click
+ * on a day selects it and calls `onChange(date)`, the header arrows change the
+ * month, and Left/Right/Up/Down move the selection while focused. Home/End jump
+ * to the first or last day of the month.
+ */
 class Calendar extends Component implements contracts.Interactive {
   year: int;
   month: int;

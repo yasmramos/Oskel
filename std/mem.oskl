@@ -1,28 +1,30 @@
-// Standard library: safe memory buffers over the FFI handle.
-//
-// `ptr`/`cstring` stay opaque: a program passes them to a native and gets them
-// back, but never dereferences an arbitrary address. This module adds the
-// ergonomic layer on top:
-//
-//   import std.mem;
-//
-//   let b = mem.Buffer(16);          // owns 16 zero bytes
-//   defer { b.close(); }
-//   b.setU32BE(0, 0x4F534B45);
-//   print(b.u32BE(0));               // 1330858821
-//
-// `Buffer` owns a `buffer(n)` handle, `Span` is a non-owning view over a
-// `Buffer` (no copy and no pointer arithmetic) and `CString` wraps a C string.
-// `Reader` and `Writer` are forward cursors over either view, and the float
-// accessors read and write IEEE-754 binary32/binary64 patterns. Every access is
-// bounds-checked and every accessor names its endianness. The module is pure
-// Oskel over the portable primitive surface, so the VM, `oskel build` and
-// WebAssembly agree by construction.
-//
-// A raw pointer returned by C cannot be wrapped: the VM has no way to
-// dereference an opaque token while the AOT backend does, so allowing it would
-// break parity and safety. Pass an owned `Buffer` as an out-parameter, or copy
-// a NUL-terminated string through `CString`.
+/**
+ * Standard library: safe memory buffers over the FFI handle.
+ *
+ * `ptr`/`cstring` stay opaque: a program passes them to a native and gets them
+ * back, but never dereferences an arbitrary address. This module adds the
+ * ergonomic layer on top:
+ *
+ *   import std.mem;
+ *
+ *   let b = mem.Buffer(16);          // owns 16 zero bytes
+ *   defer { b.close(); }
+ *   b.setU32BE(0, 0x4F534B45);
+ *   print(b.u32BE(0));               // 1330858821
+ *
+ * `Buffer` owns a `buffer(n)` handle, `Span` is a non-owning view over a
+ * `Buffer` (no copy and no pointer arithmetic) and `CString` wraps a C string.
+ * `Reader` and `Writer` are forward cursors over either view, and the float
+ * accessors read and write IEEE-754 binary32/binary64 patterns. Every access is
+ * bounds-checked and every accessor names its endianness. The module is pure
+ * Oskel over the portable primitive surface, so the VM, `oskel build` and
+ * WebAssembly agree by construction.
+ *
+ * A raw pointer returned by C cannot be wrapped: the VM has no way to
+ * dereference an opaque token while the AOT backend does, so allowing it would
+ * break parity and safety. Pass an owned `Buffer` as an out-parameter, or copy
+ * a NUL-terminated string through `CString`.
+ */
 
 import std.bytes;
 
@@ -360,12 +362,15 @@ trait ByteView {
   }
 }
 
-// A non-owning view over a `Buffer`. Create one with `Buffer.slice`.
+/**
+ * A non-owning view over a `Buffer`. Create one with `Buffer.slice`.
+ */
 class Span implements ByteView {
   _owner: Buffer;
   _start: int;
   _size: int;
 
+  /** Creates a view of `size` bytes of `owner` starting at `start`. */
   fn init(owner: Buffer, start: int, size: int) {
     owner._checkOpen();
     if (start < 0 || size < 0 || start > owner._size || size > owner._size - start) {
@@ -377,10 +382,12 @@ class Span implements ByteView {
     self._size = size;
   }
 
+  /** Returns the size of the view in bytes. */
   fn length(): int {
     return self._size;
   }
 
+  /** True when the owning buffer has been closed. */
   fn isClosed(): bool {
     return self._owner.isClosed();
   }
@@ -393,11 +400,13 @@ class Span implements ByteView {
     }
   }
 
+  /** Returns the byte at `index` inside the view. */
   fn at(index: int): int {
     self._checkRange(index, 1);
     return _loadByte(self._owner._handle, self._start + index);
   }
 
+  /** Stores `value` at `index` inside the view. */
   fn setAt(index: int, value: int): void {
     self._checkRange(index, 1);
     self._checkByte(value);
@@ -405,6 +414,7 @@ class Span implements ByteView {
   }
 
   // The buffer this view belongs to.
+  /** Returns the owning `Buffer`. */
   fn buffer(): Buffer {
     return self._owner;
   }
@@ -412,12 +422,14 @@ class Span implements ByteView {
   // A borrowed `ptr` to the first byte of this view. It is only meaningful
   // while the owner is open; passing it to C that writes past `length()` is
   // the caller's responsibility. This is the explicit unsafe boundary.
+  /** Returns a borrowed `ptr` to the first byte of the view. */
   fn ptr(): ptr {
     self._checkRange(0, 1);
     return _bufferPtrAt(self._owner._handle, self._start);
   }
 
   // A sub-view, relative to this view. `end` is exclusive.
+  /** Returns a narrower view. */
   fn slice(start: int, end: int): Span {
     self._owner._checkOpen();
     if (start < 0 || end < start || end > self._size) {
@@ -428,40 +440,48 @@ class Span implements ByteView {
   }
 }
 
-// A forward cursor over a `Buffer` or `Span`.
-//
-//   let r = Reader(buffer);
-//   let tag = r.readU32BE();
-//   let name = r.readString(r.readU8());
-//
-// Reads advance `position` by their width. The underlying view stays
-// bounds-checked, so a read past the end raises the view's own error.
+/**
+ * A forward cursor over a `Buffer` or `Span`.
+ *
+ * let r = Reader(buffer);
+ * let tag = r.readU32BE();
+ * let name = r.readString(r.readU8());
+ *
+ * Reads advance `position` by their width. The underlying view stays
+ * bounds-checked, so a read past the end raises the view's own error.
+ */
 class Reader {
   _view: ByteView;
   _position: int;
 
+  /** Creates a cursor at the start of `view`. */
   fn init(view: ByteView) {
     self._view = view;
     self._position = 0;
   }
 
+  /** Returns the cursor position. */
   fn position(): int {
     return self._position;
   }
 
+  /** Returns how many bytes are left. */
   fn remaining(): int {
     return self._view.length() - self._position;
   }
 
+  /** True when the cursor is at the end. */
   fn isAtEnd(): bool {
     return self._position >= self._view.length();
   }
 
+  /** Moves the cursor to `position`. */
   fn seek(position: int): void {
     self._view._checkRange(position, 0);
     self._position = position;
   }
 
+  /** Advances the cursor by `count` bytes. */
   fn skip(count: int): void {
     if (count < 0) {
       panic("mem.Reader: count must not be negative");
@@ -482,78 +502,97 @@ class Reader {
     return start;
   }
 
+  /** Reads a unsigned 8-bit integer and advances the cursor. */
   fn readU8(): int {
     return self._view.u8(self._take(1));
   }
 
+  /** Reads a unsigned 16-bit little-endian integer and advances the cursor. */
   fn readU16LE(): int {
     return self._view.u16LE(self._take(2));
   }
 
+  /** Reads a unsigned 16-bit big-endian integer and advances the cursor. */
   fn readU16BE(): int {
     return self._view.u16BE(self._take(2));
   }
 
+  /** Reads a unsigned 32-bit little-endian integer and advances the cursor. */
   fn readU32LE(): int {
     return self._view.u32LE(self._take(4));
   }
 
+  /** Reads a unsigned 32-bit big-endian integer and advances the cursor. */
   fn readU32BE(): int {
     return self._view.u32BE(self._take(4));
   }
 
+  /** Reads a unsigned 64-bit little-endian integer and advances the cursor. */
   fn readU64LE(): int {
     return self._view.u64LE(self._take(8));
   }
 
+  /** Reads a unsigned 64-bit big-endian integer and advances the cursor. */
   fn readU64BE(): int {
     return self._view.u64BE(self._take(8));
   }
 
+  /** Reads a signed 8-bit integer and advances the cursor. */
   fn readI8(): int {
     return self._view.i8(self._take(1));
   }
 
+  /** Reads a signed 16-bit little-endian integer and advances the cursor. */
   fn readI16LE(): int {
     return self._view.i16LE(self._take(2));
   }
 
+  /** Reads a signed 16-bit big-endian integer and advances the cursor. */
   fn readI16BE(): int {
     return self._view.i16BE(self._take(2));
   }
 
+  /** Reads a signed 32-bit little-endian integer and advances the cursor. */
   fn readI32LE(): int {
     return self._view.i32LE(self._take(4));
   }
 
+  /** Reads a signed 32-bit big-endian integer and advances the cursor. */
   fn readI32BE(): int {
     return self._view.i32BE(self._take(4));
   }
 
+  /** Reads a signed 64-bit little-endian integer and advances the cursor. */
   fn readI64LE(): int {
     return self._view.i64LE(self._take(8));
   }
 
+  /** Reads a signed 64-bit big-endian integer and advances the cursor. */
   fn readI64BE(): int {
     return self._view.i64BE(self._take(8));
   }
 
+  /** Reads a 32-bit-bit little-endian float integer and advances the cursor. */
   fn readF32LE(): float {
     return self._view.f32LE(self._take(4));
   }
 
+  /** Reads a 32-bit-bit big-endian float integer and advances the cursor. */
   fn readF32BE(): float {
     return self._view.f32BE(self._take(4));
   }
 
+  /** Reads a 64-bit-bit little-endian float integer and advances the cursor. */
   fn readF64LE(): double {
     return self._view.f64LE(self._take(8));
   }
 
+  /** Reads a 64-bit-bit big-endian float integer and advances the cursor. */
   fn readF64BE(): double {
     return self._view.f64BE(self._take(8));
   }
 
+  /** Reads `count` bytes and advances. */
   fn readBytes(count: int): array {
     let start = self._take(count);
     let out = [];
@@ -565,49 +604,59 @@ class Reader {
     return out;
   }
 
+  /** Reads `count` bytes and decodes them as UTF-8. */
   fn readString(count: int): string {
     return std.bytes.toString(self.readBytes(count));
   }
 
+  /** Reads everything left and advances to the end. */
   fn readRemaining(): array {
     return self.readBytes(self.remaining());
   }
 }
 
-// A forward cursor that writes into a `Buffer` or `Span`.
-//
-//   let w = Writer(buffer);
-//   w.writeU8(3);
-//   w.writeString("osl");
-//
-// Writes advance `position` by their width and never resize the view; running
-// out of room raises the view's bounds error.
+/**
+ * A forward cursor that writes into a `Buffer` or `Span`.
+ *
+ * let w = Writer(buffer);
+ * w.writeU8(3);
+ * w.writeString("osl");
+ *
+ * Writes advance `position` by their width and never resize the view; running
+ * out of room raises the view's bounds error.
+ */
 class Writer {
   _view: ByteView;
   _position: int;
 
+  /** Creates a cursor at the start of `view`. */
   fn init(view: ByteView) {
     self._view = view;
     self._position = 0;
   }
 
+  /** Returns the cursor position. */
   fn position(): int {
     return self._position;
   }
 
+  /** Returns how many bytes are left. */
   fn remaining(): int {
     return self._view.length() - self._position;
   }
 
+  /** True when the cursor is at the end. */
   fn isAtEnd(): bool {
     return self._position >= self._view.length();
   }
 
+  /** Moves the cursor to `position`. */
   fn seek(position: int): void {
     self._view._checkRange(position, 0);
     self._position = position;
   }
 
+  /** Advances the cursor by `count` bytes. */
   fn skip(count: int): void {
     if (count < 0) {
       panic("mem.Writer: count must not be negative");
@@ -626,78 +675,97 @@ class Writer {
     return start;
   }
 
+  /** Writes a unsigned 8-bit integer and advances the cursor. */
   fn writeU8(value: int): void {
     self._view.setU8(self._take(1), value);
   }
 
+  /** Writes a unsigned 16-bit little-endian integer and advances the cursor. */
   fn writeU16LE(value: int): void {
     self._view.setU16LE(self._take(2), value);
   }
 
+  /** Writes a unsigned 16-bit big-endian integer and advances the cursor. */
   fn writeU16BE(value: int): void {
     self._view.setU16BE(self._take(2), value);
   }
 
+  /** Writes a unsigned 32-bit little-endian integer and advances the cursor. */
   fn writeU32LE(value: int): void {
     self._view.setU32LE(self._take(4), value);
   }
 
+  /** Writes a unsigned 32-bit big-endian integer and advances the cursor. */
   fn writeU32BE(value: int): void {
     self._view.setU32BE(self._take(4), value);
   }
 
+  /** Writes a unsigned 64-bit little-endian integer and advances the cursor. */
   fn writeU64LE(value: int): void {
     self._view.setU64LE(self._take(8), value);
   }
 
+  /** Writes a unsigned 64-bit big-endian integer and advances the cursor. */
   fn writeU64BE(value: int): void {
     self._view.setU64BE(self._take(8), value);
   }
 
+  /** Writes a signed 8-bit integer and advances the cursor. */
   fn writeI8(value: int): void {
     self._view.setI8(self._take(1), value);
   }
 
+  /** Writes a signed 16-bit little-endian integer and advances the cursor. */
   fn writeI16LE(value: int): void {
     self._view.setI16LE(self._take(2), value);
   }
 
+  /** Writes a signed 16-bit big-endian integer and advances the cursor. */
   fn writeI16BE(value: int): void {
     self._view.setI16BE(self._take(2), value);
   }
 
+  /** Writes a signed 32-bit little-endian integer and advances the cursor. */
   fn writeI32LE(value: int): void {
     self._view.setI32LE(self._take(4), value);
   }
 
+  /** Writes a signed 32-bit big-endian integer and advances the cursor. */
   fn writeI32BE(value: int): void {
     self._view.setI32BE(self._take(4), value);
   }
 
+  /** Writes a signed 64-bit little-endian integer and advances the cursor. */
   fn writeI64LE(value: int): void {
     self._view.setI64LE(self._take(8), value);
   }
 
+  /** Writes a signed 64-bit big-endian integer and advances the cursor. */
   fn writeI64BE(value: int): void {
     self._view.setI64BE(self._take(8), value);
   }
 
+  /** Writes a 32-bit-bit little-endian float integer and advances the cursor. */
   fn writeF32LE(value: double): void {
     self._view.setF32LE(self._take(4), value);
   }
 
+  /** Writes a 32-bit-bit big-endian float integer and advances the cursor. */
   fn writeF32BE(value: double): void {
     self._view.setF32BE(self._take(4), value);
   }
 
+  /** Writes a 64-bit-bit little-endian float integer and advances the cursor. */
   fn writeF64LE(value: double): void {
     self._view.setF64LE(self._take(8), value);
   }
 
+  /** Writes a 64-bit-bit big-endian float integer and advances the cursor. */
   fn writeF64BE(value: double): void {
     self._view.setF64BE(self._take(8), value);
   }
 
+  /** Writes every byte of `values` and advances. */
   fn writeBytes(values: array): void {
     if (!std.bytes.isValid(values)) {
       panic("mem.Writer: expected an array of bytes (integers in 0..255)");
@@ -710,22 +778,26 @@ class Writer {
     }
   }
 
+  /** Writes the UTF-8 bytes of `text` and advances. */
   fn writeString(text: string): void {
     self.writeBytes(std.bytes.fromString(text));
   }
 }
 
-// An owned, fixed-size byte buffer.
-//
-//   let b = Buffer(4);
-//   defer { b.close(); }
-//   b.setU16BE(0, 0x1234);
-//   print(b.u16BE(0));   // 4660
+/**
+ * An owned, fixed-size byte buffer.
+ *
+ * let b = Buffer(4);
+ * defer { b.close(); }
+ * b.setU16BE(0, 0x1234);
+ * print(b.u16BE(0));   // 4660
+ */
 class Buffer implements ByteView {
   _handle: ptr;
   _size: int;
   _closed: bool;
 
+  /** Allocates `size` zeroed bytes. */
   fn init(size: int) {
     if (size < 0) {
       panic("mem.Buffer: size must not be negative");
@@ -735,10 +807,12 @@ class Buffer implements ByteView {
     self._closed = false;
   }
 
+  /** Returns the size in bytes. */
   fn length(): int {
     return self._size;
   }
 
+  /** True after `close`. */
   fn isClosed(): bool {
     return self._closed;
   }
@@ -757,11 +831,13 @@ class Buffer implements ByteView {
     }
   }
 
+  /** Returns the byte at `index`. */
   fn at(index: int): int {
     self._checkRange(index, 1);
     return _loadByte(self._handle, index);
   }
 
+  /** Stores `value` at `index`; a value outside `0..255` raises. */
   fn setAt(index: int, value: int): void {
     self._checkRange(index, 1);
     self._checkByte(value);
@@ -770,6 +846,7 @@ class Buffer implements ByteView {
 
   // The FFI handle. It does not transfer ownership: the `Buffer` still frees
   // it in `close`.
+  /** Returns a borrowed `ptr` to the first byte. */
   fn ptr(): ptr {
     self._checkOpen();
     return self._handle;
@@ -778,12 +855,14 @@ class Buffer implements ByteView {
   // A borrowed `ptr` to byte `index`, for a C call that writes a subrange in
   // place. The range is checked here; the caller owns the C-side bounds. This
   // is the explicit unsafe boundary.
+  /** Returns a borrowed `ptr` to the byte at `index`. */
   fn ptrAt(index: int): ptr {
     self._checkRange(index, 1);
     return _bufferPtrAt(self._handle, index);
   }
 
   // A borrowed view over `[start, end)`. No copy.
+  /** Returns a `Span` over `[start, end)`. */
   fn slice(start: int, end: int): Span {
     self._checkOpen();
     if (start < 0 || end < start || end > self._size) {
@@ -795,6 +874,7 @@ class Buffer implements ByteView {
 
   // Copies `source` into `[offset, offset + source.length())`. The copy goes
   // through a temporary, so an overlapping source is safe.
+  /** Copies `source` into the buffer at `offset`. */
   fn copyFrom(source: Span, offset: int): void {
     self._checkRange(offset, source.length());
     let tmp = source.bytes();
@@ -806,6 +886,7 @@ class Buffer implements ByteView {
   }
 
   // Releases the storage. Idempotent; a later byte access raises a runtime error.
+  /** Releases the storage; calling it twice is harmless. */
   fn close(): void {
     if (self._closed) {
       return;
@@ -815,20 +896,23 @@ class Buffer implements ByteView {
   }
 }
 
-// A NUL-terminated C string with a known length.
-//
-//   let name = CString("oskel");
-//   defer { name.close(); }
-//   print(name.toString(), name.length());
-//
-// `CString(text)` owns a fresh copy. `CString(value)` where `value` is already
-// a `cstring` borrows it; use `cstringOwn` to take ownership.
+/**
+ * A NUL-terminated C string with a known length.
+ *
+ * let name = CString("oskel");
+ * defer { name.close(); }
+ * print(name.toString(), name.length());
+ *
+ * `CString(text)` owns a fresh copy. `CString(value)` where `value` is already
+ * a `cstring` borrows it; use `cstringOwn` to take ownership.
+ */
 class CString {
   _handle: cstring;
   _size: int;
   _owned: bool;
   _closed: bool;
 
+  /** Wraps `value`; the runtime decides whether it borrows or copies. */
   fn init(value: any) {
     let kind = type(value);
     if (kind == "string") {
@@ -845,10 +929,12 @@ class CString {
   }
 
   // The number of bytes before the terminator.
+  /** Returns the byte length, excluding the NUL. */
   fn length(): int {
     return self._size;
   }
 
+  /** True after `close`. */
   fn isClosed(): bool {
     return self._closed;
   }
@@ -868,12 +954,14 @@ class CString {
   }
 
   // One byte, without the terminator.
+  /** Returns the byte at `index`. */
   fn at(index: int): int {
     self._checkIndex(index);
     return _loadByte(self._handle, index);
   }
 
   // A copy of the bytes before the terminator.
+  /** Returns the bytes, excluding the NUL. */
   fn bytes(): array {
     self._checkOpen();
     let out = [];
@@ -886,18 +974,21 @@ class CString {
   }
 
   // The text. Stops at the first NUL, like C.
+  /** Decodes the bytes as UTF-8. */
   fn toString(): string {
     self._checkOpen();
     return _cstr(self._handle);
   }
 
   // The FFI handle. It does not transfer ownership.
+  /** Returns the underlying `cstring`. */
   fn ptr(): cstring {
     self._checkOpen();
     return self._handle;
   }
 
   // Releases the storage when this object owns it. Idempotent.
+  /** Releases an owned copy; calling it twice is harmless. */
   fn close(): void {
     if (self._closed) {
       return;
@@ -912,11 +1003,13 @@ class CString {
 // --- factories --------------------------------------------------------------
 
 // A buffer with the UTF-8 bytes of `text`.
+/** Copies `text` into a new `Buffer`. */
 fn fromString(text: string): Buffer {
   return fromBytes(std.bytes.fromString(text));
 }
 
 // A buffer with a copy of `bytes`.
+/** Copies `bytes` into a new `Buffer`. */
 fn fromBytes(bytes: array): Buffer {
   if (!std.bytes.isValid(bytes)) {
     panic("mem.fromBytes: expected an array of bytes (integers in 0..255)");
@@ -931,6 +1024,7 @@ fn fromBytes(bytes: array): Buffer {
 }
 
 // A buffer with a copy of a C string, without its terminator.
+/** Copies a NUL-terminated C string into a `Buffer`. */
 fn fromCString(value: cstring): Buffer {
   let n = _byteLen(value);
   let out = Buffer(n);
@@ -943,11 +1037,13 @@ fn fromCString(value: cstring): Buffer {
 }
 
 // A non-owning `CString` over a C value.
+/** Wraps `value` without taking ownership. */
 fn cstringView(value: cstring): CString {
   return CString(value);
 }
 
 // An owning `CString` over a C value.
+/** Takes ownership of `value`. */
 fn cstringOwn(value: cstring): CString {
   let out = CString(value);
   out._owned = true;
@@ -980,6 +1076,7 @@ fn cstringOwn(value: cstring): CString {
 // raises leaves its block unreleased -- the frame or the next chunk bounds it,
 // and a `defer` here would not build for WebAssembly, which has no such
 // statement.
+/** Runs `body` and releases the arena memory it allocated when it returns a scalar. */
 fn scoped(body: fn(): any): any {
   let mark = _arenaMark();
   let value = body();
@@ -997,6 +1094,7 @@ fn _isScalar(value: any): bool {
 
 // A `CString` copy of a buffer. Bytes after the first NUL are not visible
 // through the resulting C string.
+/** Returns a `CString` over the buffer bytes, NUL-terminated. */
 fn cstringFromBuffer(value: Buffer): CString {
   return CString(_cstr(value.ptr()));
 }

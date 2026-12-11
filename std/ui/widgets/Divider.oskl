@@ -1,11 +1,15 @@
-// `std.ui.widgets.Divider` is a class module: one file, one public class.
+/**
+ * `std.ui.widgets.Divider` is a class module: one file, one public class.
+ */
 
 import std.ui.widgets.Component as Component;
 import std.ui.widgets.internal as internal;
 
-// A thin rule between two regions. A horizontal divider fills the width it is
-// given and a vertical one fills the height; `withThickness` and `withColor`
-// adjust it. It never takes focus or pointer events.
+/**
+ * A thin rule between two regions. A horizontal divider fills the width it is
+ * given and a vertical one fills the height; `withThickness` and `withColor`
+ * adjust it. It never takes focus or pointer events.
+ */
 class Divider extends Component {
   vertical: bool = false;
   thickness: int = 1;
