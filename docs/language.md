@@ -84,6 +84,7 @@ The language surface this reference documents is implemented on the development 
    - [7.6.1 `asm fn`](#761-asm-fn)
    - [7.7 `@MustUse`](#77-mustuse)
    - [7.7.1 `@Deprecated`](#771-deprecated)
+   - [7.7.2 `@Public`](#772-public)
    - [7.8 User-defined annotations](#78-user-defined-annotations)
 8. [Arrays](#8-arrays)
    - [8.1 Literals and indexes](#81-literals-and-indexes)
@@ -3098,12 +3099,52 @@ before the import statement because functions are hoisted.
 Like `@MustUse` and `@Test`, the name `Deprecated` is reserved and cannot be
 declared as an `@interface`.
 
-`@MustUse`, `@Deprecated` and `@Test` are built in. Other attributes are
-user-defined annotations (§7.8), and an attribute must precede a `fn`,
-`async fn`, `native fn`, `struct`, `class` or `enum` declaration. An unknown
-attribute is a compile error rather than being silently ignored, so a typo
-cannot drop a check. Attribute names are `PascalCase` (`@MustUse`), so they are
-never confused with the `camelCase` of ordinary identifiers.
+### 7.7.2 `@Public`
+
+A top-level binding whose name starts with `_` is private to its module (§18.2).
+`@Public` is the one way to export such a name:
+
+```oskel
+// lib.oskl
+@Public fn _answer(): int {
+  return 42;
+}
+
+@Public let _greeting: string = "hi";
+
+fn _hidden(): int {   // still private
+  return 7;
+}
+```
+
+An importing program reaches `_answer` and `_greeting` through a wildcard, a
+selective import or the module namespace, and `_hidden` stays unreachable:
+
+```oskel
+import { _answer, _greeting } from lib;
+
+print(_answer());     // 42
+print(_greeting);     // hi
+```
+
+`@Public` is compile-time metadata: it decides which names go into the module
+table, and the binding is otherwise ordinary. It applies to a top-level `fn`,
+`async fn`, `native fn`, `let`, `var` or `const`; writing it before a `struct`,
+`class`, `enum` or a nested declaration is a compile error, as is repeating it,
+giving it arguments or combining it with a user annotation. Like `@MustUse`,
+`@Deprecated` and `@Test`, the name `Public` is reserved and cannot be declared
+as an `@interface`.
+
+A name that does not start with `_` is exported without the attribute, so
+`@Public` on one changes nothing; it is the `_` names that need it.
+
+`@MustUse`, `@Deprecated`, `@Test` and `@Public` are built in. Other attributes
+are user-defined annotations (§7.8), and an attribute must precede a `fn`,
+`async fn`, `native fn`, `struct`, `class` or `enum` declaration (or a
+top-level `let`, `var` or `const`, for `@Public`). An unknown attribute is a
+compile error rather than being silently ignored, so a typo cannot drop a
+check. Attribute names are `PascalCase` (`@MustUse`), so they are never
+confused with the `camelCase` of ordinary identifiers.
 
 ---
 
@@ -6895,6 +6936,10 @@ fn _helper() {   // private: not exported
   return 1;
 }
 ```
+
+`@Public` (§7.7.2) is the exception: a `_`-prefixed top-level name that carries
+it is exported under its own name, so a module can keep the leading underscore
+as a naming convention and still publish the binding.
 
 A module's own top-level bindings are **local to the module frame**: importing a module never injects its internals into the importing program's globals. Only the names you import become visible.
 

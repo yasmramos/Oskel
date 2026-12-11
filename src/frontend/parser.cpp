@@ -1472,6 +1472,31 @@ StmtPtr Parser::parseAttributedDecl() {
     return parseFnDecl(std::move(attributes), true);
   }
   if (match(Tok::Fn)) return parseFnDecl(std::move(attributes));
+  if (match(Tok::Let) || match(Tok::Var) || match(Tok::Const)) {
+    // `@Public` is the only attribute a value declaration accepts: it exports a
+    // `_`-prefixed top-level binding instead of leaving it private.
+    if (!attributes.isPublic) {
+      error(peek(),
+            "an annotation must precede a 'fn', 'async fn', 'native fn', 'struct', 'class' or "
+            "'enum' declaration");
+    }
+    if (attributes.mustUse) error(at, "'@MustUse' applies only to a function");
+    if (attributes.deprecated) {
+      throw CompileError{"'@Deprecated' applies only to a function", at.line, at.col};
+    }
+    if (attributes.test) {
+      throw CompileError{"'@Test' applies only to a function", at.line, at.col};
+    }
+    if (!attributes.annotations.empty()) {
+      throw CompileError{"'@Public' cannot be combined with a user annotation", at.line, at.col};
+    }
+    if (nestingDepth_ > 0) {
+      throw CompileError{"'@Public' is only allowed at the top level of a module", at.line, at.col};
+    }
+    StmtPtr decl = parseVarDecl();
+    std::get<LetStmt>(decl->node).isPublic = true;
+    return decl;
+  }
   if (match(Tok::Native)) {
     if (attributes.test) {
       throw CompileError{"'@Test' applies only to a function with a body", at.line, at.col};
@@ -1480,6 +1505,10 @@ StmtPtr Parser::parseAttributedDecl() {
   }
   if (match(Tok::Struct)) {
     if (attributes.mustUse) error(at, "attribute before a struct");
+    if (attributes.isPublic) {
+      throw CompileError{"'@Public' applies only to a top-level 'fn', 'let', 'var' or 'const'",
+                         at.line, at.col};
+    }
     if (attributes.deprecated) {
       throw CompileError{"'@Deprecated' applies only to a function", at.line, at.col};
     }
@@ -1490,6 +1519,10 @@ StmtPtr Parser::parseAttributedDecl() {
   }
   if (match(Tok::Class)) {
     if (attributes.mustUse) error(at, "attribute before a class");
+    if (attributes.isPublic) {
+      throw CompileError{"'@Public' applies only to a top-level 'fn', 'let', 'var' or 'const'",
+                         at.line, at.col};
+    }
     if (attributes.deprecated) {
       throw CompileError{"'@Deprecated' applies only to a function", at.line, at.col};
     }
@@ -1500,6 +1533,10 @@ StmtPtr Parser::parseAttributedDecl() {
   }
   if (match(Tok::Enum)) {
     if (attributes.mustUse) error(at, "attribute before an enum");
+    if (attributes.isPublic) {
+      throw CompileError{"'@Public' applies only to a top-level 'fn', 'let', 'var' or 'const'",
+                         at.line, at.col};
+    }
     if (attributes.deprecated) {
       throw CompileError{"'@Deprecated' applies only to a function", at.line, at.col};
     }
@@ -1509,6 +1546,10 @@ StmtPtr Parser::parseAttributedDecl() {
     return parseEnumDecl(std::move(attributes.annotations));
   }
   if (attributes.mustUse) error(peek(), "attribute before a non-function");
+  if (attributes.isPublic) {
+    throw CompileError{"'@Public' applies only to a top-level 'fn', 'let', 'var' or 'const'",
+                       at.line, at.col};
+  }
   if (attributes.deprecated) {
     throw CompileError{"'@Deprecated' applies only to a function", at.line, at.col};
   }
@@ -1560,6 +1601,14 @@ AttributeSet Parser::parseAttributes() {
         throw CompileError{"annotation '@Deprecated' is applied twice", name.line, name.col};
       }
       attributes.deprecated = true;
+    } else if (spelling == "Public") {
+      if (check(Tok::LParen)) {
+        error(peek(), "'@Public' does not take arguments");
+      }
+      if (attributes.isPublic) {
+        throw CompileError{"annotation '@Public' is applied twice", name.line, name.col};
+      }
+      attributes.isPublic = true;
     } else if (annotationNames_.count(spelling) != 0) {
       if (!atTopLevel_) {
         throw CompileError{
@@ -1617,7 +1666,8 @@ StmtPtr Parser::parseAnnotationDecl() {
   consume(Tok::Interface, "expected 'interface' after '@'");
   const Token& name = consume(Tok::Ident, "expected an annotation name");
   rejectEnumNameAsBinding(name);
-  if (name.lexeme == "MustUse" || name.lexeme == "Test" || name.lexeme == "Deprecated") {
+  if (name.lexeme == "MustUse" || name.lexeme == "Test" || name.lexeme == "Deprecated" ||
+      name.lexeme == "Public") {
     throw CompileError{"'" + name.lexeme + "' is a reserved annotation name", name.line, name.col};
   }
   if (declaredAnnotations_.count(name.lexeme) != 0) {
@@ -1794,6 +1844,10 @@ StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync, bool isExport
   }
   const Token& name = consume(Tok::Ident, "expected a function name");
   rejectEnumNameAsBinding(name);
+  if (attributes.isPublic && nestingDepth_ > 0) {
+    throw CompileError{"'@Public' is only allowed at the top level of a module", name.line,
+                       name.col};
+  }
   auto savedTypeParams = typeParams_;
   std::vector<std::string> typeParams = parseTypeParamList("fn '" + name.lexeme + "'");
   auto params = parseParams();
@@ -1836,6 +1890,7 @@ StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync, bool isExport
   decl.mustUse = attributes.mustUse;
   decl.isAsync = isAsync;
   decl.isExport = isExport;
+  decl.isPublic = attributes.isPublic;
   decl.isTest = attributes.test;
   decl.deprecated = attributes.deprecated;
   decl.annotations = std::move(attributes.annotations);
@@ -1876,6 +1931,7 @@ StmtPtr Parser::parseNativeDecl(AttributeSet attributes) {
   decl.returnType = std::move(returnType);
   decl.isNative = true;
   decl.mustUse = attributes.mustUse;
+  decl.isPublic = attributes.isPublic;
   decl.deprecated = attributes.deprecated;
   decl.annotations = std::move(attributes.annotations);
   decl.doc = std::move(nativeDoc);

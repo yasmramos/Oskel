@@ -473,6 +473,9 @@ struct LetStmt {
   // no slot was reserved. Compiler bookkeeping only; the parser leaves it -1.
   mutable int predeclaredSlot = -1;
   DocComment doc{};
+  // `@Public let _name = ...`: a `_`-prefixed top-level binding is exported by
+  // its own module (see `compileModuleBody`). Compile-time metadata only.
+  bool isPublic = false;
 };
 
 // A `class` method's declared signature (PHASE 6.8.1). A method is stored in
@@ -654,6 +657,11 @@ struct FnDeclStmt {
   // signature is restricted to the C-representable types; the compiler rejects
   // the rest rather than export a shape the ABI cannot describe.
   bool isExport = false;
+  // `@Public fn _name() ...`: a `_`-prefixed top-level name is exported by its
+  // own module. Without it a leading `_` is private and left out of the module
+  // table; this flag is the only way to export such a name. Compile-time
+  // metadata only; the name is already in the table's local scope.
+  bool isPublic = false;
   // Frame slot reserved by `Compiler::hoistBlockFunctions` when this
   // declaration is a direct child of a block with hoisted functions. -1 when
   // no slot was reserved. Compiler bookkeeping only; the parser leaves it -1.

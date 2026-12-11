@@ -1,0 +1,6 @@
+// expect-exit: 65
+// expect-message: has no export named '_hidden'
+// A `_`-prefixed top-level name is private unless it carries `@Public`.
+import { _hidden } from modules.public_surface;
+
+fn handler(): void {}
