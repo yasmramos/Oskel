@@ -86,8 +86,23 @@
   cannot see. Screenshots: `import -window root` at 1600x1000, cropped/uncropped
   into `editors/netbeans/docs/`.
 
+
 - `std.json` (#959/#965) has RFC 6901 pointers, RFC 6902 patches (deep copy, never
   mutate; map key removal is `m.delete(key)`) and `JsonReader`; a present `null`
   is a value (membership test). `std.os` has the separators (#965) and
   `std.os.process` `homeDir`/`tmpDir`/`userName` (#969). `std.math` (#980) has
   the numeric helpers; `INFINITY`/`NAN` are `let` (a `const` needs a literal).
+
+## Oskel AOT: int-constant fold + shallow-clone traps (2026-12-10, PR #983)
+
+- `foldedConstants` folds an `int` `LOADK` into its only consumer when `plan.values[].last == def + 1`,
+  neither instruction is a jump target and neither is a concat-chain/promoting-pass slot; `IntOperand`
+  is threaded through `emitIntArith`/`emitIntCompare` (defaults = not folded, so unfused emission is
+  byte-identical). 196 fixtures: -235 137 instructions, -872 928 bytes; `fib` 20.5 -> 16.3 ms.
+- **`origin/main` can be stale in this shallow clone even after `git fetch`**: pin it with
+  `git fetch --depth=1 origin <sha>` + `git update-ref refs/remotes/origin/main <sha>`, sha from the
+  API; verify by content, not by the ref.
+- Rebuild comparison baselines at the current commit; disable-feature + `cmp` is the fast neutrality check.
+- Sweeps: `OSKEL_STDLIB=$PWD/std`, `tests/native_build_*.oskl` only (`native_build_input` blocks on
+  stdin), `--mode hosted --emit-object`, `nohup ... & disown` for background runs.
+
