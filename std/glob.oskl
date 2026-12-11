@@ -437,7 +437,7 @@ fn _matchesCompiled(compiled: map, path: string): bool {
 // --- compilation ------------------------------------------------------------
 
 @MustUse
-/// Compiles a shell glob (`*`, `?`, `[abc]`, `**`) into a matcher.
+/** Compiles a shell glob (`*`, `?`, `[abc]`, `**`) into a matcher. */
 fn compile(pattern: any): map {
   if (type(pattern) != "string") {
     panic("std.glob: expected a pattern string");
@@ -450,7 +450,7 @@ fn compile(pattern: any): map {
 }
 
 @MustUse
-/// Returns `{ok, value, error}` instead of raising on a malformed glob.
+/** Returns `{ok, value, error}` instead of raising on a malformed glob. */
 fn tryCompile(pattern: any): map {
   let attempt = pcall(() => compile(pattern));
   if (attempt.ok) {
@@ -460,7 +460,7 @@ fn tryCompile(pattern: any): map {
 }
 
 @MustUse
-/// True when `pattern` is a well-formed glob.
+/** True when `pattern` is a well-formed glob. */
 fn isValid(pattern: any): bool {
   return tryCompile(pattern).ok;
 }
@@ -483,7 +483,7 @@ fn _glob(value: any): map {
 // Whether `path` matches `pattern` in full. Both a compiled glob and a pattern
 // string are accepted.
 @MustUse
-/// True when `path` matches `pattern`.
+/** True when `path` matches `pattern`. */
 fn match(pattern: any, path: any): bool {
   if (type(path) != "string") {
     panic("std.glob: expected a string, got '" + type(path) + "'");
@@ -493,7 +493,7 @@ fn match(pattern: any, path: any): bool {
 
 // The entries of `paths` that match `pattern`, in the order they were given.
 @MustUse
-/// Returns the paths that match `pattern`.
+/** Returns the paths that match `pattern`. */
 fn filter(pattern: any, paths: any): array {
   if (type(paths) != "array") {
     panic("std.glob: expected an array of paths, got '" + type(paths) + "'");
@@ -513,7 +513,7 @@ fn filter(pattern: any, paths: any): array {
 
 // Whether any entry of `paths` matches `pattern`. Stops at the first match.
 @MustUse
-/// True when at least one path matches `pattern`.
+/** True when at least one path matches `pattern`. */
 fn hasMatch(pattern: any, paths: any): bool {
   if (type(paths) != "array") {
     panic("std.glob: expected an array of paths, got '" + type(paths) + "'");
@@ -535,7 +535,7 @@ fn hasMatch(pattern: any, paths: any): bool {
 // Whether `text` contains a metacharacter the matcher would interpret, so a
 // caller can compare literally when it does not.
 @MustUse
-/// True when `text` contains a glob metacharacter.
+/** True when `text` contains a glob metacharacter. */
 fn isPattern(text: any): bool {
   if (type(text) != "string") {
     panic("std.glob: expected a string, got '" + type(text) + "'");
@@ -557,7 +557,7 @@ fn isPattern(text: any): bool {
 
 // Quotes the metacharacters of `text` so the result matches it literally.
 @MustUse
-/// Escapes the glob metacharacters in `text`.
+/** Escapes the glob metacharacters in `text`. */
 fn escape(text: any): string {
   if (type(text) != "string") {
     panic("std.glob: expected a string, got '" + type(text) + "'");

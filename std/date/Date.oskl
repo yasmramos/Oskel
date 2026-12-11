@@ -13,14 +13,14 @@
 import std.datetime as dt;
 
 class Date {
-  /// The year.
+  /** The year. */
   year: int;
-  /// The month, 1 through 12.
+  /** The month, 1 through 12. */
   month: int;
-  /// The day of the month, 1 through 31.
+  /** The day of the month, 1 through 31. */
   day: int;
 
-  /// Creates a date, validating the day against the month.
+  /** Creates a date, validating the day against the month. */
   fn init(year: int, month: int, day: int): void {
     let checked = dt.date(year, month, day);
     self.year = checked.year;
@@ -29,107 +29,107 @@ class Date {
   }
 
   // The `std.datetime` struct (a map) for this day.
-  /// Returns the `std.datetime` civil-date struct.
+  /** Returns the `std.datetime` civil-date struct. */
   fn toMap(): map {
     return dt.date(self.year, self.month, self.day);
   }
 
-  /// Returns the ISO-8601 text (`2024-02-29`).
+  /** Returns the ISO-8601 text (`2024-02-29`). */
   fn iso(): string {
     return dt.iso(self.toMap());
   }
 
-  /// Formats the date with a `std.datetime` pattern.
+  /** Formats the date with a `std.datetime` pattern. */
   fn format(pattern: string): string {
     return dt.format(self.toMap(), pattern);
   }
 
-  /// Returns the date shifted by `count` days.
+  /** Returns the date shifted by `count` days. */
   fn addDays(count: int): Date {
     let moved = dt.addDays(self.toMap(), count);
     return Date(moved.year, moved.month, moved.day);
   }
 
-  /// Returns the date shifted by `count` months, clamping the day.
+  /** Returns the date shifted by `count` months, clamping the day. */
   fn addMonths(count: int): Date {
     let moved = dt.addMonths(self.toMap(), count);
     return Date(moved.year, moved.month, moved.day);
   }
 
-  /// Returns the date shifted by `count` years, clamping the day.
+  /** Returns the date shifted by `count` years, clamping the day. */
   fn addYears(count: int): Date {
     let moved = dt.addYears(self.toMap(), count);
     return Date(moved.year, moved.month, moved.day);
   }
 
-  /// Returns the weekday (`0` is Sunday).
+  /** Returns the weekday (`0` is Sunday). */
   fn weekday(): int {
     return dt.weekday(self.toMap());
   }
 
-  /// Returns the weekday name.
+  /** Returns the weekday name. */
   fn weekdayName(): string {
     return dt.weekdayName(self.toMap());
   }
 
-  /// Returns the month name.
+  /** Returns the month name. */
   fn monthName(): string {
     return dt.monthName(self.toMap());
   }
 
-  /// Returns the 1-based day of the year.
+  /** Returns the 1-based day of the year. */
   fn dayOfYear(): int {
     return dt.dayOfYear(self.toMap());
   }
 
-  /// Returns the ISO-8601 week number.
+  /** Returns the ISO-8601 week number. */
   fn isoWeek(): int {
     return dt.isoWeek(self.toMap());
   }
 
-  /// Returns the ISO-8601 week-numbering year.
+  /** Returns the ISO-8601 week-numbering year. */
   fn isoWeekYear(): int {
     return dt.isoWeekYear(self.toMap());
   }
 
-  /// Returns the first day of the month.
+  /** Returns the first day of the month. */
   fn startOfMonth(): Date {
     let first = dt.startOfMonth(self.toMap());
     return Date(first.year, first.month, first.day);
   }
 
-  /// Returns the last day of the month.
+  /** Returns the last day of the month. */
   fn endOfMonth(): Date {
     let last = dt.endOfMonth(self.toMap());
     return Date(last.year, last.month, last.day);
   }
 
-  /// Returns the signed number of days until `other`.
+  /** Returns the signed number of days until `other`. */
   fn daysUntil(other: Date): int {
     return dt.daysBetween(self.toMap(), other.toMap());
   }
 
-  /// Returns `-1`, `0` or `1` by date order.
+  /** Returns `-1`, `0` or `1` by date order. */
   fn compare(other: Date): int {
     return dt.compare(self.toMap(), other.toMap());
   }
 
-  /// True when this date is before `other`.
+  /** True when this date is before `other`. */
   fn isBefore(other: Date): bool {
     return self.compare(other) < 0;
   }
 
-  /// True when this date is after `other`.
+  /** True when this date is after `other`. */
   fn isAfter(other: Date): bool {
     return self.compare(other) > 0;
   }
 
-  /// True when both dates are the same day.
+  /** True when both dates are the same day. */
   fn isSameDay(other: Date): bool {
     return self.compare(other) == 0;
   }
 
-  /// True when both dates are the same day.
+  /** True when both dates are the same day. */
   fn equals(other: Date): bool {
     return self.compare(other) == 0;
   }

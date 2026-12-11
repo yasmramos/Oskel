@@ -24,61 +24,61 @@ import std.http.Response as response;
 import std.http.message as message;
 import std.http.status as status;
 
-/// The HTTP request class, re-exported.
+/** The HTTP request class, re-exported. */
 let Request = request;
-/// The HTTP response class, re-exported.
+/** The HTTP response class, re-exported. */
 let Response = response;
 
 @MustUse
-/// Parses an HTTP/1.1 request; malformed text raises.
+/** Parses an HTTP/1.1 request; malformed text raises. */
 fn parseRequest(text: string): request {
   return message.parseRequest(text);
 }
 
 @MustUse
-/// Returns `{ok, value, error}` instead of raising on malformed text.
+/** Returns `{ok, value, error}` instead of raising on malformed text. */
 fn tryParseRequest(text: string): request? {
   return message.tryParseRequest(text);
 }
 
 @MustUse
-/// Parses an HTTP/1.1 response; malformed text raises.
+/** Parses an HTTP/1.1 response; malformed text raises. */
 fn parseResponse(text: string): response {
   return message.parseResponse(text);
 }
 
 @MustUse
-/// Returns `{ok, value, error}` instead of raising on malformed text.
+/** Returns `{ok, value, error}` instead of raising on malformed text. */
 fn tryParseResponse(text: string): response? {
   return message.tryParseResponse(text);
 }
 
 @MustUse
-/// Returns the reason phrase of a status code.
+/** Returns the reason phrase of a status code. */
 fn statusText(code: int): string {
   return status.statusText(code);
 }
 
 @MustUse
-/// True for a `2xx` status.
+/** True for a `2xx` status. */
 fn isSuccess(code: int): bool {
   return status.isSuccess(code);
 }
 
 @MustUse
-/// True for a `3xx` status.
+/** True for a `3xx` status. */
 fn isRedirect(code: int): bool {
   return status.isRedirect(code);
 }
 
 @MustUse
-/// True for a `4xx` status.
+/** True for a `4xx` status. */
 fn isClientError(code: int): bool {
   return status.isClientError(code);
 }
 
 @MustUse
-/// True for a `5xx` status.
+/** True for a `5xx` status. */
 fn isServerError(code: int): bool {
   return status.isServerError(code);
 }

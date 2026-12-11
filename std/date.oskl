@@ -14,12 +14,12 @@
 import std.date.Date as DateClass;
 import std.datetime as dt;
 
-/// The civil-date class, re-exported.
+/** The civil-date class, re-exported. */
 let Date = DateClass;
 
 // Today's civil date (the wall clock, at the host offset).
 @MustUse
-/// Returns today's civil date at the host offset.
+/** Returns today's civil date at the host offset. */
 fn today(): any {
   let d = dt.today();
   return Date(d.year, d.month, d.day);
@@ -27,7 +27,7 @@ fn today(): any {
 
 // The civil date `seconds` since the Unix epoch falls on, at UTC.
 @MustUse
-/// Returns the civil date of an epoch second count.
+/** Returns the civil date of an epoch second count. */
 fn fromEpoch(seconds: int): any {
   let d = dt.fromEpoch(seconds);
   return Date(d.year, d.month, d.day);

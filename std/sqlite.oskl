@@ -47,21 +47,21 @@ extern "C" {
 }
 
 // Re-export the result and column codes a caller needs.
-/// The success result code.
+/** The success result code. */
 let SQLITE_OK = sqlite3.SQLITE_OK;
-/// A row is available.
+/** A row is available. */
 let SQLITE_ROW = sqlite3.SQLITE_ROW;
-/// The statement finished.
+/** The statement finished. */
 let SQLITE_DONE = sqlite3.SQLITE_DONE;
-/// The INTEGER column type.
+/** The INTEGER column type. */
 let SQLITE_INTEGER = sqlite3.SQLITE_INTEGER;
-/// The FLOAT column type.
+/** The FLOAT column type. */
 let SQLITE_FLOAT = sqlite3.SQLITE_FLOAT;
-/// The TEXT column type.
+/** The TEXT column type. */
 let SQLITE_TEXT = sqlite3.SQLITE_TEXT;
-/// The BLOB column type.
+/** The BLOB column type. */
 let SQLITE_BLOB = sqlite3.SQLITE_BLOB;
-/// The NULL column type.
+/** The NULL column type. */
 let SQLITE_NULL = sqlite3.SQLITE_NULL;
 
 // SQLite compares the text/blob destructor against this cast; `bindgen` cannot
@@ -109,7 +109,7 @@ class Database {
   handle: ptr;
   path: string;
 
-  /// Opens the database named in the options map (`path` or `:memory:`).
+  /** Opens the database named in the options map (`path` or `:memory:`). */
   fn init(options: any) {
     var path = options;
     var flags = sqlite3.SQLITE_OPEN_READWRITE | sqlite3.SQLITE_OPEN_CREATE;
@@ -127,7 +127,7 @@ class Database {
   }
 
   // The last error message, or "database is closed".
-  /// Returns the last error message.
+  /** Returns the last error message. */
   fn error(): string {
     if (self.handle == nil) {
       return "database is closed";
@@ -137,7 +137,7 @@ class Database {
 
   // Runs one or more statements and returns the number of changed rows. Use
   // `query` for a SELECT; `exec` discards every row.
-  /// Runs one or more statements and returns the result code.
+  /** Runs one or more statements and returns the result code. */
   fn exec(sql: string): int {
     if (self.handle == nil) {
       panic("sqlite: exec on a closed database");
@@ -151,13 +151,13 @@ class Database {
   }
 
   // Prepares a statement. The caller owns it and must call `finalize`.
-  /// Prepares a statement and returns the native handle.
+  /** Prepares a statement and returns the native handle. */
   fn prepare(sql: string): any {
     return Statement(self, sql);
   }
 
   // Runs a statement that produces rows and returns every row as a map.
-  /// Runs a query and returns its rows as maps.
+  /** Runs a query and returns its rows as maps. */
   fn query(sql: string, params...): array {
     let stmt = Statement(self, sql);
     defer { stmt.finalize(); }
@@ -177,7 +177,7 @@ class Database {
   }
 
   // Runs a statement that produces no rows and returns the change summary.
-  /// Runs a statement and returns `{changes, lastInsertRowId}`.
+  /** Runs a statement and returns `{changes, lastInsertRowId}`. */
   fn run(sql: string, params...): map {
     let stmt = Statement(self, sql);
     defer { stmt.finalize(); }
@@ -190,7 +190,7 @@ class Database {
   }
 
   // Runs `body` inside BEGIN/COMMIT; a panic rolls back and is re-raised.
-  /// Runs `body` inside a transaction, committing or rolling back.
+  /** Runs `body` inside a transaction, committing or rolling back. */
   fn transaction(body: function): any {
     self.exec("BEGIN");
     let result = pcall(body);
@@ -206,45 +206,45 @@ class Database {
   }
 
   // Rows changed by the most recent INSERT/UPDATE/DELETE.
-  /// Returns the rows changed by the last statement.
+  /** Returns the rows changed by the last statement. */
   fn changes(): int {
     return sqlite3.sqlite3_changes(self.handle);
   }
 
   // Rows changed since the connection opened.
-  /// Returns the rows changed since the connection opened.
+  /** Returns the rows changed since the connection opened. */
   fn totalChanges(): int {
     return sqlite3.sqlite3_total_changes(self.handle);
   }
 
   // The rowid of the most recent successful INSERT.
-  /// Returns the rowid of the last insert.
+  /** Returns the rowid of the last insert. */
   fn lastInsertRowId(): int {
     return sqlite3.sqlite3_last_insert_rowid(self.handle);
   }
 
   // The SQLite library version, for example "3.45.1".
-  /// Returns the SQLite version text.
+  /** Returns the SQLite version text. */
   fn version(): string {
     return cstr(sqlite3.sqlite3_libversion());
   }
 
-  /// Returns the SQLite version number.
+  /** Returns the SQLite version number. */
   fn versionNumber(): int {
     return sqlite3.sqlite3_libversion_number();
   }
 
-  /// Sets the busy timeout in milliseconds and returns the previous one.
+  /** Sets the busy timeout in milliseconds and returns the previous one. */
   fn busyTimeout(ms: int): int {
     return sqlite3.sqlite3_busy_timeout(self.handle, ms);
   }
 
-  /// True when no transaction is open.
+  /** True when no transaction is open. */
   fn autocommit(): bool {
     return sqlite3.sqlite3_get_autocommit(self.handle) != 0;
   }
 
-  /// Returns the last extended result code.
+  /** Returns the last extended result code. */
   fn errcode(): int {
     return sqlite3.sqlite3_errcode(self.handle);
   }

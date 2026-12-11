@@ -17,13 +17,13 @@ import std.io.text as text;
 let StringReader = reader.StringReader;
 let StringWriter = writer.StringWriter;
 
-/// Splits `s` into lines on `\n`, dropping a trailing `\r` from each.
+/** Splits `s` into lines on `\n`, dropping a trailing `\r` from each. */
 @MustUse
 fn splitLines(s: string): array {
   return text.splitLines(s);
 }
 
-/// Joins `lines` with `\n`, appending one final newline.
+/** Joins `lines` with `\n`, appending one final newline. */
 @MustUse
 fn joinLines(lines: array): string {
   return text.joinLines(lines);

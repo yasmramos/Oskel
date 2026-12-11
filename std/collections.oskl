@@ -30,7 +30,7 @@
 // A new array with `f(element)` for each element.
 //
 //   map([1, 2, 3], x => x * x) -> [1, 4, 9]
-/// Returns a new array with `f` applied to each element.
+/** Returns a new array with `f` applied to each element. */
 @MustUse
 fn map(xs: array, f: function): array {
   let out = [];
@@ -44,7 +44,7 @@ fn map(xs: array, f: function): array {
 // return an array.
 //
 //   flatMap([1, 2, 3], x => [x, x * 10]) -> [1, 10, 2, 20, 3, 30]
-/// Applies `f` to each element and concatenates the arrays it returns.
+/** Applies `f` to each element and concatenates the arrays it returns. */
 @MustUse
 fn flatMap(xs: array, f: function): array {
   let out = [];
@@ -59,7 +59,7 @@ fn flatMap(xs: array, f: function): array {
 // The elements for which `f` is truthy.
 //
 //   filter([1, 2, 3, 4], x => x % 2 == 0) -> [2, 4]
-/// Returns the elements for which `f` is true.
+/** Returns the elements for which `f` is true. */
 @MustUse
 fn filter(xs: array, f: function): array {
   let out = [];
@@ -73,7 +73,7 @@ fn filter(xs: array, f: function): array {
 
 // Calls `f(element)` for each element and returns the array unchanged, for
 // side effects.
-/// Runs `f` on each element and returns `xs` (for side effects).
+/** Runs `f` on each element and returns `xs` (for side effects). */
 @MustUse
 fn each(xs: array, f: function): array {
   for x in xs {
@@ -83,7 +83,7 @@ fn each(xs: array, f: function): array {
 }
 
 // The elements that do **not** satisfy `f`.
-/// Returns the elements for which `f` is false.
+/** Returns the elements for which `f` is false. */
 @MustUse
 fn reject(xs: array, f: function): array {
   return filter(xs, x: any => !f(x));
@@ -94,7 +94,7 @@ fn reject(xs: array, f: function): array {
 // Folds left with `f(accumulator, element)`, starting from `init`.
 //
 //   fold([1, 2, 3], (acc, x) => acc + x, 0) -> 6
-/// Folds `xs` left to right, starting from `init`.
+/** Folds `xs` left to right, starting from `init`. */
 @MustUse
 fn fold(xs: array, f: function, init: any): any {
   var acc = init;
@@ -108,7 +108,7 @@ fn fold(xs: array, f: function, init: any): any {
 // element, so the result has one more element than the input.
 //
 //   scan([1, 2, 3], (acc, x) => acc + x, 0) -> [0, 1, 3, 6]
-/// Like `fold`, but returns every intermediate accumulator (including `init`).
+/** Like `fold`, but returns every intermediate accumulator (including `init`). */
 @MustUse
 fn scan(xs: array, f: function, init: any): array {
   let out = [init];
@@ -121,7 +121,7 @@ fn scan(xs: array, f: function, init: any): array {
 }
 
 // The sum of the elements (numbers). Zero for an empty array.
-/// Sums the elements (numbers, or strings and arrays through `+`).
+/** Sums the elements (numbers, or strings and arrays through `+`). */
 @MustUse
 fn sum(xs: array): any {
   var total = 0;
@@ -132,7 +132,7 @@ fn sum(xs: array): any {
 }
 
 // The sum of `f(element)` over the array.
-/// Sums `f(x)` for every element.
+/** Sums `f(x)` for every element. */
 @MustUse
 fn sumBy(xs: array, f: function): any {
   var total = 0;
@@ -143,7 +143,7 @@ fn sumBy(xs: array, f: function): any {
 }
 
 // The smallest element, or `nil` when the array is empty.
-/// Returns the smallest element, or `nil` for an empty array.
+/** Returns the smallest element, or `nil` for an empty array. */
 @MustUse
 fn minimum(xs: array): any {
   if (len(xs) == 0) {
@@ -159,7 +159,7 @@ fn minimum(xs: array): any {
 }
 
 // The largest element, or `nil` when the array is empty.
-/// Returns the largest element, or `nil` for an empty array.
+/** Returns the largest element, or `nil` for an empty array. */
 @MustUse
 fn maximum(xs: array): any {
   if (len(xs) == 0) {
@@ -175,7 +175,7 @@ fn maximum(xs: array): any {
 }
 
 // The element whose key is smallest, or `nil` when the array is empty.
-/// Returns the element with the smallest `key(x)`.
+/** Returns the element with the smallest `key(x)`. */
 @MustUse
 fn minBy(xs: array, key: function): any {
   if (len(xs) == 0) {
@@ -194,7 +194,7 @@ fn minBy(xs: array, key: function): any {
 }
 
 // The element whose key is largest, or `nil` when the array is empty.
-/// Returns the element with the largest `key(x)`.
+/** Returns the element with the largest `key(x)`. */
 @MustUse
 fn maxBy(xs: array, key: function): any {
   if (len(xs) == 0) {
@@ -213,7 +213,7 @@ fn maxBy(xs: array, key: function): any {
 }
 
 // How many elements satisfy `f`.
-/// Returns how many elements satisfy `f`.
+/** Returns how many elements satisfy `f`. */
 @MustUse
 fn count(xs: array, f: function): int {
   var n = 0;
@@ -228,7 +228,7 @@ fn count(xs: array, f: function): int {
 // --- searching --------------------------------------------------------------
 
 // The first element that satisfies `f`, or `nil`.
-/// Returns the first element satisfying `f`, or `nil`.
+/** Returns the first element satisfying `f`, or `nil`. */
 @MustUse
 fn find(xs: array, f: function): any {
   for x in xs {
@@ -240,7 +240,7 @@ fn find(xs: array, f: function): any {
 }
 
 // The index of the first element that satisfies `f`, or `-1`.
-/// Returns the index of the first element satisfying `f`, or `-1`.
+/** Returns the index of the first element satisfying `f`, or `-1`. */
 @MustUse
 fn findIndex(xs: array, f: function): int {
   var i = 0;
@@ -254,7 +254,7 @@ fn findIndex(xs: array, f: function): int {
 }
 
 // The last element that satisfies `f`, or `nil`.
-/// Returns the last element satisfying `f`, or `nil`.
+/** Returns the last element satisfying `f`, or `nil`. */
 @MustUse
 fn findLast(xs: array, f: function): any {
   var i = len(xs) - 1;
@@ -268,7 +268,7 @@ fn findLast(xs: array, f: function): any {
 }
 
 // The index of the last element that satisfies `f`, or `-1`.
-/// Returns the index of the last element satisfying `f`, or `-1`.
+/** Returns the index of the last element satisfying `f`, or `-1`. */
 @MustUse
 fn findLastIndex(xs: array, f: function): int {
   var i = len(xs) - 1;
@@ -282,7 +282,7 @@ fn findLastIndex(xs: array, f: function): int {
 }
 
 // True when at least one element satisfies `f`. False for an empty array.
-/// True when some element satisfies `f`.
+/** True when some element satisfies `f`. */
 @MustUse
 fn any(xs: array, f: function): bool {
   for x in xs {
@@ -294,7 +294,7 @@ fn any(xs: array, f: function): bool {
 }
 
 // True when every element satisfies `f`. True for an empty array.
-/// True when every element satisfies `f`.
+/** True when every element satisfies `f`. */
 @MustUse
 fn all(xs: array, f: function): bool {
   for x in xs {
@@ -306,7 +306,7 @@ fn all(xs: array, f: function): bool {
 }
 
 // True when no element satisfies `f`.
-/// True when no element satisfies `f`.
+/** True when no element satisfies `f`. */
 @MustUse
 fn none(xs: array, f: function): bool {
   return !any(xs, f);
@@ -315,7 +315,7 @@ fn none(xs: array, f: function): bool {
 // --- reshaping --------------------------------------------------------------
 
 // The first `n` elements (`n` is clamped to `[0, len]`).
-/// Returns the first `n` elements (all of them when `n` is larger).
+/** Returns the first `n` elements (all of them when `n` is larger). */
 @MustUse
 fn take(xs: array, n: int): array {
   if (n <= 0) {
@@ -328,7 +328,7 @@ fn take(xs: array, n: int): array {
 }
 
 // The elements after the first `n` (`n` is clamped to `[0, len]`).
-/// Returns everything after the first `n` elements.
+/** Returns everything after the first `n` elements. */
 @MustUse
 fn drop(xs: array, n: int): array {
   if (n <= 0) {
@@ -343,7 +343,7 @@ fn drop(xs: array, n: int): array {
 // The leading elements that satisfy `f`, stopping at the first failure.
 //
 //   takeWhile([1, 2, 3, 1], x => x < 3) -> [1, 2]
-/// Returns the leading elements that satisfy `f`.
+/** Returns the leading elements that satisfy `f`. */
 @MustUse
 fn takeWhile(xs: array, f: function): array {
   let out = [];
@@ -359,7 +359,7 @@ fn takeWhile(xs: array, f: function): array {
 // The elements after the leading run that satisfies `f`.
 //
 //   dropWhile([1, 2, 3, 1], x => x < 3) -> [3, 1]
-/// Drops the leading elements that satisfy `f`.
+/** Drops the leading elements that satisfy `f`. */
 @MustUse
 fn dropWhile(xs: array, f: function): array {
   var i = 0;
@@ -373,7 +373,7 @@ fn dropWhile(xs: array, f: function): array {
 // The result is `[yes, no]`.
 //
 //   partition([1, 2, 3, 4], x => x > 2) -> [[3, 4], [1, 2]]
-/// Returns `[matching, rest]`, split by `f`.
+/** Returns `[matching, rest]`, split by `f`. */
 @MustUse
 fn partition(xs: array, f: function): array {
   let yes = [];
@@ -392,7 +392,7 @@ fn partition(xs: array, f: function): array {
 // group may be shorter. A `size` below 1 is a runtime error.
 //
 //   chunk([1, 2, 3, 4, 5], 2) -> [[1, 2], [3, 4], [5]]
-/// Splits `xs` into arrays of at most `size` elements.
+/** Splits `xs` into arrays of at most `size` elements. */
 @MustUse
 fn chunk(xs: array, size: int): array {
   if (size < 1) {
@@ -413,7 +413,7 @@ fn chunk(xs: array, size: int): array {
 // a runtime error.
 //
 //   sliding([1, 2, 3, 4], 2) -> [[1, 2], [2, 3], [3, 4]]
-/// Returns every window of `size` consecutive elements.
+/** Returns every window of `size` consecutive elements. */
 @MustUse
 fn sliding(xs: array, size: int): array {
   if (size < 1) {
@@ -434,7 +434,7 @@ fn sliding(xs: array, size: int): array {
 // Pairs the elements of two arrays, stopping at the shorter one.
 //
 //   zip([1, 2, 3], ["a", "b"]) -> [[1, "a"], [2, "b"]]
-/// Pairs `a[i]` with `b[i]`, stopping at the shorter one.
+/** Pairs `a[i]` with `b[i]`, stopping at the shorter one. */
 @MustUse
 fn zip(a: array, b: array): array {
   let out = [];
@@ -451,7 +451,7 @@ fn zip(a: array, b: array): array {
 // array of at least two elements.
 //
 //   unzip([[1, "a"], [2, "b"]]) -> [[1, 2], ["a", "b"]]
-/// Splits an array of pairs into `[firsts, seconds]`.
+/** Splits an array of pairs into `[firsts, seconds]`. */
 @MustUse
 fn unzip(pairs: array): array {
   let firsts = [];
@@ -469,7 +469,7 @@ fn unzip(pairs: array): array {
 // Combines two arrays with `f(a[i], b[i])`, stopping at the shorter one.
 //
 //   zipWith([1, 2, 3], [10, 20], (a, b) => a + b) -> [11, 22]
-/// Combines `a[i]` and `b[i]` with `f`, stopping at the shorter one.
+/** Combines `a[i]` and `b[i]` with `f`, stopping at the shorter one. */
 @MustUse
 fn zipWith(a: array, b: array, f: function): array {
   let out = [];
@@ -485,7 +485,7 @@ fn zipWith(a: array, b: array, f: function): array {
 // Flattens one level of nesting.
 //
 //   flatten([[1, 2], [3], []]) -> [1, 2, 3]
-/// Concatenates one level of nested arrays.
+/** Concatenates one level of nested arrays. */
 @MustUse
 fn flatten(xs: array): array {
   let out = [];
@@ -500,7 +500,7 @@ fn flatten(xs: array): array {
 // A new array with `separator` between consecutive elements.
 //
 //   intersperse([1, 2, 3], 0) -> [1, 0, 2, 0, 3]
-/// Inserts `separator` between consecutive elements.
+/** Inserts `separator` between consecutive elements. */
 @MustUse
 fn intersperse(xs: array, separator: any): array {
   let out = [];
@@ -516,7 +516,7 @@ fn intersperse(xs: array, separator: any): array {
 }
 
 // A new array with the elements in reverse order.
-/// Returns a reversed copy.
+/** Returns a reversed copy. */
 @MustUse
 fn reverse(xs: array): array {
   let out = [];
@@ -531,7 +531,7 @@ fn reverse(xs: array): array {
 // The elements with the duplicates removed, keeping the first occurrence.
 //
 //   unique([1, 1, 2, 3, 1]) -> [1, 2, 3]
-/// Drops duplicates, keeping the first occurrence.
+/** Drops duplicates, keeping the first occurrence. */
 @MustUse
 fn unique(xs: array): array {
   let out = [];
@@ -544,7 +544,7 @@ fn unique(xs: array): array {
 }
 
 // Like `unique`, but the elements are told apart by `key(element)`.
-/// Drops duplicates by `key(x)`, keeping the first.
+/** Drops duplicates by `key(x)`, keeping the first. */
 @MustUse
 fn uniqueBy(xs: array, key: function): array {
   let out = [];
@@ -565,7 +565,7 @@ fn uniqueBy(xs: array, key: function): array {
 // the array of elements that produced it, in first-seen order.
 //
 //   groupBy([1, 2, 3, 4], x => x % 2) -> {"1": [1, 3], "0": [2, 4]}
-/// Groups elements into a map keyed by `key(x)`.
+/** Groups elements into a map keyed by `key(x)`. */
 @MustUse
 fn groupBy(xs: array, key: function): map {
   let out = {};
@@ -584,7 +584,7 @@ fn groupBy(xs: array, key: function): map {
 // key replaces the earlier one.
 //
 //   indexBy([{id: "a"}, {id: "b"}], x => x.id) -> {"a": {id: "a"}, "b": {id: "b"}}
-/// Builds a map from `key(x)` to the element (the last wins).
+/** Builds a map from `key(x)` to the element (the last wins). */
 @MustUse
 fn indexBy(xs: array, key: function): map {
   let out = {};
@@ -597,7 +597,7 @@ fn indexBy(xs: array, key: function): map {
 // Counts the elements by `str(key(element))`.
 //
 //   countBy([1, 2, 3, 4], x => x % 2) -> {"1": 2, "0": 2}
-/// Counts elements by `key(x)`.
+/** Counts elements by `key(x)`. */
 @MustUse
 fn countBy(xs: array, key: function): map {
   let out = {};
@@ -619,7 +619,7 @@ fn countBy(xs: array, key: function): map {
 // `less` is false both ways keep their relative order.
 //
 //   sort([3, 1, 2], (a, b) => a < b) -> [1, 2, 3]
-/// Sorts a copy with the comparator `less`.
+/** Sorts a copy with the comparator `less`. */
 @MustUse
 fn sortBy(xs: array, less: function): array {
   let n = len(xs);
@@ -673,7 +673,7 @@ fn sortBy(xs: array, less: function): array {
 // A new array sorted by `key(element)`.
 //
 //   sortByKey(["bbb", "a", "cc"], s => len(s)) -> ["a", "cc", "bbb"]
-/// Sorts a copy by `key(x)` in ascending order.
+/** Sorts a copy by `key(x)` in ascending order. */
 @MustUse
 fn sortByKey(xs: array, key: function): array {
   return sortBy(xs, (a: any, b: any) => key(a) < key(b));
@@ -683,7 +683,7 @@ fn sortByKey(xs: array, key: function): array {
 // comparable (numbers with numbers, strings with strings).
 //
 //   sort([3, 1, 2]) -> [1, 2, 3]
-/// Sorts a copy in ascending order.
+/** Sorts a copy in ascending order. */
 @MustUse
 fn sort(xs: array): array {
   return sortBy(xs, (a: any, b: any) => a < b);
