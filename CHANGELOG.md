@@ -30,6 +30,12 @@ may change between minor versions.
   a map as well as `{name, value}` pairs, and `withQuery(url, pairs)` returns a
   copy with the query replaced.
 
+- **Streaming readers for `std.csv` and `std.toml`.** `CsvReader(delimiter)`
+  (`feed`/`hasNext`/`next`/`close`) parses records from chunks, including
+  quoted fields split across chunks and quoted newlines; `TomlReader`
+  (`feed`/`hasNext`/`next`/`close`) yields `{name, table}` per section block,
+  so a large document is read one section at a time.
+
 - **Carousel.** `std.ui.Carousel` shows one slide at a time with `<`/`>`
   controls and an `n / total` label. `next()`, `previous()` and `goTo(i)` wrap
   in both directions, `current()`, `count()` and `index` read it, and

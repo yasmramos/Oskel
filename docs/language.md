@@ -4697,6 +4697,7 @@ arrays and `stringify` accepts the same shape; no new runtime type is added.
 | `stringifyWith(rows, delimiter, eol)` | The same with a custom delimiter and record separator. |
 | `toMaps(rows)` | Treats the first record as the header and returns one map per data record. |
 | `fromMaps(records, columns)` | The inverse: the header plus one row per map. |
+| `CsvReader(delimiter)` | Streaming reader: `feed(text)`, `hasNext()`, `next()`, `close()`; a quoted field may be split across chunks. |
 
 ```oskl
 import std.csv.*;
@@ -5533,6 +5534,7 @@ table array is an array of maps and a scalar is a `string`, `int`, `double` or
 | `get(document, path)` | The value at a path such as `["dependencies", "utils", "path"]`, or `nil`. |
 | `setValue(text, path, value)` | The text with that key written, edited in place. |
 | `removeKey(text, path)` | `{ok, text, error}`, the text without that key. |
+| `TomlReader()` | Streaming reader: `feed(text)`, `hasNext()`, `next()`, `close()`; `next` answers `{name, table}` per section block. |
 
 Supported: `[table]`, `[a.b]`, `[[array.of.tables]]`, bare and quoted keys,
 dotted keys, basic strings with the `\b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX`
