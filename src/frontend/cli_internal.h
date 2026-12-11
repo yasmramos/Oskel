@@ -144,8 +144,9 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
                 bool emitObject, bool emitShared, bool autoHostedForUi, bool sourcePositions,
                 bool sourceTable, bool sourceSnippet, const std::vector<std::string>& linkLibs,
                 const std::vector<std::string>& libraryPaths,
-                const std::vector<std::string>& linkObjects, const std::string& tool,
-                TypeRule typeRule, std::vector<std::string>* deps = nullptr);
+                const std::vector<std::string>& linkObjects, const std::string& headerPath,
+                const std::string& tool, TypeRule typeRule,
+                std::vector<std::string>* deps = nullptr);
 
 // Compiles a `.oskc` file (the already-compiled form of a program) to a native
 // binary. The file carries the FFI capabilities it was validated against, and
@@ -158,7 +159,8 @@ int buildBinaryFromBytecode(const std::string& path, const std::string& output,
                             bool emitShared, bool sourcePositions, bool sourceTable,
                             bool sourceSnippet, const std::vector<std::string>& linkLibs,
                             const std::vector<std::string>& libraryPaths,
-                            const std::vector<std::string>& linkObjects, const std::string& tool);
+                            const std::vector<std::string>& linkObjects,
+                            const std::string& headerPath, const std::string& tool);
 
 // Reads a `.oskc` image, checks its FFI capabilities against `destination` and
 // rebuilds the chunk. `needs` receives the requirement bitset the header

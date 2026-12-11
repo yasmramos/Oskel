@@ -4,6 +4,10 @@ Instructions for AI agents working on Oskel. The project conventions (the
 language specification, the architecture rules and the development phases) live
 in `DEVELOPMENT.md`; this file records how to deliver work and how to behave.
 
+The system-level description -- the value model, the runtime contract, the
+module ABI and the portability strategy -- is `docs/architecture.md`.
+Read it before changing the engine; `DEVELOPMENT.md` is the phase plan.
+
 Open backlog items are in `docs/BACKLOG.md`; a finished one moves to
 `docs/BACKLOG_CLOSED.md`, which keeps its full text and an index of every closed
 item. Item numbers are stable and never reused, so a `§N #M` reference that is
@@ -377,6 +381,19 @@ what is not true rather than reporting it as a caveat:
   label". A new non-label field must trip the `static_assert`, not shift every
   handle by one. `RuntimeHandles` (`include/native/entry.h`, the prelude's
   handles) had the same hand-written list and now uses the same sweep.
+- **The boxed value layout has one owner: `include/native/value.h`.** It
+  derives every offset and size the emitters address (`offsetof`/`sizeof`) and
+  pins them with `static_assert`s, so a layout change is one edit that either
+  follows through every backend or fails to compile in all of them. The
+  x86-64 lowering and runtime, the arm64 lowering and `wasm.cpp` read
+  `kAotValueSize`/`kAotValuePayloadOffset` and the container offsets from it;
+  `src/core/value.h` does the same for the hosted `Value` (`kValueSize`,
+  `kValuePayloadOffset`), which is the layout the JIT's frame addresses as
+  memory. Never write `+ 8` or `* 16` for a value slot in a backend: five
+  hand-written copies is how the WebAssembly map header drifted to five words
+  (40 bytes, `className` at 24) while x86-64 had seven (56, at 40) and both
+  called themselves "shared with `native/value.h`". WebAssembly now uses the
+  x86-64 header and leaves the lazy-index words zero, because it scans.
 - The AOT arena is not a fixed region: when an allocation no longer fits,
   `oskel_alloc` calls `oskel_arena_grow`, which maps a fresh chunk
   (`mmap` freestanding Linux, `VirtualAlloc` freestanding Windows, `malloc`
@@ -1815,9 +1832,23 @@ corpus are clean.
   Tests: `oskel.build_library_shared` (Linux, the execution gate),
   `oskel.build_library_shared_macos` (links, skips the run on arm64) and
   `oskel.build_library_shared_windows`.
-- Not done yet: a generated header (the inverse of `bindgen`), the arm64 Mach-O
-  ADRP/PAGEOFF12 pair for the block, and the Mach-O `-r` rename of
-  `oskel_data`. BACKLOG §6 item 28 tracks them.
+- `--emit-header <file>` writes the C header of a library build: one prototype
+  per `export fn` plus `oskel_module_init`, from the chunk's own export list
+  (`renderExportHeader` in `src/frontend/export_header.cpp`), so the header
+  cannot drift from the object. The mapping is the validated export surface
+  (`int`, `double`, `bool`, `cstring` -> `const char*`, `ptr` -> `void*`, none
+  -> `void`); parameters are `arg0`, `arg1`, ... because the export list
+  carries types, not names. The guard is `OSKEL_<FILE>_H` (the extension is
+  stripped) and the file is wrapped in `extern "C"`. It requires
+  `--emit-object` or `--emit-shared` -- a header beside an executable would
+  declare symbols the image lacks -- and a missing value or a missing library
+  flag is exit 64 with its own message (`oskel.build_emit_header_usage`).
+  Tests: `oskel.build_library_header` (Linux), `..._header_windows` and
+  `..._header_macos`, which compile the caller from the generated header
+  (`tests/hosted/export_fn_header_caller.c`), so a wrongly mapped type fails to
+  compile.
+- Not done yet: the arm64 Mach-O ADRP/PAGEOFF12 pair for the block and the
+  Mach-O `-r` rename of `oskel_data`. BACKLOG §6 item 28 tracks them.
 
 ## The WebAssembly backend (PHASE 9)
 

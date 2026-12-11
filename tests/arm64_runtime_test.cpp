@@ -450,7 +450,7 @@ static void testProgram() {
   runImage(capturesExecutable, "11\n12\n101\n2\n42\n",
            "the captures program shares cells and keeps a closure alive");
   runImage(functionDisplayExecutable, "<fn add>\n<fn add>\n", "a function value prints <fn name>");
-  runImageFailure(arityExecutable, 70, "add() expects 2 arguments",
+  runImageFailure(arityExecutable, 70, "add() expects 2 arguments, got 1",
                   "a wrong arity exits 70 with the function's message");
 #endif
 }
