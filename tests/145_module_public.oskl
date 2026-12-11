@@ -1,6 +1,6 @@
 // `@Public` is the one way to export a top-level name that starts with `_`
 // (BACKLOG §3 #14). A `_` name without it stays private and cannot be
-// imported, which `tests/errors/module_private_import.oskl` pins.
+// imported, which `tests/146_module_private_import.oskl` pins.
 import modules.public_surface as surface;
 import { _answer, _greeting, _counter, PUBLIC, bump } from modules.public_surface;
 
