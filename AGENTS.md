@@ -745,6 +745,22 @@ what is not true rather than reporting it as a caveat:
   Measured effect: `fib` 48.7 -> 27.8 ms, a 20M-iteration loop 350 -> 137 ms.
   The remaining gap is the call itself (`oskel_call` plus the argument window
   copy and the arity check in the callee), ~10 ns against ~1.5 ns for C.
+- An `int` constant a `LOADK` defines for its only consumer is folded into
+  that consumer, and the `LOADK` is not emitted at all: `x + 1` is one
+  `add $1` instead of two stores, two loads and a tag check. The fold is the
+  carry's trade one instruction wider, and it proves the same things -- the
+  `LOADK` is the value's last use (`plan.values[].last == def + 1`, so nothing
+  else reads the slot), neither instruction is a jump target, and the consumer
+  is `ADD`/`SUB`/`MUL` or one of the six comparisons. A constant beyond `imm32`
+  goes into the payload register rather than an immediate, and a folded operand
+  is materialized as a tagged value on the helper's path, which is what keeps
+  `double + 1` and the operand-type message right. Two shapes must **not**
+  fold: a `LOADK` in a concat chain or feeding one (`chainedIndices`), because
+  the chain stages its parts by reading their slots, and anything the promoting
+  pass owns. Measured over the 196 AOT fixtures: 235 137 instructions and
+  872 928 bytes of `.text` fewer, with no image larger; `fib` 20.5 -> 16.3 ms.
+  `tests/native_build_int_const_operand.oskl` pins both operand positions, the
+  imm32 and register forms, the refusals and the slow path.
 - `ADD`/`SUB`/`MUL` leave their result in **rdi:rsi**, the pair every binary
   helper takes its left operand in, and `lowerInstruction` carries the slot it
   wrote to the next instruction when the instructions in between are

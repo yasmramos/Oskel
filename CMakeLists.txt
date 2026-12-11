@@ -2840,6 +2840,20 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_int_fast_path.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
+    # An `int` constant the `LOADK` immediately before the consumer defines is
+    # folded into the inline fast path: the `LOADK` is not emitted at all, so
+    # `x + 1` costs an immediate instead of two stores, two loads and a tag
+    # check. The fixture pins the shapes that must NOT fold (a `double` operand
+    # that reaches the helper, an interpolated part of a concat chain) and the
+    # ones that must (both operand positions, an `imm32`-wide constant, one
+    # beyond it, a negative one, and the wrapping product).
+    add_test(NAME oskel.build_binary_int_const_operand
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_int_const_operand"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_int_const_operand.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+
     # PHASE 14.1: a proto that cannot publish anything hands the arena cursor
     # back on return. The static half blocks on `SETGLOBAL`/`SETUPVAL`/
     # `CLOSURE`/`SETTABLE` and on a `CALL` to user code; the epilogue still
