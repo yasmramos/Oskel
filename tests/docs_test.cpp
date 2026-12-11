@@ -39,9 +39,30 @@ void testBlockDocStripsTheGutter() {
 }
 
 void testOnlyTheLastCommentDocuments() {
-  assert(firstDoc("/** Doc. */\n// note\nfn f() {}\n").empty());
+  // The leading doc is the module doc, so an ordinary comment before the first
+  // token does not clear it.
+  assert(firstDoc("/** Doc. */\n// note\nfn f() {}\n") == "Doc.");
   assert(firstDoc("/** Doc. */\nfn f() {}\n") == "Doc.");
   assert(firstDoc("/** Doc. */\n\nfn f() {}\n") == "Doc.");
+}
+
+void testLaterDocIsClearedByAnOrdinaryComment() {
+  const std::string source = "fn a() {}\n/** Doc. */\n// note\nfn f() {}\n";
+  Parser parser(lex(source), "docs_test.oskl");
+  const StmtPtr program = parser.parseProgram();
+  const auto* block = std::get_if<BlockStmt>(&program->node);
+  assert(block != nullptr);
+  bool sawF = false;
+  for (const StmtPtr& child : block->stmts) {
+    if (!child) continue;
+    if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
+      if (fn->name == "f") {
+        sawF = true;
+        assert(fn->doc.text.empty());
+      }
+    }
+  }
+  assert(sawF);
 }
 
 void testEmptyAndFourSlashAreOrdinaryComments() {
@@ -197,6 +218,7 @@ int main() {
   testLineDocStopsAtABlankLine();
   testBlockDocStripsTheGutter();
   testOnlyTheLastCommentDocuments();
+  testLaterDocIsClearedByAnOrdinaryComment();
   testEmptyAndFourSlashAreOrdinaryComments();
   testTrailingCommentIsNotADoc();
   testDocsAttachToDeclarations();

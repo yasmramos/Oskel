@@ -159,7 +159,16 @@ DocComment Parser::takeCurrentDoc() {
 
 StmtPtr Parser::parseProgram() {
   TopLevelScope topLevel(atTopLevel_);
-  moduleDoc_ = takeDoc();
+  if (!tokens_.empty() && !tokens_[0].fileDoc.empty()) {
+    moduleDoc_.text = tokens_[0].fileDoc;
+    moduleDoc_.line = tokens_[0].fileDocLine;
+    moduleDoc_.col = tokens_[0].fileDocCol;
+    // A doc comment that is both the module doc and the first token's doc is
+    // consumed once, so the first declaration does not repeat it.
+    if (tokens_[0].doc == moduleDoc_.text) tokens_[0].doc.clear();
+  } else {
+    moduleDoc_ = takeDoc();
+  }
   // A `struct` name is visible to the whole module, like a hoisted `fn`, so a
   // literal or an annotation may appear before the declaration. The pre-scan
   // requires the `{` every declaration needs: a malformed `struct Name` must
