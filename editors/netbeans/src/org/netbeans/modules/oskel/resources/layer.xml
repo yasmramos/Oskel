@@ -8,6 +8,10 @@
          accepts it unchanged. -->
     <folder name="Templates">
         <folder name="Oskel">
+            <!-- The category needs its own display name: the wizard lists the
+                 folders of Templates that carry one. -->
+            <attr name="displayName" bundlevalue="org.netbeans.modules.oskel.Bundle#LBL_Oskel_CATEGORY"/>
+            <attr name="position" intvalue="900"/>
             <file name="Oskel.oskl" url="oskel.oskl">
                 <attr name="template" boolvalue="true"/>
                 <attr name="displayName" bundlevalue="org.netbeans.modules.oskel.Bundle#CTL_OskelTemplate"/>

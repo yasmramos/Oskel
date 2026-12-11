@@ -401,6 +401,7 @@ if(EXISTS "${file_template}" AND EXISTS "${bundle}")
       "folder name=\"Oskel\""
       "file name=\"Oskel.oskl\""
       "template\" boolvalue=\"true\""
+      "LBL_Oskel_CATEGORY"
       "displayName\" bundlevalue=\"org.netbeans.modules.oskel.Bundle#CTL_OskelTemplate\"")
     if(NOT layer_text MATCHES "${fragment}")
       list(APPEND problems "  the layer has no ${fragment}, so New File cannot offer the template")
