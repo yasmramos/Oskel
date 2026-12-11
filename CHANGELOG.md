@@ -671,6 +671,11 @@ may change between minor versions.
   and the path header no longer claims the AOT backend lacks the collection
   methods.
 
+- **arm64 functions print their display (PHASE 10.3f.3g).** A function value
+  renders `<fn name>` in `print`, like the VM: `oskel_closure` now takes the
+  display string the lowering builds per proto and stores it at `+24`, and the
+  print helper reads it (falling back to `<fn>` for the seeded `print`).
+
 ### Changed
 
 - **`std.log` renders Logback's default pattern.** `format` prints
