@@ -10,6 +10,17 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **arm64 top-level functions and closures (PHASE 10.3f.3d).**
+  `arm64::lowerArm64Program` lowers a `CLOSURE` in the root chunk: the closure
+  is the 32-byte `AotClosure` header in a reserved area of the root frame, and
+  the callee's prologue checks its arity, binds its parameters from the
+  caller's argument window and returns through `x0`/`x1`. Recursion, mutual
+  recursion, function values, early `return`s and `switch` all run; `==`/`!=`
+  became total over int, bool, nil and string (a mismatched pair is false
+  instead of a runtime error). A nested function, a captured local and a
+  variadic function are rejected with `LoweringError`, never mis-compiled.
+  `arm64_runtime_test` adds a functions fixture (parameters, recursion, a loop,
+  a string return, string equality and nil) and a wrong-arity fixture.
 - **arm64 scalar lowering, globals, calls and `print` (PHASE 10.3f.3c).**
   `arm64::lowerArm64Program` emits a complete image: `oskel_fail`, the integer
   arithmetic and comparison helpers, `oskel_call`, a `print` over
