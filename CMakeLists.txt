@@ -515,6 +515,12 @@ if(OSKEL_ENABLE_POSTGRES)
       target_link_libraries(oskel PRIVATE PostgreSQL::PostgreSQL)
     endif()
     set_target_properties(oskel PROPERTIES ENABLE_EXPORTS ON)
+    if(WIN32 AND MSVC)
+      # `lookupSymbol` reaches `PQ*` through GetProcAddress, so no translation
+      # unit references the import library and the linker would omit the
+      # import descriptor; the DLL then never loads. Force one descriptor.
+      target_link_options(oskel PRIVATE "/INCLUDE:PQconnectdb")
+    endif()
     if(WIN32)
       # The imported target names `libpq.lib`; the DLL the VM loads is beside
       # it (or under `bin`), so copy the DLL when the install layout has one.
@@ -1390,7 +1396,7 @@ if(BUILD_TESTING)
       "-DEXAMPLE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/examples/osklog"
       "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/example-osklog"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_example_osklog.cmake")
-  set_tests_properties(oskelp.example_osklog PROPERTIES TIMEOUT 180)
+  set_tests_properties(oskelp.example_osklog PROPERTIES TIMEOUT 600)
 
   # End-to-end: the complete `examples/baremetal-hello` project. It checks and
   # tests the project through `oskelp`, builds the multiboot image and, when

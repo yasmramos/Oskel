@@ -1,20 +1,23 @@
-// Semantic HTML rendering of the documentation model.
-//
-// The page is what a JavaDoc reader expects to *read*, without JavaDoc's
-// frames and layout tables: one heading per declaration, a `<section>` per
-// kind, the tags as definition lists and every signature in `<code>`. There is
-// no stylesheet and no script, so the page is readable as it is and a site can
-// restyle it.
-//
-// The comment body is Markdown. This renderer converts the inline subset a doc
-// comment actually uses -- code spans, bold, italic and links -- and the block
-// subset it uses -- paragraphs, `-` lists and fenced code -- and escapes
-// everything else. A comment that needs a table or a nested list belongs in the
-// Markdown output; this is deliberately not a second Markdown engine.
+/**
+ * Semantic HTML rendering of the documentation model.
+ *
+ * The page is what a JavaDoc reader expects to *read*, without JavaDoc's
+ * frames and layout tables: one heading per declaration, a `<section>` per
+ * kind, the tags as definition lists and every signature in `<code>`. There is
+ * no stylesheet and no script, so the page is readable as it is and a site can
+ * restyle it.
+ *
+ * The comment body is Markdown. This renderer converts the inline subset a doc
+ * comment actually uses -- code spans, bold, italic and links -- and the block
+ * subset it uses -- paragraphs, `-` lists and fenced code -- and escapes
+ * everything else. A comment that needs a table or a nested list belongs in the
+ * Markdown output; this is deliberately not a second Markdown engine.
+ */
 
 import oskeldoc.model as model;
 import oskeldoc.tags as tags;
 
+/** Escapes `text` for HTML. */
 fn escape(text: string): string {
   var out = "";
   for c in text {
@@ -34,6 +37,7 @@ fn escape(text: string): string {
 }
 
 // The inline Markdown a doc comment uses, plus the JavaDoc `{@...}` tags.
+/** Renders the inline Markdown of `text` (code, emphasis, links, tags). */
 fn inline(text: string): string {
   var out = "";
   var rest = text;
@@ -105,6 +109,7 @@ fn inline(text: string): string {
 
 // The block Markdown a doc comment uses: blank-line paragraphs, `-` lists and
 // fenced code. Anything else stays in the paragraph it appeared in.
+/** Renders the body Markdown of `text` as HTML blocks. */
 fn body(text: string): string {
   let lines = text.split("\n");
   var out = "";
@@ -334,6 +339,7 @@ fn _sectionExtern(out: array, decls: array): void {
   out.push("</section>");
 }
 
+/** Renders `document` as the HTML page for `name`. */
 fn renderModule(document: any, name: string): string {
   let out = [];
   out.push("<!DOCTYPE html>");
@@ -365,6 +371,7 @@ fn renderModule(document: any, name: string): string {
   return out.join("\n") + "\n";
 }
 
+/** Renders the HTML index for `entries`. */
 fn renderIndex(entries: array): string {
   let out = [];
   out.push("<!DOCTYPE html>");

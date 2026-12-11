@@ -1,10 +1,13 @@
-// The JSON output form: the model `oskel --docs-json` produced, re-indented so
-// a diff of two runs reads line by line. The model is the compiler's, so a
-// consumer that wants the data without the Markdown gets the same fields the
-// renderer sees.
+/**
+ * The JSON output form: the model `oskel --docs-json` produced, re-indented so
+ * a diff of two runs reads line by line. The model is the compiler's, so a
+ * consumer that wants the data without the Markdown gets the same fields the
+ * renderer sees.
+ */
 
 import std.json;
 
+/** Pretty-prints the model `document` as JSON. */
 fn render(document: any): string {
   return json.stringify(document, 2) + "\n";
 }

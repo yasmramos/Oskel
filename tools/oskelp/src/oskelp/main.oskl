@@ -1,7 +1,9 @@
-// `oskelp`, the Oskel project and package manager, written in Oskel.
-//
-// This is the implementation. The `oskelp` executable is a small launcher that
-// finds the engine and runs this file on the VM; it owns no project logic.
+/**
+ * `oskelp`, the Oskel project and package manager, written in Oskel.
+ *
+ * This is the implementation. The `oskelp` executable is a small launcher that
+ * finds the engine and runs this file on the VM; it owns no project logic.
+ */
 
 import oskelp.arguments as cli;
 import oskelp.commands as commands;
@@ -72,6 +74,7 @@ fn _usageLines(): array {
   return lines;
 }
 
+/** Prints the command list. */
 fn usage(): void {
   print("oskelp " + VERSION);
   print("");
@@ -80,6 +83,7 @@ fn usage(): void {
   }
 }
 
+/** Prints the usage hint after an error. */
 fn usageError(): void {
   for line in _usageLines() {
     eprint(line);
