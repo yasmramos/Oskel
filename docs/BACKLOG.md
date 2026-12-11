@@ -22,8 +22,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | # | Area | P0 | P1 | P2 | P3 | Done | Open |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 0 | 0 | 17 | 0 |
-| 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 1 | 4 | 7 | 5 |
-| 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 3 | 10 | 8 |
+| 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 0 | 4 | 9 | 4 |
+| 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 3 | 0 | 9 | 4 |
 | 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 6 | 1 | 45 | 14 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 11 | 4 |
 | 20 | Tooling and project | 0 | 0 | 9 | 3 | 19 | 12 |
-| | **Total** | **0** | **10** | **42** | **27** | **182** | **79** |
+| | **Total** | **0** | **10** | **41** | **24** | **187** | **75** |
 
 <!-- backlog-dashboard:end -->
 
@@ -51,9 +51,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 ---
 
 ## 2. Parser (`src/frontend/parser.cpp`)
-
-7. **[P2]** The unary overflow warning uses `expr.line/col` while the binary
-    case uses `opLine/opCol`. Make them consistent.
 
 8. **[P3]** `parseRange` rejects chained ranges (`1..2..3`, correctly) but the
     error does not suggest the alternative.
@@ -86,17 +83,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 13. **[P2]** `compileFnDecl` for a `native fn` emits a `GETGLOBAL`; a name the
     host never registered fails only at run time. Warn when the host lacks it.
-
-14. **[P3]** `compileModuleBody` exports only names that do not start with `_`;
-    there is no way to export such a name.
-
-15. **[P3]** `compileStructLiteral` iterates the declaration's fields (stable
-    shape) while the comment can be read as iterating the literal's entries.
-    Clarify the comment.
-
-17. **[P3]** `compileExpression` (REPL) does not handle an entry that is a
-    `let`/`fn`; the statement/expression split relies on the heuristic
-    `isStatementStart`.
 
 ---
 
@@ -360,11 +346,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     reads section names with a bounded `fixedString`. Still open here: ARM64,
     which needs its own slice before any of this can be exercised on an Apple
     Silicon host; the plan is in `docs/phase10-arm64-design.md`. The encoder,
-    the container and the runtime prelude/entry are in the tree
-    (`arm64::emitRuntimePrelude` emits `oskel_write`/`oskel_exit` over libSystem
-    and `arm64_runtime_test` runs the image on an arm64 macOS host), but the
-    scalar lowering is not, so the `aarch64-macos-aapcs64` target still fails
-    with a dedicated message (exit 65, no output).
+    the container, the runtime prelude/entry and the scalar lowering are in the
+    tree (`arm64::lowerArm64Program` emits the helpers, `oskel_call`, `print`,
+    the globals table and `main`; `arm64_runtime_test` runs a hello, an
+    arithmetic, a loop and a bool/nil/branch fixture on an arm64 macOS host).
+    Closures/user functions, collections, float/double arithmetic and printing,
+    string equality and the rest of the runtime remain, so the
+    `aarch64-macos-aapcs64` target still fails with a dedicated message
+    (exit 65, no output).
 
 32. **[P1]** `async`/`await` has a scheduler (PHASE 11.2.2), a resumable
     state-machine splitter (PHASE 11.2.3a/11.2.3b) and a top-level `await`
@@ -398,7 +387,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     so the AOT backend does not have to allocate a result array in the middle
     of a park. PHASE 11.2.6d builds `std.internal.net_async` on top:
     `recvSome`/`recvExact` await readiness and then `recv`, so a socket read no
-    longer blocks the task (`tests/72_net_async.oskl`). Remaining gaps, all
+    longer blocks the task (`tests/134_net_async.oskl`). Remaining gaps, all
     recorded here rather than hidden: a freestanding or hosted **Linux** image
     parks in `poll(2)`; a **Windows** image waits on kernel handles with
     `WaitForMultipleObjects` and parks the timer in `Sleep`, answering a disk
@@ -417,13 +406,13 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     unhandled-rejection diagnostics; 11.2.5 tags the future map as class
     `Future`, so `type(future)` is `"Future"`, indexing an `any`-erased future
     is rejected, and the protocol lives under private `$`-prefixed keys. Tests:
-    `tests/65_async.oskl`, `tests/65_async_modules.oskl`,
-    `tests/71_async_scheduler.oskl`, `tests/71_async_suspend.oskl`,
-    `tests/71_async_suspend_b.oskl`, `tests/71_async_errors.oskl`,
+    `tests/65_async.oskl`, `tests/119_async_modules.oskl`,
+    `tests/125_async_scheduler.oskl`, `tests/129_async_suspend.oskl`,
+    `tests/130_async_suspend_b.oskl`, `tests/124_async_errors.oskl`,
     `tests/72_async_top_level.oskl`, `tests/73_async_event_loop.oskl`,
-    `tests/71_net_sockets.oskl`, `tests/72_net_async.oskl`,
+    `tests/131_net_sockets.oskl`, `tests/134_net_async.oskl`,
     `tests/native_build_async_scheduler.oskl`,
-    `tests/native_build_async_event_loop.oskl`, `tests/71_async_surface.oskl`,
+    `tests/native_build_async_event_loop.oskl`, `tests/127_async_surface.oskl`,
     `tests/native_build_async_top_level.oskl`,
     `tests/native_build_async_event_loop_wasm.oskl`,
     `tests/errors/async_{spawn_outside,yield_outside,spawn_non_future,await_nested_fn,future_any_index,unhandled_rejection,deadlock}.oskl`,
@@ -451,10 +440,10 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `std.internal.net`: a hosted IPv4 TCP binding over `extern "C"`
     (`socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getsockname`/
     `shutdown`/`close`), with a loopback server and client in
-    `tests/71_net_sockets.oskl` on the VM and the hosted AOT binary. The
+    `tests/131_net_sockets.oskl` on the VM and the hosted AOT binary. The
     asynchronous half is `std.internal.net_async`: `recvSome`/`recvExact` await
     descriptor readiness through the event loop instead of blocking
-    (`tests/72_net_async.oskl`). The dedicated refusal landed too: the module is a recorded host requirement, so
+    (`tests/134_net_async.oskl`). The dedicated refusal landed too: the module is a recorded host requirement, so
     `--mode freestanding` and WebAssembly each report
     their own message (exit 65, no binary) instead of an unresolved libc symbol
     (`oskel.build_net_{freestanding,wasm}_error`,
@@ -477,7 +466,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     the socket helpers count UTF-8 bytes, so a multibyte body round-trips. The
     async `recvExact` accumulates raw bytes and decodes once at the end (and
     compares the byte length, not `len`), so a multibyte character split across
-    two reads decodes whole; `tests/72_net_async.oskl` sends the two bytes of
+    two reads decodes whole; `tests/134_net_async.oskl` sends the two bytes of
     `é` in separate writes to pin it. Still open: TLS (a crypto library the
     project does not vendor).
     arm64 macOS is a separate ABI case for the hosted image. A real-network test is still out of scope; the loopback fixture is
@@ -936,7 +925,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       high-water now ends that chunk's walk instead of running the map, the
       clear and the sweep out of the segment -- a broken chain above a rewind
       leaks, it never frees.
-      Still open: the image of `tests/64_std_fs.oskl` segfaults where the VM
+      Still open: the image of `tests/118_std_fs.oskl` segfaults where the VM
       passes, and it does so only with the collector enabled (with the state
       slot forced off the image prints `std.fs ok`). The fixture bisects to
       `testCopyFile`, and it is the **large block** path: drop the
@@ -1027,7 +1016,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
         reached the lookup before the bump path clamped it, so it indexed one
         head *before* the table and took whatever sits there as a pointer. An
         empty string or an empty file is exactly that request, which is why
-        `64_std_fs` crashed in `testCopyFile` -- its empty-file case, and only
+        `118_std_fs` crashed in `testCopyFile` -- its empty-file case, and only
         after the large-file case had run a collection. The clamp is the first
         thing `oskel_alloc` does now.
 

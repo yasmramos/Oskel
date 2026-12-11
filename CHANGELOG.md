@@ -10,6 +10,20 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **arm64 scalar lowering, globals, calls and `print` (PHASE 10.3f.3c).**
+  `arm64::lowerArm64Program` emits a complete image: `oskel_fail`, the integer
+  arithmetic and comparison helpers, `oskel_call`, a `print` over
+  `str`/`int`/`bool`/`nil`, the globals table (seeded with `print`) and the
+  locals area, plus a `main` that preserves the callee-saved `x22`. The
+  lowering covers `LOADK` (nil/bool/int/float/double/string), `MOVE`, the
+  integer arithmetic and comparison opcodes, `UNOP`, the branches,
+  `GETGLOBAL`/`SETGLOBAL`, `DECLLOCAL`/`SETLOCAL`/`GETLOCAL`,
+  `ARENA_MARK`/`ARENA_RELEASE`, `CALL`, `RETURN` and `HALT`; a shape it cannot
+  lower still throws `LoweringError` instead of emitting a wrong image.
+  `arm64_runtime_test` links a hello, an arithmetic, a loop and a
+  bool/nil/branch fixture and runs them on an arm64 macOS host. The CLI still
+  rejects `aarch64-macos-aapcs64` until closures, collections, float/double
+  arithmetic and the rest of the runtime land.
 - **NetBeans: the language server.** The module now starts `oskel-lsp` through
   the IDE's own `org.netbeans.modules.lsp.client`, so the editor gains
   completion (with the documentation pane), diagnostics that appear while the
@@ -40,6 +54,13 @@ may change between minor versions.
   the narrowed type. `docs/language.md` §4.5 documents the rules,
   `tests/110_union_narrowing.oskl` is the VM/AOT fixture and
   `tests/compiler_test.cpp::testUnionNarrowing` pins the checker.
+- **`@Public` exports a private name.** A top-level binding whose name starts
+  with `_` is private to its module, and `@Public` is the one way to export it:
+  the module table, the symbol list a selective import validates and the
+  `@Deprecated` flag all honour the attribute. It applies to a top-level `fn`,
+  `async fn`, `native fn`, `let`, `var` or `const`; `Public` is reserved, so it
+  cannot be declared as an `@interface`. `docs/language.md` §7.7.2 documents it
+  and `tests/145_module_public.oskl` is the VM/AOT fixture.
 - **`oskelp` annotation processors.** A package declares
   `[annotations] processors = [...]` (and optionally `output`, default
   `src/generated`) in `oskel.toml`; before every command that compiles
@@ -668,7 +689,7 @@ may change between minor versions.
   valid UTF-8" instead of decoding whole. It now accumulates the raw bytes and
   decodes once at the end. `std.internal.net` gains `recvSomeBytes` and
   `sendAllBytes`, the raw-byte pair the sync and async readers share, and
-  `tests/72_net_async.oskl` sends the two bytes of `é` in separate writes to pin
+  `tests/134_net_async.oskl` sends the two bytes of `é` in separate writes to pin
   the split.
 
 - **`std.url` keeps an empty port, so `format(parse(text))` round-trips.**
@@ -703,7 +724,7 @@ may change between minor versions.
   Uniscribe entry points (`ScriptFreeCache`, `ScriptItemize`, `ScriptShape`)
   were unresolved (`LNK2019`) and the Windows artifacts could not build.
 
-- **`oskel.71_async_sleep` is no longer flaky.** The fixture asserted on the
+- **`oskel.126_async_sleep` is no longer flaky.** The fixture asserted on the
   sleeper's log before the scheduler drained, so the count raced between 3 and
   4; it now drains before asserting.
 
@@ -1914,7 +1935,7 @@ may change between minor versions.
   it wraps: `oskel build` rejects it on every target, hosted included, and a
   WASM module has no loader either — a binary declares its symbols in an
   `extern "C"` block instead (BACKLOG §6 item 46).
-  `tests/91_std_ffi.oskl` is the VM fixture (calls, probes, both failure
+  `tests/140_std_ffi.oskl` is the VM fixture (calls, probes, both failure
   policies) and `tests/native_build_std_ffi.oskl` pins the refusal on the three
   destinations.
 
@@ -2075,7 +2096,7 @@ may change between minor versions.
   `{ok, data, error}` (`"timeout"` or `"closed"`), and a partial read is kept
   when a later wait fails. `$wait` now accepts a raw `int` descriptor as well
   as a file handle, so the socket and the file path share the same host hook on
-  the VM and the hosted image. Covered by `tests/72_net_async.oskl`, which
+  the VM and the hosted image. Covered by `tests/134_net_async.oskl`, which
   times out on an idle socket, collects a two-piece reply and checks EOF on the
   VM and as a hosted AOT binary.
 - **Pooled FFI callback stubs (PHASE 7f.16).** A callback registration no
@@ -2212,8 +2233,8 @@ may change between minor versions.
   socket, and importing it loads `std.internal.net`, which means a freestanding,
   WebAssembly or Windows destination refuses the build by module name with exit
   65. The pieces exist because `request` blocks until the peer answers:
-  `tests/72_http_client.oskl` interleaves both ends on the VM and the hosted
-  AOT binary, and `tests/72_http_client_roundtrip.oskl` covers the composed path
+  `tests/132_http_client.oskl` interleaves both ends on the VM and the hosted
+  AOT binary, and `tests/133_http_client_roundtrip.oskl` covers the composed path
   with the server in a `std.thread` worker.
 
 - **The Windows AOT image carries its own `.pdata`/`.xdata` (PHASE 10.3b.4b).**
@@ -2353,7 +2374,7 @@ may change between minor versions.
   `Buffer.wrap(rawPtr)`: the opaque FFI handle stays the only way to reach C
   memory, so the VM, the AOT backend and WebAssembly keep the same semantics.
   The module is pure Oskel over `buffer`, `loadByte`, `storeByte`, `cstring`,
-  `cstr`, `byteLen` and `free`; `tests/85_std_mem.oskl` covers the VM
+  `cstr`, `byteLen` and `free`; `tests/139_std_mem.oskl` covers the VM
   (including the error paths through `pcall`), and `tests/native_build_mem.oskl`
   is shared by the AOT and WASM parity tests.
 - **The Windows own linker loads `.pdata`/`.xdata` (PHASE 10.3b.4b).** A C
@@ -2404,7 +2425,7 @@ may change between minor versions.
   resolves the symbols through libc and `oskel build --mode hosted` links them
   through the host C library; freestanding, WebAssembly and Windows remain
   unsupported and are documented as such. The loopback fixture
-  `tests/71_net_sockets.oskl` runs on the VM and as a hosted AOT binary with no
+  `tests/131_net_sockets.oskl` runs on the VM and as a hosted AOT binary with no
   external network or thread.
 
 - **The async event loop (PHASE 11.2.6c).** The scheduler no longer spins on
@@ -2434,7 +2455,7 @@ may change between minor versions.
   or recover from an error value. `joinAll(futures)` awaits every future in
   order and returns its results, `allFutures` is the alias, and `race` returns
   the first settled value. The short names `join` and `all` stay available for
-  `std.path` and `std.collections`. Covered by `tests/71_async_surface.oskl`
+  `std.path` and `std.collections`. Covered by `tests/127_async_surface.oskl`
   on the VM, the AOT binary and the WASM module.
 
 - **`oskelp test <filter>`.** A positional, case-sensitive substring selects
@@ -2510,7 +2531,7 @@ may change between minor versions.
   because there is no event loop yet). Both are ordinary Oskel in the generated
   scheduler prelude, so the VM, the AOT binary and the WASM module agree by
   construction. Covered by `tests/71_async_cancel.oskl`,
-  `tests/71_async_sleep.oskl` and `tests/native_build_async_cancel.oskl`.
+  `tests/126_async_sleep.oskl` and `tests/native_build_async_cancel.oskl`.
 - **`std.net`, the network address module.** IPv4 as an `int` in
   `0..4294967295`, IPv6 as eight groups (RFC 5952 output, `::` and an embedded
   IPv4 tail on input), CIDR blocks (netmask, network/broadcast address,
@@ -2519,7 +2540,7 @@ may change between minor versions.
   half of networking and opens no socket: sockets, DNS and HTTP/TLS stay out and
   are recorded in BACKLOG §6 item 40. Pure Oskel over the portable primitive
   surface, so the VM, `oskel build` and WebAssembly agree byte for byte
-  (`tests/84_std_net.oskl`, `tests/native_build_net.oskl`).
+  (`tests/138_std_net.oskl`, `tests/native_build_net.oskl`).
 - **User-defined annotations.** `@interface Name { field: type = default; ... }`
   declares an annotation for the module; `@Name(field = value, ...)` before a
   top-level `fn`, `async fn`, `native fn`, `struct`, `class` or `enum` attaches
@@ -2842,7 +2863,7 @@ may change between minor versions.
   `sin_len` at byte 0 and `sin_family` at byte 1, while Linux puts the family at
   byte 0; the binding always wrote the Linux layout, so `bind` and `connect`
   failed on macOS. `ipv4Address` now selects the layout from `platform()`, and
-  `tests/71_net_sockets.oskl` asserts the platform-specific family bytes.
+  `tests/131_net_sockets.oskl` asserts the platform-specific family bytes.
 
 - **A C function can no longer mutate an Oskel string through a `cstring`
   argument.** The VM passed `asStr().c_str()` directly, so a C callee that wrote
@@ -2885,8 +2906,8 @@ may change between minor versions.
   and a ternary branch may all contain an `await`, with `break`, `continue` and
   `return` working across it; `try`'s error path wraps the error in a `done`
   status so the scheduler never reads it as a status map. Covered by
-  `tests/71_async_suspend.oskl` (straight-line and `if`) and
-  `tests/71_async_suspend_b.oskl` (loops, `switch`, `defer`, `try`, ternary,
+  `tests/129_async_suspend.oskl` (straight-line and `if`) and
+  `tests/130_async_suspend_b.oskl` (loops, `switch`, `defer`, `try`, ternary,
   captures) on the VM and by
   `oskel.build_binary_async_suspend{,_b}`/`oskel.build_wasm_async_suspend{,_b}`.
   The 11.2.2 scheduler fixture's interleaving order changes to FIFO
@@ -2909,7 +2930,7 @@ may change between minor versions.
   reads the payload, so a handled rejection stays quiet. Covered by
   `tests/errors/async_deadlock.oskl`,
   `tests/errors/async_unhandled_rejection.oskl` and
-  `tests/71_async_errors.oskl`.
+  `tests/124_async_errors.oskl`.
 
 - **Runtime `Future` tag (PHASE 11.2.5).** The future factory tags the map as
   class `Future`, so `type(f)` is `"Future"` even after the static type is
@@ -2920,7 +2941,7 @@ may change between minor versions.
   Indexing a tagged future is rejected as a class-instance error on the VM,
   the AOT binary and WASM; the AOT and WASM index helpers now check the
   class-name word, closing a parity gap for every class instance. Covered by
-  `tests/71_async_errors.oskl`, the VM/AOT/WASM scheduler fixture and
+  `tests/124_async_errors.oskl`, the VM/AOT/WASM scheduler fixture and
   `tests/errors/async_future_any_index.oskl`.
 
 - **SQLite3 (`std.sqlite`).** A `Database`/`Statement` wrapper over the C
@@ -2954,7 +2975,7 @@ may change between minor versions.
   convert between records and header-keyed maps. The module is pure Oskel over
   the portable primitive surface, and `stringify` assembles its output with
   `std.io.StringWriter` so a large table stays linear. The VM, `oskel build`
-  and WebAssembly agree byte for byte; `tests/72_std_csv.oskl` and
+  and WebAssembly agree byte for byte; `tests/135_std_csv.oskl` and
   `tests/native_build_csv.oskl` are the fixtures. See `docs/language.md`
   §12.19.
 - **A compiled binary names the position of a runtime error (PHASE 7g.3).**
@@ -3022,7 +3043,7 @@ may change between minor versions.
   and no opcode or builtin is added. The body is still one eager step in
   11.2.2; the 11.2.3 entry above replaces it with real suspension for every
   construct that can contain an `await`, and top-level `await` is 11.2.4. Covered
-  by `tests/71_async_scheduler.oskl`,
+  by `tests/125_async_scheduler.oskl`,
   `tests/native_build_async_scheduler.oskl` and the
   `tests/errors/async_{spawn_outside,yield_outside,spawn_non_future}.oskl`
   diagnostics.
@@ -3071,7 +3092,7 @@ may change between minor versions.
   entry above adds the pending futures, `spawn` and `yield`; the 11.2.3 entry
   adds real suspension for every construct that can contain an `await`.
   A `join`, `then`/`catch` chaining and an async lambda are still open. Covered by
-  `tests/65_async.oskl`, `tests/65_async_modules.oskl`, the `oskel.build_binary_async`
+  `tests/65_async.oskl`, `tests/119_async_modules.oskl`, the `oskel.build_binary_async`
   and `oskel.build_wasm_async` fixtures and the `tests/errors/async_*.oskl`
   diagnostics.
 - **The macOS own linker closes a hosted Mach-O executable (PHASE 10.3d).**
@@ -3598,7 +3619,7 @@ may change between minor versions.
   `fileExists` builtins: the freestanding AOT backend does not seed them, so a
   module that mentions one fails `oskel build` even when the function is never
   called. Classes are maps with closures, so the VM, the AOT backend and
-  WebAssembly agree; `tests/62_std_io.oskl` and `tests/native_build_io.oskl`
+  WebAssembly agree; `tests/116_std_io.oskl` and `tests/native_build_io.oskl`
   prove it.
 
 - **`std.collections` gains the missing sequence helpers.** `flatMap` maps to
@@ -3609,7 +3630,7 @@ may change between minor versions.
   combines two arrays element by element; and `intersperse` inserts a separator
   between elements. All of them stay on the portable primitive surface, so the
   VM, `oskel build` and the WebAssembly backend produce the same output;
-  `tests/58_std_collections.oskl` and `tests/native_build_collections.oskl`
+  `tests/115_std_collections.oskl` and `tests/native_build_collections.oskl`
   cover the VM and the AOT/WASM parity. `scan` is documented as returning
   `len(xs) + 1` elements and `sliding` rejects a size below 1. (feat(native): add oskelld, the project's own linker)
 

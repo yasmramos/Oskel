@@ -413,7 +413,7 @@ def main():
         check("print" in completion_labels(13, 13, 5), "builtin completion")
         check("Point" in completion_labels(14, 11, 12), "type completion")
         check(
-            {"MustUse", "Test"}.issubset(completion_labels(15, 5, 1)),
+            {"MustUse", "Deprecated", "Test", "Public"}.issubset(completion_labels(15, 5, 1)),
             "annotation completion",
         )
 

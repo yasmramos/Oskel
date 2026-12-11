@@ -570,7 +570,7 @@ previous one.
   stays on the portable primitive surface, so it also runs on WebAssembly; the
   VM, the AOT backend and the WASM backend bind the array methods, so either
   form works there.
-  See `docs/language.md` §12.12/§18, `tests/58_std_collections.oskl`
+  See `docs/language.md` §12.12/§18, `tests/115_std_collections.oskl`
   and the AOT fixture `tests/native_build_collections.oskl`.
 - **Standard library: `std.strings`** — **done**: a pure-Oskel module of text
   helpers that the string methods do not express: `words`, `isBlank`, `countOf`,
@@ -613,7 +613,7 @@ previous one.
   `std.regex` is the eighth: a backtracking engine with classes, groups,
   named captures, backreferences, lazy quantifiers, `i`/`m`/`s` flags,
   replacement templates and splitting. See `docs/language.md`
-  §12.20-§12.26 and §12.32, `tests/73_std_hash.oskl` through
+  §12.20-§12.26 and §12.32, `tests/136_std_hash.oskl` through
   `tests/79_std_terminal.oskl`, `tests/93_std_regex.oskl` and the matching
   `tests/native_build_<module>.oskl` fixture.
 - **Standard library: `std.io`** — **done**: in-memory text streams built on
@@ -630,7 +630,7 @@ previous one.
   does not seed them, so a module that mentions one fails `oskel build` even
   when the function is unused. No new runtime type, opcode or builtin; classes
   are maps with closures, so the VM, the AOT backend and WebAssembly agree. See
-  `docs/language.md` §12.14/§18, `tests/62_std_io.oskl` and the AOT/WASM
+  `docs/language.md` §12.14/§18, `tests/116_std_io.oskl` and the AOT/WASM
   fixture `tests/native_build_io.oskl`.
 - **Standard library: `std.csv`** — **done**: RFC 4180 comma-separated values
   as ordinary arrays of field strings, so no new runtime type, opcode or
@@ -643,7 +643,7 @@ previous one.
   after a closing quote instead of silently accepting `"a"b`. The module is
   pure Oskel over the portable primitive surface and assembles its output with
   `std.io.StringWriter`, so the VM, `oskel build` and WebAssembly agree byte
-  for byte. See `docs/language.md` §12.19, `tests/72_std_csv.oskl` and the
+  for byte. See `docs/language.md` §12.19, `tests/135_std_csv.oskl` and the
   AOT/WASM fixture `tests/native_build_csv.oskl`.
 
 ### PHASE 6.6 — FFI with C (1.0)
@@ -1131,7 +1131,7 @@ reassignment and a class whose method is read as a value (not shared).
   them.
 - Tested by `tests/62_enum.oskl` (VM and the `oskel.build_binary_enum` AOT
   parity fixture, which also runs on WASM), the cross-module fixtures
-  `tests/63_enum_switch.oskl`, `tests/63_enum_import.oskl` and
+  `tests/117_enum_switch.oskl`, `tests/63_enum_import.oskl` and
   `tests/64_enum_wildcard.oskl` (with `tests/modules/enum_geom.oskl`; the
   import forms also run as `oskel.build_binary_enum_import` and
   `oskel.build_binary_enum_wildcard`), and the `tests/errors/enum_*.oskl`
@@ -2908,8 +2908,8 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   resumes at an instruction offset rather than through a continuation closure,
   loops, `switch`, `defer`, `try` and a ternary branch may all contain an
   `await`; the 11.2.3a continuation-closure splitter was replaced by it.
-  `tests/71_async_suspend.oskl` pins the straight-line and `if` shapes and
-  `tests/71_async_suspend_b.oskl` the loop, `switch`, `defer`, `try`, ternary
+  `tests/129_async_suspend.oskl` pins the straight-line and `if` shapes and
+  `tests/130_async_suspend_b.oskl` the loop, `switch`, `defer`, `try`, ternary
   and capture shapes on the VM, the AOT binary and the WASM module.
 - **Representation.** A future is an ordinary map built with the opcodes the
   language already has: `{ "$future": true, "$state": "pending", "$value": nil,
@@ -2957,7 +2957,7 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   backend change: the settlement reuses the state `compileAwait` already
   understands. `sleep` burns CPU because there is no event loop; a timer that
   does not spin needs a host hook, which is the asynchronous I/O slice.
-  `tests/71_async_cancel.oskl`, `tests/71_async_sleep.oskl` and
+  `tests/71_async_cancel.oskl`, `tests/126_async_sleep.oskl` and
   `tests/native_build_async_cancel.oskl` pin the surface on the VM, the AOT
   binary and the WASM module.
 - **11.2.6a (done) — async lambdas, chaining and combinators.** `async` is
@@ -2976,7 +2976,7 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   handled, starts each task, and returns the first settled value. The short
   names `join` and `all` are deliberately not used because an unqualified
   `std.path.join` or `std.collections.all` import already owns them.
-  `tests/71_async_surface.oskl` pins the surface on the VM, the AOT binary and
+  `tests/127_async_surface.oskl` pins the surface on the VM, the AOT binary and
   the WASM module.
 - **11.2.6c (done) — the event loop.** The drain loop no longer runs a task
   that is not due. A step clears the running task's `deadline`/`waitFds` at
@@ -3007,7 +3007,7 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   file handle, which is what lets the socket binding share the same host hook
   on the VM and the hosted image. The result map is `{ok, data, error}`;
   `error` is `"timeout"` or `"closed"`, and `recvExact` keeps a partial read
-  when a later wait fails. `tests/72_net_async.oskl` covers the timeout, a reply
+  when a later wait fails. `tests/134_net_async.oskl` covers the timeout, a reply
   written in two pieces and EOF, on the VM and as a hosted AOT binary. The
   bare-metal and WebAssembly descriptor bindings remain open (BACKLOG §6 item
   32); Windows waits on kernel handles in both link modes.
@@ -3063,10 +3063,10 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
     and gives `f.cancel()` the `bool` type; a call to `cancel` counts as a use
     of the scheduler in `stmtContainsAsync`.
   - AOT/WASM: no backend change. `tests/65_async.oskl` and
-    `tests/65_async_modules.oskl` are compared with the VM byte for byte by
+    `tests/119_async_modules.oskl` are compared with the VM byte for byte by
     `oskel.build_binary_async*` and `oskel.build_wasm_async*`;
     `tests/native_build_async_scheduler.oskl` adds the scheduler order, and
-    `tests/71_async_suspend.oskl`/`tests/71_async_suspend_b.oskl` add real
+    `tests/129_async_suspend.oskl`/`tests/130_async_suspend_b.oskl` add real
     suspension, for the VM, the native binary and WASM
     (`oskel.build_binary_async_suspend*` and
     `oskel.build_wasm_async_suspend*`). 11.2.6c adds the timer park:
@@ -3079,9 +3079,9 @@ Design for the scheduler and suspension: `docs/phase11-async-design.md`.
   `await` landed in 11.2.4a. 11.2.6a adds async lambdas, `then`/`catch`
   chaining and `joinAll`/`allFutures`/`race`; 11.2.6d adds asynchronous socket
   reads. The synchronous socket foundation is `std.internal.net` (hosted POSIX
-  TCP, `tests/71_net_sockets.oskl`), the parking event loop is 11.2.6c, and
+  TCP, `tests/131_net_sockets.oskl`), the parking event loop is 11.2.6c, and
   `std.internal.net_async` awaits a socket descriptor instead of blocking
-  (`tests/72_net_async.oskl`). 11.2.4b reports a deadlock when the ready queue
+  (`tests/134_net_async.oskl`). 11.2.4b reports a deadlock when the ready queue
   empties with a task still waiting, and reports an unhandled rejection when a
   future settles with an error and is never awaited. 11.2.5 tags the future map
   as class `Future`: `type(future)` is `"Future"`, indexing it is rejected on
@@ -3156,10 +3156,10 @@ valid export. A module that imports an interface may implement it locally, but
 the interface is not re-exported to that module's consumers.
 
 Fixtures: `tests/69_interfaces.oskl`,
-`tests/69_interfaces_modules.oskl`,
-`tests/69_interfaces_modules_namespace.oskl`,
-`tests/69_interfaces_modules_qualified.oskl` and
-`tests/69_interfaces_modules_wildcard.oskl` (VM),
+`tests/120_interfaces_modules.oskl`,
+`tests/121_interfaces_modules_namespace.oskl`,
+`tests/122_interfaces_modules_qualified.oskl` and
+`tests/123_interfaces_modules_wildcard.oskl` (VM),
 `tests/native_build_interfaces.oskl` (AOT and WASM, including a class that
 implements an imported interface), `tests/errors/interface_missing_method.oskl`
 and `tests/errors/interface_arity.oskl` (rejections). See `docs/language.md`
@@ -3192,7 +3192,7 @@ no opcode and behaves identically on the VM, the AOT backend and WASM.
   the binding.
 
 Fixtures: `tests/84_class_inheritance.oskl` and
-`tests/84_class_inheritance_modules.oskl` (VM),
+`tests/137_class_inheritance_modules.oskl` (VM),
 `tests/native_build_class_inheritance.oskl` (AOT and WASM, including an imported
 parent and a class module), `tests/repl_test.cpp` (a child extends a class from
 an earlier REPL entry), and the `tests/errors/class_extends_unknown.oskl`,
@@ -3254,7 +3254,7 @@ Phase 9: ✅ completed (the scalar core, arrays/maps, the array/string/map/range
 Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `class ... implements`, imported interfaces, and `extends`/`super`; see the sections above)
 Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF and PE images, the embedded runtime with every builtin it can back without the host, bare metal, and FFI in the hosted link mode -- scalars, `cstring`/`ptr`, a struct by value in both ABI classes, a callback with a struct parameter or return, and a C variadic, on Linux, macOS x86-64 and Windows; callback stubs are pooled in shared executable pages (7f.16); a struct in a variadic's fixed prefix is accepted by both engines, and a prefix that spills to the stack is rejected with a dedicated message, pinned by `tests/errors/variadic_prefix_spill.oskl`, BACKLOG §6 item 45)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-6 done: integer and float/double leaf protos with constant folding, strength reduction, compare-branch fusion, web-based register allocation with copy coalescing and hot-call tiering)
-Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d done for x86-64 (`-r`, ad-hoc signature and `LC_FUNCTION_STARTS`; ARM64 has the encoder, the container and the runtime prelude/entry, and the scalar lowering remains))
+Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d done for x86-64 (`-r`, ad-hoc signature and `LC_FUNCTION_STARTS`; ARM64 has the encoder, the container, the runtime prelude/entry and the scalar lowering with `print`, and closures/collections/float remain))
 Phase 13: ✅ completed (13.1: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v9 round trip; 13.2 adds the 32-bit sub-registers, 13.3 the 16-bit and low-byte sub-registers, 13.4 the high-byte registers, 13.5 the XMM registers and scalar double arithmetic, 13.6 explicit memory widths, 13.7 floating-point parameters/returns and 13.8 struct/callback parameters plus a C variadic; labels/branches and indexed memory operands landed)
 Phase 14: ✅ completed (14.1 `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; 14.2 `Reader`/`Writer` cursors and the `f32`/`f64` bit-cast accessors; 14.3 borrowed pointers for C writes)
 Phase 15: ✅ completed (15.1 real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; 15.2b hosted AOT `Mutex`; 15.2c hosted AOT `Channel`; 15.3 `Atomic`/`Condition`/`RwLock`/`thread.scope`; freestanding/WASM reject the module cleanly)
@@ -3537,7 +3537,7 @@ three lowerings.
   read through `CString`/`fromCString`. The module captures its builtins at load
   time, because a program-level global named `buffer`/`free`/`loadByte` would
   otherwise shadow them inside the module.
-  Tests: `tests/85_std_mem.oskl` (VM, including the error paths through
+  Tests: `tests/139_std_mem.oskl` (VM, including the error paths through
   `pcall`), `tests/native_build_mem.oskl` (the same happy-path surface on the
   AOT and WASM backends, compared byte for byte with the VM).
 - **14.2 (done) — `Reader`/`Writer` cursors and `f32`/`f64` accessors.**
@@ -3553,7 +3553,7 @@ three lowerings.
   `read*`/`write*` families, `readBytes`/`readString`/`readRemaining` and
   `writeBytes`/`writeString`. The range check runs before the cursor moves, so
   a failed read or write leaves `position` unchanged.
-  Tests: `tests/85_std_mem.oskl` (VM, including the cursor and type errors
+  Tests: `tests/139_std_mem.oskl` (VM, including the cursor and type errors
   through `pcall`) and `tests/native_build_mem.oskl` (AOT and WASM parity).
 - **14.3 (done) — borrowed pointers for C writes.** `Buffer.ptrAt(i)` and
   `Span.ptr()` return a bounds-checked `ptr` to storage the program already
@@ -3564,7 +3564,7 @@ three lowerings.
   does the same over linear memory. The returned handle owns nothing, so `free`
   on it only retires that handle; the buffer keeps its storage. This is the
   documented unsafe boundary, not a general dereference operator.
-  Tests: `tests/85_std_mem.oskl` (success and error paths on the VM and AOT),
+  Tests: `tests/139_std_mem.oskl` (success and error paths on the VM and AOT),
   `tests/native_build_mem.oskl` (AOT and WASM parity) and
   `tests/native_build_mem_ptr_at.oskl` (a hosted `memset` writes through the
   borrowed address and the buffer sees the bytes).

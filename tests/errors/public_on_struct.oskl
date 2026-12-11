@@ -1,0 +1,7 @@
+// expect-exit: 65
+// expect-message: '@Public' applies only to a top-level
+// `@Public` marks a module export, so it applies to a top-level function or
+// value binding only.
+@Public struct Point {
+  x: int;
+}

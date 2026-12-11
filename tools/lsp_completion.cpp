@@ -741,7 +741,7 @@ std::vector<Item> complete(const std::string& source, const std::string& name, i
   }
 
   if (annotation) {
-    for (const char* name : {"MustUse", "Test"}) {
+    for (const char* name : {"MustUse", "Deprecated", "Test", "Public"}) {
       add({name, "annotation", Interface});
     }
     for (const Symbol& symbol : symbols) {
