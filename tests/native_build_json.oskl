@@ -38,3 +38,6 @@ print("removePointer =", std.json.removePointer({"a": 1, "b": 2}, "/b"));
 print("tryApplyPatch =", std.json.tryApplyPatch({}, [{"op": "nope", "path": ""}]).ok);
 let reader = std.json.JsonReader("1 2 {\"a\": 3}");
 print("reader =", reader.next(), reader.next(), reader.next().a, reader.eof());
+let lines = std.json.JsonLines();
+lines.feed("1\n2\n");
+print("lines =", lines.hasNext(), lines.next(), lines.next(), lines.hasNext());

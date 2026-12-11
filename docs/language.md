@@ -3988,6 +3988,12 @@ Details:
   `next()` answers `nil` both at the end and for a `null` value, so check
   `eof()` to tell them apart; a malformed value is a `json.parse` runtime error
   carrying its position.
+- A `JsonLines` reads newline-framed JSON (JSON Lines) from chunks:
+  `feed(text)` appends, `hasNext()` says whether a complete line is buffered,
+  `next()` parses it, `close()` declares the input complete (so a final line
+  without a newline is readable) and `eof()` is `!hasNext()`. A chunk may split
+  a line anywhere; blank lines are skipped; a malformed line is a `json.parse`
+  error with its position inside the line.
 
 ```oskel
 import std.json.*;
