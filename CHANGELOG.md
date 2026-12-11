@@ -45,6 +45,22 @@ may change between minor versions.
   `feed(text)`, `hasNext()`, `next()`, `close()` and `eof()`, so JSON Lines
   (NDJSON) is parsed one value at a time; a chunk may split a line anywhere and
   blank lines are skipped.
+- **`std.datetime` arithmetic and boundaries.** `addYears`, `addHours`,
+  `addMinutes`, `startOfDay`/`endOfDay`, `startOfMonth`/`endOfMonth` and
+  `compare`/`isBefore`/`isAfter`/`isSameDay`; `addYears` clamps Feb 29 to
+  Feb 28 and the month helpers keep the time for a `DateTime`.
+
+- **`std.url` form and query helpers.** `encodeForm`/`decodeForm`
+  (`application/x-www-form-urlencoded`, `+` for a space), `buildQuery` accepts
+  a map as well as `{name, value}` pairs, and `withQuery(url, pairs)` returns a
+  copy with the query replaced.
+
+- **Streaming readers for `std.csv` and `std.toml`.** `CsvReader(delimiter)`
+  (`feed`/`hasNext`/`next`/`close`) parses records from chunks, including
+  quoted fields split across chunks and quoted newlines; `TomlReader`
+  (`feed`/`hasNext`/`next`/`close`) yields `{name, table}` per section block,
+  so a large document is read one section at a time.
+
 
 - **`std.io` text helpers.** `splitOnce` (`{found, head, tail}`),
   `indent`/`dedent` and `copy(reader, writer)`, plus

@@ -4094,8 +4094,13 @@ development VM and under `oskel build`.
 | `toEpoch(dt)` | Seconds since the epoch of the instant `dt` names (offset applied). |
 | `fromEpoch(seconds, offset)` | A `DateTime` at `offset` minutes from UTC for `seconds`. |
 | `toOffset(dt, offset)` / `toUtc(dt)` | The same instant at another offset. |
-| `addDays(d, n)` / `addMonths(d, n)` / `addSeconds(dt, n)` | Calendar arithmetic (`n` may be negative). |
+| `addDays(d, n)` / `addMonths(d, n)` / `addYears(d, n)` | Calendar arithmetic (`n` may be negative; a month/year clamp moves Feb 29 to Feb 28). |
+| `addSeconds(dt, n)` / `addMinutes(dt, n)` / `addHours(dt, n)` | Clock arithmetic on a `DateTime`. |
 | `daysBetween(a, b)` / `secondsBetween(a, b)` | `b - a`. |
+| `compare(a, b)` / `isBefore(a, b)` / `isAfter(a, b)` | Ordering by day (`Date`) or instant (`DateTime`). |
+| `isSameDay(a, b)` | Whether two values fall on the same civil day. |
+| `startOfDay(dt)` / `endOfDay(dt)` | Midnight / 23:59:59 at the same offset. |
+| `startOfMonth(d)` / `endOfMonth(d)` | The first / last day, keeping the time for a `DateTime`. |
 | `weekday(d)` / `weekdayName(d)` | 1 (Monday) to 7 (Sunday), and its name. |
 | `monthName(d)` | The month's full name. |
 | `dayOfYear(d)` | 1 through 366. |
@@ -4752,6 +4757,7 @@ arrays and `stringify` accepts the same shape; no new runtime type is added.
 | `stringifyWith(rows, delimiter, eol)` | The same with a custom delimiter and record separator. |
 | `toMaps(rows)` | Treats the first record as the header and returns one map per data record. |
 | `fromMaps(records, columns)` | The inverse: the header plus one row per map. |
+| `CsvReader(delimiter)` | Streaming reader: `feed(text)`, `hasNext()`, `next()`, `close()`; a quoted field may be split across chunks. |
 
 ```oskl
 import std.csv.*;
@@ -4884,9 +4890,11 @@ input again. An IPv6 host keeps its brackets (`"[::1]"`).
 | `resolve(base, reference)` | RFC 3986 §5.2 relative resolution. |
 | `removeDotSegments(path)` | The `.`/`..` normalization alone. |
 | `encodeComponent` / `decodeComponent` | Percent-encoding (`%20` for a space). |
-| `encodePath` / `encodeQueryComponent` / `decodeQueryComponent` | The path form and the `application/x-www-form-urlencoded` form (`+` for a space). |
+| `encodePath` / `encodeQueryComponent` / `decodeQueryComponent` | The path form and the query form (`%20` for a space on encode, `+` decoded as a space). |
+| `encodeForm` / `decodeForm` | `application/x-www-form-urlencoded` both ways (`+` for a space on encode). |
 | `parseQuery` / `parseQueryMap` / `parseQueryAll` | The decoded `{name, value}` pairs, a last-value map, or a map of arrays. |
-| `queryGet` / `queryGetAll` / `buildQuery` | Lookup and construction. |
+| `queryGet` / `queryGetAll` / `buildQuery` | Lookup and construction; `buildQuery` takes `{name, value}` pairs or a map. |
+| `withQuery(url, pairs)` | A copy of the URL with its query replaced; the input is not modified. |
 | `origin(url)` / `isAbsolute(text)` | The scheme/authority part, and the scheme test. |
 | `defaultPort(url)` / `hostPort(url)` | The explicit port or the scheme's default, and the `host:port` text. |
 
@@ -5586,6 +5594,7 @@ table array is an array of maps and a scalar is a `string`, `int`, `double` or
 | `get(document, path)` | The value at a path such as `["dependencies", "utils", "path"]`, or `nil`. |
 | `setValue(text, path, value)` | The text with that key written, edited in place. |
 | `removeKey(text, path)` | `{ok, text, error}`, the text without that key. |
+| `TomlReader()` | Streaming reader: `feed(text)`, `hasNext()`, `next()`, `close()`; `next` answers `{name, table}` per section block. |
 
 Supported: `[table]`, `[a.b]`, `[[array.of.tables]]`, bare and quoted keys,
 dotted keys, basic strings with the `\b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX`

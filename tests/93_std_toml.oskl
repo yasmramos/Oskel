@@ -252,4 +252,40 @@ let emptyPath = removeKey(manifest, []);
 assertEq(emptyPath.ok, false);
 assertEq(setValue(manifest, [], 1), manifest);
 
+// --- TomlReader -------------------------------------------------------------
+
+let tr = toml.TomlReader();
+tr.feed("title = \"x\"\n[server]\nport = 80\n");
+tr.close();
+let root = tr.next();
+assertEq(root.name, "");
+assertEq(root.table.title, "x");
+let server = tr.next();
+assertEq(server.name, "server");
+assertEq(server.table.port, 80);
+assert(!tr.hasNext());
+let chunked = toml.TomlReader();
+chunked.feed("[a]\nx = 1\n[b]\ny = 2");
+assert(chunked.hasNext());
+assertEq(chunked.next().table.x, 1);
+assert(!chunked.hasNext());
+chunked.close();
+assert(chunked.hasNext());
+let b = chunked.next();
+assertEq(b.name, "b");
+assertEq(b.table.y, 2);
+assert(!chunked.hasNext());
+let nested = toml.TomlReader();
+nested.feed("[a.b]\nc = 3\n");
+nested.close();
+let nb = nested.next();
+assertEq(nb.name, "a.b");
+assertEq(nb.table.c, 3);
+let arr = toml.TomlReader();
+arr.feed("[[items]]\nname = \"a\"\n[[items]]\nname = \"b\"\n");
+arr.close();
+assertEq(arr.next().table.name, "a");
+assertEq(arr.next().table.name, "b");
+assert(!arr.hasNext());
+
 print("std.toml ok");

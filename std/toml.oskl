@@ -1101,3 +1101,122 @@ fn removeKey(text: string, path: array): map {
   lines.removeAt(index);
   return {ok: true, text: lines.join(""), error: ""};
 }
+
+// --- public: TomlReader -----------------------------------------------------
+
+// Reads a TOML document section by section: `feed` appends text, `hasNext`
+// says whether a complete block is buffered, `next` answers `{name, table}`
+// and `close` flushes the final block. A block is the root table (before the
+// first header) or one `[table]` / `[[array]]` header plus its keys. Headers
+// must start at column 0, and multi-line strings and arrays are out of scope,
+// as in the rest of this module.
+class TomlReader {
+  buffer: string;
+  closed: bool;
+
+  fn init(): void {
+    self.buffer = "";
+    self.closed = false;
+  }
+
+  fn feed(text: string): void {
+    self.buffer = self.buffer + text;
+  }
+
+  fn close(): void {
+    self.closed = true;
+  }
+
+  fn _lineAt(start: int): string {
+    let nl = self.buffer[start:len(self.buffer)].indexOf("\n");
+    return nl < 0 ? self.buffer[start:len(self.buffer)] : self.buffer[start:start + nl];
+  }
+
+  fn _isHeader(line: string): bool {
+    if (len(line) < 2 || line[0] != "[" || line[len(line) - 1] != "]") {
+      return false;
+    }
+    return line[0] != " " && line[0] != "\t";
+  }
+
+  fn _headerAt(from: int): int {
+    var pos = from;
+    while (pos < len(self.buffer)) {
+      if (self._isHeader(self._lineAt(pos))) {
+        return pos;
+      }
+      let nl = self.buffer[pos:len(self.buffer)].indexOf("\n");
+      pos = nl < 0 ? len(self.buffer) : pos + nl + 1;
+    }
+    return -1;
+  }
+
+  fn _skipBlank(): int {
+    var pos = 0;
+    while (pos < len(self.buffer)) {
+      if (self._lineAt(pos).trim() != "") {
+        return pos;
+      }
+      let nl = self.buffer[pos:len(self.buffer)].indexOf("\n");
+      pos = nl < 0 ? len(self.buffer) : pos + nl + 1;
+    }
+    return pos;
+  }
+
+  fn _blockEnd(start: int): int {
+    let header = self._isHeader(self._lineAt(start));
+    var search = start;
+    if (header) {
+      let firstEnd = self.buffer[start:len(self.buffer)].indexOf("\n");
+      if (firstEnd < 0) {
+        return self.closed ? len(self.buffer) : -1;
+      }
+      search = start + firstEnd + 1;
+    }
+    let next = self._headerAt(search);
+    if (next >= 0) {
+      return next;
+    }
+    return self.closed ? len(self.buffer) : -1;
+  }
+
+  fn hasNext(): bool {
+    let start = self._skipBlank();
+    if (start >= len(self.buffer)) {
+      return false;
+    }
+    return self._blockEnd(start) >= 0;
+  }
+
+  fn next(): map {
+    let start = self._skipBlank();
+    if (start >= len(self.buffer)) {
+      panic("toml.lines: no section left");
+    }
+    let end = self._blockEnd(start);
+    if (end < 0) {
+      panic("toml.lines: no complete section is buffered");
+    }
+    let firstLine = self._lineAt(start);
+    let block = self.buffer[start:end];
+    self.buffer = self.buffer[end:len(self.buffer)];
+    if (!self._isHeader(firstLine)) {
+      return {name: "", table: parse(block)};
+    }
+    var raw = firstLine.trim();
+    raw = raw[1:len(raw) - 1];
+    let doubleBracket = len(raw) > 0 && raw[0] == "[";
+    if (doubleBracket) {
+      raw = raw[1:len(raw) - 1];
+    }
+    let name = raw;
+    var node = parse(block);
+    for part in name.split(".") {
+      node = node[part];
+    }
+    if (doubleBracket) {
+      node = node[len(node) - 1];
+    }
+    return {name: name, table: node};
+  }
+}

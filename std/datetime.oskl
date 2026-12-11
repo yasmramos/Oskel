@@ -303,9 +303,25 @@ fn addMonths(d: any, count: int): any {
   return _withDate(d, moved);
 }
 
+// Adds whole years, clamping the day to the target month (Feb 29 -> Feb 28).
+@MustUse
+fn addYears(d: any, count: int): any {
+  return addMonths(d, count * 12);
+}
+
 @MustUse
 fn addSeconds(dt: any, count: int): DateTime {
   return fromEpoch(toEpoch(dt) + count, dt.offset);
+}
+
+@MustUse
+fn addMinutes(dt: any, count: int): DateTime {
+  return addSeconds(dt, count * _SECONDS_PER_MINUTE);
+}
+
+@MustUse
+fn addHours(dt: any, count: int): DateTime {
+  return addSeconds(dt, count * _SECONDS_PER_HOUR);
 }
 
 // --- differences -----------------------------------------------------------
@@ -320,6 +336,36 @@ fn daysBetween(a: any, b: any): int {
 @MustUse
 fn secondsBetween(a: any, b: any): int {
   return toEpoch(b) - toEpoch(a);
+}
+
+// Compares two values of the same kind (`Date` by day, `DateTime` by instant):
+// `-1`, `0` or `1`.
+@MustUse
+fn compare(a: any, b: any): int {
+  let x = a.hour == nil ? toDays(a) : toEpoch(a);
+  let y = b.hour == nil ? toDays(b) : toEpoch(b);
+  if (x < y) {
+    return -1;
+  }
+  if (x > y) {
+    return 1;
+  }
+  return 0;
+}
+
+@MustUse
+fn isBefore(a: any, b: any): bool {
+  return compare(a, b) < 0;
+}
+
+@MustUse
+fn isAfter(a: any, b: any): bool {
+  return compare(a, b) > 0;
+}
+
+@MustUse
+fn isSameDay(a: any, b: any): bool {
+  return toDays(a) == toDays(b);
 }
 
 // --- components ------------------------------------------------------------
@@ -338,6 +384,38 @@ fn monthName(d: any): string {
 }
 
 // The day of the year, 1 through 366.
+// Midnight at the start of the day, at the same offset.
+@MustUse
+fn startOfDay(dt: any): DateTime {
+  return datetime(dt.year, dt.month, dt.day, 0, 0, 0, dt.offset);
+}
+
+// 23:59:59 on the same day, at the same offset.
+@MustUse
+fn endOfDay(dt: any): DateTime {
+  return datetime(dt.year, dt.month, dt.day, 23, 59, 59, dt.offset);
+}
+
+// The first day of the month, keeping the time when given a `DateTime`.
+@MustUse
+fn startOfMonth(d: any): any {
+  let first = Date { year: d.year, month: d.month, day: 1 };
+  if (d.hour == nil) {
+    return first;
+  }
+  return _withDate(d, first);
+}
+
+// The last day of the month, keeping the time when given a `DateTime`.
+@MustUse
+fn endOfMonth(d: any): any {
+  let last = Date { year: d.year, month: d.month, day: daysInMonth(d.year, d.month) };
+  if (d.hour == nil) {
+    return last;
+  }
+  return _withDate(d, last);
+}
+
 fn dayOfYear(d: any): int {
   return toDays(d) - _daysFromCivil(d.year, 1, 1) + 1;
 }

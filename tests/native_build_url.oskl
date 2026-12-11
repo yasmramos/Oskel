@@ -35,6 +35,9 @@ print("queryGet =", queryGet("a=1&a=2", "a"), queryGet("a=1", "z"));
 print("queryGetAll =", queryGetAll("a=1&a=2", "a"));
 print("buildQuery =", buildQuery([{name: "q", value: "a b"}, {name: "x", value: "1+2"}]));
 print("buildEmpty =", buildQuery([]));
+print("form =", encodeForm("a b+c"), decodeForm("a+b%2Bc"));
+print("mapQuery =", buildQuery({q: "a b", page: 2}));
+print("withQuery =", format(withQuery("https://example.com/a?x=1#f", [{name: "q", value: "hi there"}])));
 
 print("dots1 =", removeDotSegments("/a/b/../c"));
 print("dots2 =", removeDotSegments("/a//b/./c/.."));

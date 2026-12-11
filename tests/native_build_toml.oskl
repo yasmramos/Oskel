@@ -67,3 +67,7 @@ let removed = removeKey(source, ["dependencies", "json"]);
 print("removed =", removed.ok, parse(removed.text).dependencies.json);
 print("missing =", removeKey(source, ["dependencies", "nope"]).ok);
 print("multiline =", removeKey("[d]\nbig = {\n  p = \"x\"\n}\n", ["d", "big"]).ok);
+let sections = TomlReader();
+sections.feed("[a]\nx = 1\n[b]\ny = 2\n");
+sections.close();
+print("sections =", sections.next().name, sections.next().name, sections.hasNext());

@@ -411,6 +411,19 @@ fn decodeQueryComponent(s: any): string {
   return _decode(s, true);
 }
 
+// Percent-encodes for `application/x-www-form-urlencoded`, where a space is
+// `+` rather than `%20`.
+@MustUse
+fn encodeForm(s: any): string {
+  return encodeComponent(s).replace("%20", "+");
+}
+
+// Decodes `application/x-www-form-urlencoded` text (`+` becomes a space).
+@MustUse
+fn decodeForm(s: any): string {
+  return decodeQueryComponent(s);
+}
+
 // --- query strings ---------------------------------------------------------
 
 // The `{name, value}` pairs of a query string, decoded. Empty segments and a
@@ -496,10 +509,17 @@ fn queryGetAll(query: any, name: string): array {
 // with `&`. An empty array is the empty string.
 @MustUse
 fn buildQuery(pairs: any): string {
-  if (type(pairs) != "array") {
-    panic("std.url.buildQuery: expected an array of {name, value} pairs");
-  }
   let parts = [];
+  if (type(pairs) == "map") {
+    for name in pairs {
+      parts[len(parts)] = encodeQueryComponent(name)
+        + "=" + encodeQueryComponent(str(pairs[name] ?? ""));
+    }
+    return parts.join("&");
+  }
+  if (type(pairs) != "array") {
+    panic("std.url.buildQuery: expected an array of {name, value} pairs or a map");
+  }
   for pair in pairs {
     if (type(pair) != "map") {
       panic("std.url.buildQuery: every pair must be a map");
@@ -508,6 +528,19 @@ fn buildQuery(pairs: any): string {
       + "=" + encodeQueryComponent(str(pair.value ?? ""));
   }
   return parts.join("&");
+}
+
+// A copy of `url` (text or map) with its query replaced by `pairs`; the input
+// is not modified.
+@MustUse
+fn withQuery(url: any, pairs: any): map {
+  let base = _asMap(url);
+  let out = {};
+  for key in base {
+    out[key] = base[key];
+  }
+  out.query = buildQuery(pairs);
+  return out;
 }
 
 // --- relative resolution ---------------------------------------------------

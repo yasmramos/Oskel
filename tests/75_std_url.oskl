@@ -65,4 +65,14 @@ assertEq(format(parse("http://[::1]:/")), "http://[::1]:/");
 assertEq(defaultPort("http://x:/"), 80);
 assertEq(hostPort("http://x:/"), "x:80");
 assertEq(origin("http://x:/"), "http://x");
+// Form encoding and map queries
+assertEq(encodeForm("a b+c/d"), "a+b%2Bc%2Fd");
+assertEq(decodeForm("a+b%2Bc%2Fd"), "a b+c/d");
+assertEq(buildQuery({q: "a b", page: 2}), "q=a+b&page=2");
+let changed = withQuery("https://example.com/a?x=1#frag", [{name: "q", value: "hi there"}]);
+assertEq(format(changed), "https://example.com/a?q=hi+there#frag");
+let base = parse("https://example.com/a?x=1");
+let next = withQuery(base, [{name: "y", value: "2"}]);
+assertEq(format(base), "https://example.com/a?x=1");
+assertEq(format(next), "https://example.com/a?y=2");
 print("url ok");

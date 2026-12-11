@@ -183,4 +183,26 @@ assertEq(decoded[60][2], "q\"q\nline 59");
 assertEq(len(toMaps(decoded)), 60);
 assertEq(toMaps(decoded)[0]["id"], "0");
 
+// --- CsvReader --------------------------------------------------------------
+
+let cr = CsvReader(",");
+cr.feed("a,\"b");
+cr.feed(" c\"\nd,e\n");
+assertEq(cr.next(), ["a", "b c"]);
+assertEq(cr.next(), ["d", "e"]);
+assert(!cr.hasNext());
+let last = CsvReader(",");
+last.feed("x,y");
+assert(!last.hasNext());
+last.close();
+assert(last.hasNext());
+assertEq(last.next(), ["x", "y"]);
+assert(!last.hasNext());
+let semi = CsvReader(";");
+semi.feed("a;b\r\n");
+assertEq(semi.next(), ["a", "b"]);
+let quotedNewline = CsvReader(",");
+quotedNewline.feed("\"a\nb\",c\n");
+assertEq(quotedNewline.next(), ["a\nb", "c"]);
+
 print("std.csv ok");
