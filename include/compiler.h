@@ -296,7 +296,7 @@ class Compiler {
     // The binding's `@Deprecated` state. Every read of the name is a warning;
     // a local that shadows it is a different function and does not inherit the
     // flag.
-    Deprecation deprecation;
+    Deprecation deprecation{};
     // True when the cell holds a one-element array instead of the value itself
     // (PHASE 11.2.3). A local of an async body that can suspend is boxed so
     // the value can be spilled into the task frame and a closure created before
