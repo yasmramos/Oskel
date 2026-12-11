@@ -53,11 +53,12 @@ constexpr std::int64_t kTagError = static_cast<std::int64_t>(AotTag::Error);
 constexpr std::int64_t kTagPtr = static_cast<std::int64_t>(AotTag::Ptr);
 constexpr std::int64_t kTagUnset = static_cast<std::int64_t>(AotTag::Unset);
 
-// Field offsets of a pointer handle (see `native/value.h`).
-constexpr std::int64_t kPtrKindOffset = 0;
-constexpr std::int64_t kPtrDataOffset = 8;
-constexpr std::int64_t kPtrLengthOffset = 16;
-constexpr std::int64_t kPtrReleasedOffset = 24;
+// Field offsets of a pointer handle (see `native/value.h`). Every number here
+// is derived from the struct in that header, so this file cannot drift from it.
+constexpr std::int64_t kPtrKindOffset = static_cast<std::int64_t>(kAotPtrKindOffset);
+constexpr std::int64_t kPtrDataOffset = static_cast<std::int64_t>(kAotPtrDataOffset);
+constexpr std::int64_t kPtrLengthOffset = static_cast<std::int64_t>(kAotPtrLengthOffset);
+constexpr std::int64_t kPtrReleasedOffset = static_cast<std::int64_t>(kAotPtrReleasedOffset);
 constexpr std::int64_t kPtrKindVoid = static_cast<std::int64_t>(AotPtrKind::Void);
 constexpr std::int64_t kPtrKindCString = static_cast<std::int64_t>(AotPtrKind::CString);
 constexpr std::int64_t kPtrKindBuffer = static_cast<std::int64_t>(AotPtrKind::Buffer);
@@ -66,42 +67,43 @@ constexpr std::int64_t kPtrKindBuffer = static_cast<std::int64_t>(AotPtrKind::Bu
 // three-word header (length, capacity, block); maps share those three words and
 // add the lazy hash index in two more. A map entry is a key pointer followed by
 // a value.
-constexpr std::int64_t kTableLengthOffset = 0;
-constexpr std::int64_t kTableCapacityOffset = 8;
-constexpr std::int64_t kTableBlockOffset = 16;
+constexpr std::int64_t kTableLengthOffset = static_cast<std::int64_t>(kAotArrayLengthOffset);
+constexpr std::int64_t kTableCapacityOffset = static_cast<std::int64_t>(kAotArrayCapacityOffset);
+constexpr std::int64_t kTableBlockOffset = static_cast<std::int64_t>(kAotArrayItemsOffset);
 // Map-only header words: the lazy hash index over the entry array.
-constexpr std::int64_t kTableHashCapacityOffset = 24;
-constexpr std::int64_t kTableHashBlockOffset = 32;
+constexpr std::int64_t kTableHashCapacityOffset =
+    static_cast<std::int64_t>(kAotMapHashCapacityOffset);
+constexpr std::int64_t kTableHashBlockOffset = static_cast<std::int64_t>(kAotMapHashTableOffset);
 // Class identity, after the hash index (PHASE 12).
-constexpr std::int64_t kTableClassNameOffset = 40;
-constexpr std::int64_t kTableMethodsOffset = 48;
+constexpr std::int64_t kTableClassNameOffset = static_cast<std::int64_t>(kAotMapClassNameOffset);
+constexpr std::int64_t kTableMethodsOffset = static_cast<std::int64_t>(kAotMapMethodsOffset);
 // Below this many entries a linear scan beats the index's allocation.
 constexpr std::int64_t kMapHashThreshold = 8;
-constexpr std::int64_t kArrayItemSize = static_cast<std::int64_t>(sizeof(AotValue));
+constexpr std::int64_t kArrayItemSize = static_cast<std::int64_t>(kAotValueSize);
 constexpr std::int64_t kMapEntrySize = static_cast<std::int64_t>(kAotMapEntrySize);
-constexpr std::int64_t kMapEntryKeyOffset = 0;
-constexpr std::int64_t kMapEntryValueOffset = 8;
+constexpr std::int64_t kMapEntryKeyOffset = static_cast<std::int64_t>(kAotMapEntryKeyOffset);
+constexpr std::int64_t kMapEntryValueOffset = static_cast<std::int64_t>(kAotMapEntryValueOffset);
 
 // Field offsets of a range header (see `native/value.h`).
-constexpr std::int64_t kRangeStartOffset = 0;
-constexpr std::int64_t kRangeEndOffset = 8;
-constexpr std::int64_t kRangeInclusiveOffset = 16;
+constexpr std::int64_t kRangeStartOffset = static_cast<std::int64_t>(kAotRangeStartOffset);
+constexpr std::int64_t kRangeEndOffset = static_cast<std::int64_t>(kAotRangeEndOffset);
+constexpr std::int64_t kRangeInclusiveOffset = static_cast<std::int64_t>(kAotRangeInclusiveOffset);
 
 // Field offsets of an error header (see `native/value.h`): the message
 // `AotString` address, then the integer code.
-constexpr std::int64_t kErrorMessageOffset = 0;
-constexpr std::int64_t kErrorCodeOffset = 8;
+constexpr std::int64_t kErrorMessageOffset = static_cast<std::int64_t>(kAotErrorMessageOffset);
+constexpr std::int64_t kErrorCodeOffset = static_cast<std::int64_t>(kAotErrorCodeOffset);
 
 // Byte offset of a string's first byte from its `AotString` header (see
 // `native/value.h`): the length is an 8-byte word, the bytes follow.
-constexpr std::int64_t kStringDataOffset = static_cast<std::int64_t>(kAotStringHeaderSize);
+constexpr std::int64_t kStringDataOffset = static_cast<std::int64_t>(kAotStringDataOffset);
 
 // Field offsets of a string builder header (see `native/value.h`). It shares the
 // array/map three-word shape (length, capacity, block), so the array offsets
 // above serve it too; these aliases name the intent.
-constexpr std::int64_t kSbLengthOffset = 0;
-constexpr std::int64_t kSbCapacityOffset = 8;
-constexpr std::int64_t kSbDataOffset = 16;
+constexpr std::int64_t kSbLengthOffset = static_cast<std::int64_t>(kAotSbLengthOffset);
+constexpr std::int64_t kSbCapacityOffset = static_cast<std::int64_t>(kAotSbCapacityOffset);
+constexpr std::int64_t kSbDataOffset = static_cast<std::int64_t>(kAotSbDataOffset);
 // Initial capacity of a string builder, in bytes. A rendered scalar or a small
 // collection fits without a regrow; the arena never frees, so the block is
 // sized to cover the common case rather than the worst one.

@@ -377,6 +377,19 @@ what is not true rather than reporting it as a caveat:
   label". A new non-label field must trip the `static_assert`, not shift every
   handle by one. `RuntimeHandles` (`include/native/entry.h`, the prelude's
   handles) had the same hand-written list and now uses the same sweep.
+- **The boxed value layout has one owner: `include/native/value.h`.** It
+  derives every offset and size the emitters address (`offsetof`/`sizeof`) and
+  pins them with `static_assert`s, so a layout change is one edit that either
+  follows through every backend or fails to compile in all of them. The
+  x86-64 lowering and runtime, the arm64 lowering and `wasm.cpp` read
+  `kAotValueSize`/`kAotValuePayloadOffset` and the container offsets from it;
+  `src/core/value.h` does the same for the hosted `Value` (`kValueSize`,
+  `kValuePayloadOffset`), which is the layout the JIT's frame addresses as
+  memory. Never write `+ 8` or `* 16` for a value slot in a backend: five
+  hand-written copies is how the WebAssembly map header drifted to five words
+  (40 bytes, `className` at 24) while x86-64 had seven (56, at 40) and both
+  called themselves "shared with `native/value.h`". WebAssembly now uses the
+  x86-64 header and leaves the lazy-index words zero, because it scans.
 - The AOT arena is not a fixed region: when an allocation no longer fits,
   `oskel_alloc` calls `oskel_arena_grow`, which maps a fresh chunk
   (`mmap` freestanding Linux, `VirtualAlloc` freestanding Windows, `malloc`

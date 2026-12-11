@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <type_traits>
@@ -143,9 +144,9 @@ struct AotMap {
   std::uint64_t methods;
 };
 
-constexpr std::size_t kAotMapHeaderSize = 7 * sizeof(std::uint64_t);
-constexpr std::size_t kAotMapClassNameOffset = 5 * sizeof(std::uint64_t);
-constexpr std::size_t kAotMapMethodsOffset = 6 * sizeof(std::uint64_t);
+constexpr std::size_t kAotMapHeaderSize = sizeof(AotMap);
+constexpr std::size_t kAotMapClassNameOffset = offsetof(AotMap, className);
+constexpr std::size_t kAotMapMethodsOffset = offsetof(AotMap, methods);
 
 // On-image layout of a range (PHASE 7c.4c): two int64 bounds and an inclusive
 // flag. A `Range` payload points at the header. `for-in` walks from `start`
@@ -213,13 +214,99 @@ struct AotValue {
   std::uint64_t payload;
 };
 
-constexpr std::size_t kAotMapEntrySize = 8 + sizeof(AotValue);
+// --- The layout as offsets -------------------------------------------------
+//
+// Every offset and size machine code addresses is derived here, from the
+// structs above, so a backend never writes the number itself: the x86-64
+// runtime (`native/runtime.cpp`), the x86-64 lowering (`native/lower.cpp`), the
+// arm64 lowering (`native/arm64_lower.cpp`) and the WebAssembly backend
+// (`native/wasm.cpp`) all read these. A backend that spelled `24` or `40` by
+// hand is how the WebAssembly map header silently grew a different shape from
+// the x86-64 one (five words instead of seven) while both called themselves
+// "shared with native/value.h".
+//
+// The static_asserts at the end pin the numbers. They are an ABI: a deliberate
+// layout change updates them in one place and every backend follows; an
+// accidental one fails to compile in every translation unit that includes this
+// header, which is both engines and their unit tests.
+constexpr std::size_t kAotValueSize = sizeof(AotValue);
+constexpr std::size_t kAotValueTagOffset = offsetof(AotValue, tag);
+constexpr std::size_t kAotValuePayloadOffset = offsetof(AotValue, payload);
+
+constexpr std::size_t kAotStringLengthOffset = offsetof(AotString, length);
+constexpr std::size_t kAotStringDataOffset = kAotStringHeaderSize;
+
+constexpr std::size_t kAotClosureCodeOffset = offsetof(AotClosure, code);
+constexpr std::size_t kAotClosureArityOffset = offsetof(AotClosure, arity);
+constexpr std::size_t kAotClosureUpvalueCountOffset = offsetof(AotClosure, upvalueCount);
+
+constexpr std::size_t kAotArrayLengthOffset = offsetof(AotArray, length);
+constexpr std::size_t kAotArrayCapacityOffset = offsetof(AotArray, capacity);
+constexpr std::size_t kAotArrayItemsOffset = offsetof(AotArray, items);
+
+constexpr std::size_t kAotMapLengthOffset = offsetof(AotMap, length);
+constexpr std::size_t kAotMapCapacityOffset = offsetof(AotMap, capacity);
+constexpr std::size_t kAotMapEntriesOffset = offsetof(AotMap, entries);
+constexpr std::size_t kAotMapHashCapacityOffset = offsetof(AotMap, hashCapacity);
+constexpr std::size_t kAotMapHashTableOffset = offsetof(AotMap, hashTable);
+
+// An entry is the key's `AotString` address followed by the 16-byte value.
+constexpr std::size_t kAotMapEntryKeyOffset = 0;
+constexpr std::size_t kAotMapEntryValueOffset = sizeof(std::uint64_t);
+constexpr std::size_t kAotMapEntrySize = kAotMapEntryValueOffset + sizeof(AotValue);
+
+constexpr std::size_t kAotRangeStartOffset = offsetof(AotRange, start);
+constexpr std::size_t kAotRangeEndOffset = offsetof(AotRange, end);
+constexpr std::size_t kAotRangeInclusiveOffset = offsetof(AotRange, inclusive);
+
+constexpr std::size_t kAotErrorMessageOffset = offsetof(AotError, message);
+constexpr std::size_t kAotErrorCodeOffset = offsetof(AotError, code);
+
+constexpr std::size_t kAotPtrKindOffset = offsetof(AotPtr, kind);
+constexpr std::size_t kAotPtrDataOffset = offsetof(AotPtr, data);
+constexpr std::size_t kAotPtrLengthOffset = offsetof(AotPtr, length);
+constexpr std::size_t kAotPtrReleasedOffset = offsetof(AotPtr, released);
+
+constexpr std::size_t kAotSbLengthOffset = offsetof(AotStringBuilder, length);
+constexpr std::size_t kAotSbCapacityOffset = offsetof(AotStringBuilder, capacity);
+constexpr std::size_t kAotSbDataOffset = offsetof(AotStringBuilder, data);
 
 static_assert(sizeof(AotValue) == 16,
               "AotValue must be 16 bytes to be passed and returned in two registers");
 static_assert(std::is_trivially_copyable<AotValue>::value,
               "AotValue crosses the ABI boundary and must stay trivially copyable");
 static_assert(alignof(AotValue) == 8, "AotValue is two naturally aligned 64-bit words");
+
+static_assert(kAotValueSize == 16 && kAotValueTagOffset == 0 && kAotValuePayloadOffset == 8,
+              "a value is a 64-bit tag followed by a 64-bit payload");
+static_assert(kAotStringHeaderSize == 8 && kAotStringLengthOffset == 0 && kAotStringDataOffset == 8,
+              "a string is an 8-byte length followed by the bytes");
+static_assert(kAotClosureHeaderSize == 32 && kAotClosureCodeOffset == 0 &&
+                  kAotClosureArityOffset == 8 && kAotClosureUpvalueCountOffset == 16 &&
+                  kAotClosureDisplayOffset == 24,
+              "a closure is code, arity, upvalue count and display, then the cells");
+static_assert(kAotArrayHeaderSize == 24 && kAotArrayLengthOffset == 0 &&
+                  kAotArrayCapacityOffset == 8 && kAotArrayItemsOffset == 16,
+              "an array header is length, capacity and items");
+static_assert(kAotMapHeaderSize == 56 && kAotMapLengthOffset == 0 && kAotMapCapacityOffset == 8 &&
+                  kAotMapEntriesOffset == 16 && kAotMapHashCapacityOffset == 24 &&
+                  kAotMapHashTableOffset == 32 && kAotMapClassNameOffset == 40 &&
+                  kAotMapMethodsOffset == 48,
+              "a map header is length, capacity, entries, the hash index, class name and "
+              "methods -- one shape for every backend");
+static_assert(kAotMapEntrySize == 24 && kAotMapEntryKeyOffset == 0 && kAotMapEntryValueOffset == 8,
+              "a map entry is an 8-byte key pointer followed by the value");
+static_assert(kAotRangeHeaderSize == 24 && kAotRangeStartOffset == 0 && kAotRangeEndOffset == 8 &&
+                  kAotRangeInclusiveOffset == 16,
+              "a range is start, end and the inclusive flag");
+static_assert(kAotErrorHeaderSize == 16 && kAotErrorMessageOffset == 0 && kAotErrorCodeOffset == 8,
+              "an error is the message address and the code");
+static_assert(kAotPtrHeaderSize == 32 && kAotPtrKindOffset == 0 && kAotPtrDataOffset == 8 &&
+                  kAotPtrLengthOffset == 16 && kAotPtrReleasedOffset == 24,
+              "a pointer handle is kind, data, length and the released flag");
+static_assert(kAotSbHeaderSize == 24 && kAotSbLengthOffset == 0 && kAotSbCapacityOffset == 8 &&
+                  kAotSbDataOffset == 16,
+              "a string builder is length, capacity and the bytes block");
 
 // Builders used by the tests and by the runtime prelude. They are `constexpr`
 // so a caller can name a constant value without a constructor call.

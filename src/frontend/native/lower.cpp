@@ -172,9 +172,15 @@ constexpr X64Reg kFileBase = X64Reg::Rbp;  // &R0 is [rbp - 16]
 constexpr X64Reg kTmpTag = X64Reg::Rax;
 constexpr X64Reg kTmpPayload = X64Reg::Rdx;
 
+// The boxed value layout (see `native/value.h`): a slot is a 64-bit tag word
+// followed by a 64-bit payload word. Every stride and payload offset below is
+// one of these two names, so the layout is changed in that header, not here.
+constexpr std::int64_t kSlotSize = static_cast<std::int64_t>(kAotValueSize);
+constexpr std::int64_t kSlotPayload = static_cast<std::int64_t>(kAotValuePayloadOffset);
+
 // Byte offset of a register slot from the file base (`rbp`). Slot i sits
 // *below* R0, hence the negative offset.
-constexpr std::int64_t slotOffset(int index) { return -16LL * (index + 1); }
+constexpr std::int64_t slotOffset(int index) { return -kSlotSize * (index + 1); }
 
 // Local slots (PHASE 7c.2b) live in a second region of the same frame, right
 // below the register file. Slot `b` sits at `[rbp - 16 * (numRegisters + b + 1)]`.
@@ -187,7 +193,7 @@ constexpr std::int64_t slotOffset(int index) { return -16LL * (index + 1); }
 // captures stays a plain inline `AotValue` (16 bytes), so the common local
 // costs no allocation.
 constexpr std::int64_t localSlotOffset(int numRegisters, int index) {
-  return -16LL * (numRegisters + index + 1);
+  return -kSlotSize * (numRegisters + index + 1);
 }
 
 // The `AotClosure*` the frame was entered with, saved just below the locals so
@@ -195,7 +201,7 @@ constexpr std::int64_t localSlotOffset(int numRegisters, int index) {
 // Only a bytecode function has one; the root chunk reserves the slot too (the
 // frame is a fixed shape) but never reads it.
 constexpr std::int64_t selfSlotOffset(int numRegisters, int numLocals) {
-  return -16LL * (numRegisters + numLocals + 1);
+  return -kSlotSize * (numRegisters + numLocals + 1);
 }
 
 // The frame of the root chunk: six callee-saved registers are pushed (rbp is
@@ -209,7 +215,7 @@ constexpr std::int64_t selfSlotOffset(int numRegisters, int numLocals) {
 // one extra 8-byte slot below the file brings it back to 0 mod 16, which every
 // `call` the body makes requires. The epilogue drops it with `mov rsp, rbp`.
 constexpr std::int64_t frameBytes(int fileRegisters, int fileLocals) {
-  return 16LL * (fileRegisters + fileLocals);
+  return kSlotSize * (fileRegisters + fileLocals);
 }
 
 void emitRootPrologue(CodeGen& cg, int fileRegisters, int fileLocals) {
@@ -236,7 +242,7 @@ void emitRootEpilogue(CodeGen& cg, int callbackStateSlot = -1, bool libraryState
   // registers. A program that never registered a callback leaves the slot nil.
   if (callbackStateSlot >= 0) {
     CodeGen::Label noState = cg.newLabel();
-    cg.movFromMem(X64Reg::R10, X64Reg::R15, 16 * callbackStateSlot + 8);
+    cg.movFromMem(X64Reg::R10, X64Reg::R15, kSlotSize * callbackStateSlot + kSlotPayload);
     cg.testReg(X64Reg::R10);
     cg.jcc(Jcc::Eq, noState);
     cg.movToMem(X64Reg::R10, 0, X64Reg::R13);
@@ -277,7 +283,7 @@ void emitRootEpilogue(CodeGen& cg, int callbackStateSlot = -1, bool libraryState
 // 16-byte slot below the closure slot, so the frame grows by 16 bytes only for
 // a proto that can hand the arena back.
 constexpr std::int64_t arenaMarkOffset(int numRegisters, int numLocals) {
-  return -16LL * (numRegisters + numLocals + 2);
+  return -kSlotSize * (numRegisters + numLocals + 2);
 }
 
 // The two frame slots that hold rbx/r12 for a proto whose body promotes a loop
@@ -286,7 +292,7 @@ constexpr std::int64_t arenaMarkOffset(int numRegisters, int numLocals) {
 // prologue already pushes both registers.
 constexpr std::int64_t promotedSaveOffset(int numRegisters, int numLocals, bool hasMark,
                                           int which) {
-  return -16LL * (numRegisters + numLocals + (hasMark ? 3 : 2) + which);
+  return -kSlotSize * (numRegisters + numLocals + (hasMark ? 3 : 2) + which);
 }
 
 // `markOffset` is the arena-mark slot of the frame, or 0 when the proto cannot
@@ -359,9 +365,9 @@ void emitFunctionEpilogue(CodeGen& cg, std::int64_t markOffset = 0, int fileRegi
   }
   if (traceTopSlot >= 0) {
     // rcx, not rax/rdx: those two carry the function's result to the caller.
-    cg.movFromMem(X64Reg::Rcx, kAotGlobalBase, 16LL * traceTopSlot + 8);
+    cg.movFromMem(X64Reg::Rcx, kAotGlobalBase, kSlotSize * traceTopSlot + kSlotPayload);
     cg.subRegImm32(X64Reg::Rcx, 1);
-    cg.movToMem(kAotGlobalBase, 16LL * traceTopSlot + 8, X64Reg::Rcx);
+    cg.movToMem(kAotGlobalBase, kSlotSize * traceTopSlot + kSlotPayload, X64Reg::Rcx);
   }
   cg.leaveInsn();
   cg.retInsn();
@@ -505,10 +511,10 @@ void emitSourcePosition(CodeGen& cg, int lineSlot, int colSlot, int line, int co
     return;
   }
   cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(line));
-  cg.movToMem(kAotGlobalBase, 16LL * lineSlot + 8, X64Reg::Rax);
+  cg.movToMem(kAotGlobalBase, kSlotSize * lineSlot + kSlotPayload, X64Reg::Rax);
   if (colSlot >= 0) {
     cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(col));
-    cg.movToMem(kAotGlobalBase, 16LL * colSlot + 8, X64Reg::Rax);
+    cg.movToMem(kAotGlobalBase, kSlotSize * colSlot + kSlotPayload, X64Reg::Rax);
   }
 }
 
@@ -584,7 +590,7 @@ void loadValue(CodeGen& cg, int index, X64Reg tag, X64Reg payload) {
     return;
   }
   cg.movFromMem(tag, kFileBase, slotOffset(index));
-  cg.movFromMem(payload, kFileBase, slotOffset(index) + 8);
+  cg.movFromMem(payload, kFileBase, slotOffset(index) + kSlotPayload);
 }
 
 // Stores `tag`:`payload` into register `index`. The tag always goes to the
@@ -598,7 +604,7 @@ void storeValue(CodeGen& cg, int index, X64Reg tag, X64Reg payload) {
     if (to != payload) cg.movReg(to, payload);
     return;
   }
-  cg.movToMem(kFileBase, slotOffset(index) + 8, payload);
+  cg.movToMem(kFileBase, slotOffset(index) + kSlotPayload, payload);
 }
 
 // Copies an assigned payload back into its slot, so a contiguous argument
@@ -609,7 +615,7 @@ void storeValue(CodeGen& cg, int index, X64Reg tag, X64Reg payload) {
 void materializeValue(CodeGen& cg, int index) {
   const int phys = assignedIn(index);
   if (phys < 0) return;
-  cg.movToMem(kFileBase, slotOffset(index) + 8, physRegOf(phys));
+  cg.movToMem(kFileBase, slotOffset(index) + kSlotPayload, physRegOf(phys));
 }
 
 // Reads both halves from the slot, ignoring the assignment. Used after a helper
@@ -617,7 +623,7 @@ void materializeValue(CodeGen& cg, int index) {
 // brought up to date.
 void loadSlotRaw(CodeGen& cg, int index, X64Reg tag, X64Reg payload) {
   cg.movFromMem(tag, kFileBase, slotOffset(index));
-  cg.movFromMem(payload, kFileBase, slotOffset(index) + 8);
+  cg.movFromMem(payload, kFileBase, slotOffset(index) + kSlotPayload);
 }
 
 // Stores a payload held in `payload` (the tag is already written) into the
@@ -629,7 +635,7 @@ void storePayloadFrom(CodeGen& cg, int index, X64Reg payload) {
     if (to != payload) cg.movReg(to, payload);
     return;
   }
-  cg.movToMem(kFileBase, slotOffset(index) + 8, payload);
+  cg.movToMem(kFileBase, slotOffset(index) + kSlotPayload, payload);
 }
 
 // Loads a 64-bit immediate into a register slot as an integer value.
@@ -645,7 +651,7 @@ void loadBoolImmediate(CodeGen& cg, int index, bool value) {
   if (assignedOut(index) >= 0) {
     cg.movImm(physRegOf(assignedOut(index)), value ? 1 : 0);
   } else {
-    cg.movImmToMem(kFileBase, slotOffset(index) + 8, value ? 1 : 0);
+    cg.movImmToMem(kFileBase, slotOffset(index) + kSlotPayload, value ? 1 : 0);
   }
 }
 
@@ -655,7 +661,7 @@ void loadNilImmediate(CodeGen& cg, int index) {
   if (assignedOut(index) >= 0) {
     cg.movImm(physRegOf(assignedOut(index)), 0);
   } else {
-    cg.movImmToMem(kFileBase, slotOffset(index) + 8, 0);
+    cg.movImmToMem(kFileBase, slotOffset(index) + kSlotPayload, 0);
   }
 }
 
@@ -711,7 +717,7 @@ void storeFoldedImmediate(CodeGen& cg, int index, AotTag tag, std::int64_t paylo
   if (assignedOut(index) >= 0) {
     cg.movImm(physRegOf(assignedOut(index)), payload);
   } else {
-    cg.movImmToMem(kFileBase, slotOffset(index) + 8, payload);
+    cg.movImmToMem(kFileBase, slotOffset(index) + kSlotPayload, payload);
   }
 }
 
@@ -1147,8 +1153,9 @@ std::vector<AotExternThunk> collectExternThunks(
         const int index = static_cast<int>(signature.structs.size());
         AotStructLayout entry = makeAotStruct(makeAotStruct, layout);
         entry.bufOffset = nextStructBuf;
-        nextStructBuf +=
-            std::max<std::int64_t>(16, (static_cast<std::int64_t>(layout.size) + 15) / 16 * 16);
+        nextStructBuf += std::max<std::int64_t>(
+            kSlotSize,
+            (static_cast<std::int64_t>(layout.size) + kSlotSize - 1) / kSlotSize * kSlotSize);
         if (win64) {
           AotCallbackParam param;
           param.cls = ffi::ParamClass::Int;
@@ -1391,8 +1398,9 @@ std::vector<AotExternThunk> collectExternThunks(
           // larger one (16 bytes included) is a pointer to a caller-owned
           // copy. Either way it occupies one argument position.
           entry.bufOffset = nextBufOffset;
-          nextBufOffset +=
-              std::max<std::int64_t>(16, (static_cast<std::int64_t>(layout.size) + 15) / 16 * 16);
+          nextBufOffset += std::max<std::int64_t>(
+              kSlotSize,
+              (static_cast<std::int64_t>(layout.size) + kSlotSize - 1) / kSlotSize * kSlotSize);
           AotThunkParam flat;
           flat.cls = ffi::ParamClass::Int;
           flat.argIndex = arg;
@@ -1431,7 +1439,7 @@ std::vector<AotExternThunk> collectExternThunks(
           }
           if (gpr + needGpr <= gprLimit && sse + needSse <= sseLimit) {
             entry.bufSlot = nextBufSlot++;
-            entry.bufOffset = 16LL * entry.bufSlot;
+            entry.bufOffset = kSlotSize * entry.bufSlot;
             for (int e = 0; e < layout.eightbyteCount; ++e) {
               AotThunkParam flat;
               flat.cls =
@@ -2163,7 +2171,7 @@ void emitTracePush(CodeGen& cg, const FrameInfo& frame) {
   // r8/r10/r11 are scratch here: rax/rdx carry the function's result on the way
   // out, and an `asm fn` wrapper's body observes the caller's rax, so the push
   // must not disturb either.
-  cg.movFromMem(X64Reg::R10, kAotGlobalBase, 16LL * frame.traceTopSlot + 8);
+  cg.movFromMem(X64Reg::R10, kAotGlobalBase, kSlotSize * frame.traceTopSlot + kSlotPayload);
   cg.cmpImm32(X64Reg::R10, kTraceOuterFrames);
   cg.jcc(Jcc::Ae, ring);
   // The first ten frames keep their fixed record, which is the outermost part
@@ -2173,7 +2181,7 @@ void emitTracePush(CodeGen& cg, const FrameInfo& frame) {
   cg.bind(ring);
   // Past ten, the record index is 10 + ringCursor, and the cursor advances
   // modulo ten so the ring always holds the most recent ten frames.
-  cg.movFromMem(X64Reg::R8, kAotGlobalBase, 16LL * frame.traceRingSlot + 8);
+  cg.movFromMem(X64Reg::R8, kAotGlobalBase, kSlotSize * frame.traceRingSlot + kSlotPayload);
   cg.movReg(X64Reg::R11, X64Reg::R8);
   cg.addImm32(X64Reg::R11, kTraceOuterFrames);
   cg.addImm32(X64Reg::R8, 1);
@@ -2181,10 +2189,10 @@ void emitTracePush(CodeGen& cg, const FrameInfo& frame) {
   cg.jcc(Jcc::Ne, cursorStored);
   cg.movImm(X64Reg::R8, 0);
   cg.bind(cursorStored);
-  cg.movToMem(kAotGlobalBase, 16LL * frame.traceRingSlot + 8, X64Reg::R8);
+  cg.movToMem(kAotGlobalBase, kSlotSize * frame.traceRingSlot + kSlotPayload, X64Reg::R8);
   cg.bind(haveIndex);
   cg.imulImm32(X64Reg::R11, X64Reg::R11, static_cast<std::int32_t>(kTraceFrameBytes));
-  cg.addImm32(X64Reg::R11, static_cast<std::int32_t>(16LL * frame.traceFramesSlot));
+  cg.addImm32(X64Reg::R11, static_cast<std::int32_t>(kSlotSize * frame.traceFramesSlot));
   cg.addReg(X64Reg::R11, kAotGlobalBase);
   cg.leaRipLabel(X64Reg::R8, frame.traceName);
   cg.movToMem(X64Reg::R11, 0, X64Reg::R8);
@@ -2194,14 +2202,14 @@ void emitTracePush(CodeGen& cg, const FrameInfo& frame) {
     cg.movToMem(X64Reg::R11, 8, X64Reg::R8);
     cg.movImmToMem(X64Reg::R11, 16, 0);
   } else {
-    cg.movFromMem(X64Reg::R8, kAotGlobalBase, 16LL * frame.sourceLineSlot + 8);
+    cg.movFromMem(X64Reg::R8, kAotGlobalBase, kSlotSize * frame.sourceLineSlot + kSlotPayload);
     cg.movToMem(X64Reg::R11, 8, X64Reg::R8);
-    cg.movFromMem(X64Reg::R8, kAotGlobalBase, 16LL * frame.sourceColSlot + 8);
+    cg.movFromMem(X64Reg::R8, kAotGlobalBase, kSlotSize * frame.sourceColSlot + kSlotPayload);
     cg.movToMem(X64Reg::R11, 16, X64Reg::R8);
   }
-  cg.movFromMem(X64Reg::R10, kAotGlobalBase, 16LL * frame.traceTopSlot + 8);
+  cg.movFromMem(X64Reg::R10, kAotGlobalBase, kSlotSize * frame.traceTopSlot + kSlotPayload);
   cg.addImm32(X64Reg::R10, 1);
-  cg.movToMem(kAotGlobalBase, 16LL * frame.traceTopSlot + 8, X64Reg::R10);
+  cg.movToMem(kAotGlobalBase, kSlotSize * frame.traceTopSlot + kSlotPayload, X64Reg::R10);
 }
 
 // The local slots of `proto` that at least one of its children captures: each
@@ -2268,10 +2276,11 @@ constexpr std::size_t kPromotedPoolSize = sizeof(kPromotedPool) / sizeof(kPromot
 
 void emitPromotedLoad(CodeGen& cg, const PromotedLoop& loop, const FrameInfo& frame) {
   for (const auto& entry : loop.locals) {
-    cg.movFromMem(entry.second, kFileBase, localSlotOffset(frame.fileRegisters, entry.first) + 8);
+    cg.movFromMem(entry.second, kFileBase,
+                  localSlotOffset(frame.fileRegisters, entry.first) + kSlotPayload);
   }
   for (const auto& entry : loop.values) {
-    cg.movFromMem(entry.second, kFileBase, slotOffset(entry.first) + 8);
+    cg.movFromMem(entry.second, kFileBase, slotOffset(entry.first) + kSlotPayload);
   }
 }
 
@@ -2279,12 +2288,12 @@ void emitPromotedPublish(CodeGen& cg, const PromotedLoop& loop, const FrameInfo&
   for (const auto& entry : loop.locals) {
     const std::int64_t off = localSlotOffset(frame.fileRegisters, entry.first);
     cg.movImmToMem(kFileBase, off, static_cast<std::int64_t>(AotTag::Int));
-    cg.movToMem(kFileBase, off + 8, entry.second);
+    cg.movToMem(kFileBase, off + kSlotPayload, entry.second);
   }
   for (const auto& entry : loop.values) {
     const std::int64_t off = slotOffset(entry.first);
     cg.movImmToMem(kFileBase, off, static_cast<std::int64_t>(AotTag::Int));
-    cg.movToMem(kFileBase, off + 8, entry.second);
+    cg.movToMem(kFileBase, off + kSlotPayload, entry.second);
   }
 }
 
@@ -3867,7 +3876,7 @@ void emitConcatStep(CodeGen& cg, const Bytecode& proto, const ConcatStep& step,
   const std::size_t count = chain.parts.size();
   // Each staged part is a `{kind, value}` pair: kind 0 is a string pointer,
   // kind 1 an integer the helper renders itself.
-  const auto bytes = static_cast<std::int32_t>(16 * count);
+  const auto bytes = static_cast<std::int32_t>(kSlotSize * count);
   const std::size_t firstPart = step.index == 0 ? 0 : step.index + 1;
   if (step.index == 0) cg.subRegImm32(X64Reg::Rsp, bytes);
   for (std::size_t j = firstPart; j <= step.index + 1; ++j) {
@@ -3882,9 +3891,10 @@ void emitConcatStep(CodeGen& cg, const Bytecode& proto, const ConcatStep& step,
       cg.movFromMem(X64Reg::Rax, kFileBase, slotOffset(intIt->second.argSlot));
       cg.cmpImm32(X64Reg::Rax, static_cast<std::int32_t>(AotTag::Int));
       cg.jcc(Jcc::Ne, stringPath);
-      cg.movFromMem(X64Reg::Rdx, kFileBase, slotOffset(intIt->second.argSlot) + 8);
-      cg.movImmToMem(X64Reg::Rsp, static_cast<std::int64_t>(16 * j), 1);
-      cg.movToMem(X64Reg::Rsp, static_cast<std::int64_t>(16 * j) + 8, X64Reg::Rdx);
+      cg.movFromMem(X64Reg::Rdx, kFileBase, slotOffset(intIt->second.argSlot) + kSlotPayload);
+      cg.movImmToMem(X64Reg::Rsp, static_cast<std::int64_t>(kSlotSize * j), 1);
+      cg.movToMem(X64Reg::Rsp, static_cast<std::int64_t>(kSlotSize * j) + kSlotPayload,
+                  X64Reg::Rdx);
       cg.jmp(staged);
       cg.bind(stringPath);
       lowerOne(intIt->second.call);
@@ -3893,9 +3903,9 @@ void emitConcatStep(CodeGen& cg, const Bytecode& proto, const ConcatStep& step,
     cg.movFromMem(X64Reg::Rax, kFileBase, slotOffset(chain.parts[j]));
     cg.cmpImm32(X64Reg::Rax, static_cast<std::int32_t>(AotTag::Str));
     cg.jcc(Jcc::Ne, step.fallback);
-    cg.movFromMem(X64Reg::Rdx, kFileBase, slotOffset(chain.parts[j]) + 8);
-    cg.movImmToMem(X64Reg::Rsp, static_cast<std::int64_t>(16 * j), 0);
-    cg.movToMem(X64Reg::Rsp, static_cast<std::int64_t>(16 * j) + 8, X64Reg::Rdx);
+    cg.movFromMem(X64Reg::Rdx, kFileBase, slotOffset(chain.parts[j]) + kSlotPayload);
+    cg.movImmToMem(X64Reg::Rsp, static_cast<std::int64_t>(kSlotSize * j), 0);
+    cg.movToMem(X64Reg::Rsp, static_cast<std::int64_t>(kSlotSize * j) + kSlotPayload, X64Reg::Rdx);
     if (intIt != chain.intParts.end() && j != 0) cg.bind(staged);
   }
   if (step.index + 1 != chain.adds.size()) return;
@@ -3909,7 +3919,7 @@ void emitConcatStep(CodeGen& cg, const Bytecode& proto, const ConcatStep& step,
 
 // The staged window's size in bytes, rounded so `rsp` stays 16-byte aligned.
 std::int32_t concatWindowBytes(const ConcatChain& chain) {
-  return static_cast<std::int32_t>(16 * chain.parts.size());
+  return static_cast<std::int32_t>(kSlotSize * chain.parts.size());
 }
 
 // Whether the code `lowerInstruction` emits for `index` leaves rdi:rsi alone,
@@ -4195,7 +4205,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         // variable read is the single largest cost in a hot loop, so inline it.
         const std::int64_t off = static_cast<std::int64_t>(slot) * 16;
         cg.movFromMem(X64Reg::Rax, kAotGlobalBase, off);
-        cg.movFromMem(X64Reg::Rdx, kAotGlobalBase, off + 8);
+        cg.movFromMem(X64Reg::Rdx, kAotGlobalBase, off + kSlotPayload);
       } else {
         cg.movImm(X64Reg::Rdi, slot);
         // The hosted engine fails this read with `undefined variable '<name>'`
@@ -4220,7 +4230,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         loadValue(cg, instr.a, X64Reg::Rsi, X64Reg::Rdx);
       }
       cg.movToMem(kAotGlobalBase, off, X64Reg::Rsi);
-      cg.movToMem(kAotGlobalBase, off + 8, X64Reg::Rdx);
+      cg.movToMem(kAotGlobalBase, off + kSlotPayload, X64Reg::Rdx);
       break;
     }
     // Locals (PHASE 7c.2b, cells in 7c.2c.2). `b` is the cell index in the
@@ -4252,7 +4262,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         }
       } else {
         cg.movToMem(kFileBase, off, X64Reg::Rax);
-        cg.movToMem(kFileBase, off + 8, X64Reg::Rdx);
+        cg.movToMem(kFileBase, off + kSlotPayload, X64Reg::Rdx);
       }
       break;
     }
@@ -4279,7 +4289,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         cg.movFromMem(X64Reg::Rdx, X64Reg::Rcx, 8);
       } else {
         cg.movFromMem(X64Reg::Rax, kFileBase, off);
-        cg.movFromMem(X64Reg::Rdx, kFileBase, off + 8);
+        cg.movFromMem(X64Reg::Rdx, kFileBase, off + kSlotPayload);
       }
       storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
       break;
@@ -4376,7 +4386,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         }
         if (scalarArgs) {
           for (int i = 0; i < instr.b; ++i) {
-            cg.movFromMem(kScalarArgRegs[i], kFileBase, slotOffset(instr.a + 1 + i) + 8);
+            cg.movFromMem(kScalarArgRegs[i], kFileBase, slotOffset(instr.a + 1 + i) + kSlotPayload);
           }
           cg.callLabel(scalar->second);
           // The signature says the result is an `int`; the callee left its
@@ -4391,7 +4401,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         // the callee's code is known here: call it with the lowering's function
         // convention instead of dispatching through `oskel_call`. The payload
         // in R[a] is the closure the callee reads its upvalues from.
-        cg.movFromMem(X64Reg::Rdx, kFileBase, slotOffset(instr.a) + 8);
+        cg.movFromMem(X64Reg::Rdx, kFileBase, slotOffset(instr.a) + kSlotPayload);
         cg.movImm(X64Reg::Rsi, instr.b);
         cg.leaMem(X64Reg::Rdi, kFileBase, slotOffset(instr.a + 1));
         cg.callLabel(protoEntry.at(directCall[index]));
@@ -4429,8 +4439,8 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         // The payload goes first and the tag last: a worker that reaches the
         // constructor concurrently sees `Unset` until both words are in place,
         // never a `Map` tag over a stale payload.
-        cg.movToMem(kAotGlobalBase, 16LL * frame.sharedCacheSlot + 8, X64Reg::Rdx);
-        cg.movToMem(kAotGlobalBase, 16LL * frame.sharedCacheSlot, X64Reg::Rax);
+        cg.movToMem(kAotGlobalBase, kSlotSize * frame.sharedCacheSlot + kSlotPayload, X64Reg::Rdx);
+        cg.movToMem(kAotGlobalBase, kSlotSize * frame.sharedCacheSlot, X64Reg::Rax);
         cg.bind(notTable);
       }
       if (frame.hasSelf) {
@@ -4520,7 +4530,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
           cg.movFromMem(X64Reg::Rdx, X64Reg::Rcx, 8);
         } else {
           cg.movFromMem(X64Reg::Rax, kFileBase, off);
-          cg.movFromMem(X64Reg::Rdx, kFileBase, off + 8);
+          cg.movFromMem(X64Reg::Rdx, kFileBase, off + kSlotPayload);
         }
         storeValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
         break;
@@ -4548,7 +4558,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
           cg.movToMem(X64Reg::Rcx, 8, X64Reg::Rdx);
         } else {
           cg.movToMem(kFileBase, off, X64Reg::Rax);
-          cg.movToMem(kFileBase, off + 8, X64Reg::Rdx);
+          cg.movToMem(kFileBase, off + kSlotPayload, X64Reg::Rdx);
         }
         break;
       }
@@ -5580,16 +5590,18 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     cg.callLabel(rt.gcInit);
   }
   if (sourceStackTopSlot >= 0) {
-    cg.movToMem(kAotGlobalBase, 16LL * sourceStackTopSlot + 8, X64Reg::Rsp);
+    cg.movToMem(kAotGlobalBase, kSlotSize * sourceStackTopSlot + kSlotPayload, X64Reg::Rsp);
   }
   if (traceTopSlot >= 0) {
-    cg.movImmToMem(kAotGlobalBase, 16LL * traceTopSlot, static_cast<std::int64_t>(AotTag::Int));
-    cg.movImmToMem(kAotGlobalBase, 16LL * traceTopSlot + 8, 0);
-    cg.movImmToMem(kAotGlobalBase, 16LL * traceRingSlot, static_cast<std::int64_t>(AotTag::Int));
-    cg.movImmToMem(kAotGlobalBase, 16LL * traceRingSlot + 8, 0);
+    cg.movImmToMem(kAotGlobalBase, kSlotSize * traceTopSlot,
+                   static_cast<std::int64_t>(AotTag::Int));
+    cg.movImmToMem(kAotGlobalBase, kSlotSize * traceTopSlot + kSlotPayload, 0);
+    cg.movImmToMem(kAotGlobalBase, kSlotSize * traceRingSlot,
+                   static_cast<std::int64_t>(AotTag::Int));
+    cg.movImmToMem(kAotGlobalBase, kSlotSize * traceRingSlot + kSlotPayload, 0);
   }
   if (pcallKeySlot >= 0) {
-    cg.leaMem(X64Reg::Rdi, kAotGlobalBase, 16LL * pcallKeySlot + 8);
+    cg.leaMem(X64Reg::Rdi, kAotGlobalBase, kSlotSize * pcallKeySlot + kSlotPayload);
     cg.callLabel(entry.tlsInit);
   }
 
@@ -5866,7 +5878,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
                            frame.savesLoopRegs);
       for (int i = 0; i < fn.numParams; ++i) {
         cg.movImmToMem(kFileBase, slotOffset(i), static_cast<std::int64_t>(AotTag::Int));
-        cg.movToMem(kFileBase, slotOffset(i) + 8, kScalarArgRegs[i]);
+        cg.movToMem(kFileBase, slotOffset(i) + kSlotPayload, kScalarArgRegs[i]);
       }
       cg.jmp(scalarBody);
     }
@@ -5923,10 +5935,10 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     // the hidden cache, every later one returns it without allocating.
     if (sharedCacheSlot >= 0) {
       CodeGen::Label build = cg.newLabel();
-      cg.movFromMem(X64Reg::Rax, kAotGlobalBase, 16LL * sharedCacheSlot);
+      cg.movFromMem(X64Reg::Rax, kAotGlobalBase, kSlotSize * sharedCacheSlot);
       cg.cmpImm32(X64Reg::Rax, static_cast<std::int32_t>(AotTag::Unset));
       cg.jcc(Jcc::Eq, build);
-      cg.movFromMem(X64Reg::Rdx, kAotGlobalBase, 16LL * sharedCacheSlot + 8);
+      cg.movFromMem(X64Reg::Rdx, kAotGlobalBase, kSlotSize * sharedCacheSlot + kSlotPayload);
       cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Map));
       emitFunctionEpilogue(cg, arenaMark, fnRegisters, fnLocals, frame.savesLoopRegs,
                            frame.sourceTable != nullptr ? -1 : frame.traceTopSlot);
@@ -5938,9 +5950,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     // bytes *below* each other, and args[i] is at `args - 16*i`. Copying rather
     // than aliasing keeps the callee's writes out of the caller's registers.
     for (int i = 0; i < fixedParams; ++i) {
-      const std::int64_t off = -16LL * i;
+      const std::int64_t off = -kSlotSize * i;
       cg.movFromMem(X64Reg::Rax, X64Reg::Rdi, off);
-      cg.movFromMem(X64Reg::Rdx, X64Reg::Rdi, off + 8);
+      cg.movFromMem(X64Reg::Rdx, X64Reg::Rdi, off + kSlotPayload);
       storeValue(cg, i, X64Reg::Rax, X64Reg::Rdx);
     }
 
@@ -5949,10 +5961,10 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     // reads resolve to. A nested closure that captures `self` needs a cell, so
     // the slot goes through `cellNew` exactly like a declared captured local.
     if (unboundSelfSlot >= 0) {
-      const std::int64_t off = -16LL * fn.numParams;
+      const std::int64_t off = -kSlotSize * fn.numParams;
       const std::int64_t slot = localSlotOffset(fnRegisters, unboundSelfSlot);
       cg.movFromMem(X64Reg::Rax, X64Reg::Rdi, off);
-      cg.movFromMem(X64Reg::Rdx, X64Reg::Rdi, off + 8);
+      cg.movFromMem(X64Reg::Rdx, X64Reg::Rdi, off + kSlotPayload);
       if (frame.capturedSlots.count(unboundSelfSlot) != 0) {
         cg.movReg(X64Reg::Rdi, X64Reg::Rax);
         cg.movReg(X64Reg::Rsi, X64Reg::Rdx);
@@ -5960,7 +5972,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
         cg.movToMem(kFileBase, slot, X64Reg::Rax);
       } else {
         cg.movToMem(kFileBase, slot, X64Reg::Rax);
-        cg.movToMem(kFileBase, slot + 8, X64Reg::Rdx);
+        cg.movToMem(kFileBase, slot + kSlotPayload, X64Reg::Rdx);
       }
     }
 
@@ -5969,7 +5981,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     // only read them), so the first extra is `args - 16 * fixedParams` and there
     // are `argc - fixedParams` of them.
     if (fn.variadic) {
-      cg.subRegImm32(X64Reg::Rdi, static_cast<std::int32_t>(16 * fixedParams));
+      cg.subRegImm32(X64Reg::Rdi, static_cast<std::int32_t>(kSlotSize * fixedParams));
       cg.subRegImm32(X64Reg::Rsi, fixedParams);
       cg.callLabel(rt.packRest);
       storeValue(cg, fixedParams, X64Reg::Rax, X64Reg::Rdx);

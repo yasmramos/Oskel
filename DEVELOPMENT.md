@@ -2418,6 +2418,17 @@ reassignment and a class whose method is read as a value (not shared).
   command reports an unsupported target rather than emitting bytes for an ABI
   the backend cannot produce, and the emitted binary embeds only the runtime,
   never the compiler (DEVELOPMENT.md §3, the GraalVM pitfall).
+  **The layout has one owner.** `include/native/value.h` is the description of
+  the boxed value and of every container header, and it now *derives* the
+  offsets and sizes the emitters use (`offsetof`/`sizeof`) and pins them with
+  `static_assert`s. The x86-64 lowering and runtime, the arm64 lowering and the
+  WebAssembly backend read those names instead of writing `+ 8` or `* 16`;
+  `src/core/value.h` does the same for the hosted `Value`, which is what the
+  JIT's frame addresses as memory. The WebAssembly map header is the x86-64 one
+  (seven words); that backend never builds the lazy hash index, so the two
+  index words stay zero. Before this, the same layout was written by hand in
+  five files and the WebAssembly map had already drifted to a five-word shape
+  while calling itself shared.
 
 ### PHASE 8 — JIT for the development VM 🔶 in progress
 
