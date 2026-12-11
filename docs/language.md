@@ -3164,8 +3164,9 @@ oskel --annotations-json app.oskl      # or the oskelc twin
 The JSON carries every `@interface` this module declared, with each field's
 default folded to its constant value, and every use with the declaration it
 targets (`function`, `struct`, `class` or `enum`, plus the function modifiers)
-and each argument's folded value and position. `docs/annotations.md` documents
-the schema. The query lowers nothing and writes no binary, so it cannot change
+and each argument's folded value and position. A use of an imported annotation
+also names the module that declares it, so a processor reads that module's model
+for the fields. `docs/annotations.md` documents the schema. The query lowers nothing and writes no binary, so it cannot change
 what the program does.
 
 One limit is deliberate today: there is no `oskelp` step that runs a processor
