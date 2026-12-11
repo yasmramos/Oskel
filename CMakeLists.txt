@@ -4229,7 +4229,7 @@ if(BUILD_TESTING)
       08_constants 09_lambdas 10_closure_scopes 11_cycles 12_float_map_keys 13_modules
       14_switch 15_defer 16_types 17_nullability 18_structs 19_native_fn
       20_variadic 22_slicing 24_error_type 25_try_catch 27_void 28_ffi_types
-      30_ffi_ptr 34_unions 35_must_use 36_deprecated 145_deprecated_modules 146_logical_assign 37_do_while 113_slice_step
+      30_ffi_ptr 34_unions 35_must_use 36_deprecated 111_deprecated_modules 112_logical_assign 37_do_while 113_slice_step
       38_braceless_bodies 39_for_in_parens 40_for_in_key_value 41_float_literal_range 42_double_format 43_cyclic_equality
       44_range_length 45_int_conversion 46_string_pad 47_deep_container_teardown 48_int64_min 49_const_overflow
       50_path_nul 51_int_string_bases 52_unicode_case 55_std_json 56_std_datetime 57_std_path
