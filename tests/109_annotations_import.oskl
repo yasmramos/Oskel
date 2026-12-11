@@ -1,0 +1,32 @@
+// Imported user annotations: a `@interface` declared in another module is a
+// valid attribute here, through a selective import, a wildcard and a qualified
+// alias. All three are compile-time metadata, so the program behaves the same
+// with or without them.
+
+import { Route } from modules.annotations_router;
+import modules.annotations_router.*;
+import modules.annotations_router as router;
+
+// A selective import binds the annotation by its own name. The imported
+// declaration's default (`level`) is known, so omitting it is valid.
+@Route(path = "/selective")
+fn selective(): string {
+  return "selective";
+}
+
+// A wildcard import makes every public annotation visible by its own name.
+@Tag
+fn wildcard(): string {
+  return "wildcard";
+}
+
+// A qualified import binds the annotation under the alias.
+@router.Route(path = "/qualified", level = 2)
+fn qualified(): string {
+  return "qualified";
+}
+
+print(selective());
+print(wildcard());
+print(qualified());
+print(ping());

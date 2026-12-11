@@ -196,6 +196,7 @@ void printReplHelp() {
 bool handleCommand(VM& vm, Compiler& compiler, const std::string& command, const std::string& argv0,
                    const Parser::EnumScanner& replScanner,
                    const Parser::InterfaceScanner& replInterfaceScanner,
+                   const Parser::AnnotationScanner& replAnnotationScanner,
                    std::unordered_map<std::string, Parser::InterfaceInfo>& replInterfaces,
                    TypeRule typeRule) {
   if (command == ":quit" || command == ":q" || command == ":exit")
@@ -270,6 +271,12 @@ bool handleCommand(VM& vm, Compiler& compiler, const std::string& command, const
         ~ScannerGuard() { compiler.setEnumScanner(std::move(saved)); }
       } guard{compiler, replScanner};
       compiler.setEnumScanner(fileScanners.enums);
+      struct AnnotationScannerGuard {
+        Compiler &compiler;
+        Parser::AnnotationScanner saved;
+        ~AnnotationScannerGuard() { compiler.setAnnotationScanner(std::move(saved)); }
+      } annotationGuard{compiler, replAnnotationScanner};
+      compiler.setAnnotationScanner(fileScanners.annotations);
       compiler.setStrictTypes(strictForSource(source, typeRule));
       Parser parser(lex(source), path);
       installModuleProbes(parser, fileScanners);
@@ -335,6 +342,7 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
   compiler.setImportLoader(makeImportLoader(replResolver));
   compiler.setEnumScanner(scanners.enums);
   compiler.setInterfaceScanner(scanners.interfaces);
+  compiler.setAnnotationScanner(scanners.annotations);
 
   std::cout << "Oskel " << kVersion
             << " - a small scripting language written in C++\n";
@@ -357,6 +365,7 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
     }
     if (buffer.empty() && !trimmed.empty() && trimmed[0] == ':') {
       if (handleCommand(vm, compiler, trimmed, argv0, scanners.enums, scanners.interfaces,
+                        scanners.annotations,
                         replInterfaces, typeRule))
         break;
       continue;

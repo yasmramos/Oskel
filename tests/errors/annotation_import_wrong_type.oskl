@@ -1,0 +1,7 @@
+// expect-exit: 65
+// The provider declares `path: string`, and the imported use is checked against
+// that type.
+import { Route } from mods.route_a;
+
+@Route(path = 1)
+fn handler(): void {}

@@ -1,0 +1,8 @@
+// An annotation provider used by the imported-annotation error fixtures.
+
+@interface Route {
+  path: string;
+  level: int = 1;
+}
+
+@interface Tag {}

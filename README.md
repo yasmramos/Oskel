@@ -92,9 +92,13 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
   `struct`, `class` or `enum`. The parser validates every use (unknown field,
   duplicate, missing required field, non-constant or wrong-typed value) and the
   metadata never reaches the bytecode, so a program is identical with and
-  without it. `oskel --annotations-json <file>` (and the `oskelc` twin) writes
-  the declarations and uses, with defaults and arguments folded, for a
-  processor to read (`docs/annotations.md`); there is no runtime reflection.
+  without it. An annotation is importable from the module that declares it
+  (`import { Route } from lib.routes;`, `import lib.routes.*;` or
+  `@routes.Route` through an alias), and the use is validated against the
+  provider's fields and defaults. `oskel --annotations-json <file>` (and the
+  `oskelc` twin) writes the declarations and uses, with defaults and arguments
+  folded and the declaring module of each imported use, for a processor to read
+  (`docs/annotations.md`); there is no runtime reflection.
 - `@Deprecated` functions: every call or reference warns at its position, and the flag follows the export across modules.
 - Modules with Java-style `import`, and C interop via `extern "C"` / `native fn`.
 - Built-in standard library: strings, arrays, maps, math, files, network address text, hosted POSIX TCP sockets (`std.internal.net`) and asynchronous socket reads (`std.internal.net_async`), the hosted C error surface (`std.clib`) and utilities.

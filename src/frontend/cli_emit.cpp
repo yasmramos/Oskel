@@ -744,6 +744,7 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
   compiler.setStrictTypes(strictForSource(source, typeRule));
   compiler.setEnumScanner(scanners.enums);
   compiler.setInterfaceScanner(scanners.interfaces);
+  compiler.setAnnotationScanner(scanners.annotations);
   try {
     compiler.setImportLoader(makeImportLoader(resolver, deps));
     bytecode = compiler.compile(program);
@@ -890,6 +891,7 @@ int emitBytecodeFile(const std::string& source, const std::string& name, const s
   compiler.setStrictTypes(strictForSource(source, typeRule));
   compiler.setEnumScanner(scanners.enums);
   compiler.setInterfaceScanner(scanners.interfaces);
+  compiler.setAnnotationScanner(scanners.annotations);
   try {
     compiler.setImportLoader(makeImportLoader(resolver));
     bytecode = compiler.compile(program);

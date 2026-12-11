@@ -1,0 +1,4 @@
+// A second provider: it declares `Tag` so an unqualified import of both
+// providers is ambiguous.
+
+@interface Tag {}

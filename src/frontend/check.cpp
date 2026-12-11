@@ -35,6 +35,7 @@ CompileCheck checkProgram(const std::string& source, const std::string& name,
   compiler.setStrictTypes(strictForSource(source, typeRule));
   compiler.setEnumScanner(scanners.enums);
   compiler.setInterfaceScanner(scanners.interfaces);
+  compiler.setAnnotationScanner(scanners.annotations);
   try {
     compiler.setImportLoader(makeImportLoader(resolver));
     result.bytecode = compiler.compile(program);

@@ -240,7 +240,13 @@ struct AnnotationArgument {
 // compile-time metadata: they emit no bytecode and the parser validates them
 // against the `@interface` declaration in the same module.
 struct AnnotationUse {
+  // The spelling written in the source: `Route` for a local or an unqualified
+  // imported annotation, `routes.Route` for a qualified one.
   std::string name;
+  // The module that declares the annotation, empty when this module does. It is
+  // what `--annotations-json` publishes so a processor can find the fields of
+  // an imported annotation.
+  std::string module;
   std::vector<AnnotationArgument> arguments;
   int line = 1;
   int col = 1;

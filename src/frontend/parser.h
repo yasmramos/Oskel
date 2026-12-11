@@ -165,6 +165,16 @@ class Parser {
       std::function<std::unordered_map<std::string, ClassInfo>(const std::string& modulePath)>;
   void setClassScanner(ClassScanner scanner) { classScanner_ = std::move(scanner); }
 
+  // Supplies the `@interface` declarations a module owns without making the
+  // parser depend on the filesystem. The CLI wires it to a resolver-backed
+  // scanner, so `@Route` is recognized when `Route` comes from an import, and
+  // the use is validated against the provider's fields and defaults. The map is
+  // keyed by the module's own annotation names.
+  using AnnotationScanner =
+      std::function<std::unordered_map<std::string, AnnotationDeclStmt>(
+          const std::string& modulePath)>;
+  void setAnnotationScanner(AnnotationScanner scanner) { annotationScanner_ = std::move(scanner); }
+
   // The failures the probes above recorded, as "<path>:<line>: <error>". A
   // probe swallows a broken module's error, because the compiler reports it
   // when it loads the module; but the parse-time type check runs first, so a
@@ -334,6 +344,20 @@ class Parser {
   std::unordered_set<std::string> annotationNames_;
   // The annotations actually declared during this parse, for duplicate checks.
   std::unordered_set<std::string> declaredAnnotations_;
+  // Annotation names this module declares itself. A plain imported binding
+  // never shadows one of them.
+  std::unordered_set<std::string> localAnnotationNames_;
+  // An imported annotation binding: the module that declares it and the
+  // declaration as that module's parser read it.
+  struct ImportedAnnotation {
+    std::string module;
+    AnnotationDeclStmt decl;
+  };
+  // Imported annotations keyed by the spelling the import makes visible
+  // (`Route` for a selective/wildcard import, `routes.Route` for a qualified
+  // one). More than one entry for a spelling is an ambiguity the use reports;
+  // the last import no longer wins silently.
+  std::unordered_map<std::string, std::vector<ImportedAnnotation>> importedAnnotations_;
   // Folded value of every enum member, keyed by its qualified name
   // (`Color.RED`). Used by `foldConstant` so `const X = Color.RED;` folds.
   std::unordered_map<std::string, Value> enumValues_;
@@ -349,6 +373,7 @@ class Parser {
   // is still accepted (PHASE 6.9 across modules). Null when no scanner is set.
   EnumScanner enumScanner_;
   InterfaceScanner interfaceScanner_;
+  AnnotationScanner annotationScanner_;
   // The module paths the import pre-scan probed, in source order, and the
   // probe failures the CLI recorded (see `setImportScanLog`). Both feed the
   // unknown-type error: an `import` is the first thing to check there.
@@ -368,6 +393,7 @@ class Parser {
   // unknown field may appear, and every value/default must be a compile-time
   // constant assignable to the field's type.
   void validateAnnotations(const Stmt& program) const;
+  void validateAnnotationUses(const std::vector<AnnotationUse>& uses) const;
   void validateAnnotationUse(const AnnotationUse& use) const;
   void checkAnnotationValue(const TypeRef& type, const Value& value, const std::string& annotation,
                             const std::string& field, int line, int col) const;
@@ -397,6 +423,20 @@ class Parser {
   void seedImportedInterfaces(const std::string& module,
                               const std::vector<std::string>& selected,
                               const std::string& alias, bool wildcard);
+  // Seeds the annotations an import makes visible. The binding rules match
+  // `seedImportedEnums`: selective and wildcard imports expose the annotation
+  // by its own name, a qualified import as `alias.Annotation`.
+  void seedImportedAnnotations(const std::string& module,
+                               const std::vector<std::string>& selected,
+                               const std::string& alias, bool wildcard);
+  // Resolves a use to its declaration, local first and then an imported
+  // binding. Throws on an ambiguous spelling. Answers null when nothing
+  // declares it (the caller reports the unknown attribute).
+  const AnnotationDeclStmt* resolveAnnotationUse(const AnnotationUse& use,
+                                                 std::string* module = nullptr) const;
+  // The module of an unambiguous imported binding, empty for a local or an
+  // ambiguous one. Used to tag the use for `--annotations-json`.
+  std::string importedAnnotationModule(const std::string& spelling) const;
   // Registers one visible enum and its members in the parser's folding state.
   // `bare` also makes the members resolvable without the enum prefix.
   void seedEnum(const std::string& visibleName, const std::vector<EnumMember>& members,

@@ -217,6 +217,14 @@ class Compiler {
     interfaceScanner_ = std::move(scanner);
   }
 
+  // Makes a module's `@interface` declarations known to `compileImport`: an
+  // annotation is a compile-time export with no table entry, so a selective
+  // import of one validates and binds nothing. Wired to the same cached scanner
+  // the parser uses.
+  void setAnnotationScanner(Parser::AnnotationScanner scanner) {
+    annotationScanner_ = std::move(scanner);
+  }
+
   // The ABI capabilities `extern "C"` declarations are validated against. The
   // default is this build's, which is what the interpreter marshals; the AOT
   // path sets `ffi::kAotAbiCapabilities` because the backend emits its own
@@ -1236,6 +1244,7 @@ class Compiler {
 
   ImportLoader importLoader_;
   Parser::InterfaceScanner interfaceScanner_;
+  Parser::AnnotationScanner annotationScanner_;
   // The ABI `extern "C"` declarations are validated against; see
   // `setAbiCapabilities`. Defaults to this build's, which is what the
   // interpreter marshals.

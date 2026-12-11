@@ -21,6 +21,18 @@ may change between minor versions.
   binary and leaves the bytecode unchanged. The schema is in
   `docs/annotations.md` and `docs/language.md` §7.8; `annotations_test` and
   `oskel.annotations_json` pin the model, the `-o` bytes and the `oskelc` twin.
+- **Imported annotations.** An `@interface` declared in another module is a
+  valid attribute through the selective (`import { Route } from lib.routes;`),
+  wildcard (`import lib.routes.*;`) and qualified (`@routes.Route` through
+  `import lib.routes as routes;`) forms, and the use is validated against the
+  provider's fields, required fields and defaults. A local declaration owns its
+  plain name; two imports binding one plain name to different modules report
+  `ambiguous annotation '@X'` instead of picking one silently. A selective
+  import of an annotation is accepted as a compile-time export with no table
+  entry, and `--annotations-json` now tags every use with the declaring module
+  (`"module"`), so a processor can find an imported declaration. Fixtures:
+  `tests/109_annotations_import.oskl`, `tests/annotations/remote.oskl` and the
+  `tests/errors/annotation_import_*.oskl` set.
 - **`@Deprecated`.** A `fn` or `native fn` declared `@Deprecated` reports a
   warning (`function 'old' is deprecated`) with the position of every use of
   its name, not only of a call. It is compile-time metadata like `@MustUse`:
