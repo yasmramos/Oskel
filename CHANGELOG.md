@@ -71,7 +71,7 @@ may change between minor versions.
   `@Deprecated` flag all honour the attribute. It applies to a top-level `fn`,
   `async fn`, `native fn`, `let`, `var` or `const`; `Public` is reserved, so it
   cannot be declared as an `@interface`. `docs/language.md` §7.7.2 documents it
-  and `tests/145_module_public.oskl` is the VM/AOT fixture.
+  and `tests/147_module_public.oskl` is the VM/AOT fixture.
 - **`oskelp` annotation processors.** A package declares
   `[annotations] processors = [...]` (and optionally `output`, default
   `src/generated`) in `oskel.toml`; before every command that compiles
