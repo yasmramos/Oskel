@@ -757,10 +757,15 @@ what is not true rather than reporting it as a caveat:
   `double + 1` and the operand-type message right. Two shapes must **not**
   fold: a `LOADK` in a concat chain or feeding one (`chainedIndices`), because
   the chain stages its parts by reading their slots, and anything the promoting
-  pass owns. Measured over the 196 AOT fixtures: 235 137 instructions and
-  872 928 bytes of `.text` fewer, with no image larger; `fib` 20.5 -> 16.3 ms.
+  pass owns. A folded `LOADK` writes no register, so the **carry survives it**:
+  the consumer still skips the load of the side the previous `ADD` left in
+  `rdi:rsi` (dropping the carry there cost `x + 1 + 2` a reload per chained
+  operation). Measured over the 196 AOT fixtures: 373 804 instructions and
+  1 376 856 bytes of `.text` fewer, with no image larger. The timings (`fib`,
+  `arith`, `classes`) stay inside the placement noise §6 item 42 documents, so
+  the counts are the metric of record here.
   `tests/native_build_int_const_operand.oskl` pins both operand positions, the
-  imm32 and register forms, the refusals and the slow path.
+  imm32 and register forms, the refusals, the slow path and the carry.
 - `ADD`/`SUB`/`MUL` leave their result in **rdi:rsi**, the pair every binary
   helper takes its left operand in, and `lowerInstruction` carries the slot it
   wrote to the next instruction when the instructions in between are
