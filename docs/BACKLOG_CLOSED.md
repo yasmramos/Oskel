@@ -63,6 +63,22 @@ the ones that only ever had a one-line record.
    `testCallReadsArgumentsFromTheWindow` pins the copy semantics and the
    variadic packing.
 
+6. **[P2]** `scratchCells_` grew without bound across nested calls and was
+   never reclaimed until the next `run()`: each `VM::call` kept the cell that
+   carried its result, and the vector kept one slot per depth a program had
+   ever reached.
+
+   `VM::call` now clears the cell once it has read the result (the returned
+   `Value` is authoritative; the cell is only the fallback for the
+   implicit-return edge case) and drops every slot below the current depth,
+   keeping this level's cell so a sibling call reuses it instead of allocating
+   one. The unwind path does the same after `unwindFramesTo`, so a callee that
+   raises does not leave a partial result alive. `VM::scratchCellCount()` and
+   `VM::scratchCellValue(depth)` expose the state, and
+   `tests/vm_test.cpp::testScratchCellsAreReleasedAfterNestedCall` pins the
+   cleared cell after a normal return, a re-entrant `map` callback repeated 50
+   times (the vector stays at one slot) and a `panic` unwind.
+
 9. **[P1]** The dispatch loop re-read the current frame's chunk, its
    instruction count and its register window once per instruction, and every
    register or local access went through a bounds check that built its failure
@@ -454,6 +470,7 @@ numbers are stable and never reused.
 
 - #1 — `ITER` over a map yielded only the key; `for k, v` then did a `$mapValue` lookup per iteration. (closed).
 - #2 — `ITER` (and `compileForIn`) used `instruction.jump` as the output register. (closed).
+- #6 — `scratchCells_` grew without bound across nested calls and was never reclaimed until the next `run()`; `VM::call` now clears its cell and drops the slots of calls that already returned. (closed).
 
 ### 2. Parser (`src/frontend/parser.cpp`)
 
