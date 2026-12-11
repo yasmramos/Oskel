@@ -1419,6 +1419,13 @@ if(BUILD_TESTING)
       "-DREPL_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/tests/repl/clear.in"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_repl_case.cmake")
 
+  # --- REPL scripted test (declarations and expressions) ---
+  add_test(NAME repl.entries
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DREPL_INPUT=${CMAKE_CURRENT_SOURCE_DIR}/tests/repl/entries.in"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_repl_entries.cmake")
+
   # --- Compiler boundary check (DEVELOPMENT.md toolchain boundary) ---
   # Every source `oskelc` compiles: core plus front end.
   add_test(NAME compiler_boundary
