@@ -6089,6 +6089,13 @@ let packed = gzipEncode(text);
 print(std.bytes.toString(gzipDecode(packed))); // "hello"
 ```
 
+`std.http.client` decodes a `Content-Encoding: gzip` (or `x-gzip`/`deflate`)
+reply before it hands the `Response` back, chunked or not: the body is the
+text, the field becomes `identity` and `Content-Length` is rewritten. A
+compressed reply that also used `Transfer-Encoding: chunked` loses its
+trailers, which the text path of `std.http.message` keeps for an uncompressed
+one.
+
 ## 13. Errors and diagnostics
 
 Oskel distinguishes two kinds of errors:

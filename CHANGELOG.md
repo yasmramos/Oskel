@@ -73,6 +73,11 @@ may change between minor versions.
   `zlibEncode`/`gzipEncode` write valid stored-block streams; `isZlib`,
   `isGzip` and `adler32` complete the module.
 
+- **`std.http.client` decodes compressed replies.** A `Content-Encoding:
+  gzip`/`x-gzip`/`deflate` body is decoded before the `Response` is returned
+  (a chunked one is de-chunked as bytes first), and the field becomes
+  `identity` with a rewritten `Content-Length`.
+
 - **Carousel.** `std.ui.Carousel` shows one slide at a time with `<`/`>`
   controls and an `n / total` label. `next()`, `previous()` and `goTo(i)` wrap
   in both directions, `current()`, `count()` and `index` read it, and

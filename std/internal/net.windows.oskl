@@ -287,8 +287,15 @@ fn recvSome(fd: int, maxBytes: int): string {
 // diagnostic, so a failure names the module that asked rather than this
 // binding.
 fn recvUntilClose(fd: int, limit: int, who: string): string {
+  return _decodeBytes(recvUntilCloseBytes(fd, limit, who), who);
+}
+
+// The raw bytes of a reply read until the peer closes. `recvUntilClose`
+// decodes them as UTF-8; a caller that has to look at a compressed body needs
+// the bytes as they arrived.
+fn recvUntilCloseBytes(fd: int, limit: int, who: string): array {
   if (limit <= 0) {
-    return "";
+    return [];
   }
   let data = buffer(4096);
   let values = [];
@@ -311,7 +318,7 @@ fn recvUntilClose(fd: int, limit: int, who: string): string {
     }
     total = total + n;
   }
-  return _decodeBytes(values, who);
+  return values;
 }
 
 // Decode received bytes as UTF-8. A stream that is not valid UTF-8 is a
