@@ -76,3 +76,6 @@ __pycache__/
 # Screenshot tooling (venv, stubs) and UI dependency builds
 .tools/
 build-ui/
+
+# Agent workspace (session memory and scratch state, never part of the product)
+.openhands/
