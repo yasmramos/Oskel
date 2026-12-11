@@ -11,9 +11,10 @@ import java.util.List;
  *
  * <p>The NetBeans harness cannot run a unit test here: it needs the
  * {@code nbjunit} module, which a binary distribution does not ship. The classes
- * this drives ({@code OskelCompiler}, {@code OskelDiagnostics},
- * {@code OskelPairing}, {@code OskelIndentation}, {@code OskelComments} and
- * {@code OskelFolding}) import nothing from NetBeans on purpose, so plain
+ * this drives ({@code OskelCompiler}, {@code OskelLanguageServer},
+ * {@code OskelDiagnostics}, {@code OskelPairing}, {@code OskelIndentation},
+ * {@code OskelComments} and {@code OskelFolding}) import nothing from NetBeans
+ * on purpose, so plain
  * {@code javac} and {@code java} exercise them; {@code tests/check_netbeans_module.cmake}
  * compiles this file against the real compiler and runs it.
  *
@@ -39,6 +40,7 @@ public final class OskelSelfTest {
         }
         File compiler = new File(args[0]);
         resolve();
+        server();
         pairing();
         columns();
         clampPositions();
@@ -67,6 +69,44 @@ public final class OskelSelfTest {
                 "a relative path resolves against the source directory");
         check(new File("oskelc").equals(OskelCompiler.resolve("oskelc", dir)),
                 "a bare name stays a bare name");
+    }
+
+    private static void server() throws IOException {
+        File dir = new File("build").getAbsoluteFile();
+        check(new File("oskel-lsp").equals(OskelLanguageServer.resolve("", "", dir)),
+                "an empty server setting is the PATH name");
+        check(new File("oskel-lsp").equals(OskelLanguageServer.resolve(null, null, dir)),
+                "a missing server setting is the PATH name");
+        File explicit = new File(dir, "bin/oskel-lsp").getAbsoluteFile();
+        check(explicit.equals(OskelLanguageServer.resolve(" " + explicit.getPath() + " ", "", dir)),
+                "an absolute server setting is trimmed and kept");
+        check(new File(dir, "tools/oskel-lsp").equals(OskelLanguageServer.resolve("tools/oskel-lsp", "", dir)),
+                "a relative server path resolves against the source directory");
+        File compiler = new File(dir, "oskel").getAbsoluteFile();
+        check(new File(dir, "oskel-lsp").equals(OskelLanguageServer.compilerSibling(compiler.getPath(), dir)),
+                "the server sits beside the configured compiler");
+        check(OskelLanguageServer.compilerSibling("oskel", dir) == null,
+                "a bare compiler name has no directory to look beside");
+        check(OskelLanguageServer.compilerSibling("", dir) == null,
+                "no compiler means no sibling");
+        File installed = Files.createTempDirectory("oskel-install").toFile();
+        File installedCompiler = new File(installed, "oskel");
+        File installedServer = new File(installed, OskelLanguageServer.executableName());
+        Files.writeString(installedCompiler.toPath(), "");
+        Files.writeString(installedServer.toPath(), "");
+        check(installedServer.equals(OskelLanguageServer.resolve("", installedCompiler.getPath(), installed)),
+                "an unconfigured server prefers the compiler's directory when the binary is there");
+        Files.delete(installedServer.toPath());
+        check(new File("oskel-lsp").equals(OskelLanguageServer.resolve("", installedCompiler.getPath(), installed)),
+                "a compiler with no server beside it falls back to PATH");
+        Files.delete(installedCompiler.toPath());
+        Files.delete(installed.toPath());
+        check(OskelLanguageServer.executableName().startsWith("oskel-lsp"),
+                "the executable keeps the command name");
+        String[] command = OskelLanguageServer.command(explicit);
+        check(command.length == 2 && command[0].equals(explicit.getPath())
+                && command[1].equals("--stdio"),
+                "the command starts the server in protocol mode");
     }
 
     private static void pairing() {

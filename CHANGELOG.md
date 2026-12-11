@@ -10,6 +10,22 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **NetBeans: the language server.** The module now starts `oskel-lsp` through
+  the IDE's own `org.netbeans.modules.lsp.client`, so the editor gains
+  completion (with the documentation pane), diagnostics that appear while the
+  file is edited instead of only on save, structure breadcrumbs from the
+  server's document symbols, and `Ctrl`-hover links to a definition. The module
+  contributes only the process: `OskelLanguageServer` resolves the binary from
+  the new options field, from the configured compiler's directory or from
+  `PATH`, and `OskelLanguageServerProvider` is `@MimeRegistration`-registered
+  for `text/x-oskel`. Nothing is lost without the server — the grammar,
+  indentation, templates, folding, toggle comment and the `oskel -c` on-save
+  check are the module's own code. `netbeans_module` now asserts the provider
+  registration and the `lsp.client`/`projectapi` dependencies, and
+  `OskelSelfTest` pins the resolver's rules (an absolute path is kept, a
+  relative one resolves against the file's directory, a bare name is `PATH`'s,
+  and an unconfigured server prefers the compiler's directory when the binary is
+  there).
 - **Flow-sensitive union narrowing.** A union now has a consumer: the type
   checker narrows a value in the branch that proves an alternative, so
   `if (type(x) == "int")` makes `x` an `int` for the checker and `isError(x)`,
