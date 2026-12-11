@@ -1,0 +1,25 @@
+// The in-process half of the assertion meta-test.
+//
+// `pcall` turns the raised runtime error into a value, so both directions are
+// checked without relying on the process exit code: a failing assertion raises
+// the exact text the exit-code fixtures pin, and a passing one does not raise.
+// The first element is the default message, the second a custom one, the third
+// a plain `assert`.
+
+let failed = pcall(() => assertEq(1, 2));
+assertEq(failed.ok, false);
+assertEq(failed.error.message, "assertion failed: expected 1, got 2");
+
+let custom = pcall(() => assertEq(3, 4, "sums differ"));
+assertEq(custom.ok, false);
+assertEq(custom.error.message, "sums differ: expected 3, got 4");
+
+let plain = pcall(() => assert(1 == 2));
+assertEq(plain.ok, false);
+assertEq(plain.error.message, "assertion failed");
+
+let passed = pcall(() => assertEq(2, 2));
+assertEq(passed.ok, true);
+assertEq(passed.value, nil);
+
+print("assertion meta ok");

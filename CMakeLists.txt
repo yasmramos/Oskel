@@ -955,6 +955,7 @@ if(BUILD_TESTING)
     add_test(NAME ${name} COMMAND ${name}
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   endfunction()
+
   # --- GoogleTest unit suite (tests/unit/*.cpp) ---
   # New C++ unit tests use GoogleTest: a failed check prints the file, the
   # line, the expectation and both values, and nothing is compiled out in
@@ -983,6 +984,10 @@ if(BUILD_TESTING)
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   endif()
 
+  # The numbered test files carry a topic number; two files cannot share one.
+  add_test(NAME oskel.test_names
+    COMMAND ${CMAKE_COMMAND} "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_test_names.cmake")
 
   # --- C++ tests (one line each) ---
   oskel_add_cpp_test(compiler_test)
@@ -6127,6 +6132,20 @@ endif()
           COMMAND fuzz_${harness}_standalone "${CMAKE_CURRENT_SOURCE_DIR}/tests/fuzz/corpus")
       endforeach()
     endif()
+  endif()
+
+  # --- Benchmark regression check (opt-in) ---
+  # Times are machine-specific, so the baseline is generated on the machine that
+  # runs the check (`tests/bench_regression.py --write-baseline`) and the test
+  # stays off by default.
+  option(OSKEL_BENCH_REGRESSION "Register the benchmark regression check" OFF)
+  if(OSKEL_BENCH_REGRESSION AND Python3_Interpreter_FOUND)
+    add_test(NAME oskel.bench_regression
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/bench_regression.py"
+        --oskel "$<TARGET_FILE:oskel>"
+        --baseline "${CMAKE_CURRENT_SOURCE_DIR}/tests/bench/baseline.json"
+        --max-regression 25
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   endif()
 
   # --- .oskl script tests (auto-detected) ---
