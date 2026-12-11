@@ -1,0 +1,4 @@
+fn add(a: int, b: int): int { return a + b; }
+var total = 0;
+for (var i = 0; i < 10; i++) { total += add(i, i * 2); }
+print(total);

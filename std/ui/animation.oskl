@@ -114,6 +114,7 @@ class Tween {
   active: bool = false;
   completed: bool = false;
 
+  /** Creates the widget. */
   fn init(fromValue: double, toValue: double, durationMs: int) {
     self.fromValue = fromValue;
     self.toValue = toValue;
@@ -121,26 +122,31 @@ class Tween {
     self.current = fromValue;
   }
 
+  /** Returns the animation with `durationMs`. */
   fn withDuration(durationMs: int) {
     self.durationMs = durationMs > 0 ? durationMs : 0;
     return self;
   }
 
+  /** Returns the animation with `delayMs`. */
   fn withDelay(delayMs: int) {
     self.delayMs = delayMs > 0 ? delayMs : 0;
     return self;
   }
 
+  /** Returns the animation with `easing`. */
   fn withEasing(easing: Easing) {
     self.easing = easing;
     return self;
   }
 
+  /** Returns the widget looping or not. */
   fn withLoop(loop: bool) {
     self.loop = loop;
     return self;
   }
 
+  /** Returns the list alternating row colours. */
   fn withAlternate(alternate: bool) {
     self.alternate = alternate;
     return self;
@@ -148,6 +154,7 @@ class Tween {
 
   // Start the tween at a caller-supplied time. A zero-duration tween is
   // complete immediately and reports its destination value.
+  /** Starts the animation at `now`. */
   fn startAt(now: double) {
     self.startedAt = now;
     self.displayProgress = self.durationMs > 0 ? 0.0 : 1.0;
@@ -157,15 +164,18 @@ class Tween {
     return self;
   }
 
+  /** Starts the animation. */
   fn start() {
     return self.startAt(clock());
   }
 
+  /** Stops the animation. */
   fn stop() {
     self.active = false;
     return self;
   }
 
+  /** Resets the widget to its initial state. */
   fn reset() {
     self.startedAt = 0.0;
     self.current = self.fromValue;
@@ -177,6 +187,7 @@ class Tween {
 
   // Advance to `now` (epoch seconds) and return whether the displayed value
   // changed. A delay that has not elapsed leaves the value at the origin.
+  /** Advances the animation to `now`; true when another frame is needed. */
   fn tickAt(now: double): bool {
     if (!self.active) {
       return false;
@@ -219,26 +230,32 @@ class Tween {
     return true;
   }
 
+  /** Advances the widget's animation; true when another frame is needed. */
   fn tick(): bool {
     return self.tickAt(clock());
   }
 
+  /** Returns the value. */
   fn value(): double {
     return self.current;
   }
 
+  /** Returns the animation progress, 0 through 1. */
   fn progress(): double {
     return self.displayProgress;
   }
 
+  /** Returns the eased animation progress, 0 through 1. */
   fn easedProgress(): double {
     return ease(self.easing, self.displayProgress);
   }
 
+  /** True while the animation runs. */
   fn isRunning(): bool {
     return self.active;
   }
 
+  /** True when the animation finished. */
   fn isFinished(): bool {
     return self.completed;
   }
@@ -254,33 +271,39 @@ class Animated extends Component {
   tween: Tween;
   onValue: function;
 
+  /** Creates the widget. */
   fn init(child: any, tween: Tween, onValue: function) {
     self.child = child;
     self.tween = tween;
     self.onValue = onValue;
   }
 
+  /** Starts the animation at `now`. */
   fn startAt(now: double) {
     _ = self.tween.startAt(now);
     self.onValue(self.tween.value());
     return self;
   }
 
+  /** Starts the animation. */
   fn start() {
     return self.startAt(clock());
   }
 
+  /** Stops the animation. */
   fn stop() {
     _ = self.tween.stop();
     return self;
   }
 
+  /** Resets the widget to its initial state. */
   fn reset() {
     _ = self.tween.reset();
     self.onValue(self.tween.value());
     return self;
   }
 
+  /** Advances the animation to `now`; true when another frame is needed. */
   fn tickAt(now: double): bool {
     if (!self.tween.tickAt(now)) {
       return false;
@@ -289,10 +312,12 @@ class Animated extends Component {
     return true;
   }
 
+  /** Advances the widget's animation; true when another frame is needed. */
   fn tick(): bool {
     return self.tickAt(clock());
   }
 
+  /** Returns the widget with its `disabled` flag set from `enabled`. */
   fn withDisabled(enabled: bool) {
     super.withDisabled(enabled);
     if (self.child != nil) {
@@ -301,20 +326,24 @@ class Animated extends Component {
     return self;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     return self.child.measure(maxWidth, measure);
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     _ = self.child.place(x, y, w, h, measure);
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     self.child.collect(out);
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (self.disabled) {
       return nil;
@@ -322,6 +351,7 @@ class Animated extends Component {
     return self.child.hitTest(x, y);
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     if (self.disabled) {
       return false;
@@ -329,6 +359,7 @@ class Animated extends Component {
     return self.child.setHover(x, y);
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     if (self.disabled) {
       return false;
@@ -336,6 +367,7 @@ class Animated extends Component {
     return self.child.setPressed(x, y);
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     return self.child.clearPressed();
   }

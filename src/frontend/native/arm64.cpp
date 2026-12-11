@@ -44,8 +44,23 @@ Encoder::Label Encoder::newLabel() {
 
 void Encoder::patchAt(std::size_t at, PatchKind kind, std::int64_t byteDelta) {
   require(byteDelta % 4 == 0, "branch target is not 4-byte aligned");
-  const std::int64_t units = byteDelta / 4;
   std::uint32_t word = read32(code_, at);
+  if (kind == PatchKind::Adr21 || kind == PatchKind::Adrp21) {
+    std::int64_t imm = byteDelta;
+    if (kind == PatchKind::Adrp21) {
+      const std::int64_t target = static_cast<std::int64_t>(at) + byteDelta;
+      imm = ((target & ~static_cast<std::int64_t>(0xFFF)) -
+             (static_cast<std::int64_t>(at) & ~static_cast<std::int64_t>(0xFFF))) >>
+            12;
+    }
+    require(imm >= -(1 << 20) && imm < (1 << 20), "pc-relative address out of range");
+    const std::uint32_t immlo = static_cast<std::uint32_t>(imm) & 3u;
+    const std::uint32_t immhi = (static_cast<std::uint32_t>(imm) >> 2) & 0x7FFFFu;
+    word = (word & ~((3u << 29) | (0x7FFFFu << 5))) | (immlo << 29) | (immhi << 5);
+    write32(code_, at, word);
+    return;
+  }
+  const std::int64_t units = byteDelta / 4;
   if (kind == PatchKind::Imm26) {
     require(units >= -(1 << 25) && units < (1 << 25), "branch out of range");
     word = (word & 0xFC000000u) | (static_cast<std::uint32_t>(units) & 0x03FFFFFFu);
@@ -325,8 +340,105 @@ void Encoder::cbnz(int rt, Label label) {
 
 void Encoder::ret() { emit(0xD65F03C0u); }
 
+void Encoder::blr(int rn) { emit(0xD63F0000u | ((static_cast<std::uint32_t>(rn) & 31u) << 5)); }
+
+void Encoder::align(std::size_t boundary) {
+  while (code_.size() % boundary != 0) code_.push_back(0);
+}
+
 void Encoder::svc(std::uint16_t imm) {
   emit(0xD4000001u | (static_cast<std::uint32_t>(imm) << 5));
+}
+
+std::size_t Encoder::blExternal() {
+  require(!finalized_, "branch after finalize");
+  const std::size_t at = code_.size();
+  emit(0x94000000u);
+  return at;
+}
+
+void Encoder::adr(int rd, Label label) {
+  requireReg(rd);
+  branchTo(0x10000000u | static_cast<std::uint32_t>(rd), label, PatchKind::Adr21);
+}
+
+void Encoder::adrp(int rd, Label label) {
+  requireReg(rd);
+  branchTo(0x90000000u | static_cast<std::uint32_t>(rd), label, PatchKind::Adrp21);
+}
+
+void Encoder::ldrLiteral(int rt, Label label) {
+  requireReg(rt);
+  branchTo(0x58000000u | static_cast<std::uint32_t>(rt), label, PatchKind::Imm19);
+}
+
+void Encoder::msub(int rd, int rn, int rm, int ra) {
+  requireReg(rd);
+  requireReg(rn);
+  requireReg(rm);
+  requireReg(ra);
+  emit(0x9B008000u | (static_cast<std::uint32_t>(rm) << 16) |
+       (static_cast<std::uint32_t>(ra) << 10) | (static_cast<std::uint32_t>(rn) << 5) |
+       static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::cset(int rd, Cond cond) {
+  requireReg(rd);
+  require(cond <= Al, "condition out of range");
+  // CSET Rd, cond is CSINC Rd, XZR, XZR, invert(cond).
+  emit(0x9A9F07E0u | ((static_cast<std::uint32_t>(cond) ^ 1u) << 12) |
+       static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::tst(int rn, int rm) {
+  requireReg(rn);
+  requireReg(rm);
+  // TST Rn, Rm is ANDS XZR, Rn, Rm.
+  emit(0xEA00001Fu | (static_cast<std::uint32_t>(rm) << 16) |
+       (static_cast<std::uint32_t>(rn) << 5));
+}
+
+void Encoder::neg(int rd, int rm) {
+  requireReg(rd);
+  requireReg(rm);
+  // NEG Rd, Rm is SUB Rd, XZR, Rm.
+  emit(0xCB0003E0u | (static_cast<std::uint32_t>(rm) << 16) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::mvn(int rd, int rm) {
+  requireReg(rd);
+  requireReg(rm);
+  // MVN Rd, Rm is ORN Rd, XZR, Rm.
+  emit(0xAA2003E0u | (static_cast<std::uint32_t>(rm) << 16) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::ldrb(int rt, int rn, std::uint32_t off) {
+  requireReg(rt);
+  requireReg(rn);
+  require(off <= 0xFFFu, "ldrb offset out of range");
+  emit(0x39400000u | (off << 10) | (static_cast<std::uint32_t>(rn) << 5) |
+       static_cast<std::uint32_t>(rt));
+}
+
+void Encoder::strb(int rt, int rn, std::uint32_t off) {
+  requireReg(rt);
+  requireReg(rn);
+  require(off <= 0xFFFu, "strb offset out of range");
+  emit(0x39000000u | (off << 10) | (static_cast<std::uint32_t>(rn) << 5) |
+       static_cast<std::uint32_t>(rt));
+}
+
+void Encoder::ldrsb(int rt, int rn, std::uint32_t off) {
+  requireReg(rt);
+  requireReg(rn);
+  require(off <= 0xFFFu, "ldrsb offset out of range");
+  emit(0x39800000u | (off << 10) | (static_cast<std::uint32_t>(rn) << 5) |
+       static_cast<std::uint32_t>(rt));
+}
+
+void Encoder::rawBytes(const std::string& bytes) {
+  require(!finalized_, "data after finalize");
+  for (char c : bytes) code_.push_back(static_cast<std::uint8_t>(c));
 }
 
 }  // namespace arm64

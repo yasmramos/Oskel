@@ -36,12 +36,14 @@ class Tabs extends Component implements contracts.Interactive {
   pressedIndex: int = -1;
   disabledItems: map = {};
 
+  /** Creates the widget. */
   fn init(labels: array, selected: int, onChange: function) {
     self.labels = labels;
     self.selected = selected;
     self.onChange = onChange;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(background: int, activeBackground: int, hoverBackground: int,
                color: int, activeColor: int) {
     self.background = background;
@@ -52,6 +54,7 @@ class Tabs extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the widget with its padding and font size set. */
   fn withSize(paddingX: int, paddingY: int, size: int) {
     self.paddingX = paddingX > 0 ? paddingX : 0;
     self.paddingY = paddingY > 0 ? paddingY : 0;
@@ -59,22 +62,26 @@ class Tabs extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the widget with `gap` pixels between children. */
   fn withGap(gap: int) {
     self.gap = gap > 0 ? gap : 0;
     return self;
   }
 
+  /** Returns the widget with `padding` pixels of inner space. */
   fn withPadding(paddingX: int) {
     self.paddingX = paddingX > 0 ? paddingX : 0;
     return self;
   }
 
+  /** Returns the link underlined or not. */
   fn withUnderline(color: int, height: int) {
     self.underlineColor = color;
     self.underlineHeight = height > 0 ? height : 0;
     return self;
   }
 
+  /** Returns the list with item `index` disabled. */
   fn withDisabledItem(index: int, disabled: bool) {
     if (index < 0 || index >= len(self.labels)) {
       return self;
@@ -91,6 +98,7 @@ class Tabs extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the list with `indexes` disabled. */
   fn withDisabledItems(indexes: array) {
     for index in indexes {
       _ = self.withDisabledItem(index, true);
@@ -98,6 +106,7 @@ class Tabs extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** True when item `index` is disabled. */
   fn isItemDisabled(index: int): bool {
     if (index < 0 || index >= len(self.labels)) {
       return false;
@@ -116,6 +125,7 @@ class Tabs extends Component implements contracts.Interactive {
     return widths;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     let widths = self._measureTabs(measure);
     var width = 0;
@@ -130,12 +140,14 @@ class Tabs extends Component implements contracts.Interactive {
     return [width, int(self.size * 1.4) + self.paddingY * 2 + self.underlineHeight];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     _ = self._measureTabs(measure);
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     var x = self.x;
     var i = 0;
@@ -181,6 +193,7 @@ class Tabs extends Component implements contracts.Interactive {
     }
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (self.disabled || !internal.contains(self, x, y)) {
       return nil;
@@ -201,6 +214,7 @@ class Tabs extends Component implements contracts.Interactive {
     return -1;
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     var changed = super.setHover(x, y);
     var next = (self.disabled || !self.contains(x, y)) ? -1 : self._indexAt(x);
@@ -214,6 +228,7 @@ class Tabs extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     var changed = super.setPressed(x, y);
     var next = (self.disabled || !self.contains(x, y)) ? -1 : self._indexAt(x);
@@ -227,6 +242,7 @@ class Tabs extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     let index = self.pressedIndex;
     self.pressedIndex = -1;
@@ -239,6 +255,7 @@ class Tabs extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Selects item `index`; true when it changed. */
   fn select(index: int): bool {
     if (self.disabled || index < 0 || index >= len(self.labels) ||
         index == self.selected || self.isItemDisabled(index)) {
@@ -249,6 +266,7 @@ class Tabs extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Adjusts the value by `delta`; true when it changed. */
   fn adjust(delta: int): bool {
     if (self.disabled || delta == 0) {
       return false;
@@ -271,6 +289,7 @@ class Tabs extends Component implements contracts.Interactive {
     return self.select(next);
   }
 
+  /** Selects the first item; true when it changed. */
   fn selectFirst(): bool {
     var index = 0;
     while (index < len(self.labels) && self.isItemDisabled(index)) {
@@ -282,6 +301,7 @@ class Tabs extends Component implements contracts.Interactive {
     return self.select(index);
   }
 
+  /** Selects the last item; true when it changed. */
   fn selectLast(): bool {
     var index = len(self.labels) - 1;
     while (index >= 0 && self.isItemDisabled(index)) {

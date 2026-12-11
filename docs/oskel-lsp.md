@@ -137,8 +137,8 @@ offers is a name the compiler sees. It answers four shapes:
   or `self` inside a class body. A receiver of unknown type answers nothing
   rather than guessing. Compiler-private helpers (`$class$...`,
   `__oskel...`) never appear in the list.
-- **Annotation** (`@`): `@MustUse`, `@Deprecated`, `@Test` and the module's
-  own `@interface` declarations.
+- **Annotation** (`@`): `@MustUse`, `@Deprecated`, `@Test`, `@Public` and the
+  module's own `@interface` declarations.
 - **Typing**: a buffer that does not parse yet still answers the keyword and
   builtin lists, so completion works while an expression is half written.
   Member completion needs a parse, because the receiver's type comes from the

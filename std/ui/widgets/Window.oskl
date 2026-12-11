@@ -23,6 +23,7 @@ class Window extends Component {
   fontFamily: string = "";
   fontFile: string = "";
 
+  /** Creates the widget. */
   fn init(title: string, width: int, height: int, child) {
     self.title = title;
     self.width = width;
@@ -33,6 +34,7 @@ class Window extends Component {
   // Use an installed font family for every text command in this window. An
   // empty name restores the backend's default face. A family the host does not
   // know falls back to the default instead of failing the frame.
+  /** Returns the text with `family`. */
   fn withFontFamily(family: string) {
     self.fontFamily = family;
     return self;
@@ -40,6 +42,7 @@ class Window extends Component {
 
   // Load a font file for every text command in this window. A file wins over
   // `withFontFamily`; an unreadable path falls back to the default face.
+  /** Returns the text with the font loaded from `path`. */
   fn withFontFile(path: string) {
     self.fontFile = path;
     return self;
@@ -47,6 +50,7 @@ class Window extends Component {
 
   // Follow the viewport passed to `ui.layoutWith` instead of the constructor
   // size. A resizable host window uses this so a resize reflows the tree.
+  /** Returns the layout switching to the narrow arrangement. */
   fn withResponsive() {
     self.responsive = true;
     return self;
@@ -56,6 +60,7 @@ class Window extends Component {
   // that must escape the content tree. It is clipped to the window. Passing an
   // array composes the widgets into one `Overlay`, so a modal, a toast and a
   // tooltip can share the slot.
+  /** Returns the widget with `child` overlaid at `x, y`. */
   fn withOverlay(child, x: int, y: int) {
     if (type(child) == "array") {
       self.overlay = layout.Overlay(child);
@@ -68,6 +73,7 @@ class Window extends Component {
   }
 
   // A named form for an array overlay at `(x, y)`.
+  /** Returns the widget with `children` overlaid at `x, y`. */
   fn withOverlays(children: array, x: int, y: int) {
     return self.withOverlay(children, x, y);
   }
@@ -75,15 +81,18 @@ class Window extends Component {
   // A horizontal menu bar. It takes the top `height` pixels of the window and
   // its popup is painted after both the content and the overlay, so it never
   // disappears behind them.
+  /** Returns the window with `bar` as its menu bar. */
   fn withMenuBar(bar) {
     self.menuBar = bar;
     return self;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     return [self.width, self.height];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, self.width, self.height, measure);
     var childY = y;
@@ -110,6 +119,7 @@ class Window extends Component {
     return self;
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     internal.push(out, "rect", self.x, self.y, self.w, self.h, self.background, "", 0);
     self.child.collect(out);
@@ -125,6 +135,7 @@ class Window extends Component {
     }
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (!internal.contains(self, x, y)) {
       return nil;
@@ -144,6 +155,7 @@ class Window extends Component {
     return self.child.hitTest(x, y);
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     var changed = false;
     if (self.menuBar != nil) {
@@ -183,6 +195,7 @@ class Window extends Component {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     var changed = false;
     if (self.menuBar != nil) {
@@ -222,6 +235,7 @@ class Window extends Component {
     return changed;
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     var changed = false;
     if (self.menuBar != nil && self.menuBar.clearPressed()) {

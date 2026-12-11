@@ -106,9 +106,17 @@ jobs:
             -c "CREATE DATABASE oskel OWNER oskel;"
           echo "OSKEL_TEST_POSTGRES_URL=postgres://oskel:oskel@127.0.0.1:5432/oskel" >> "$GITHUB_ENV"
         elif [ "$RUNNER_OS" = "macOS" ]; then
-          brew install postgresql@17
-          brew services start postgresql@17
-          PG_BIN="$(brew --prefix postgresql@17)/bin"
+          # Prefer the formula the image already has: a transient Homebrew
+          # download must not turn the job red before the tests run.
+          PG_FORMULA="$(brew list --formula 2>/dev/null \
+            | grep -E '^postgresql(@[0-9]+)?$' | tail -1)"
+          if [ -z "$PG_FORMULA" ]; then
+            brew install postgresql@17
+            PG_FORMULA=postgresql@17
+          fi
+          brew services start "$PG_FORMULA"
+          PG_PREFIX="$(brew --prefix "$PG_FORMULA")"
+          PG_BIN="$PG_PREFIX/bin"
           for _ in $(seq 1 30); do
             if "$PG_BIN/pg_isready" -h 127.0.0.1 -p 5432 >/dev/null 2>&1; then
               break
@@ -117,10 +125,14 @@ jobs:
           done
           "$PG_BIN/createdb" -h 127.0.0.1 oskel || true
           echo "OSKEL_TEST_POSTGRES_URL=postgres://$(whoami)@127.0.0.1:5432/oskel" >> "$GITHUB_ENV"
-          echo "PostgreSQL_ROOT=$(brew --prefix postgresql@17)" >> "$GITHUB_ENV"
-          echo "DYLD_LIBRARY_PATH=$(brew --prefix postgresql@17)/lib" >> "$GITHUB_ENV"
+          echo "PostgreSQL_ROOT=$PG_PREFIX" >> "$GITHUB_ENV"
+          echo "DYLD_LIBRARY_PATH=$PG_PREFIX/lib" >> "$GITHUB_ENV"
         else
-          choco install postgresql --params '/Password:oskel' -y --no-progress
+          # The `postgresql` meta package forwards `/Password` to its versioned
+          # dependency only with `--params-global`; without it the dependency
+          # generates a random one. The log fallback covers an older Chocolatey.
+          choco install postgresql --params '/Password:oskel' --params-global -y --no-progress \
+            || choco install postgresql --params '/Password:oskel' -y --no-progress
           PG_ROOT="$(ls -d '/c/Program Files/PostgreSQL/'* | tail -1)"
           PG_BIN="$PG_ROOT/bin"
           for _ in $(seq 1 60); do
@@ -129,9 +141,19 @@ jobs:
             fi
             sleep 2
           done
-          PGPASSWORD=oskel "$PG_BIN/createdb" -h 127.0.0.1 -U postgres oskel || true
-          echo "OSKEL_TEST_POSTGRES_URL=postgres://postgres:oskel@127.0.0.1:5432/oskel" >> "$GITHUB_ENV"
+          PG_PASSWORD=oskel
+          if ! PGPASSWORD="$PG_PASSWORD" "$PG_BIN/createdb" -h 127.0.0.1 -U postgres oskel; then
+            GENERATED="$(grep -oE 'Generated password: [a-f0-9]+' \
+              /c/ProgramData/chocolatey/logs/chocolatey.log 2>/dev/null \
+              | tail -1 | awk '{print $3}')"
+            if [ -n "$GENERATED" ]; then
+              PG_PASSWORD="$GENERATED"
+              PGPASSWORD="$PG_PASSWORD" "$PG_BIN/createdb" -h 127.0.0.1 -U postgres oskel || true
+            fi
+          fi
+          echo "OSKEL_TEST_POSTGRES_URL=postgres://postgres:${PG_PASSWORD}@127.0.0.1:5432/oskel" >> "$GITHUB_ENV"
           echo "PostgreSQL_ROOT=$(cygpath -w "$PG_ROOT")" >> "$GITHUB_ENV"
+          echo "$(cygpath -w "$PG_BIN")" >> "$GITHUB_PATH"
         fi
 
     - name: Configure CMake

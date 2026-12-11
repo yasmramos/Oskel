@@ -1,7 +1,10 @@
 #include "native/arm64_lower.h"
 
 #include <cstdint>
+#include <cstring>
 #include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "native/arm64.h"
@@ -12,7 +15,17 @@ namespace arm64 {
 namespace {
 
 constexpr int kRegFileBase = 19;  // x19 holds the register-file base
+constexpr int kGlobalsBase = 22;  // x22 holds the globals-table base
 constexpr int kMaxFileRegisters = 2047;  // 16 * (n - 1) + 8 fits a scaled uoff
+
+constexpr std::uint64_t kTagNil = static_cast<std::uint64_t>(AotTag::Nil);
+constexpr std::uint64_t kTagBool = static_cast<std::uint64_t>(AotTag::Bool);
+constexpr std::uint64_t kTagInt = static_cast<std::uint64_t>(AotTag::Int);
+constexpr std::uint64_t kTagFloat = static_cast<std::uint64_t>(AotTag::Float);
+constexpr std::uint64_t kTagDouble = static_cast<std::uint64_t>(AotTag::Double);
+constexpr std::uint64_t kTagStr = static_cast<std::uint64_t>(AotTag::Str);
+constexpr std::uint64_t kTagFunc = static_cast<std::uint64_t>(AotTag::Func);
+constexpr std::uint64_t kTagUnset = static_cast<std::uint64_t>(AotTag::Unset);
 
 // `add`/`sub` on sp by an arbitrary amount, split when the 12-bit immediate is
 // too small.
@@ -28,58 +41,572 @@ void adjustStack(Encoder& e, std::uint32_t amount, bool add) {
   }
 }
 
-}  // namespace
+// `rd = rn + value` for any 32-bit value, split across the shifted immediate.
+void addConstant(Encoder& e, int rd, int rn, std::uint32_t value) {
+  const std::uint32_t high = value >> 12;
+  const std::uint32_t low = value & 0xFFFu;
+  if (high != 0) e.addImm(rd, rn, high, true);
+  if (low != 0) e.addImm(rd, high != 0 ? rd : rn, low);
+  if (high == 0 && low == 0) e.addImm(rd, rn, 0);
+}
 
-std::vector<std::uint8_t> lowerArm64Chunk(const Bytecode& proto) {
+// A blob of bytes emitted after the code: a string constant (with its
+// `AotString` header) or a message.
+struct Blob {
+  Encoder::Label label;
+  std::string bytes;
+};
+
+struct Message {
+  Encoder::Label label;
+  std::string text;
+};
+
+// The runtime helpers a lowered program calls. Every label is bound by
+// `lowerArm64Program`; `lowerArm64Chunk` leaves `Plan::rt` null and rejects the
+// opcodes that need one.
+struct Runtime {
+  Encoder::Label write;
+  Encoder::Label exit;
+  Encoder::Label fail;
+  Encoder::Label call;
+  Encoder::Label add;
+  Encoder::Label sub;
+  Encoder::Label mul;
+  Encoder::Label div;
+  Encoder::Label mod;
+  Encoder::Label eq;
+  Encoder::Label neq;
+  Encoder::Label lt;
+  Encoder::Label lte;
+  Encoder::Label gt;
+  Encoder::Label gte;
+  Encoder::Label neg;
+  Encoder::Label notOp;
+  Encoder::Label bnot;
+  Encoder::Label printBody;
+  Message notCallable;
+  Message badArith;
+  Message divZero;
+  Message undefinedVar;
+  Message printBad;
+};
+
+struct Plan {
+  const Runtime* rt = nullptr;
+  const std::unordered_map<std::string, int>* globals = nullptr;
+  std::vector<Encoder::Label>* stringLabels = nullptr;
+  std::vector<Blob>* blobs = nullptr;
+};
+
+struct GlobalPlan {
+  std::unordered_map<std::string, int> slot;
+  int count = 0;
+  int printSlot = -1;
+};
+
+const std::string& nameOf(const Bytecode& proto, int index) {
+  const Value& name = proto.constants.at(static_cast<std::size_t>(index));
+  if (!name.isStr()) {
+    throw LoweringError("arm64: global name is not a string constant");
+  }
+  return name.asStr();
+}
+
+Message addMessage(Encoder& e, std::vector<Blob>& blobs, std::string text) {
+  Message message;
+  message.label = e.newLabel();
+  message.text = std::move(text);
+  blobs.push_back(Blob{message.label, message.text});
+  return message;
+}
+
+Encoder::Label addString(Encoder& e, std::vector<Blob>& blobs, const std::string& text) {
+  Blob blob;
+  blob.label = e.newLabel();
+  blob.bytes.assign(8, '\0');
+  const std::uint64_t length = text.size();
+  for (int i = 0; i < 8; ++i) {
+    blob.bytes[static_cast<std::size_t>(i)] = static_cast<char>((length >> (8 * i)) & 0xFFu);
+  }
+  blob.bytes += text;
+  blobs.push_back(std::move(blob));
+  return blobs.back().label;
+}
+
+void emitBlobs(Encoder& e, const std::vector<Blob>& blobs) {
+  for (const Blob& blob : blobs) {
+    e.align(8);
+    e.bind(blob.label);
+    e.rawBytes(blob.bytes);
+  }
+}
+
+void emitStore(Encoder& e, int reg, int tagReg, int payloadReg) {
+  e.strUoff(tagReg, kRegFileBase, static_cast<std::uint32_t>(16 * reg));
+  e.strUoff(payloadReg, kRegFileBase, static_cast<std::uint32_t>(16 * reg + 8));
+}
+
+// `adr x0, message; mov x1, len; b fail` -- a tail call, so the helper never
+// returns and the stack is left for `exit` to discard.
+void emitFailCall(Encoder& e, Encoder::Label fail, const Message& message) {
+  e.adr(0, message.label);
+  e.movImm64(1, message.text.size());
+  e.b(fail);
+}
+
+void addOp(Encoder& e) { e.addReg(1, 1, 3); }
+void subOp(Encoder& e) { e.subReg(1, 1, 3); }
+void mulOp(Encoder& e) { e.mul(1, 1, 3); }
+
+void emitIntBinary(Encoder& e, Encoder::Label label, const Runtime& rt, const Message& message,
+                   void (*op)(Encoder&)) {
+  Encoder::Label bad = e.newLabel();
+  e.bind(label);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, bad);
+  e.cmpImm(2, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, bad);
+  op(e);
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.ret();
+  e.bind(bad);
+  emitFailCall(e, rt.fail, message);
+}
+
+void emitDiv(Encoder& e, const Runtime& rt) {
+  Encoder::Label bad = e.newLabel();
+  Encoder::Label zero = e.newLabel();
+  e.bind(rt.div);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, bad);
+  e.cmpImm(2, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, bad);
+  e.cbz(3, zero);
+  e.sdiv(1, 1, 3);
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.ret();
+  e.bind(bad);
+  emitFailCall(e, rt.fail, rt.badArith);
+  e.bind(zero);
+  emitFailCall(e, rt.fail, rt.divZero);
+}
+
+void emitMod(Encoder& e, const Runtime& rt) {
+  Encoder::Label bad = e.newLabel();
+  Encoder::Label zero = e.newLabel();
+  e.bind(rt.mod);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, bad);
+  e.cmpImm(2, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, bad);
+  e.cbz(3, zero);
+  e.sdiv(4, 1, 3);
+  e.msub(1, 4, 3, 1);
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.ret();
+  e.bind(bad);
+  emitFailCall(e, rt.fail, rt.badArith);
+  e.bind(zero);
+  emitFailCall(e, rt.fail, rt.divZero);
+}
+
+void emitCompare(Encoder& e, Encoder::Label label, const Runtime& rt, const Message& message,
+                 Encoder::Cond cond) {
+  Encoder::Label bad = e.newLabel();
+  e.bind(label);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, bad);
+  e.cmpImm(2, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, bad);
+  e.cmpReg(1, 3);
+  e.cset(1, cond);
+  e.movz(0, static_cast<std::uint16_t>(kTagBool));
+  e.ret();
+  e.bind(bad);
+  emitFailCall(e, rt.fail, message);
+}
+
+// Equality is total over `int`, `bool` and `nil`; every other pair is the
+// runtime error the VM raises.
+void emitEquality(Encoder& e, Encoder::Label label, const Runtime& rt, const Message& message,
+                  Encoder::Cond cond, std::uint64_t nilResult) {
+  Encoder::Label notInt = e.newLabel();
+  Encoder::Label boolCase = e.newLabel();
+  Encoder::Label bad = e.newLabel();
+  e.bind(label);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, notInt);
+  e.cmpImm(2, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, bad);
+  e.cmpReg(1, 3);
+  e.cset(1, cond);
+  e.movz(0, static_cast<std::uint16_t>(kTagBool));
+  e.ret();
+  e.bind(notInt);
+  e.cmpReg(0, 2);
+  e.bCond(Encoder::Ne, bad);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagBool));
+  e.bCond(Encoder::Eq, boolCase);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagNil));
+  e.bCond(Encoder::Ne, bad);
+  e.movImm64(1, nilResult);
+  e.movz(0, static_cast<std::uint16_t>(kTagBool));
+  e.ret();
+  e.bind(boolCase);
+  e.cmpReg(1, 3);
+  e.cset(1, cond);
+  e.movz(0, static_cast<std::uint16_t>(kTagBool));
+  e.ret();
+  e.bind(bad);
+  emitFailCall(e, rt.fail, message);
+}
+
+void emitNeg(Encoder& e, const Runtime& rt) {
+  Encoder::Label bad = e.newLabel();
+  e.bind(rt.neg);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, bad);
+  e.neg(1, 1);
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.ret();
+  e.bind(bad);
+  emitFailCall(e, rt.fail, rt.badArith);
+}
+
+void emitNot(Encoder& e, const Runtime& rt) {
+  Encoder::Label notBool = e.newLabel();
+  Encoder::Label falseCase = e.newLabel();
+  e.bind(rt.notOp);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagBool));
+  e.bCond(Encoder::Ne, notBool);
+  e.cmpImm(1, 0);
+  e.cset(1, Encoder::Eq);
+  e.movz(0, static_cast<std::uint16_t>(kTagBool));
+  e.ret();
+  e.bind(notBool);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagNil));
+  e.bCond(Encoder::Ne, falseCase);
+  e.movz(1, 1);
+  e.movz(0, static_cast<std::uint16_t>(kTagBool));
+  e.ret();
+  e.bind(falseCase);
+  e.movz(1, 0);
+  e.movz(0, static_cast<std::uint16_t>(kTagBool));
+  e.ret();
+}
+
+void emitBnot(Encoder& e, const Runtime& rt) {
+  Encoder::Label bad = e.newLabel();
+  e.bind(rt.bnot);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, bad);
+  e.mvn(1, 1);
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.ret();
+  e.bind(bad);
+  emitFailCall(e, rt.fail, rt.badArith);
+}
+
+// `AotValue oskel_call(AotValue callee, long argc, AotValue* args)` with the
+// tag in x0, the closure in x1, the count in x2 and the window in x3. A
+// function is entered with the lowering's own convention `(args, argc, self)`.
+void emitCall(Encoder& e, const Runtime& rt) {
+  Encoder::Label bad = e.newLabel();
+  e.bind(rt.call);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagFunc));
+  e.bCond(Encoder::Ne, bad);
+  e.movReg(9, 1);       // closure
+  e.ldrUoff(10, 9, 0);  // code
+  e.movReg(0, 3);       // args
+  e.movReg(1, 2);       // argc
+  e.movReg(2, 9);       // self
+  e.blr(10);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  e.bind(bad);
+  e.ldpPost(29, 30, 31, 2);
+  emitFailCall(e, rt.fail, rt.notCallable);
+}
+
+// `print` over the scalar values the lowering supports: `str`, `int`, `bool`
+// and `nil`. Arguments are separated by a space and the line ends with `\n`,
+// exactly like the VM's builtin.
+void emitPrint(Encoder& e, const Runtime& rt, const Message& space, const Message& newline,
+               const Message& trueText, const Message& falseText, const Message& nilText) {
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  Encoder::Label noSpace = e.newLabel();
+  Encoder::Label printStr = e.newLabel();
+  Encoder::Label printInt = e.newLabel();
+  Encoder::Label printBool = e.newLabel();
+  Encoder::Label printNil = e.newLabel();
+  Encoder::Label printFalse = e.newLabel();
+  Encoder::Label printLiteral = e.newLabel();
+  Encoder::Label printBad = e.newLabel();
+  Encoder::Label next = e.newLabel();
+  Encoder::Label positive = e.newLabel();
+  Encoder::Label digits = e.newLabel();
+  Encoder::Label digitLoop = e.newLabel();
+  Encoder::Label noSign = e.newLabel();
+
+  e.bind(rt.printBody);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.subImm(31, 31, 64);  // the decimal buffer
+  e.movReg(19, 0);       // args
+  e.movReg(20, 1);       // argc
+  e.movz(21, 0);         // index
+
+  e.bind(loop);
+  e.cmpReg(21, 20);
+  e.bCond(Encoder::Ge, done);
+  e.cbz(21, noSpace);
+  e.movz(0, 1);
+  e.adr(1, space.label);
+  e.movImm64(2, space.text.size());
+  e.bl(rt.write);
+  e.bind(noSpace);
+  e.lslImm(9, 21, 4);
+  e.addReg(9, 19, 9);
+  e.ldrUoff(0, 9, 0);
+  e.ldrUoff(1, 9, 8);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagStr));
+  e.bCond(Encoder::Eq, printStr);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Eq, printInt);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagBool));
+  e.bCond(Encoder::Eq, printBool);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagNil));
+  e.bCond(Encoder::Eq, printNil);
+  e.b(printBad);
+  e.bind(next);
+  e.addImm(21, 21, 1);
+  e.b(loop);
+
+  e.bind(done);
+  e.movz(0, 1);
+  e.adr(1, newline.label);
+  e.movImm64(2, newline.text.size());
+  e.bl(rt.write);
+  e.movz(0, 0);
+  e.movz(1, 0);
+  e.addImm(31, 31, 64);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+
+  e.bind(printStr);
+  e.movReg(9, 1);
+  e.ldrUoff(2, 9, 0);  // length
+  e.addImm(1, 9, 8);   // bytes
+  e.movz(0, 1);
+  e.bl(rt.write);
+  e.b(next);
+
+  e.bind(printInt);
+  e.addImm(10, 31, 64);  // end of the buffer
+  e.movReg(11, 10);      // cursor
+  e.movReg(12, 1);       // value
+  e.cmpImm(12, 0);
+  e.bCond(Encoder::Ge, positive);
+  e.movz(13, 1);
+  e.neg(12, 12);
+  e.b(digits);
+  e.bind(positive);
+  e.movz(13, 0);
+  e.bind(digits);
+  e.movz(14, 10);
+  e.bind(digitLoop);
+  e.udiv(15, 12, 14);
+  e.msub(16, 15, 14, 12);
+  e.addImm(16, 16, 48);
+  e.subImm(11, 11, 1);
+  e.strb(16, 11, 0);
+  e.movReg(12, 15);
+  e.cbnz(12, digitLoop);
+  e.cbz(13, noSign);
+  e.subImm(11, 11, 1);
+  e.movz(16, 45);  // '-'
+  e.strb(16, 11, 0);
+  e.bind(noSign);
+  e.movReg(1, 11);
+  e.subReg(2, 10, 11);
+  e.movz(0, 1);
+  e.bl(rt.write);
+  e.b(next);
+
+  e.bind(printBool);
+  e.cbz(1, printFalse);
+  e.adr(1, trueText.label);
+  e.movImm64(2, trueText.text.size());
+  e.b(printLiteral);
+  e.bind(printFalse);
+  e.adr(1, falseText.label);
+  e.movImm64(2, falseText.text.size());
+  e.bind(printLiteral);
+  e.movz(0, 1);
+  e.bl(rt.write);
+  e.b(next);
+
+  e.bind(printNil);
+  e.adr(1, nilText.label);
+  e.movImm64(2, nilText.text.size());
+  e.movz(0, 1);
+  e.bl(rt.write);
+  e.b(next);
+
+  e.bind(printBad);
+  emitFailCall(e, rt.fail, rt.printBad);
+}
+
+std::size_t emitWrite(Encoder& e, Encoder::Label label) {
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  const std::size_t call = e.blExternal();
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  return call;
+}
+
+std::size_t emitExit(Encoder& e, Encoder::Label label) {
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  const std::size_t call = e.blExternal();
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  return call;
+}
+
+void emitFail(Encoder& e, const Runtime& rt) {
+  e.bind(rt.fail);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.movReg(2, 1);
+  e.movReg(1, 0);
+  e.movz(0, 2);  // stderr
+  e.bl(rt.write);
+  e.movz(0, 70);
+  e.bl(rt.exit);
+  e.ret();
+}
+
+void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan) {
   if (proto.numRegisters > kMaxFileRegisters) {
     throw LoweringError("arm64: " + std::to_string(proto.numRegisters) +
                         " registers exceed the register-file addressing range");
   }
   const std::uint32_t fileBytes =
       static_cast<std::uint32_t>(16 * proto.numRegisters);
-  const bool hasFile = proto.numRegisters > 0;
+  int localCount = 0;
+  for (const Instruction& ins : proto.code) {
+    if (ins.op == OpCode::DECLLOCAL || ins.op == OpCode::SETLOCAL || ins.op == OpCode::GETLOCAL) {
+      if (ins.b < 0) throw LoweringError("arm64: negative local index");
+      if (ins.b + 1 > localCount) localCount = ins.b + 1;
+    }
+  }
+  if (localCount > kMaxFileRegisters + 1) {
+    throw LoweringError("arm64: too many locals for the frame");
+  }
+  const std::uint32_t localsBytes = static_cast<std::uint32_t>(16 * localCount);
+  const std::uint32_t frameBytes = fileBytes + localsBytes;
+  const bool needsFrame = frameBytes > 0;
 
-  Encoder e;
   e.stpPre(29, 30, 31, -2);  // stp x29, x30, [sp, #-16]!
   e.addImm(29, 31, 0);       // mov x29, sp
-  if (hasFile) {
-    e.stpPre(19, 20, 31, -2);          // stp x19, x20, [sp, #-16]!
-    adjustStack(e, fileBytes, false);  // sub sp, sp, #fileBytes
-    e.addImm(kRegFileBase, 31, 0);     // mov x19, sp
+  if (needsFrame) {
+    e.stpPre(19, 20, 31, -2);           // stp x19, x20, [sp, #-16]!
+    adjustStack(e, frameBytes, false);  // sub sp, sp, #frameBytes
+    e.addImm(kRegFileBase, 31, 0);      // mov x19, sp
+    if (localsBytes > 0) {
+      addConstant(e, 20, kRegFileBase, fileBytes);  // x20 = x19 + fileBytes
+      for (int i = 0; i < localCount; ++i) {
+        e.movImm64(10, kTagUnset);
+        e.strUoff(10, 20, static_cast<std::uint32_t>(16 * i));
+        e.movz(10, 0);
+        e.strUoff(10, 20, static_cast<std::uint32_t>(16 * i + 8));
+      }
+    }
   }
 
   const auto emitReturn = [&]() {
     e.movz(0, 0);  // the program's exit status is 0
-    if (hasFile) {
-      adjustStack(e, fileBytes, true);  // add sp, sp, #fileBytes
-      e.ldpPost(19, 20, 31, 2);         // ldp x19, x20, [sp], #16
+    if (needsFrame) {
+      adjustStack(e, frameBytes, true);  // add sp, sp, #frameBytes
+      e.ldpPost(19, 20, 31, 2);          // ldp x19, x20, [sp], #16
     }
     e.ldpPost(29, 30, 31, 2);  // ldp x29, x30, [sp], #16
     e.ret();
   };
 
-  for (const Instruction& ins : proto.code) {
+  std::vector<Encoder::Label> labels(proto.code.size());
+  for (const std::size_t index : jumpTargetIndices(proto)) {
+    if (index < labels.size()) labels[index] = e.newLabel();
+  }
+
+  const auto requireRuntime = [&]() -> const Runtime& {
+    if (plan.rt == nullptr) {
+      throw LoweringError("arm64: this opcode needs the program runtime");
+    }
+    return *plan.rt;
+  };
+  const auto targetOf = [&](int index) -> Encoder::Label {
+    if (index < 0 || static_cast<std::size_t>(index) >= labels.size() ||
+        labels[static_cast<std::size_t>(index)].id < 0) {
+      throw LoweringError("arm64: jump target is not a lowered instruction");
+    }
+    return labels[static_cast<std::size_t>(index)];
+  };
+
+  for (std::size_t i = 0; i < proto.code.size(); ++i) {
+    if (labels[i].id >= 0) e.bind(labels[i]);
+    const Instruction& ins = proto.code[i];
     switch (ins.op) {
       case OpCode::LOADK: {
         const Value& value = proto.constants.at(static_cast<std::size_t>(ins.b));
+        if (value.isStr()) {
+          if (plan.stringLabels == nullptr || plan.blobs == nullptr) {
+            throw LoweringError("arm64: string constants need a data section");
+          }
+          Encoder::Label& label = (*plan.stringLabels)[static_cast<std::size_t>(ins.b)];
+          if (label.id < 0) label = addString(e, *plan.blobs, value.asStr());
+          e.adr(0, label);
+          e.movz(1, static_cast<std::uint16_t>(kTagStr));
+          emitStore(e, ins.a, 1, 0);
+          break;
+        }
         std::uint64_t payload = 0;
-        AotTag tag = AotTag::Nil;
+        std::uint64_t tag = kTagNil;
         if (value.isNil()) {
-          tag = AotTag::Nil;
+          tag = kTagNil;
         } else if (value.isBool()) {
-          tag = AotTag::Bool;
+          tag = kTagBool;
           payload = value.asBool() ? 1 : 0;
         } else if (value.isInt()) {
-          tag = AotTag::Int;
+          tag = kTagInt;
           payload = static_cast<std::uint64_t>(value.asInt());
+        } else if (value.isDouble()) {
+          tag = kTagDouble;
+          const double number = value.asDouble();
+          std::memcpy(&payload, &number, sizeof(payload));
+        } else if (value.isFloat()) {
+          tag = kTagFloat;
+          const double number = static_cast<double>(value.asFloat());
+          std::memcpy(&payload, &number, sizeof(payload));
         } else {
           throw LoweringError(
               "arm64: LOADK of a non-scalar constant is not supported yet");
         }
         e.movImm64(0, payload);
-        e.movz(1, static_cast<std::uint16_t>(static_cast<std::uint64_t>(tag)));
-        e.strUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
-        e.strUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
+        e.movz(1, static_cast<std::uint16_t>(tag));
+        emitStore(e, ins.a, 1, 0);
         break;
       }
       case OpCode::MOVE:
@@ -88,11 +615,178 @@ std::vector<std::uint8_t> lowerArm64Chunk(const Bytecode& proto) {
         e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b + 8));
         e.strUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
         break;
+      case OpCode::ADD:
+      case OpCode::SUB:
+      case OpCode::MUL:
+      case OpCode::DIV:
+      case OpCode::MOD:
+      case OpCode::EQ:
+      case OpCode::NEQ:
+      case OpCode::LT:
+      case OpCode::LTE:
+      case OpCode::GT:
+      case OpCode::GTE: {
+        const Runtime& rt = requireRuntime();
+        Encoder::Label helper = rt.add;
+        switch (ins.op) {
+          case OpCode::ADD:
+            helper = rt.add;
+            break;
+          case OpCode::SUB:
+            helper = rt.sub;
+            break;
+          case OpCode::MUL:
+            helper = rt.mul;
+            break;
+          case OpCode::DIV:
+            helper = rt.div;
+            break;
+          case OpCode::MOD:
+            helper = rt.mod;
+            break;
+          case OpCode::EQ:
+            helper = rt.eq;
+            break;
+          case OpCode::NEQ:
+            helper = rt.neq;
+            break;
+          case OpCode::LT:
+            helper = rt.lt;
+            break;
+          case OpCode::LTE:
+            helper = rt.lte;
+            break;
+          case OpCode::GT:
+            helper = rt.gt;
+            break;
+          default:
+            helper = rt.gte;
+            break;
+        }
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b + 8));
+        e.ldrUoff(2, kRegFileBase, static_cast<std::uint32_t>(16 * ins.c));
+        e.ldrUoff(3, kRegFileBase, static_cast<std::uint32_t>(16 * ins.c + 8));
+        e.bl(helper);
+        emitStore(e, ins.a, 0, 1);
+        break;
+      }
+      case OpCode::UNOP: {
+        const Runtime& rt = requireRuntime();
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b + 8));
+        switch (static_cast<UnaryOp>(ins.c)) {
+          case UnaryOp::Negate:
+            e.bl(rt.neg);
+            break;
+          case UnaryOp::Not:
+            e.bl(rt.notOp);
+            break;
+          case UnaryOp::BitNot:
+            e.bl(rt.bnot);
+            break;
+          default:
+            throw LoweringError("arm64: unknown unary operator");
+        }
+        emitStore(e, ins.a, 0, 1);
+        break;
+      }
+      case OpCode::JMP:
+        e.b(targetOf(ins.jump));
+        break;
+      case OpCode::JMP_IF_FALSE:
+      case OpCode::JMP_IF_TRUE: {
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
+        Encoder::Label notBool = e.newLabel();
+        Encoder::Label after = e.newLabel();
+        const Encoder::Label target = targetOf(ins.jump);
+        e.cmpImm(0, static_cast<std::uint32_t>(kTagBool));
+        e.bCond(Encoder::Ne, notBool);
+        if (ins.op == OpCode::JMP_IF_FALSE) {
+          e.cbz(1, target);
+        } else {
+          e.cbnz(1, target);
+        }
+        e.b(after);
+        e.bind(notBool);
+        e.cmpImm(0, static_cast<std::uint32_t>(kTagNil));
+        e.bCond(ins.op == OpCode::JMP_IF_FALSE ? Encoder::Eq : Encoder::Ne, target);
+        e.bind(after);
+        break;
+      }
+      case OpCode::GETGLOBAL: {
+        const Runtime& rt = requireRuntime();
+        if (plan.globals == nullptr) {
+          throw LoweringError("arm64: GETGLOBAL needs the globals table");
+        }
+        const std::string& name = nameOf(proto, ins.b);
+        const auto it = plan.globals->find(name);
+        if (it == plan.globals->end()) {
+          throw LoweringError("arm64: undefined variable '" + name + "'");
+        }
+        const int slot = it->second;
+        e.ldrUoff(0, kGlobalsBase, static_cast<std::uint32_t>(16 * slot));
+        Encoder::Label ok = e.newLabel();
+        e.cmpImm(0, static_cast<std::uint32_t>(kTagUnset));
+        e.bCond(Encoder::Ne, ok);
+        emitFailCall(e, rt.fail, rt.undefinedVar);
+        e.bind(ok);
+        e.ldrUoff(1, kGlobalsBase, static_cast<std::uint32_t>(16 * slot + 8));
+        emitStore(e, ins.a, 0, 1);
+        break;
+      }
+      case OpCode::SETGLOBAL: {
+        requireRuntime();
+        if (plan.globals == nullptr) {
+          throw LoweringError("arm64: SETGLOBAL needs the globals table");
+        }
+        const std::string& name = nameOf(proto, ins.b);
+        const auto it = plan.globals->find(name);
+        if (it == plan.globals->end()) {
+          throw LoweringError("arm64: undefined variable '" + name + "'");
+        }
+        const int slot = it->second;
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
+        e.strUoff(0, kGlobalsBase, static_cast<std::uint32_t>(16 * slot));
+        e.strUoff(1, kGlobalsBase, static_cast<std::uint32_t>(16 * slot + 8));
+        break;
+      }
+      case OpCode::DECLLOCAL:
+      case OpCode::SETLOCAL:
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
+        e.strUoff(0, 20, static_cast<std::uint32_t>(16 * ins.b));
+        e.strUoff(1, 20, static_cast<std::uint32_t>(16 * ins.b + 8));
+        break;
+      case OpCode::GETLOCAL:
+        e.ldrUoff(0, 20, static_cast<std::uint32_t>(16 * ins.b));
+        e.ldrUoff(1, 20, static_cast<std::uint32_t>(16 * ins.b + 8));
+        emitStore(e, ins.a, 0, 1);
+        break;
+      case OpCode::CALL: {
+        const Runtime& rt = requireRuntime();
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
+        e.movImm64(2, static_cast<std::uint64_t>(ins.b));
+        e.movImm64(3, static_cast<std::uint64_t>(16 * (ins.a + 1)));
+        e.addReg(3, kRegFileBase, 3);
+        e.bl(rt.call);
+        emitStore(e, ins.a, 0, 1);
+        break;
+      }
+      case OpCode::ARENA_MARK:
+        e.movz(0, 0);
+        e.movz(1, static_cast<std::uint16_t>(kTagInt));
+        emitStore(e, ins.a, 1, 0);
+        break;
+      case OpCode::ARENA_RELEASE:
+        break;
       case OpCode::RETURN:
       case OpCode::HALT:
         emitReturn();
-        e.finalize();
-        return e.code();
+        return;
       default:
         throw LoweringError("arm64: opcode " +
                             std::to_string(static_cast<int>(ins.op)) +
@@ -100,6 +794,88 @@ std::vector<std::uint8_t> lowerArm64Chunk(const Bytecode& proto) {
     }
   }
   emitReturn();
+}
+
+GlobalPlan collectGlobals(const Bytecode& proto) {
+  GlobalPlan plan;
+  const auto slotFor = [&](const std::string& name) {
+    const auto it = plan.slot.find(name);
+    if (it != plan.slot.end()) return it->second;
+    const int slot = plan.count++;
+    plan.slot[name] = slot;
+    return slot;
+  };
+  for (const Instruction& ins : proto.code) {
+    if (ins.op == OpCode::GETGLOBAL && nameOf(proto, ins.b) == "print") {
+      plan.printSlot = slotFor("print");
+    }
+  }
+  for (const Instruction& ins : proto.code) {
+    if (ins.op == OpCode::SETGLOBAL) slotFor(nameOf(proto, ins.b));
+  }
+  for (const Instruction& ins : proto.code) {
+    if (ins.op != OpCode::GETGLOBAL) continue;
+    const std::string& name = nameOf(proto, ins.b);
+    if (plan.slot.find(name) == plan.slot.end()) {
+      throw LoweringError("arm64: undefined variable '" + name + "'");
+    }
+  }
+  if (plan.count > kMaxFileRegisters + 1) {
+    throw LoweringError("arm64: too many globals for the table");
+  }
+  return plan;
+}
+
+void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, const Runtime& rt) {
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  // x22 is callee-saved: a C caller (the libSystem entry point) owns it, so
+  // `main` restores it before it returns.
+  e.stpPre(22, 23, 31, -2);
+  std::uint32_t globalsFrame = 0;
+  if (globals.count > 0) {
+    const std::uint32_t globalsBytes = static_cast<std::uint32_t>(16 * globals.count);
+    globalsFrame = globalsBytes + 32;
+    adjustStack(e, globalsFrame, false);  // the table and the `print` closure
+    e.addImm(kGlobalsBase, 31, 0);        // mov x22, sp
+    for (int i = 0; i < globals.count; ++i) {
+      e.movImm64(10, kTagUnset);
+      e.strUoff(10, kGlobalsBase, static_cast<std::uint32_t>(16 * i));
+      e.movz(10, 0);
+      e.strUoff(10, kGlobalsBase, static_cast<std::uint32_t>(16 * i + 8));
+    }
+    if (globals.printSlot >= 0) {
+      addConstant(e, 9, kGlobalsBase, globalsBytes);  // the closure
+      e.adr(10, rt.printBody);
+      e.strUoff(10, 9, 0);
+      e.movz(10, 0);
+      e.strUoff(10, 9, 8);
+      e.strUoff(10, 9, 16);
+      e.strUoff(10, 9, 24);
+      e.movz(10, static_cast<std::uint16_t>(kTagFunc));
+      e.strUoff(10, kGlobalsBase, static_cast<std::uint32_t>(16 * globals.printSlot));
+      e.strUoff(9, kGlobalsBase, static_cast<std::uint32_t>(16 * globals.printSlot + 8));
+    }
+  }
+  e.bl(program);
+  e.movz(0, 0);
+  if (globalsFrame != 0) adjustStack(e, globalsFrame, true);
+  e.ldpPost(22, 23, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+}
+
+}  // namespace
+
+std::vector<std::uint8_t> lowerArm64Chunk(const Bytecode& proto) {
+  Encoder e;
+  std::vector<Blob> blobs;
+  std::vector<Encoder::Label> stringLabels(proto.constants.size());
+  Plan plan;
+  plan.stringLabels = &stringLabels;
+  plan.blobs = &blobs;
+  lowerBody(e, proto, plan);
+  emitBlobs(e, blobs);
   e.finalize();
   return e.code();
 }
@@ -107,6 +883,141 @@ std::vector<std::uint8_t> lowerArm64Chunk(const Bytecode& proto) {
 std::vector<std::uint8_t> lowerEmptyMain() {
   Bytecode proto;
   return lowerArm64Chunk(proto);
+}
+
+RuntimePrelude emitRuntimePrelude(const std::string& message) {
+  Encoder e;
+  const Encoder::Label writeHelper = e.newLabel();
+  const Encoder::Label exitHelper = e.newLabel();
+  const Encoder::Label messageLabel = e.newLabel();
+
+  // long oskel_write(long fd, const void* ptr, unsigned long len)
+  e.bind(writeHelper);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  const std::size_t writeCall = e.blExternal();
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+
+  // void oskel_exit(long code)
+  e.bind(exitHelper);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  const std::size_t exitCall = e.blExternal();
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+
+  // int main(void)
+  const std::size_t mainOffset = e.offset();
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.movz(0, 1);  // stdout
+  e.adr(1, messageLabel);
+  e.movImm64(2, message.size());
+  e.bl(writeHelper);
+  e.movz(0, 0);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+
+  e.bind(messageLabel);
+  e.rawBytes(message);
+  e.finalize();
+
+  RuntimePrelude prelude;
+  prelude.text = e.code();
+  prelude.externals = {
+      ExternalRef{writeCall, "write", true, RelocKind::Branch26},
+      ExternalRef{exitCall, "exit", true, RelocKind::Branch26},
+  };
+  prelude.exports = {ExportedSymbol{"main", mainOffset}};
+  return prelude;
+}
+
+Arm64Image lowerArm64Program(const Bytecode& proto) {
+  if (!proto.children.empty()) {
+    throw LoweringError("arm64: function protos are not lowered yet");
+  }
+  const GlobalPlan globals = collectGlobals(proto);
+
+  Encoder e;
+  Runtime rt;
+  rt.write = e.newLabel();
+  rt.exit = e.newLabel();
+  rt.fail = e.newLabel();
+  rt.call = e.newLabel();
+  rt.add = e.newLabel();
+  rt.sub = e.newLabel();
+  rt.mul = e.newLabel();
+  rt.div = e.newLabel();
+  rt.mod = e.newLabel();
+  rt.eq = e.newLabel();
+  rt.neq = e.newLabel();
+  rt.lt = e.newLabel();
+  rt.lte = e.newLabel();
+  rt.gt = e.newLabel();
+  rt.gte = e.newLabel();
+  rt.neg = e.newLabel();
+  rt.notOp = e.newLabel();
+  rt.bnot = e.newLabel();
+  rt.printBody = e.newLabel();
+
+  std::vector<Blob> blobs;
+  rt.notCallable = addMessage(e, blobs, "arm64: cannot call a value that is not a function");
+  rt.badArith = addMessage(e, blobs, "arm64: unsupported operand types");
+  rt.divZero = addMessage(e, blobs, "arm64: division by zero");
+  rt.undefinedVar = addMessage(e, blobs, "arm64: undefined variable");
+  rt.printBad = addMessage(e, blobs, "arm64: print cannot render this value yet");
+  const Message space = addMessage(e, blobs, " ");
+  const Message newline = addMessage(e, blobs, "\n");
+  const Message trueText = addMessage(e, blobs, "true");
+  const Message falseText = addMessage(e, blobs, "false");
+  const Message nilText = addMessage(e, blobs, "nil");
+
+  const std::size_t writeCall = emitWrite(e, rt.write);
+  const std::size_t exitCall = emitExit(e, rt.exit);
+  emitFail(e, rt);
+  emitIntBinary(e, rt.add, rt, rt.badArith, addOp);
+  emitIntBinary(e, rt.sub, rt, rt.badArith, subOp);
+  emitIntBinary(e, rt.mul, rt, rt.badArith, mulOp);
+  emitDiv(e, rt);
+  emitMod(e, rt);
+  emitEquality(e, rt.eq, rt, rt.badArith, Encoder::Eq, 1);
+  emitEquality(e, rt.neq, rt, rt.badArith, Encoder::Ne, 0);
+  emitCompare(e, rt.lt, rt, rt.badArith, Encoder::Lt);
+  emitCompare(e, rt.lte, rt, rt.badArith, Encoder::Le);
+  emitCompare(e, rt.gt, rt, rt.badArith, Encoder::Gt);
+  emitCompare(e, rt.gte, rt, rt.badArith, Encoder::Ge);
+  emitNeg(e, rt);
+  emitNot(e, rt);
+  emitBnot(e, rt);
+  emitCall(e, rt);
+  emitPrint(e, rt, space, newline, trueText, falseText, nilText);
+
+  const Encoder::Label program = e.newLabel();
+  e.bind(program);
+  std::vector<Encoder::Label> stringLabels(proto.constants.size());
+  Plan plan;
+  plan.rt = &rt;
+  plan.globals = &globals.slot;
+  plan.stringLabels = &stringLabels;
+  plan.blobs = &blobs;
+  lowerBody(e, proto, plan);
+
+  const std::size_t mainOffset = e.offset();
+  emitMain(e, globals, program, rt);
+
+  emitBlobs(e, blobs);
+  e.finalize();
+
+  Arm64Image image;
+  image.text = e.code();
+  image.mainOffset = mainOffset;
+  image.exports = {ExportedSymbol{"main", mainOffset}};
+  image.externals = {
+      ExternalRef{writeCall, "write", true, RelocKind::Branch26},
+      ExternalRef{exitCall, "exit", true, RelocKind::Branch26},
+  };
+  return image;
 }
 
 }  // namespace arm64

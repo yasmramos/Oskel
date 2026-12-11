@@ -1,0 +1,5 @@
+let x = 1 + 2;
+
+// RUN: %oskel fmt --check %s
+// EXIT: 0
+// CHECK-NOT: format_check.oskl

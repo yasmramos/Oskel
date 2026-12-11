@@ -363,8 +363,7 @@ void emitFunctionEpilogue(CodeGen& cg, std::int64_t markOffset = 0, int fileRegi
     cg.subRegImm32(X64Reg::Rcx, 1);
     cg.movToMem(kAotGlobalBase, 16LL * traceTopSlot + 8, X64Reg::Rcx);
   }
-  cg.movReg(X64Reg::Rsp, X64Reg::Rbp);
-  cg.pop(X64Reg::Rbp);
+  cg.leaveInsn();
   cg.retInsn();
 }
 
@@ -697,11 +696,24 @@ constexpr ValuePair kRightPair{X64Reg::Rdx, X64Reg::Rcx};
 // would have put it there go with it. The consumer then takes the constant as
 // an immediate instead of loading it and type-checking it, which is four
 // memory accesses and a `cmp` fewer for `x + 1`.
-struct IntOperand {
+struct FoldedOperand {
   bool folded = false;
   int reg = -1;  // the register the constant was defined in
-  std::int64_t value = 0;
+  AotTag tag = AotTag::Int;
+  std::int64_t value = 0;  // the payload: an int, 0/1, or a binary64 bit pattern
 };
+
+// Stores a folded constant into a register slot the way `LOADK` would, minus
+// the instruction that defined it: the tag and the payload go straight to the
+// callee-saved register when the value has one, and to the slot otherwise.
+void storeFoldedImmediate(CodeGen& cg, int index, AotTag tag, std::int64_t payload) {
+  cg.movImmToMem(kFileBase, slotOffset(index), static_cast<std::int64_t>(tag));
+  if (assignedOut(index) >= 0) {
+    cg.movImm(physRegOf(assignedOut(index)), payload);
+  } else {
+    cg.movImmToMem(kFileBase, slotOffset(index) + 8, payload);
+  }
+}
 
 // Moves a value from the pair it lives in to the pair a runtime helper expects.
 // The pairs used here never overlap the destination in a conflicting order, so
@@ -745,7 +757,8 @@ enum class IntArith { Add, Sub, Mul };
 
 void emitIntArith(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst, IntArith op,
                   std::int64_t selector, bool lhsInRegs, ValuePair lhsPair = kLeftPair,
-                  ValuePair rhsPair = kRightPair, IntOperand lhsImm = {}, IntOperand rhsImm = {}) {
+                  ValuePair rhsPair = kRightPair, FoldedOperand lhsImm = {},
+                  FoldedOperand rhsImm = {}) {
   CodeGen::Label slow = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
   if (!lhsInRegs && !lhsImm.folded) loadValue(cg, lhs, lhsPair.tag, lhsPair.payload);
@@ -815,8 +828,8 @@ void emitIntArith(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst,
 // pair (numbers of mixed type, strings, bools, the error) stays in the helper.
 void emitIntCompare(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst,
                     std::int64_t selector, Jcc cond, bool lhsInRegs, ValuePair lhsPair = kLeftPair,
-                    ValuePair rhsPair = kRightPair, IntOperand lhsImm = {},
-                    IntOperand rhsImm = {}) {
+                    ValuePair rhsPair = kRightPair, FoldedOperand lhsImm = {},
+                    FoldedOperand rhsImm = {}) {
   CodeGen::Label slow = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
   if (!lhsInRegs && !lhsImm.folded) loadValue(cg, lhs, lhsPair.tag, lhsPair.payload);
@@ -2081,6 +2094,13 @@ struct FrameInfo {
   int fileRegisters = 1;
   int fileLocals = 0;
   bool hasSelf = false;
+  // Whether this frame stores the closure it was entered with in the `self`
+  // slot. Only a proto with an upvalue table reads it: `GETUPVAL`/`SETUPVAL`
+  // walk the captured cells through it and a `CLOSURE` can only re-export an
+  // upvalue this frame has. An unbound method body reaches its receiver through
+  // the hidden local instead. The slot stays reserved either way (the frame has
+  // a fixed shape); a proto that cannot read it just does not write it.
+  bool writesSelf = false;
   // The root chunk's shared callback arena-state slot, or -1. A child proto
   // never runs the root epilogue, so it stays -1 there.
   int callbackStateSlot = -1;
@@ -3399,7 +3419,7 @@ ProtoSlots buildProtoSlots(const Bytecode& proto, const oskel::native::RegisterP
 
 struct FoldedConstants {
   std::vector<char> skip;           // the `LOADK`: emitted by nobody
-  std::vector<IntOperand> operand;  // the consumer's immediate, when folded
+  std::vector<FoldedOperand> operand;  // the consumer's immediate, when folded
 };
 
 // `blocked` names the instructions the fold must not touch: a concat chain
@@ -3411,7 +3431,7 @@ FoldedConstants foldedConstants(const Bytecode& proto, const oskel::native::Regi
   FoldedConstants out;
   const std::size_t count = proto.code.size();
   out.skip.assign(count, 0);
-  out.operand.assign(count, IntOperand{});
+  out.operand.assign(count, FoldedOperand{});
   if (count < 2) return out;
   std::unordered_map<std::uint64_t, std::size_t> lastOf;
   for (const oskel::native::ValueInterval& value : plan.values) {
@@ -3423,20 +3443,56 @@ FoldedConstants foldedConstants(const Bytecode& proto, const oskel::native::Regi
     if (load.op != OpCode::LOADK) continue;
     if (load.b < 0 || static_cast<std::size_t>(load.b) >= proto.constants.size()) continue;
     const Value& constant = proto.constants[static_cast<std::size_t>(load.b)];
-    if (!constant.isInt()) continue;
+    // A scalar constant can always be materialized as an immediate; a string
+    // keeps its `LOADK`, because its bytes are a label the definition emits.
+    if (!constant.isInt() && !constant.isBool() && !constant.isNil() && !constant.isFloat() &&
+        !constant.isDouble()) {
+      continue;
+    }
     // Another path may enter at either instruction, and the consumer has to be
     // the value's only reader for its slot to be dead.
     if (jumpTargets.count(k) != 0 || jumpTargets.count(k + 1) != 0) continue;
     if (blocked[k] != 0 || blocked[k + 1] != 0) continue;
     const Instruction& use = proto.code[k + 1];
     const bool arith = use.op == OpCode::ADD || use.op == OpCode::SUB || use.op == OpCode::MUL;
-    if (!arith && !isCompareOp(use.op)) continue;
-    if (use.b != load.a && use.c != load.a) continue;
+    bool consumer = false;
+    if (arith || isCompareOp(use.op)) {
+      // The inline fast path only knows `int`: a `double` operand goes through
+      // the helper either way, so folding it would save only the store.
+      if (!constant.isInt()) continue;
+      consumer = use.b == load.a || use.c == load.a;
+    } else if (use.op == OpCode::RETURN || use.op == OpCode::SETGLOBAL) {
+      consumer = use.a == load.a;
+    } else if (use.op == OpCode::SETTABLE) {
+      consumer = use.a == load.a;
+    } else if (use.op == OpCode::MOVE) {
+      consumer = use.b == load.a;
+    }
+    if (!consumer) continue;
     const auto last =
         lastOf.find((static_cast<std::uint64_t>(k) << 32) | static_cast<std::uint32_t>(load.a));
     if (last == lastOf.end() || last->second != k + 1) continue;
+    FoldedOperand operand;
+    operand.folded = true;
+    operand.reg = load.a;
+    if (constant.isInt()) {
+      operand.tag = AotTag::Int;
+      operand.value = constant.asInt();
+    } else if (constant.isBool()) {
+      operand.tag = AotTag::Bool;
+      operand.value = constant.asBool() ? 1 : 0;
+    } else if (constant.isNil()) {
+      operand.tag = AotTag::Nil;
+      operand.value = 0;
+    } else if (constant.isFloat()) {
+      operand.tag = AotTag::Float;
+      operand.value = static_cast<std::int64_t>(doubleBits(constant.asFloat()));
+    } else {
+      operand.tag = AotTag::Double;
+      operand.value = static_cast<std::int64_t>(doubleBits(constant.asDouble()));
+    }
     out.skip[k] = 1;
-    out.operand[k + 1] = IntOperand{true, load.a, constant.asInt()};
+    out.operand[k + 1] = operand;
   }
   return out;
 }
@@ -3882,8 +3938,8 @@ bool keepsCarryPair(const Bytecode& proto, std::size_t index,
 
 // The immediate a consumer takes for `reg`, when the `LOADK` that defined it was
 // folded away for this instruction.
-IntOperand foldedOperand(const IntOperand& folded, int reg) {
-  if (!folded.folded || folded.reg != reg) return IntOperand{};
+FoldedOperand foldedOperand(const FoldedOperand& folded, int reg) {
+  if (!folded.folded || folded.reg != reg) return FoldedOperand{};
   return folded;
 }
 
@@ -3907,7 +3963,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
                       const std::vector<const Bytecode*>& directCall,
                       const std::unordered_map<const Bytecode*, CodeGen::Label>& scalarEntry,
                       const std::vector<std::vector<SlotTy>>& types, int& carrySlot,
-                      const ProtoSlots& slots, const IntOperand& folded = IntOperand{}) {
+                      const ProtoSlots& slots, const FoldedOperand& folded = FoldedOperand{}) {
   const int fileRegisters = frame.fileRegisters;
   const int carried = isJumpTarget ? -1 : carrySlot;
   carrySlot = -1;
@@ -3947,8 +4003,12 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
     }
 
     case OpCode::MOVE:
-      loadValue(cg, instr.b, kTmpTag, kTmpPayload);
-      storeValue(cg, instr.a, kTmpTag, kTmpPayload);
+      if (const FoldedOperand value = foldedOperand(folded, instr.b); value.folded) {
+        storeFoldedImmediate(cg, instr.a, value.tag, value.value);
+      } else {
+        loadValue(cg, instr.b, kTmpTag, kTmpPayload);
+        storeValue(cg, instr.a, kTmpTag, kTmpPayload);
+      }
       break;
 
     case OpCode::ARENA_MARK:
@@ -4153,7 +4213,12 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       const std::string& name = proto.constants.at(static_cast<std::size_t>(instr.b)).asStr();
       const int slot = globals.slotOfName.at(name);
       const std::int64_t off = static_cast<std::int64_t>(slot) * 16;
-      loadValue(cg, instr.a, X64Reg::Rsi, X64Reg::Rdx);
+      if (const FoldedOperand value = foldedOperand(folded, instr.a); value.folded) {
+        cg.movImm(X64Reg::Rsi, static_cast<std::int64_t>(value.tag));
+        cg.movImm(X64Reg::Rdx, value.value);
+      } else {
+        loadValue(cg, instr.a, X64Reg::Rsi, X64Reg::Rdx);
+      }
       cg.movToMem(kAotGlobalBase, off, X64Reg::Rsi);
       cg.movToMem(kAotGlobalBase, off + 8, X64Reg::Rdx);
       break;
@@ -4347,7 +4412,12 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       // `HALT` (the REPL's last expression and a top-level `return` compile to
       // it), so publish R[a] and run the root epilogue instead of the function
       // one. The process entry discards the chunk result and exits 0.
-      loadValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
+      if (const FoldedOperand value = foldedOperand(folded, instr.a); value.folded) {
+        cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(value.tag));
+        cg.movImm(X64Reg::Rdx, value.value);
+      } else {
+        loadValue(cg, instr.a, X64Reg::Rax, X64Reg::Rdx);
+      }
       if (frame.sharedCacheSlot >= 0) {
         // The freshly built table is tagged and cached before it is returned,
         // so every later construction gets the same table. The unreachable
@@ -4420,7 +4490,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
           // it is a cell slot by construction).
           cg.movFromMem(X64Reg::Rcx, kFileBase, localSlotOffset(fileRegisters, capturedIndex));
         } else {
-          if (!frame.hasSelf) {
+          if (!frame.writesSelf) {
             throw LoweringError(
                 "lowering: CLOSURE re-exports an upvalue but the frame has no self");
           }
@@ -4528,7 +4598,12 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
       loadValue(cg, instr.b, X64Reg::Rdi, X64Reg::Rsi);
       if (instr.c >= 0) {
         loadValue(cg, instr.c, X64Reg::Rdx, X64Reg::Rcx);
-        loadValue(cg, instr.a, X64Reg::R8, X64Reg::R9);
+        if (const FoldedOperand value = foldedOperand(folded, instr.a); value.folded) {
+          cg.movImm(X64Reg::R8, static_cast<std::int64_t>(value.tag));
+          cg.movImm(X64Reg::R9, value.value);
+        } else {
+          loadValue(cg, instr.a, X64Reg::R8, X64Reg::R9);
+        }
         // PHASE 14.8: an in-range store into an array that already has the
         // capacity is written inline. The helper's job on this path is the
         // capacity check and the length bump -- two loads and a compare -- but
@@ -4576,7 +4651,12 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
         }
       } else {
         loadMemberName(cg, proto, instr.c, X64Reg::Rdx, X64Reg::Rcx, stringConstants);
-        loadValue(cg, instr.a, X64Reg::R8, X64Reg::R9);
+        if (const FoldedOperand value = foldedOperand(folded, instr.a); value.folded) {
+          cg.movImm(X64Reg::R8, static_cast<std::int64_t>(value.tag));
+          cg.movImm(X64Reg::R9, value.value);
+        } else {
+          loadValue(cg, instr.a, X64Reg::R8, X64Reg::R9);
+        }
         cg.callLabel(rt.memberSet);
       }
       break;
@@ -5737,6 +5817,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     frame.fileRegisters = fnRegisters;
     frame.fileLocals = fnLocals;
     frame.hasSelf = true;
+    frame.writesSelf = !fn.upvalues.empty() && unboundSelfSlot < 0;
     frame.arenaMark = arenaMark;
     frame.sourceLineSlot = sourceLineSlot;
     frame.sourceColSlot = sourceColSlot;
@@ -5798,7 +5879,9 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     // the locals. `GETUPVAL`/`SETUPVAL` and a nested `CLOSURE` read the captured
     // cells through it. `self` is the callee's payload, so it is never null for
     // a well-formed call.
-    cg.movToMem(kFileBase, selfSlotOffset(fnRegisters, fnLocals), X64Reg::Rdx);
+    if (frame.writesSelf) {
+      cg.movToMem(kFileBase, selfSlotOffset(fnRegisters, fnLocals), X64Reg::Rdx);
+    }
 
     // The compiler does not check a user function's arity -- the hosted engine
     // does at run time -- so the prologue checks `argc` (rsi) against the
@@ -6021,8 +6104,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     cg.xorReg(X64Reg::Rsi, X64Reg::Rsi);
     cg.callLabel(chunkEntry);
     cg.bind(ready);
-    cg.movReg(X64Reg::Rsp, X64Reg::Rbp);
-    cg.pop(X64Reg::Rbp);
+    cg.leaveInsn();
     cg.retInsn();
     unwind.push_back({initStart, cg.code().size(), 0, 4, false, {}, {}});
     cg.exportSymbol("oskel_module_init", initStart);
@@ -6044,8 +6126,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     }
     cg.callLabel(chunkEntry);
     cg.xorReg(X64Reg::Rax, X64Reg::Rax);
-    cg.movReg(X64Reg::Rsp, X64Reg::Rbp);
-    cg.pop(X64Reg::Rbp);
+    cg.leaveInsn();
     cg.retInsn();
     // The `main` wrapper has no `sub rsp`; its prologue is `push rbp; mov rbp, rsp`.
     unwind.push_back({mainStart, cg.code().size(), 0, 4, false, {}, {}});

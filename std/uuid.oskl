@@ -83,8 +83,8 @@ fn _formatBytes(bytes: array): string {
 
 // Parses a UUID without aborting. The result is `{ok, value, error}`, where
 // `value` is the array of 16 bytes on success.
-@MustUse
 /** Returns `{ok, value, error}` instead of raising on malformed text. */
+@MustUse
 fn tryParse(text: any): map {
   if (type(text) != "string") {
     return {ok: false, value: nil, error: "std.uuid.parse: expected a string"};
@@ -111,8 +111,8 @@ fn tryParse(text: any): map {
 
 // The 16 bytes of a UUID. A malformed value is a runtime error; use
 // `tryParse` or `isValid` to test without aborting.
-@MustUse
 /** Parses a UUID into its 16 bytes. */
+@MustUse
 fn parse(text: any): array {
   let result = tryParse(text);
   if (!result.ok) {
@@ -122,15 +122,15 @@ fn parse(text: any): array {
 }
 
 // True when `text` is a UUID in one of the accepted forms.
-@MustUse
 /** True when `text` is a UUID in the canonical form. */
+@MustUse
 fn isValid(text: any): bool {
   return tryParse(text).ok;
 }
 
 // The canonical lowercase text of `bytes` (an array of 16 bytes).
-@MustUse
 /** Formats 16 bytes as the canonical `8-4-4-4-12` text. */
+@MustUse
 fn format(bytes: array): string {
   if (!_bytes.isValid(bytes) || len(bytes) != 16) {
     panic("std.uuid.format: expected an array of 16 bytes");
@@ -140,22 +140,22 @@ fn format(bytes: array): string {
 
 // The canonical lowercase text of `text`, or a runtime error when it is not a
 // UUID. The result is the same for `ABCDEF...`, `{...}` and `urn:uuid:...`.
-@MustUse
 /** Returns the canonical lower-case text of a UUID. */
+@MustUse
 fn normalize(text: any): string {
   return _formatBytes(parse(text));
 }
 
 // The all-zero UUID.
-@MustUse
 /** Returns the all-zero UUID text. */
+@MustUse
 fn nilUuid(): string {
   return _NIL;
 }
 
 // True when `text` is the all-zero UUID.
-@MustUse
 /** True for the all-zero UUID. */
+@MustUse
 fn isNil(text: any): bool {
   let bytes = parse(text);
   for b in bytes {
@@ -167,16 +167,16 @@ fn isNil(text: any): bool {
 }
 
 // The version nibble (1..5) of a UUID.
-@MustUse
 /** Returns the version nibble of a UUID, or `0` for the nil UUID. */
+@MustUse
 fn version(text: any): int {
   let bytes = parse(text);
   return (bytes[6] >> 4) & 0x0F;
 }
 
 // The variant of a UUID: "ncs", "rfc4122", "microsoft" or "future".
-@MustUse
 /** Returns the variant name of a UUID (`rfc4122`, `ncs`, `microsoft`, `future`). */
+@MustUse
 fn variant(text: any): string {
   let b = parse(text)[8];
   if ((b & 0x80) == 0) {
@@ -192,8 +192,8 @@ fn variant(text: any): string {
 }
 
 // Compares two UUIDs by their bytes: -1, 0 or 1. Useful as a sort comparator.
-@MustUse
 /** Returns `-1`, `0` or `1` for the byte order of two UUIDs. */
+@MustUse
 fn compare(left: any, right: any): int {
   let a = parse(left);
   let b = parse(right);
@@ -212,8 +212,8 @@ fn compare(left: any, right: any): int {
 
 // A random (version 4) UUID. The stream follows `seed(n)`, so two engines that
 // seed the same value produce the same UUID.
-@MustUse
 /** Generates a random (version 4) UUID. */
+@MustUse
 fn v4(): string {
   let bytes = [];
   var i = 0;
@@ -241,8 +241,8 @@ fn _nameBytes(name: any): array {
 // A deterministic (version 5) UUID: the SHA-1 of the namespace bytes followed
 // by the name bytes, truncated to 16 bytes with the version and variant bits
 // set. `namespace` is any UUID string and `name` is a string or byte array.
-@MustUse
 /** Generates a name-based (version 5) UUID from a namespace and a name. */
+@MustUse
 fn v5(namespace: any, name: any): string {
   let ns = parse(namespace);
   let input = [];

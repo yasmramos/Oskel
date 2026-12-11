@@ -1,0 +1,8 @@
+class Counter {
+  value: int;
+  fn init() { self.value = 0; }
+  fn bump(by: int): int { self.value = self.value + by; return self.value; }
+}
+let c = Counter();
+print(c.bump(2));
+print(c.bump(3));

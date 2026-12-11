@@ -334,11 +334,13 @@ fn addSeconds(dt: any, count: int): DateTime {
   return fromEpoch(toEpoch(dt) + count, dt.offset);
 }
 
+/** Returns `dt` shifted by `count` minutes. */
 @MustUse
 fn addMinutes(dt: any, count: int): DateTime {
   return addSeconds(dt, count * _SECONDS_PER_MINUTE);
 }
 
+/** Returns `dt` shifted by `count` hours. */
 @MustUse
 fn addHours(dt: any, count: int): DateTime {
   return addSeconds(dt, count * _SECONDS_PER_HOUR);
@@ -362,6 +364,7 @@ fn secondsBetween(a: any, b: any): int {
 
 // Compares two values of the same kind (`Date` by day, `DateTime` by instant):
 // `-1`, `0` or `1`.
+/** Returns `-1`, `0` or `1` by instant order. */
 @MustUse
 fn compare(a: any, b: any): int {
   let x = a.hour == nil ? toDays(a) : toEpoch(a);
@@ -375,16 +378,19 @@ fn compare(a: any, b: any): int {
   return 0;
 }
 
+/** True when `a` is before `b`. */
 @MustUse
 fn isBefore(a: any, b: any): bool {
   return compare(a, b) < 0;
 }
 
+/** True when `a` is after `b`. */
 @MustUse
 fn isAfter(a: any, b: any): bool {
   return compare(a, b) > 0;
 }
 
+/** True when both instants fall on the same civil day. */
 @MustUse
 fn isSameDay(a: any, b: any): bool {
   return toDays(a) == toDays(b);

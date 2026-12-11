@@ -84,6 +84,7 @@ The language surface this reference documents is implemented on the development 
    - [7.6.1 `asm fn`](#761-asm-fn)
    - [7.7 `@MustUse`](#77-mustuse)
    - [7.7.1 `@Deprecated`](#771-deprecated)
+   - [7.7.2 `@Public`](#772-public)
    - [7.8 User-defined annotations](#78-user-defined-annotations)
 8. [Arrays](#8-arrays)
    - [8.1 Literals and indexes](#81-literals-and-indexes)
@@ -1111,32 +1112,56 @@ fn parse(s: string): int | error { ... }
 let recovered = parse(input) catch 0;    // int
 ```
 
-**Consuming a union.** A union constrains what may be *stored*, not how the
-value is *used*: annotations are erased, so after the assignment the value keeps
-its runtime type and there is no compile-time narrowing. The language has no
-`match` and no flow-sensitive narrowing — an `if (type(x) == "int")` branch
-does not make `x` an `int` for the checker. A union is therefore a
-documentation-and-assignment aid, not a closed sum type; consume the value with
-the ordinary dynamic checks:
+**Consuming a union.** The type checker narrows a union along the branches of
+an `if`, so an alternative can be used where a single type is required. Four
+checks prove an alternative, and the branch that proves it sees the narrowed
+type:
+
+- `type(x) == "T"` (or `"T" == type(x)`) narrows `x` to `T`; the `else` branch
+  gets the union with `T` removed (`int | string` becomes `string` there).
+- `type(x) != "T"` swaps the two branches.
+- `isError(x)` narrows `x` to `error`; `!isError(x)` and the `else` branch get
+  the union with `error` removed.
+- `x != nil` drops the `?` (`string?` becomes `string`); `x == nil` is the
+  complement.
+
+`&&` narrows both operands in the true branch and `||` both in the false one,
+and two checks on the same variable compose. A `then` branch that cannot fall
+through (`return`, `break`, `continue`, or an `if` with both branches closed)
+keeps its negation in force on the code after the `if`, which is the
+guard-clause idiom:
 
 ```oskel
-let r: int | error = parse(input);
-if (isError(r)) {
-  print("failed:", r.message);
-} else {
-  print(r + 1);          // still checked at run time, not narrowed by the compiler
+fn unwrap(result: int | error): int {
+  if (isError(result)) {
+    return -1;
+  }
+  return result + 1;          // result is an int here
 }
 
-let v: int | string = pick();
-if (type(v) == "string") {
-  print(v.upper());      // the call is a run-time dispatch, as for any `any`
+let value: int | string = pick();
+if (type(value) == "string") {
+  print(value.upper());       // value is a string here
+} else {
+  print(value + 1);           // ... and an int here
 }
 ```
 
+The narrowing is compile-time metadata, erased like every annotation: the value
+keeps its runtime type and the bytecode is identical with or without it. It is
+deliberately conservative. It applies to a **simple variable** (not a member or
+an index), only in the branch it proves (and after an `if` whose other branch
+cannot fall through), and only in the current function (a closure starts from
+the declared types). An assignment to the variable
+replaces the narrowed type with the assigned value's, while a compound or
+logical assignment (`+=`, `&&=`) drops it. A function call is not assumed to
+mutate a captured variable, so narrowing a variable a call can change is a
+hint, not a proof; check again after the call when it matters. There is still
+no `match` over the alternatives; use the checks above.
+
 Use a union when the two alternatives share the operations the caller performs;
-when the caller must branch on the alternative, model it as an `error` result
-(the `isError` pair above) or keep the alternatives in separate variables. A
-dedicated `match` with narrowing is tracked in `docs/BACKLOG.md` §3 item 18.
+when the caller must branch on the alternative, the checks above or an `error`
+result model it.
 
 ---
 
@@ -3074,12 +3099,52 @@ before the import statement because functions are hoisted.
 Like `@MustUse` and `@Test`, the name `Deprecated` is reserved and cannot be
 declared as an `@interface`.
 
-`@MustUse`, `@Deprecated` and `@Test` are built in. Other attributes are
-user-defined annotations (§7.8), and an attribute must precede a `fn`,
-`async fn`, `native fn`, `struct`, `class` or `enum` declaration. An unknown
-attribute is a compile error rather than being silently ignored, so a typo
-cannot drop a check. Attribute names are `PascalCase` (`@MustUse`), so they are
-never confused with the `camelCase` of ordinary identifiers.
+### 7.7.2 `@Public`
+
+A top-level binding whose name starts with `_` is private to its module (§18.2).
+`@Public` is the one way to export such a name:
+
+```oskel
+// lib.oskl
+@Public fn _answer(): int {
+  return 42;
+}
+
+@Public let _greeting: string = "hi";
+
+fn _hidden(): int {   // still private
+  return 7;
+}
+```
+
+An importing program reaches `_answer` and `_greeting` through a wildcard, a
+selective import or the module namespace, and `_hidden` stays unreachable:
+
+```oskel
+import { _answer, _greeting } from lib;
+
+print(_answer());     // 42
+print(_greeting);     // hi
+```
+
+`@Public` is compile-time metadata: it decides which names go into the module
+table, and the binding is otherwise ordinary. It applies to a top-level `fn`,
+`async fn`, `native fn`, `let`, `var` or `const`; writing it before a `struct`,
+`class`, `enum` or a nested declaration is a compile error, as is repeating it,
+giving it arguments or combining it with a user annotation. Like `@MustUse`,
+`@Deprecated` and `@Test`, the name `Public` is reserved and cannot be declared
+as an `@interface`.
+
+A name that does not start with `_` is exported without the attribute, so
+`@Public` on one changes nothing; it is the `_` names that need it.
+
+`@MustUse`, `@Deprecated`, `@Test` and `@Public` are built in. Other attributes
+are user-defined annotations (§7.8), and an attribute must precede a `fn`,
+`async fn`, `native fn`, `struct`, `class` or `enum` declaration (or a
+top-level `let`, `var` or `const`, for `@Public`). An unknown attribute is a
+compile error rather than being silently ignored, so a typo cannot drop a
+check. Attribute names are `PascalCase` (`@MustUse`), so they are never
+confused with the `camelCase` of ordinary identifiers.
 
 ---
 
@@ -3115,8 +3180,36 @@ A user annotation may precede a `fn`, `async fn`, `native fn`, `struct`,
 `class` or `enum` declaration, at the top level only. A use may appear before
 its `@interface` declaration, because the whole module is scanned first.
 
-The parser validates every use against the declaration: the annotation must
-exist, every argument must name a field, a field cannot be supplied twice, a
+An annotation declared in another module is importable, through the same four
+forms as any other module member (§18.1). A plain spelling binds the name the
+import makes visible; a qualified import binds it under the alias:
+
+```oskel
+// lib/routes.oskl
+@interface Route { path: string; level: int = 1; }
+
+// app.oskl
+import { Route } from lib.routes;   // @Route(path = "/a")
+import lib.routes.*;                // @Route(path = "/b")
+import lib.routes as routes;        // @routes.Route(path = "/c")
+```
+
+An imported annotation is validated against the declaration the provider wrote:
+its fields, its required fields and its defaults. A provider's private
+annotation (a name starting with `_`) is never exported. A declaration in this
+module owns its plain name, so `@Route` names the local one even when an import
+binds a `Route` too; use the qualified spelling to reach the imported one. Two
+imports that bind one plain name to declarations from different modules make the
+use **ambiguous**, and the parser reports it with the module names instead of
+picking one silently:
+
+```text
+error: ambiguous annotation '@Tag': declared by modules 'a' and 'b'; import one
+of them with an alias and qualify the use by its alias
+```
+
+The parser validates every use against the declaration (local or imported): the
+annotation must exist, every argument must name a field, a field cannot be supplied twice, a
 required field must be present, and every value (and every default) must be a
 compile-time constant assignable to the field's type. An enum member is
 accepted for an enum-typed field.
@@ -3124,8 +3217,27 @@ accepted for an enum-typed field.
 Both the declaration and its uses are **compile-time metadata**: they emit no
 bytecode, so the bytecode of a program is identical with and without them, and
 the VM and the AOT backend behave the same. Annotations are therefore not
-values and cannot be read at run time; they are the input a tool such as
-`oskelp` reads from the AST.
+values and cannot be read at run time.
+
+They are readable at **compile time** through a front-end query, so a processor
+can act on them without parsing Oskel again:
+
+```sh
+oskel --annotations-json app.oskl      # or the oskelc twin
+```
+
+The JSON carries every `@interface` this module declared, with each field's
+default folded to its constant value, and every use with the declaration it
+targets (`function`, `struct`, `class` or `enum`, plus the function modifiers)
+and each argument's folded value and position. A use of an imported annotation
+also names the module that declares it, so a processor reads that module's model
+for the fields. `docs/annotations.md` documents the schema. The query lowers nothing and writes no binary, so it cannot change
+what the program does.
+
+One limit is deliberate today: there is no `oskelp` step that runs a processor
+automatically, so a tool consumes the model itself. It does not change the
+metadata contract and can be lifted without the bytecode learning about
+annotations.
 
 `@Test` is a built-in annotation, like `@MustUse` and `@Deprecated`, and the
 name `Test` is reserved. It marks a top-level function with no parameters and a
@@ -5338,7 +5450,7 @@ with the pointer builtins, so no C struct crosses the FFI boundary. The
 `ai_canonname` comes before `ai_addr`. A name and a dotted quad both work;
 `std.net` stays the pure text module and does no DNS.
 
-`tests/71_net_sockets.oskl` drives a loopback server and client in one process
+`tests/131_net_sockets.oskl` drives a loopback server and client in one process
 on the VM and as a hosted AOT binary; no external network or thread is needed.
 `connect` completes against the listen backlog before `accept`, so the fixture
 is deterministic. It also resolves `localhost`, a dotted quad and an invalid
@@ -5391,7 +5503,7 @@ async fn main(): void {
 main();
 ```
 
-`tests/72_net_async.oskl` waits on an idle socket until the timeout, then a
+`tests/134_net_async.oskl` waits on an idle socket until the timeout, then a
 spawned sender writes the reply in two pieces while `recvExact` awaits each
 piece, and finally checks EOF. It runs on the VM and as a hosted AOT binary on
 all three platforms; freestanding and WebAssembly are refused by name.
@@ -5595,8 +5707,8 @@ implemented, so this speaks `http://`, not `https://`.
 The building blocks exist because `request` and `get` block until the peer
 answers: a single-threaded program that plays both ends of a loopback connection
 uses `open`/`sendRequest`/`readResponse` directly and interleaves the server
-side, which is what `tests/72_http_client.oskl` does. The composed path is
-covered by `tests/72_http_client_roundtrip.oskl`, with the server in a
+side, which is what `tests/132_http_client.oskl` does. The composed path is
+covered by `tests/133_http_client_roundtrip.oskl`, with the server in a
 `std.thread` worker.
 
 ### 12.32 Regular expressions
@@ -6827,6 +6939,10 @@ fn _helper() {   // private: not exported
   return 1;
 }
 ```
+
+`@Public` (§7.7.2) is the exception: a `_`-prefixed top-level name that carries
+it is exported under its own name, so a module can keep the leading underscore
+as a naming convention and still publish the binding.
 
 A module's own top-level bindings are **local to the module frame**: importing a module never injects its internals into the importing program's globals. Only the names you import become visible.
 

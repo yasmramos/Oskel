@@ -19,6 +19,7 @@
 //   statusText(200)  -> "OK"
 //   statusText(404)  -> "Not Found"
 //   statusText(999)  -> panic
+/** Returns the reason phrase for `code`, or `"Unknown"`. */
 @MustUse
 fn statusText(code: int): string {
   if (type(code) != "int" || code < 100 || code > 599) {
@@ -92,36 +93,42 @@ fn statusText(code: int): string {
 }
 
 // True for a code in 100..599, the range a status line can carry.
+/** True when `code` is a known status code. */
 @MustUse
 fn isValid(code: int): bool {
   return type(code) == "int" && code >= 100 && code <= 599;
 }
 
 // True for 1xx (informational).
+/** True for a `1xx` status code. */
 @MustUse
 fn isInformational(code: int): bool {
   return type(code) == "int" && code >= 100 && code <= 199;
 }
 
 // True for 2xx (success).
+/** True for a `2xx` status code. */
 @MustUse
 fn isSuccess(code: int): bool {
   return type(code) == "int" && code >= 200 && code <= 299;
 }
 
 // True for 3xx (redirection).
+/** True for a `3xx` status code. */
 @MustUse
 fn isRedirect(code: int): bool {
   return type(code) == "int" && code >= 300 && code <= 399;
 }
 
 // True for 4xx (client error).
+/** True for a `4xx` status code. */
 @MustUse
 fn isClientError(code: int): bool {
   return type(code) == "int" && code >= 400 && code <= 499;
 }
 
 // True for 5xx (server error).
+/** True for a `5xx` status code. */
 @MustUse
 fn isServerError(code: int): bool {
   return type(code) == "int" && code >= 500 && code <= 599;

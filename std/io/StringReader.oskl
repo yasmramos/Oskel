@@ -11,6 +11,7 @@
  *   r.eof()        // true
  */
 import std.io.text as textlib;
+  /** A reader over a string. */
 
 class StringReader {
   /** The text being read. */
@@ -100,6 +101,7 @@ class StringReader {
   // Reads up to `delimiter` (excluded) and consumes it when present. When it is
   // absent, returns the rest and advances to the end. An empty delimiter
   // returns `""` without advancing.
+  /** Reads up to `separator` and consumes it. */
   fn readUntil(delimiter: string): string {
     if (delimiter == "") {
       return "";

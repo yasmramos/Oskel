@@ -11,6 +11,7 @@ import std.ui.widgets.Tabs as Tabs;
  * gap. It inherits the Tabs style and disabled-item methods.
  */
 class SegmentedControl extends Tabs {
+  /** Creates the widget. */
   fn init(labels: array, selected: int, onChange: function) {
     super(labels, selected, onChange);
     self.gap = 2;

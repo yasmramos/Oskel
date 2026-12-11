@@ -38,11 +38,13 @@ class Scroll extends Component {
   pressedX: bool = false;
   child;
 
+  /** Creates the widget. */
   fn init(viewport: int, child) {
     self.viewport = viewport;
     self.child = child;
   }
 
+  /** Returns the widget with its step set. */
   fn withStep(step: int) {
     self.step = step;
     return self;
@@ -51,11 +53,13 @@ class Scroll extends Component {
   // Fill the height assigned by the parent instead of the constructor
   // viewport. The parent must give the scroll a height, usually through
   // `withFlex(1, 1, 0)` in a `FlexLayout` column.
+  /** Returns the widget with the window as its viewport. */
   fn withAutoViewport() {
     self.autoViewport = true;
     return self;
   }
 
+  /** Returns the widget with a scrollbar on or off. */
   fn withScrollbar(enabled: bool) {
     self.scrollbar = enabled;
     return self;
@@ -63,11 +67,13 @@ class Scroll extends Component {
 
   // Opt in to horizontal overflow. A vertical-only Scroll keeps giving its
   // child the viewport width, so existing layouts do not change.
+  /** Returns the widget horizontal. */
   fn withHorizontal(enabled: bool) {
     self.horizontal = enabled;
     return self;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     let inner = self.child.measure(maxWidth, measure);
     if (self.autoViewport) {
@@ -76,6 +82,7 @@ class Scroll extends Component {
     return [inner[0], self.viewport];
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     var viewport = self.viewport;
     if (self.autoViewport) {
@@ -98,6 +105,7 @@ class Scroll extends Component {
     return self;
   }
 
+  /** Returns the maximum vertical scroll offset. */
   fn maxOffset(): int {
     let limit = self.contentHeight - self.h;
     if (limit < 0) {
@@ -106,6 +114,7 @@ class Scroll extends Component {
     return limit;
   }
 
+  /** Returns the maximum horizontal scroll offset. */
   fn maxOffsetX(): int {
     if (!self.horizontal) {
       return 0;
@@ -117,6 +126,7 @@ class Scroll extends Component {
     return limit;
   }
 
+  /** True when the widget shows a vertical scrollbar. */
   fn hasScrollbar(): bool {
     if (!self.scrollbar) {
       return false;
@@ -124,6 +134,7 @@ class Scroll extends Component {
     return self.maxOffset() > 0 && self._trackHeight() > 0;
   }
 
+  /** True when the widget shows a horizontal scrollbar. */
   fn hasScrollbarX(): bool {
     if (!self.horizontal || !self.scrollbar) {
       return false;
@@ -149,6 +160,7 @@ class Scroll extends Component {
   }
 
   // Positive `delta` moves the content up (towards the end of the content).
+  /** Scrolls vertically by `delta`; true when it moved. */
   fn scrollBy(delta: int): bool {
     var next = self.offset + delta;
     let limit = self.maxOffset();
@@ -166,6 +178,7 @@ class Scroll extends Component {
   }
 
   // Positive `delta` moves the content left (towards the end of the content).
+  /** Scrolls horizontally by `delta`; true when it moved. */
   fn scrollByX(delta: int): bool {
     var next = self.offsetX + delta;
     let limit = self.maxOffsetX();
@@ -182,6 +195,7 @@ class Scroll extends Component {
     return true;
   }
 
+  /** Scrolls vertically to `value`; true when it moved. */
   fn scrollTo(value: int): bool {
     var next = value;
     let limit = self.maxOffset();
@@ -198,6 +212,7 @@ class Scroll extends Component {
     return true;
   }
 
+  /** Scrolls horizontally to `value`; true when it moved. */
   fn scrollToX(value: int): bool {
     var next = value;
     let limit = self.maxOffsetX();
@@ -216,6 +231,7 @@ class Scroll extends Component {
 
   // Moves the content by one viewport. A zero-height frame falls back to one
   // wheel step so a headless Scroll still pages.
+  /** Moves the caret by `delta` pages; true when it moved. */
   fn page(delta: int): bool {
     if (delta == 0) {
       return false;
@@ -277,10 +293,12 @@ class Scroll extends Component {
     return self._trackY() + int(float(span) * float(self.offset) / float(limit));
   }
 
+  /** Returns the track rectangle. */
   fn trackRect(): array {
     return [self._trackX(), self._trackY(), self.barWidth, self._trackHeight()];
   }
 
+  /** Returns the thumb rectangle. */
   fn thumbRect(): array {
     return [self._trackX(), self._thumbY(), self.barWidth, self._thumbHeight()];
   }
@@ -340,10 +358,12 @@ class Scroll extends Component {
     return self._hTrackX() + int(float(span) * float(self.offsetX) / float(limit));
   }
 
+  /** Returns the horizontal track rectangle. */
   fn hTrackRect(): array {
     return [self._hTrackX(), self._hTrackY(), self._trackWidth(), self.barWidth];
   }
 
+  /** Returns the horizontal thumb rectangle. */
   fn hThumbRect(): array {
     return [self._thumbX(), self._hTrackY(), self._thumbWidth(), self.barWidth];
   }
@@ -384,6 +404,7 @@ class Scroll extends Component {
            y >= thumb[1] && y < thumb[1] + thumb[3];
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     internal.push(out, "clip", self.x, self.y, self.w, self.h, 0, "", 0);
     self.child.collect(out);
@@ -415,6 +436,7 @@ class Scroll extends Component {
     internal.push(out, "clipEnd", self.x, self.y, self.w, self.h, 0, "", 0);
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (!internal.contains(self, x, y)) {
       return nil;
@@ -425,6 +447,7 @@ class Scroll extends Component {
     return self.child.hitTest(x, y);
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     var changed = false;
     let overThumb = self._overThumb(x, y);
@@ -455,6 +478,7 @@ class Scroll extends Component {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     if (!internal.contains(self, x, y)) {
       return self.child.setPressed(-1, -1);
@@ -511,6 +535,7 @@ class Scroll extends Component {
 
   // Moves the thumb with the pointer while a drag is active. The thumb start is
   // clamped to the track, so dragging past either end lands on the limit.
+  /** Drags to `x, y`; true when the drag continued. */
   fn dragTo(x: int, y: int): bool {
     var changed = false;
     if (self.dragging) {
@@ -548,6 +573,7 @@ class Scroll extends Component {
     return changed;
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     var changed = false;
     if (self.pressed) {
@@ -572,6 +598,7 @@ class Scroll extends Component {
     return changed;
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     return false;
   }

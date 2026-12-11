@@ -20,6 +20,7 @@ class Carousel extends Column {
   viewport: any;
   controls: any;
 
+  /** Creates the widget. */
   fn init(slides: array, onChange: function) {
     super(8, []);
     self.slides = slides;
@@ -30,10 +31,12 @@ class Carousel extends Column {
     self._rebuild();
   }
 
+  /** Returns the number of items. */
   fn count(): int {
     return len(self.slides);
   }
 
+  /** Returns the current item, or `nil`. */
   fn current(): any {
     if (len(self.slides) == 0) {
       return nil;
@@ -68,6 +71,7 @@ class Carousel extends Column {
     }
   }
 
+  /** Goes to item `index`; true when it moved. */
   fn goTo(index: int): bool {
     if (len(self.slides) == 0) {
       return false;
@@ -85,10 +89,12 @@ class Carousel extends Column {
     return true;
   }
 
+  /** Advances to the next item; true when it moved. */
   fn next(): bool {
     return self.goTo(self.index + 1);
   }
 
+  /** Returns to the previous item; true when it moved. */
   fn previous(): bool {
     return self.goTo(self.index - 1);
   }

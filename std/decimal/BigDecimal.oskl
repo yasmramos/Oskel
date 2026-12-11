@@ -18,6 +18,7 @@
  * and on WebAssembly. There is no `double` in the representation.
  */
 
+/** An arbitrary-precision decimal number. */
 class BigDecimal {
   // Sign is -1, 0 or 1. `digits` is the little-endian magnitude in base 10,
   // without high-order zeros. `scale` is the number of decimal places, and may

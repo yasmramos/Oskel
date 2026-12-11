@@ -1,5 +1,7 @@
-// The local registry: `$OSKEL_REGISTRY/<name>/<version>/` holds a published
-// manifest and its `src/`, and an optional `.yanked` marker beside them.
+/**
+ * The local registry: `$OSKEL_REGISTRY/<name>/<version>/` holds a published
+ * manifest and its `src/`, and an optional `.yanked` marker beside them.
+ */
 
 import std.fs;
 import std.fs.dir as dirs;
@@ -10,6 +12,7 @@ import std.semver as semver;
 import oskelp.files as files;
 import oskelp.manifest as manifest;
 
+/** Returns the registry root directory. */
 fn root(): string {
   let value = process.env("OSKEL_REGISTRY");
   if (value == "") {
@@ -18,10 +21,12 @@ fn root(): string {
   return manifest.absolute(value);
 }
 
+/** True when `name` is a valid package name. */
 fn isIdentifier(name: string): bool {
   return manifest.isIdentifier(name);
 }
 
+/** True when `version` of `name` is yanked. */
 fn isYanked(name: string, version: string, registry: string): bool {
   if (registry == "") {
     return false;
@@ -30,6 +35,7 @@ fn isYanked(name: string, version: string, registry: string): bool {
 }
 
 // The published versions of `name`, oldest first.
+/** Returns the published versions of `name`. */
 fn versions(name: string, registry: string): map {
   let directory = path.join(registry, name);
   if (!dirs.isDir(directory)) {
@@ -47,6 +53,7 @@ fn versions(name: string, registry: string): map {
 
 // The highest published version, skipping yanked releases. A prerelease is
 // only considered when the caller asked for one.
+/** Returns the newest version, skipping prereleases unless asked. */
 fn latest(name: string, includePrerelease: bool): map {
   let base = root();
   if (base == "") {
@@ -81,6 +88,7 @@ fn latest(name: string, includePrerelease: bool): map {
 // requirement, otherwise the highest published version that satisfies it.
 // A pin is honoured even when yanked, so withdrawing a release cannot break a
 // project that already locked it.
+/** Selects a version for `requirement`. */
 fn select(name: string, requirement: string, pin: string, forced: string): map {
   let base = root();
   if (base == "") {
@@ -137,6 +145,7 @@ fn select(name: string, requirement: string, pin: string, forced: string): map {
 }
 
 // Copies the manifest and `src/` into `<registry>/<name>/<version>/`.
+/** Copies `package` into `registry`. */
 fn publish(package: map, registry: string): map {
   let base = registry == "" ? root() : manifest.absolute(registry);
   if (base == "") {
@@ -145,6 +154,27 @@ fn publish(package: map, registry: string): map {
       error: "publish needs a registry: set OSKEL_REGISTRY or pass --registry <directory>",
       exit: 1
     };
+  }
+  // A processor is build-time code of this package, so the copy keeps it and
+  // the published package still builds on its own. One that lives outside the
+  // package directory cannot travel, and the refusal must come before the copy
+  // starts or the registry keeps a half-written version.
+  let processors = [];
+  for processor in package.annotations.processors {
+    let source = path.join(package.dir, processor);
+    let relative = path.relative(package.dir, source);
+    if (!fs.exists(source)) {
+      return {ok: false, error: "annotation processor '${processor}' does not exist", exit: 1};
+    }
+    if (relative == "" || path.isAbsolute(relative) || relative == ".." ||
+        relative.startsWith("../") || relative.startsWith("..\\")) {
+      return {
+        ok: false,
+        error: "cannot publish '${package.name}' with annotation processor '${processor}'; it must live inside the package directory",
+        exit: 1
+      };
+    }
+    processors.push({relative: relative, source: source});
   }
   for name in manifest.dependencyNames(package) {
     if (name == package.name) {
@@ -178,10 +208,15 @@ fn publish(package: map, registry: string): map {
   files.makeDirs(target);
   fs.copyFile(package.path, path.join(target, "oskel.toml"));
   files.copyTree(path.join(package.dir, "src"), path.join(target, "src"));
+  for processor in processors {
+    files.makeDirs(path.dirname(path.join(target, processor.relative)));
+    fs.copyFile(processor.source, path.join(target, processor.relative));
+  }
   return {ok: true, error: "", exit: 0, target: target};
 }
 
 // Writes or removes the `.yanked` marker of a published version.
+/** Marks or unmarks a version as yanked. */
 fn yank(name: string, version: string, registry: string, undo: bool): map {
   if (!isIdentifier(name)) {
     return {ok: false, error: "'${name}' is not a valid package name", exit: 64};

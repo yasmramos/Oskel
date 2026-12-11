@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -262,6 +263,14 @@ struct Bytecode {
   // the chunk is shared as `const` while the value is a cache of a pure
   // function of the bytecode.
   mutable int sharedMethodSlot = -1;
+  // Revision of the proto's executable content. A cache keyed on the proto
+  // object (the JIT) compares it and compiles again when it moves, so an
+  // embedder that edits `code` or `constants` and runs the chunk again is not
+  // served the body compiled from the old content. The compiler and the loader
+  // fill a proto before it runs and leave this at zero; a mutator calls
+  // `touch()`.
+  std::uint64_t revision = 0;
+  void touch() { ++revision; }
   int numParams = 0;
   // True when the last parameter is variadic (`fn min(a, rest...)`). The frame
   // then accepts `numParams - 1` or more arguments and binds the last slot to
@@ -319,6 +328,14 @@ struct Bytecode {
   int numRegisters = 0;
   // Number of local cells the frame needs.
   int numLocals = 0;
+  // The frame windows every consumer derives from: the VM sizes the register
+  // and local stacks with them, and the JIT's analysis sizes its frame with
+  // them. `numRegisters` is the compiler's high-water mark, but a hand-built
+  // proto (a test, an old image) may leave it below `numParams`, and the caller
+  // copies the arguments into R0..R(n-1) regardless, so the parameters are the
+  // floor.
+  int frameRegisters() const { return std::max(numRegisters, numParams); }
+  int frameLocals() const { return numLocals > 0 ? numLocals : 0; }
   // The source file this chunk was compiled from, as the command line spelled
   // it (PHASE 7g.3). A runtime error in an AOT binary names it, and an `.oskc`
   // image carries it so a binary built from the image reports the same

@@ -1,0 +1,6 @@
+// expect-exit: 65
+// `path` has no default in the provider, so an imported use must supply it.
+import { Route } from mods.route_a;
+
+@Route(level = 2)
+fn handler(): void {}

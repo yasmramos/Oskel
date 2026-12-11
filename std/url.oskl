@@ -193,8 +193,8 @@ fn _parseAuthority(authority: string): map {
 }
 
 // Parses a URL without aborting. The result is `{ok, value, error}`.
-@MustUse
 /** Returns `{ok, value, error}` instead of raising on a malformed URL. */
+@MustUse
 fn tryParse(text: any): map {
   if (type(text) != "string") {
     return {ok: false, value: nil, error: "std.url.parse: expected a string"};
@@ -265,8 +265,8 @@ fn tryParse(text: any): map {
 
 // Parses a URL. A malformed value is a runtime error; use `tryParse` or
 // `isValid` to test without aborting.
-@MustUse
 /** Parses `text` into a URL map (scheme, userinfo, host, port, path, query, fragment). */
+@MustUse
 fn parse(text: any): map {
   let result = tryParse(text);
   if (!result.ok) {
@@ -276,8 +276,8 @@ fn parse(text: any): map {
 }
 
 // True when `text` is a URL the parser accepts.
-@MustUse
 /** True when `text` is an absolute URL this module accepts. */
+@MustUse
 fn isValid(text: any): bool {
   return tryParse(text).ok;
 }
@@ -286,8 +286,8 @@ fn isValid(text: any): bool {
 
 // The text of a parsed URL. A nil component is omitted; `path` defaults to the
 // empty string.
-@MustUse
 /** Renders a URL map back to text. */
+@MustUse
 fn format(url: any): string {
   if (type(url) != "map") {
     panic("std.url.format: expected a parsed URL map");
@@ -354,22 +354,22 @@ fn _encode(s: any, extra: string): string {
 
 // Percent-encodes every character outside the unreserved set. A space becomes
 // `%20`; use `encodeQueryComponent` for the form form.
-@MustUse
 /** Percent-encodes everything but the unreserved characters. */
+@MustUse
 fn encodeComponent(s: any): string {
   return _encode(s, "");
 }
 
 // Percent-encodes a path, keeping `/` and `:` readable.
-@MustUse
 /** Percent-encodes a path, keeping `/` and the path punctuation. */
+@MustUse
 fn encodePath(s: any): string {
   return _encode(s, "/:");
 }
 
 // Percent-encodes a query name or value; a space becomes `+`.
-@MustUse
 /** Percent-encodes a query key or value (a space becomes `+`). */
+@MustUse
 fn encodeQueryComponent(s: any): string {
   return _encode(s, "").replace("%20", "+");
 }
@@ -409,27 +409,29 @@ fn _decode(s: any, plusAsSpace: bool): string {
 }
 
 // Decodes percent sequences; `+` stays a plus.
-@MustUse
 /** Decodes `%XX` escapes; a malformed escape raises. */
+@MustUse
 fn decodeComponent(s: any): string {
   return _decode(s, false);
 }
 
 // Decodes percent sequences; `+` becomes a space (form encoding).
-@MustUse
 /** Decodes a query key or value, turning `+` into a space. */
+@MustUse
 fn decodeQueryComponent(s: any): string {
   return _decode(s, true);
 }
 
 // Percent-encodes for `application/x-www-form-urlencoded`, where a space is
 // `+` rather than `%20`.
+/** Encodes `s` as `application/x-www-form-urlencoded`. */
 @MustUse
 fn encodeForm(s: any): string {
   return encodeComponent(s).replace("%20", "+");
 }
 
 // Decodes `application/x-www-form-urlencoded` text (`+` becomes a space).
+/** Decodes `application/x-www-form-urlencoded` text. */
 @MustUse
 fn decodeForm(s: any): string {
   return decodeQueryComponent(s);
@@ -439,8 +441,8 @@ fn decodeForm(s: any): string {
 
 // The `{name, value}` pairs of a query string, decoded. Empty segments and a
 // trailing `&` are ignored; a name without `=` has the empty value.
-@MustUse
 /** Parses a query string into `{name, value}` pairs. */
+@MustUse
 fn parseQuery(query: any): array {
   let out = [];
   if (query == nil || len(query) == 0) {
@@ -472,8 +474,8 @@ fn parseQuery(query: any): array {
 }
 
 // A query map with the last value of each name.
-@MustUse
 /** Parses a query string into a map (the last value wins). */
+@MustUse
 fn parseQueryMap(query: any): map {
   let out = {};
   for pair in parseQuery(query) {
@@ -483,8 +485,8 @@ fn parseQueryMap(query: any): map {
 }
 
 // A query map with every value of each name, in order.
-@MustUse
 /** Parses a query string into a map of arrays (every value kept). */
+@MustUse
 fn parseQueryAll(query: any): map {
   let out = {};
   for pair in parseQuery(query) {
@@ -497,8 +499,8 @@ fn parseQueryAll(query: any): map {
 }
 
 // The first value of `name` in a query, or nil.
-@MustUse
 /** Returns the first value of `name` in `query`, or `nil`. */
+@MustUse
 fn queryGet(query: any, name: string): any {
   for pair in parseQuery(query) {
     if (pair.name == name) {
@@ -509,8 +511,8 @@ fn queryGet(query: any, name: string): any {
 }
 
 // Every value of `name` in a query, in order.
-@MustUse
 /** Returns every value of `name` in `query`. */
+@MustUse
 fn queryGetAll(query: any, name: string): array {
   let out = [];
   for pair in parseQuery(query) {
@@ -523,8 +525,8 @@ fn queryGetAll(query: any, name: string): array {
 
 // Builds a query string from `{name, value}` pairs, form-encoded and joined
 // with `&`. An empty array is the empty string.
-@MustUse
 /** Renders `{name, value}` pairs as a query string. */
+@MustUse
 fn buildQuery(pairs: any): string {
   let parts = [];
   if (type(pairs) == "map") {
@@ -549,6 +551,7 @@ fn buildQuery(pairs: any): string {
 
 // A copy of `url` (text or map) with its query replaced by `pairs`; the input
 // is not modified.
+/** Returns a copy of `url` with its query replaced by `pairs`. */
 @MustUse
 fn withQuery(url: any, pairs: any): map {
   let base = _asMap(url);
@@ -564,8 +567,8 @@ fn withQuery(url: any, pairs: any): map {
 
 // RFC 3986 §5.2.4: removes the `.` and `..` segments of a path. The empty
 // segments of `//` are preserved, because they are meaningful in a path.
-@MustUse
 /** Resolves `.` and `..` segments in a path (RFC 3986 §5.2.4). */
+@MustUse
 fn removeDotSegments(path: any): string {
   if (type(path) != "string") {
     panic("std.url: expected a string path");
@@ -646,8 +649,8 @@ fn _merge(basePath: string, refPath: string, baseHasAuthority: bool): string {
 
 // Resolves `reference` against `base` (RFC 3986 §5.2.2). Both arguments are
 // URL strings; the result is the absolute target as text.
-@MustUse
 /** Resolves `reference` against the absolute `base` (RFC 3986 §5.2). */
+@MustUse
 fn resolve(base: any, reference: any): string {
   let b = parse(base);
   let r = parse(reference);
@@ -694,8 +697,8 @@ fn resolve(base: any, reference: any): string {
 
 // The `scheme://[user[:password]@]host[:port]` part of a URL, or nil when it
 // has no scheme or no host.
-@MustUse
 /** Returns the `scheme://host[:port]` origin of `url`. */
+@MustUse
 fn origin(url: any): any {
   let u = parse(url);
   if (u.scheme == nil || u.host == nil) {
@@ -717,8 +720,8 @@ fn origin(url: any): any {
 }
 
 // True when `text` has a scheme, i.e. it is an absolute URL.
-@MustUse
 /** True when `text` starts with a scheme. */
+@MustUse
 fn isAbsolute(text: any): bool {
   return parse(text).scheme != nil;
 }
@@ -751,8 +754,8 @@ fn _effectivePort(u: map): any {
 //   defaultPort("http://example.com:8080/a") -> 8080
 //   defaultPort(parse("ftp://x/"))           -> 21
 //   defaultPort("/relative")                 -> nil
-@MustUse
 /** Returns the default port of the URL scheme, or `nil`. */
+@MustUse
 fn defaultPort(url: any): any {
   return _effectivePort(_asMap(url));
 }
@@ -766,8 +769,8 @@ fn defaultPort(url: any): any {
 //   hostPort("http://example.com:8080/a") -> "example.com:8080"
 //   hostPort("http://[::1]/x")            -> "[::1]:80"
 //   hostPort("mailto:a@b")                -> nil
-@MustUse
 /** Returns `host:port` with the port omitted when it is the scheme default. */
+@MustUse
 fn hostPort(url: any): any {
   let u = _asMap(url);
   if (u.host == nil) {

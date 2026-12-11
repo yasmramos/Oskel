@@ -52,6 +52,7 @@ class Table extends List {
   _widths: array = [];
   _measureFn: any = nil;
 
+  /** Creates the widget. */
   fn init(columns: array, rows: array) {
     super(rows, -1, nil);
     self.columns = columns;
@@ -61,6 +62,7 @@ class Table extends List {
 
   // A table is display-only until this installs a selection callback. The
   // inherited selection, hover and keyboard paths stay inert while it is off.
+  /** Registers the select callback. */
   fn withSelectable(onSelect: function) {
     self.onSelect = onSelect;
     self.selectable = onSelect != nil || self.editable;
@@ -76,6 +78,7 @@ class Table extends List {
 
   // A header click sorts by that column and reports the new order to
   // `onSort(column, ascending)`. Passing nil keeps the sort internal.
+  /** Registers the sort callback. */
   fn withSortable(onSort: function) {
     self.onSort = onSort;
     self.sortable = true;
@@ -84,6 +87,7 @@ class Table extends List {
 
   // Enter (or a click on an already selected cell) starts editing. `onEdit`
   // receives `(row, column, value)` after Return commits the new text.
+  /** Registers the edit callback. */
   fn withEditable(onEdit: function) {
     self.onEdit = onEdit;
     self.editable = onEdit != nil;
@@ -95,6 +99,7 @@ class Table extends List {
     return self;
   }
 
+  /** Starts editing the focused item; true when it started. */
   fn beginEdit(): bool {
     if (!self.editable || self.disabled) {
       return false;
@@ -121,6 +126,7 @@ class Table extends List {
     return true;
   }
 
+  /** Commits the edit; true when one was active. */
   fn commitEdit(): bool {
     if (!self.editing) {
       return false;
@@ -141,6 +147,7 @@ class Table extends List {
     return true;
   }
 
+  /** Cancels the edit; true when one was active. */
   fn cancelEdit(): bool {
     if (!self.editing) {
       return false;
@@ -149,6 +156,7 @@ class Table extends List {
     return true;
   }
 
+  /** Inserts `text` at the edit caret; true when handled. */
   fn insertEdit(text: string): bool {
     if (!self.editing) {
       return false;
@@ -159,6 +167,7 @@ class Table extends List {
     return true;
   }
 
+  /** Deletes the character before the edit caret; true when handled. */
   fn backspaceEdit(): bool {
     if (!self.editing || self.editCaret <= 0) {
       return false;
@@ -169,6 +178,7 @@ class Table extends List {
     return true;
   }
 
+  /** Deletes the character after the edit caret; true when handled. */
   fn deleteEdit(): bool {
     if (!self.editing || self.editCaret >= len(self.editValue)) {
       return false;
@@ -178,6 +188,7 @@ class Table extends List {
     return true;
   }
 
+  /** Moves the edit caret by `delta` characters; true when it moved. */
   fn moveEditCaret(delta: int): bool {
     if (!self.editing) {
       return false;
@@ -196,10 +207,12 @@ class Table extends List {
     return true;
   }
 
+  /** Commits the edit and submits it; true when handled. */
   fn submitEdit(): bool {
     return self.commitEdit();
   }
 
+  /** Returns the widget with its `disabled` flag set from `enabled`. */
   fn withDisabled(enabled: bool) {
     super.withDisabled(enabled);
     if (enabled) {
@@ -208,6 +221,7 @@ class Table extends List {
     return self;
   }
 
+  /** Returns the table sorted by `column`. */
   fn withSortColumn(column: int, ascending: bool) {
     _ = self.sortBy(column, ascending);
     return self;
@@ -215,6 +229,7 @@ class Table extends List {
 
   // Relative column widths. The default empty list shares the width equally;
   // a list whose length differs from `columns` is ignored.
+  /** Returns the table with `weights` column weights. */
   fn withColumnWeights(weights: array) {
     self.columnWeights = weights;
     self.columnWidths = [];
@@ -223,6 +238,7 @@ class Table extends List {
 
   // Drag a header divider to resize a column. The widths persist until
   // `withColumnWeights` or another `withColumnWidths` replaces them.
+  /** Returns the widget with `resizable` set. */
   fn withResizable(enabled: bool) {
     self.resizable = enabled;
     if (!enabled) {
@@ -232,6 +248,7 @@ class Table extends List {
     return self;
   }
 
+  /** Returns the table with `widths` column widths. */
   fn withColumnWidths(widths: array) {
     if (len(widths) == len(self.columns)) {
       self.columnWidths = widths;
@@ -240,11 +257,13 @@ class Table extends List {
   }
 
   // Per-column alignment: "left" (default), "right" or "center".
+  /** Returns the widget with per-child alignments. */
   fn withAlignments(values: array) {
     self.alignments = values;
     return self;
   }
 
+  /** Returns the widget with its header colours and height set. */
   fn withHeaderStyle(background: int, color: int, height: int) {
     self.headerBackground = background;
     self.headerColor = color;
@@ -254,6 +273,7 @@ class Table extends List {
     return self;
   }
 
+  /** Sorts by `column` in `ascending` order; true when it changed. */
   fn sortBy(column: int, ascending: bool): bool {
     if (column < 0 || column >= len(self.columns)) {
       return false;
@@ -274,6 +294,7 @@ class Table extends List {
     return true;
   }
 
+  /** Selects item `index`; true when it changed. */
   fn select(index: int): bool {
     if (!self.selectable) {
       return false;
@@ -284,6 +305,7 @@ class Table extends List {
     return super.select(index);
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     if (self.suppressActivate) {
       self.suppressActivate = false;
@@ -292,6 +314,7 @@ class Table extends List {
     return self.beginEdit();
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     if (!self.selectable && !self.sortable && !self.resizable) {
       return false;
@@ -312,6 +335,7 @@ class Table extends List {
     return super.setHover(x, y);
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     if (self.disabled) {
       return false;
@@ -359,6 +383,7 @@ class Table extends List {
     return super.setPressed(x, y);
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     if (!self.selectable && !self.sortable && !self.resizable) {
       return false;
@@ -400,6 +425,7 @@ class Table extends List {
     self.pressed = true;
   }
 
+  /** Drags to `x, y`; true when the drag continued. */
   fn dragTo(x: int, y: int): bool {
     if (!self.resizing || self.resizeColumn < 0) {
       return false;
@@ -422,6 +448,7 @@ class Table extends List {
     return self.headerHeight;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     self._measureFn = measure;
     return [self.preferredWidth,
@@ -577,6 +604,7 @@ class Table extends List {
     return -1;
   }
 
+  /** Returns the editor's `[x, y, width, height]` text area. */
   fn editArea(): array {
     if (!self.editing) {
       return [];
@@ -640,6 +668,7 @@ class Table extends List {
     return self.sortBy(column, ascending);
   }
 
+  /** Places the widget at `x, y` with size `w, h`. */
   fn place(x: int, y: int, w: int, h: int, measure: function) {
     super.place(x, y, w, h, measure);
     self._measureFn = measure;
@@ -665,6 +694,7 @@ class Table extends List {
     return row;
   }
 
+  /** Moves the caret by `delta` pages; true when it moved. */
   fn page(delta: int): bool {
     if (delta == 0) {
       return false;
@@ -677,6 +707,7 @@ class Table extends List {
     return self.adjust(delta * rows);
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     let background = self.disabled ? self.disabledBackground : self.background;
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, background,
@@ -788,6 +819,7 @@ class Table extends List {
     }
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (self.disabled) {
       return nil;

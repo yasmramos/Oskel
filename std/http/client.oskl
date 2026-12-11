@@ -44,6 +44,7 @@ const DEFAULT_LIMIT = 8388608;
 // Connect to `host:port`, as `{fd, error}`. A failure is a value, not a panic:
 // "the server is not up" is the ordinary case for a client, and the caller
 // decides whether it is fatal. The descriptor is already released on failure.
+/** Opens a TCP connection to `host:port`. */
 fn open(host: string, port: int): map {
   let fd = _net.tcpSocket();
   if (fd < 0) {
@@ -63,6 +64,7 @@ fn open(host: string, port: int): map {
 
 // Write the whole wire form of `request` and return the byte count. A peer
 // that closes early is a panic: the message is not recoverable half-sent.
+/** Writes `request` to the socket. */
 fn sendRequest(fd: int, request: Request): int {
   let text = request.text();
   let sent = _net.sendAll(fd, text);
@@ -73,12 +75,14 @@ fn sendRequest(fd: int, request: Request): int {
 }
 
 // Read the raw reply until the peer closes, at most `limit` bytes.
+/** Reads the reply until the peer closes, as UTF-8 text. */
 fn receive(fd: int, limit: int): string {
   return _net.recvUntilClose(fd, limit, "std.http.client.receive");
 }
 
 // The reply as raw bytes, which `readResponse` needs to look at a compressed
 // body before it becomes text.
+/** Reads the reply until the peer closes, as bytes. */
 fn receiveBytes(fd: int, limit: int): array {
   return _net.recvUntilCloseBytes(fd, limit, "std.http.client.receive");
 }
@@ -164,6 +168,7 @@ fn _dechunk(raw: array, who: string): array {
 }
 
 // Half-close and release the descriptor.
+/** Closes the socket. */
 fn close(fd: int): int {
   return _net.closeSocket(fd);
 }
@@ -207,6 +212,7 @@ fn _rewriteHead(head: string): string {
 // body is decoded here, chunked or not, and the field becomes `identity`; a
 // plain body follows the text path of `std.http.message` (which keeps the
 // trailers of a chunked message).
+/** Reads and parses one reply, decoding a chunked body. */
 fn readResponse(fd: int, limit: int): map {
   let raw = receiveBytes(fd, limit);
   let split = _headerEnd(raw);
@@ -245,6 +251,7 @@ fn readResponse(fd: int, limit: int): map {
 // the destination when the request carries no authority of its own, and
 // `Connection: close` unless the caller chose a value -- the reply is read until
 // the peer closes, so another connection mode would frame it wrongly.
+/** Sends `request` and reads the reply with a `limit`. */
 fn requestLimited(host: string, port: int, request: Request, limit: int): Response {
   if (!request.hasAuthority()) {
     request.setHeader("Host", host + ":" + str(port));
@@ -266,11 +273,13 @@ fn requestLimited(host: string, port: int, request: Request, limit: int): Respon
 }
 
 // `requestLimited` with `DEFAULT_LIMIT`.
+/** Sends `request` and returns the reply. */
 fn request(host: string, port: int, request: Request): Response {
   return requestLimited(host, port, request, DEFAULT_LIMIT);
 }
 
 // A `GET` for `path` on `host:port`, as a parsed `Response`.
+/** Sends a `GET path` and returns the reply. */
 fn get(host: string, port: int, path: string): Response {
   return request(host, port, Request("GET", path));
 }

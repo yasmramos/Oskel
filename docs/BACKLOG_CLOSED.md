@@ -16,6 +16,25 @@ the ones that only ever had a one-line record.
 
 ### 1. VM (`src/runtime/vm.cpp`)
 
+3. **[P2]** `namespaceHint` walked every global, and descended into every map
+   it reached, on each failed `GETGLOBAL`, so a typo repeated in a loop or a
+   REPL re-ran the whole walk on every turn. The answer is now cached per
+   queried name in `VM::hintCache_`, keyed by a `VMShared::globalsGeneration`
+   counter that `defineGlobal`, `clearGlobals` and `SETGLOBAL` bump, so a
+   repeated typo costs a hash lookup and any new global invalidates the answers
+   that could name it. A map write (`m[k] = v`, `m.field = v` and the
+   `map.set`/`delete`/`clear`/`merge` builtins) invalidates them too, because a
+   namespace member can appear or disappear without a `SETGLOBAL`: the hook is
+   `Runtime::noteMapMutation`, which the VM answers with one relaxed load until
+   the first hint is built, so a program that never hits a typo pays nothing.
+   The cache stores the empty "no hint" answer too and is bounded at 256 names
+   so a long session cannot grow it without limit. The walk itself is unchanged:
+   breadth-first, sorted roots, depth cap 8. `VM::hintWalkCount()` exposes the
+   number of walks the cache did not serve, and
+   `tests/vm_test.cpp::testNamespaceHintIsCachedAndInvalidated` pins a repeated
+   hit, a different name, invalidation by both `defineGlobal` and a program
+   `SETGLOBAL`, and the three map-write paths.
+
 4. **[P2]** `callNative` always copied the arguments for reentrancy safety,
    even when the native never reenters. `CALL` now fills one argument vector per
    native call depth (`VM::nativeArgsSlot`, a `std::deque` so a growing depth
@@ -43,6 +62,52 @@ the ones that only ever had a one-line record.
    (600k interpreted calls) 1261 -> 1249 ms; `vm_test`'s
    `testCallReadsArgumentsFromTheWindow` pins the copy semantics and the
    variadic packing.
+
+6. **[P2]** `scratchCells_` grew without bound across nested calls and was
+   never reclaimed until the next `run()`: each `VM::call` kept the cell that
+   carried its result, and the vector kept one slot per depth a program had
+   ever reached.
+
+   `VM::call` now clears the cell once it has read the result (the returned
+   `Value` is authoritative; the cell is only the fallback for the
+   implicit-return edge case) and drops every slot below the current depth,
+   keeping this level's cell so a sibling call reuses it instead of allocating
+   one. The unwind path does the same after `unwindFramesTo`, so a callee that
+   raises does not leave a partial result alive. `VM::scratchCellCount()` and
+   `VM::scratchCellValue(depth)` expose the state, and
+   `tests/vm_test.cpp::testScratchCellsAreReleasedAfterNestedCall` pins the
+   cleared cell after a normal return, a re-entrant `map` callback repeated 50
+   times (the vector stays at one slot) and a `panic` unwind.
+
+7. **[P3]** `Jit::get`/`getHot` keyed an entry on the `Bytecode` object alone,
+   so a proto edited after it was compiled (an embedder rewriting `code` or
+   `constants` and running the chunk again) was served the body compiled from
+   the old content.
+
+   `Bytecode` gained a `revision` counter and a `touch()` that bumps it. The
+   cache entry records the revision it compiled, and a mismatch recompiles:
+   `get` replaces the body in place (the key keeps its single place in
+   `order_`, so a stale duplicate cannot evict the fresh entry) and `getHot`
+   restarts the call count, so the edited proto gets the same cold calls a
+   fresh one would. The compiler and the loader leave the counter at zero;
+   `VM::prepareSharedMethodTables` writes `sharedMethodSlot`, which the JIT
+   does not read, so it does not bump it. `tests/jit_test.cpp` rewrites
+   `add`'s `ADD` into `SUB`, calls `touch()` and checks the recompiled body
+   (42 -> -2), the single cache entry and the tiered reset.
+8. **[P3]** The frame's register window was derived in two places: the VM's
+   `pushOskelFrame` took `max(numRegisters, numParams)` and the JIT's analysis
+   took the same max, so a change to the floor had to be made twice and a
+   hand-built proto could make one of them disagree with the compiler.
+
+   Both windows now come from `Bytecode::frameRegisters()`/`frameLocals()`, the
+   single derivation (the register floor is `numParams`, the local count is
+   clamped at zero for a corrupt image). The compiler still records a
+   high-water mark that already includes the parameters
+   (`maxReg_ = max(maxReg_, numParams)`), so for a compiled proto the accessor
+   returns `numRegisters` unchanged; the floor only matters for a proto built
+   by hand or loaded from an old image. `tests/compiler_test.cpp::
+   testFrameWindowsComeFromOneDerivation` pins the floor, the local clamp and
+   the compiled-proto case.
 
 9. **[P1]** The dispatch loop re-read the current frame's chunk, its
    instruction count and its register window once per instruction, and every
@@ -455,6 +520,9 @@ numbers are stable and never reused.
 
 - #1 — `ITER` over a map yielded only the key; `for k, v` then did a `$mapValue` lookup per iteration. (closed).
 - #2 — `ITER` (and `compileForIn`) used `instruction.jump` as the output register. (closed).
+- #6 — `scratchCells_` grew without bound across nested calls and was never reclaimed until the next `run()`; `VM::call` now clears its cell and drops the slots of calls that already returned. (closed).
+- #7 — `Jit::get`/`getHot` keyed on the `Bytecode` object alone; `Bytecode::revision`/`touch()` now makes an edited proto recompile (and restart the tier). (closed).
+- #8 — the frame window was derived in the VM and in the JIT's analysis; `Bytecode::frameRegisters()`/`frameLocals()` is now the one derivation. (closed).
 
 ### 2. Parser (`src/frontend/parser.cpp`)
 
@@ -475,6 +543,10 @@ numbers are stable and never reused.
 - #6 — `compileTry`/`compileReturn` emit `emitDeferredBlocks(1)` before `RETURN`; the interaction of `try` inside a block with a `defer` was untested. (closed).
 - #7 — `compileCatch` does not emit `emitDeferredBlocks` on the fallback path; whether a fallback block's `defer` runs was undefined. (closed).
 - #8 — `compileExternBlock` does not reject a symbol that collides with a builtin (`print`, `len`, ...), which then shadows it silently. (closed).
+- #18 — Unions have no consumer: flow-sensitive narrowing landed on `type`/`isError`/`nil` checks in an `if`, so a union alternative can be used where a single type is required (docs/language.md §4.5). (closed).
+- #14 — `@Public` exports a top-level `_`-prefixed name: the module table, the symbol list a selective import validates and the `@Deprecated` propagation all honour it (docs/language.md §7.7.2). (closed).
+- #15 — The `compileStructLiteral` comment now says the map follows the declaration order, not the literal's order. (closed).
+- #17 — The REPL entry split is structural (try an expression, fall back to a program) instead of the `isStatementStart` keyword heuristic; `repl.entries` covers declarations and expressions. (closed).
 
 ### 5. JIT (`src/runtime/jit/jit.cpp`)
 
@@ -693,7 +765,7 @@ numbers are stable and never reused.
 
 ### 19. Tests
 
-- #1 — Widen the curated AOT parity list. A sweep of the 108 `tests/*.oskl` scripts no CMake target named found 96 that already agreed with the VM and three that did not (`44_range_length`: `len(range)` overflowed where `.length` saturated; `58_classes` and `61_class_field_typo`: the class-field error was a fixed "class instance has no such field"). All three are fixed, and all 96 are registered through `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which is what makes the sweep a gate instead of an exercise. The thirteen scripts that stay unregistered, and why: `29_extern_c`, `31_ffi_struct`, `32_ffi_callback`, `33_extern_single`, `53_ffi_variadic`, `54_extern_float_args` and `54_ffi_win32` are freestanding `extern "C"` programs (their hosted counterparts are `native_build_extern_*`, and `oskel.build_extern_error` pins the refusal); `72_net_async` and `72_http_client_roundtrip` import modules that need a hosted binary, and `87_std_thread` does too; `import_short_name_conflict` is a compile-error fixture with no program to run; `std_test_failure` exits 1 on purpose (it drives the framework's failure path); and `23_pcall` reads a never-assigned global, which the AOT backend rejects at compile time instead of raising at run time, so `pcall` cannot catch it -- a deliberate static check, documented in `DEVELOPMENT.md`. `73_async_event_loop` is registered now that Windows waits on real descriptors.
+- #1 — Widen the curated AOT parity list. A sweep of the 108 `tests/*.oskl` scripts no CMake target named found 96 that already agreed with the VM and three that did not (`44_range_length`: `len(range)` overflowed where `.length` saturated; `58_classes` and `61_class_field_typo`: the class-field error was a fixed "class instance has no such field"). All three are fixed, and all 96 are registered through `oskel_aot_parity_fixtures` in `CMakeLists.txt`, which is what makes the sweep a gate instead of an exercise. The thirteen scripts that stay unregistered, and why: `29_extern_c`, `31_ffi_struct`, `32_ffi_callback`, `33_extern_single`, `53_ffi_variadic`, `54_extern_float_args` and `114_ffi_win32` are freestanding `extern "C"` programs (their hosted counterparts are `native_build_extern_*`, and `oskel.build_extern_error` pins the refusal); `134_net_async` and `133_http_client_roundtrip` import modules that need a hosted binary, and `87_std_thread` does too; `import_short_name_conflict` is a compile-error fixture with no program to run; `std_test_failure` exits 1 on purpose (it drives the framework's failure path); and `23_pcall` reads a never-assigned global, which the AOT backend rejects at compile time instead of raising at run time, so `pcall` cannot catch it -- a deliberate static check, documented in `DEVELOPMENT.md`. `73_async_event_loop` is registered now that Windows waits on real descriptors.
   `export_fn` is unregistered too: the AOT backend has no C entry point for it
   yet, and `oskel.build_rejects_export_fn` pins that refusal instead. (closed).
 - #2 — Add an AOT test that `try`/`catch` catches an error, `pcall` recovers, `error()` works and structural equality matches the VM. (closed).
@@ -805,7 +877,8 @@ traceable.
 - `docs/language.md` §4.3 assigned `2` to a `let` binding, which the compiler
   rejects (`cannot assign to immutable variable 'x'`), and §4.5's union example
   used `try` at the top level, where it is also rejected. Both examples now use
-  `var` and a function body, and §4.5 states that a union is not narrowed.
+  `var` and a function body, and §4.5 states that a union is not narrowed
+  (superseded: unions narrow along an `if` now; see §4.5).
 - `DEVELOPMENT.md` PHASE 6.8 said two instances compare unequal; the
   implemented rule (and `docs/language.md` §3.2) is structural over the declared
   fields, with the class name in the identity. The development note is corrected

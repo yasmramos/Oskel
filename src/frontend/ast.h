@@ -225,7 +225,7 @@ struct StructField {
   // (PHASE 6.8.1).
   int line = 1;
   int col = 1;
-  DocComment doc;
+  DocComment doc{};
 };
 
 // One named value in an annotation use: `@Route(path = "/users")`.
@@ -240,7 +240,13 @@ struct AnnotationArgument {
 // compile-time metadata: they emit no bytecode and the parser validates them
 // against the `@interface` declaration in the same module.
 struct AnnotationUse {
+  // The spelling written in the source: `Route` for a local or an unqualified
+  // imported annotation, `routes.Route` for a qualified one.
   std::string name;
+  // The module that declares the annotation, empty when this module does. It is
+  // what `--annotations-json` publishes so a processor can find the fields of
+  // an imported annotation.
+  std::string module;
   std::vector<AnnotationArgument> arguments;
   int line = 1;
   int col = 1;
@@ -466,7 +472,10 @@ struct LetStmt {
   // declaration is a direct child of a block with hoisted functions. -1 when
   // no slot was reserved. Compiler bookkeeping only; the parser leaves it -1.
   mutable int predeclaredSlot = -1;
-  DocComment doc;
+  DocComment doc{};
+  // `@Public let _name = ...`: a `_`-prefixed top-level binding is exported by
+  // its own module (see `compileModuleBody`). Compile-time metadata only.
+  bool isPublic = false;
 };
 
 // A `class` method's declared signature (PHASE 6.8.1). A method is stored in
@@ -500,7 +509,7 @@ struct ClassMethodInfo {
   bool callsSuperInit = false;
   int line = 1;
   int col = 1;
-  DocComment doc;
+  DocComment doc{};
 };
 
 // A `class` declaration before the parser expands it into constructor and
@@ -523,7 +532,7 @@ struct ClassInfo {
   bool resolved = false;
   int line = 1;
   int col = 1;
-  DocComment doc;
+  DocComment doc{};
 };
 
 // One operand of an `asm fn` instruction (PHASE 13). The parser keeps the
@@ -648,11 +657,16 @@ struct FnDeclStmt {
   // signature is restricted to the C-representable types; the compiler rejects
   // the rest rather than export a shape the ABI cannot describe.
   bool isExport = false;
+  // `@Public fn _name() ...`: a `_`-prefixed top-level name is exported by its
+  // own module. Without it a leading `_` is private and left out of the module
+  // table; this flag is the only way to export such a name. Compile-time
+  // metadata only; the name is already in the table's local scope.
+  bool isPublic = false;
   // Frame slot reserved by `Compiler::hoistBlockFunctions` when this
   // declaration is a direct child of a block with hoisted functions. -1 when
   // no slot was reserved. Compiler bookkeeping only; the parser leaves it -1.
   mutable int predeclaredSlot = -1;
-  DocComment doc;
+  DocComment doc{};
 };
 
 // `struct Point { x: int; y: int; }` (PHASE 6.5). A data-only type: no
@@ -668,7 +682,7 @@ struct StructDeclStmt {
   // Type parameters of a generic struct (`struct Box<T> { value: T; }`,
   // post-1.0 generics). Compile-time metadata only: a value is still a plain map.
   std::vector<std::string> typeParams{};
-  DocComment doc;
+  DocComment doc{};
 };
 
 // One member of an `enum` declaration. `value` is the folded integer value:
@@ -680,7 +694,7 @@ struct EnumMember {
   int64_t value = 0;
   int line = 1;
   int col = 1;
-  DocComment doc;
+  DocComment doc{};
 };
 
 // `enum Color { RED, GREEN = 5, BLUE }` (PHASE 6.9). A scoped set of integer
@@ -691,7 +705,7 @@ struct EnumDeclStmt {
   std::vector<EnumMember> members;
   // `@Route(...) enum E { ... }`: compile-time metadata only.
   std::vector<AnnotationUse> annotations{};
-  DocComment doc;
+  DocComment doc{};
 };
 
 // `@interface Name { field: type = default; ... }`. An annotation declaration
@@ -701,7 +715,7 @@ struct EnumDeclStmt {
 struct AnnotationDeclStmt {
   std::string name;
   std::vector<StructField> fields;
-  DocComment doc;
+  DocComment doc{};
 };
 
 struct BlockStmt {
@@ -799,7 +813,7 @@ struct ImportStmt {
   Mode mode = Mode::Qualified;
   std::string alias;         // Qualified only: bound under this name instead
   std::vector<std::string> names;  // Selective only: the selected names
-  DocComment doc;
+  DocComment doc{};
 };
 
 // One `case` of a `switch`. `values` holds the case labels, each a literal
@@ -838,7 +852,7 @@ struct SwitchStmt {
 struct ExternBlockStmt {
   std::string abi;                 // the ABI string literal, e.g. "C"
   std::vector<FnDeclStmt> decls;   // each `fn ...;`, all `isNative`
-  DocComment doc;
+  DocComment doc{};
 };
 
 using StmtNode =

@@ -1,0 +1,6 @@
+// expect-exit: 65
+// expect-message: is a reserved annotation name
+// `Public` is a built-in attribute and cannot be redeclared.
+@interface Public {
+  route: string;
+}

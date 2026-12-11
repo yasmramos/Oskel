@@ -28,24 +28,28 @@ class Sparkline extends Component {
   minValue: double = 0.0;
   maxValue: double = 0.0;
 
+  /** Creates the widget. */
   fn init(values: array, width: int, height: int) {
     self.values = values;
     self.width = width > 0 ? width : 180;
     self.height = height > 0 ? height : 48;
   }
 
+  /** Returns the widget with its padding and font size set. */
   fn withSize(width: int, height: int) {
     self.width = width > 0 ? width : 180;
     self.height = height > 0 ? height : 48;
     return self;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(color: int, background: int) {
     self.color = color;
     self.background = background;
     return self;
   }
 
+  /** Returns the widget with its `[min, max]` range set. */
   fn withRange(minValue: double, maxValue: double) {
     self.hasRange = true;
     self.minValue = minValue;
@@ -53,31 +57,37 @@ class Sparkline extends Component {
     return self;
   }
 
+  /** Returns the widget with scrollbars on or off. */
   fn withBars(enabled: bool) {
     self.bars = enabled;
     return self;
   }
 
+  /** Returns the widget with `gap` pixels between children. */
   fn withGap(gap: int) {
     self.gap = gap >= 0 ? gap : 0;
     return self;
   }
 
+  /** Returns the widget with `padding` pixels of inner space. */
   fn withPadding(padding: int) {
     self.padding = padding >= 0 ? padding : 0;
     return self;
   }
 
+  /** Returns the widget with `width` line width. */
   fn withLineWidth(width: int) {
     self.lineWidth = width > 0 ? width : 1;
     return self;
   }
 
+  /** Returns the widget with `last point` set. */
   fn withLastPoint(enabled: bool) {
     self.showLast = enabled;
     return self;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     return [self.width, self.height];
   }
@@ -119,6 +129,7 @@ class Sparkline extends Component {
     return top + int((1.0 - ratio) * double(span));
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     if (self.background != 0) {
       internal.pushRound(out, "rect", self.x, self.y, self.w, self.h,

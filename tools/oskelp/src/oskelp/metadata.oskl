@@ -1,7 +1,9 @@
-// `oskelp metadata`: the workspace as JSON, in the documented shape.
-//
-// The layout is fixed and indented by hand, because editors and tools parse it
-// and the two implementations must agree byte for byte.
+/**
+ * `oskelp metadata`: the workspace as JSON, in the documented shape.
+ *
+ * The layout is fixed and indented by hand, because editors and tools parse it
+ * and the two implementations must agree byte for byte.
+ */
 
 import std.path as path;
 
@@ -19,6 +21,7 @@ fn _hex4(code: int): string {
   return out;
 }
 
+/** Escapes `text` for JSON. */
 fn escape(text: string): string {
   var out = "";
   var index = 0;
@@ -49,14 +52,17 @@ fn escape(text: string): string {
   return out;
 }
 
+/** Quotes `value` as a JSON string. */
 fn text(value: string): string {
   return "\"" + escape(value) + "\"";
 }
 
+/** Quotes `value`, or answers `null` when it is empty. */
 fn nullable(value: string): string {
   return value == "" ? "null" : text(value);
 }
 
+/** Normalises `value` to forward slashes. */
 fn slashes(value: string): string {
   return value.replace("\\", "/");
 }
@@ -146,6 +152,7 @@ fn _package(package: map, resolution: map, noDeps: bool): string {
 // names, `packages` is a name -> package record map (`{name, version, path,
 // source, dir, entry, deps}`), `included` the names `--package` narrows to, and
 // `root` the name `resolve.root` reports (empty for a virtual workspace root).
+/** Builds the `metadata` JSON document. */
 fn document(workspace: map, packages: map, included: map, root: string, resolution: map, formatVersion: int, noDeps: bool): string {
   var out = "{\n";
   out = out + "  \"version\": " + str(formatVersion) + ",\n";

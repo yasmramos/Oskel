@@ -1,23 +1,25 @@
-// `oskeldoc`, the Oskel documentation generator, written in Oskel.
-//
-// This is the implementation; the `oskeldoc` executable is a small launcher
-// that finds the engine and runs this file on the VM. The compiler stays the
-// only parser: this program asks `oskel --docs-json` for each module's model
-// and renders it, so a doc comment cannot mean one thing to the compiler and
-// another to the tool.
-//
-// Usage:
-//   oskeldoc [options] <file-or-directory>...
-//
-//   --format markdown|html|json   output format (default: markdown)
-//   --out <dir>              write one file per module into <dir>
-//   --module <name>          module name for a single input
-//   --strict                 fail when a doc tag does not match the declaration
-//   -h, --help               show the help
-//   -v, --version            show the version
-//
-// Without `--out` the rendered pages go to stdout. With `--out` a directory of
-// inputs also gets an `index.md` (or `index.html`) landing page.
+/**
+ * `oskeldoc`, the Oskel documentation generator, written in Oskel.
+ *
+ * This is the implementation; the `oskeldoc` executable is a small launcher
+ * that finds the engine and runs this file on the VM. The compiler stays the
+ * only parser: this program asks `oskel --docs-json` for each module's model
+ * and renders it, so a doc comment cannot mean one thing to the compiler and
+ * another to the tool.
+ *
+ * Usage:
+ *   oskeldoc [options] <file-or-directory>...
+ *
+ *   --format markdown|html|json   output format (default: markdown)
+ *   --out <dir>              write one file per module into <dir>
+ *   --module <name>          module name for a single input
+ *   --strict                 fail when a doc tag does not match the declaration
+ *   -h, --help               show the help
+ *   -v, --version            show the version
+ *
+ * Without `--out` the rendered pages go to stdout. With `--out` a directory of
+ * inputs also gets an `index.md` (or `index.html`) landing page.
+ */
 
 import std.cli as cli;
 import std.fs;
@@ -92,6 +94,7 @@ fn _summary(document: any): string {
   return body[0:newline];
 }
 
+/** Runs the generator: reads the model, renders the pages and writes them under the output directory. */
 fn main(): void {
   let spec = _spec();
   let parsed = cli.parse(args(), spec);

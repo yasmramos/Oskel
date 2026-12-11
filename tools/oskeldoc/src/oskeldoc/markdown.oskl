@@ -1,13 +1,15 @@
-// Markdown rendering of the documentation model.
-//
-// The page is semantic Markdown, not HTML in a comment: a heading per
-// declaration, the prose as written, and the JavaDoc tags as small labelled
-// lists. It renders on GitHub, in an editor preview and in any static-site
-// generator without a stylesheet of its own.
-//
-// `renderModule` renders one model; `renderIndex` the landing page of a
-// directory; `warnings` reports a tag that names a parameter the function does
-// not have (and `@return` on a function that returns nothing).
+/**
+ * Markdown rendering of the documentation model.
+ *
+ * The page is semantic Markdown, not HTML in a comment: a heading per
+ * declaration, the prose as written, and the JavaDoc tags as small labelled
+ * lists. It renders on GitHub, in an editor preview and in any static-site
+ * generator without a stylesheet of its own.
+ *
+ * `renderModule` renders one model; `renderIndex` the landing page of a
+ * directory; `warnings` reports a tag that names a parameter the function does
+ * not have (and `@return` on a function that returns nothing).
+ */
 
 import oskeldoc.model as model;
 import oskeldoc.tags as tags;
@@ -267,6 +269,7 @@ fn _sectionExtern(lines: array, decls: array): void {
   }
 }
 
+/** Renders `document` as the Markdown page for `name`. */
 fn renderModule(document: any, name: string): string {
   let lines = [];
   lines.push("# " + name);
@@ -288,6 +291,7 @@ fn renderModule(document: any, name: string): string {
   return lines.join("\n") + "\n";
 }
 
+/** Renders the index page for `entries`. */
 fn renderIndex(entries: array): string {
   let lines = ["# Documentation", ""];
   for entry in entries {
@@ -327,6 +331,7 @@ fn _check(out: array, decl: any): void {
 // A tag that does not match the declaration: a `@param` naming a parameter the
 // function does not have, or `@return` on a function that returns nothing. The
 // caller decides whether to warn or to fail; the text names the declaration.
+/** Returns the missing-doc warnings for `document`. */
 fn warnings(document: any): array {
   let out = [];
   for decl in model.declarations(document) {

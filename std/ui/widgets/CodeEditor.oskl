@@ -19,35 +19,42 @@ class CodeEditor extends Input {
   tabSize: int = 2;
   language: string = "";
 
+  /** Creates the widget. */
   fn init(value: string, placeholder: string, onChange: function) {
     super(value, placeholder, onChange);
     self.padding = self.gutterWidth + 12;
   }
 
+  /** Returns the widget with `width` gutter. */
   fn withGutter(width: int) {
     self.gutterWidth = width > 0 ? width : 0;
     self.padding = self.gutterWidth + 12;
     return self;
   }
 
+  /** Returns the editor with its tab size set. */
   fn withTabSize(tabSize: int) {
     self.tabSize = tabSize > 0 ? tabSize : 2;
     return self;
   }
 
+  /** Returns the editor with `language`. */
   fn withLanguage(language: string) {
     self.language = language;
     return self;
   }
 
+  /** Returns the number of hard lines. */
   fn lineCount(): int {
     return len(self.value.split("\n"));
   }
 
+  /** Inserts a tab character; true when handled. */
   fn insertTab(): bool {
     return self.insert(" ".repeat(self.tabSize));
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     super.collect(out);
     if (self.gutterWidth <= 0) {

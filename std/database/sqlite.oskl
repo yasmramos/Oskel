@@ -468,6 +468,7 @@ class _SqliteStatement extends db.Statement {
 }
 
 // The module exports the factory; importing the module registers the driver.
+/** Returns the SQLite driver. */
 fn driver(): db.Driver {
   return _SqliteDriver();
 }

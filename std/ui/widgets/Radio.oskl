@@ -28,12 +28,14 @@ class Radio extends Component implements contracts.Interactive {
   focusColor: int = 0xFF111827;
   focusWidth: int = 2;
 
+  /** Creates the widget. */
   fn init(label: string, selected: bool, onChange: function) {
     self.label = label;
     self.selected = selected;
     self.onChange = onChange;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(background: int, borderColor: int, selectedColor: int, color: int) {
     self.background = background;
     self.borderColor = borderColor;
@@ -42,11 +44,13 @@ class Radio extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     return [self.box + self.gap + measure(self.label, self.size),
             internal.max(self.box, int(self.size * 1.4))];
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     let top = self.y + int((self.h - self.box) / 2);
     let border = self.disabled ? self.disabledColor : self.borderColor;
@@ -72,6 +76,7 @@ class Radio extends Component implements contracts.Interactive {
     }
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     if (self.disabled || self.selected) {
       return false;
@@ -81,6 +86,7 @@ class Radio extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Adjusts the value by `delta`; true when it changed. */
   fn adjust(delta: int): bool {
     if (self.group == nil) {
       return false;

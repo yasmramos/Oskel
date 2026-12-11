@@ -18,6 +18,7 @@ final class OskelOptionsPanel extends JPanel {
     private static final long serialVersionUID = 1L;
 
     private final JTextField compiler = new JTextField(30);
+    private final JTextField server = new JTextField(30);
     private final JCheckBox enabled = new JCheckBox();
     private final JCheckBox onSave = new JCheckBox();
     private Runnable onChange = () -> {
@@ -46,6 +47,15 @@ final class OskelOptionsPanel extends JPanel {
         add(new JLabel(NbBundle.getMessage(OskelOptionsPanel.class, "LBL_CompilerHint")), right);
         right.gridy++;
         right.gridx = 0;
+        right.gridwidth = 1;
+        add(new JLabel(NbBundle.getMessage(OskelOptionsPanel.class, "LBL_LanguageServer")), right);
+        right.gridx = 1;
+        add(server, right);
+        right.gridy++;
+        right.gridx = 1;
+        add(new JLabel(NbBundle.getMessage(OskelOptionsPanel.class, "LBL_LanguageServerHint")), right);
+        right.gridy++;
+        right.gridx = 0;
         right.gridwidth = 2;
         right.anchor = GridBagConstraints.LINE_START;
         add(enabled, right);
@@ -56,6 +66,22 @@ final class OskelOptionsPanel extends JPanel {
         right.fill = GridBagConstraints.BOTH;
         add(new JPanel(), right);
 
+        server.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent event) {
+                changed();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent event) {
+                changed();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent event) {
+                changed();
+            }
+        });
         compiler.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent event) {
@@ -83,6 +109,7 @@ final class OskelOptionsPanel extends JPanel {
 
     void load() {
         compiler.setText(OskelOptions.compilerPath());
+        server.setText(OskelOptions.languageServerPath());
         enabled.setSelected(OskelOptions.checkEnabled());
         onSave.setSelected(OskelOptions.checkOnSave());
         enabled.setText(NbBundle.getMessage(OskelOptionsPanel.class, "LBL_CheckEnabled"));
@@ -91,18 +118,24 @@ final class OskelOptionsPanel extends JPanel {
 
     void store() {
         OskelOptions.setCompilerPath(compiler.getText());
+        OskelOptions.setLanguageServerPath(server.getText());
         OskelOptions.setCheckEnabled(enabled.isSelected());
         OskelOptions.setCheckOnSave(onSave.isSelected());
     }
 
     boolean differs() {
         return !compiler.getText().trim().equals(OskelOptions.compilerPath())
+                || !server.getText().trim().equals(OskelOptions.languageServerPath())
                 || enabled.isSelected() != OskelOptions.checkEnabled()
                 || onSave.isSelected() != OskelOptions.checkOnSave();
     }
 
     boolean valid() {
-        String value = compiler.getText().trim();
+        return validPath(compiler.getText()) && validPath(server.getText());
+    }
+
+    private static boolean validPath(String setting) {
+        String value = setting.trim();
         if (value.isEmpty()) {
             return true;
         }

@@ -14,6 +14,7 @@ class EmptyState extends Column {
   message: string;
   action;
 
+  /** Creates the widget. */
   fn init(title: string, message: string, action) {
     self.title = title;
     self.message = message;
@@ -28,16 +29,19 @@ class EmptyState extends Column {
     super(8, children);
   }
 
+  /** Returns the widget with `gap` pixels between children. */
   fn withGap(gap: int) {
     self.gap = gap > 0 ? gap : 0;
     return self;
   }
 
+  /** Returns the widget with `color` title colour. */
   fn withTitleColor(color: int) {
     _ = self.children[0].withColor(color);
     return self;
   }
 
+  /** Returns the widget with `color` message colour. */
   fn withMessageColor(color: int) {
     _ = self.children[1].withColor(color);
     return self;

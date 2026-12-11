@@ -1,0 +1,9 @@
+fn classify(n: int): string {
+  if (n < 0) { return "negative"; }
+  switch (n) {
+    case 0: { return "zero"; }
+    case 1: { return "one"; }
+    default: { return "many"; }
+  }
+}
+for n in [-1, 0, 1, 5] { print(classify(n)); }

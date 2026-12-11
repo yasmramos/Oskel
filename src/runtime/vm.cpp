@@ -1,8 +1,10 @@
 #include "vm.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -25,6 +27,14 @@ struct VMShared {
   mutable std::recursive_mutex mutex;
   std::unordered_map<std::string, Value> globals;
   std::unordered_set<std::string> immutableGlobals;
+  // Bumped by every write to `globals`. The "did you mean" hint depends on the
+  // whole table, so a VM caches its walk against this generation and rebuilds
+  // when this VM or a worker moves it.
+  std::atomic<std::uint64_t> globalsGeneration{0};
+  // True once any VM has built a hint. Only then does a map write invalidate
+  // the cache, so a program that never hits an undefined global pays nothing
+  // on the map write path.
+  std::atomic<bool> hintCacheActive{false};
 };
 
 VM::VM()
@@ -117,6 +127,7 @@ void VM::defineGlobal(const std::string& name, Value value, bool isImmutable) {
   // and go through the same table, so both paths agree on immutability.
   std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
   shared_->globals[name] = std::move(value);
+  shared_->globalsGeneration.fetch_add(1, std::memory_order_relaxed);
   if (isImmutable) {
     shared_->immutableGlobals.insert(name);
   } else {
@@ -129,7 +140,14 @@ const std::unordered_map<std::string, Value>& VM::globals() const { return share
 void VM::clearGlobals() {
   std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
   shared_->globals.clear();
+  shared_->globalsGeneration.fetch_add(1, std::memory_order_relaxed);
   shared_->immutableGlobals.clear();
+}
+
+void VM::noteMapMutation() {
+  if (shared_->hintCacheActive.load(std::memory_order_relaxed)) {
+    shared_->globalsGeneration.fetch_add(1, std::memory_order_relaxed);
+  }
 }
 
 JitFunction* VM::jitFor(const std::shared_ptr<const Bytecode>& proto, const Value* args,
@@ -330,9 +348,7 @@ void VM::pushFrameImpl(FuncPtr function, std::size_t argCount, ArgAt argAt, std:
   // expects; the prologue then boxes them into local cells. A variadic
   // function packs its extra arguments into an array in the last slot instead.
   const std::size_t regBase = registers_.size();
-  const int registerCount = proto.numRegisters > proto.numParams ? proto.numRegisters
-                                                                 : proto.numParams;
-  registers_.resize(regBase + static_cast<std::size_t>(registerCount));
+  registers_.resize(regBase + static_cast<std::size_t>(proto.frameRegisters()));
   if (proto.variadic) {
     const std::size_t fixed = required;  // numParams - 1
     for (std::size_t i = 0; i < fixed; ++i) registers_[regBase + i] = argAt(i);
@@ -345,8 +361,7 @@ void VM::pushFrameImpl(FuncPtr function, std::size_t argCount, ArgAt argAt, std:
   }
 
   const std::size_t localBase = locals_.size();
-  const int localCount = proto.numLocals > 0 ? proto.numLocals : 0;
-  locals_.resize(localBase + static_cast<std::size_t>(localCount));
+  locals_.resize(localBase + static_cast<std::size_t>(proto.frameLocals()));
 
   // The closure's captured cells become the frame's upvalue window, so
   // GETUPVAL/SETUPVAL and nested CLOSUREs resolve through it (PHASE 6b).
@@ -459,6 +474,10 @@ Value VM::call(const Value& callee, std::vector<Value> args, int line, int col) 
     // shrinking the shared windows. `stopDepth` is the index of the callee
     // frame, so we unwind while frames remain at or above it.
     unwindFramesTo(stopDepth);
+    // The result never reaches the caller, but a `leaveFrame` that ran before
+    // the raise may have written a partial value into the cell: release it
+    // with the frames it belonged to.
+    releaseScratchFrom(stopDepth);
     currentLine = savedLine;
     currentCol = savedCol;
     throw;
@@ -468,7 +487,16 @@ Value VM::call(const Value& callee, std::vector<Value> args, int line, int col) 
   // from scratch, so no restoration is needed here.
   currentLine = savedLine;
   currentCol = savedCol;
+  releaseScratchFrom(stopDepth);
   return result;
+}
+
+void VM::releaseScratchFrom(std::size_t depth) {
+  if (scratchCells_.size() <= depth) return;
+  if (scratchCells_[depth]) scratchCells_[depth]->value = Value();
+  // Deeper slots belonged to calls that returned before this one; keeping them
+  // would grow the vector with the deepest nesting a program ever reached.
+  if (scratchCells_.size() > depth + 1) scratchCells_.resize(depth + 1);
 }
 
 Value VM::indexGet(const Value& object, const Value& index, int line, int col) {
@@ -950,6 +978,7 @@ Value VM::runFrames(std::size_t stopDepth) {
           fail("cannot assign to immutable variable '" + name + "'", line, col);
         }
         shared_->globals[name] = reg(instruction.a);
+        shared_->globalsGeneration.fetch_add(1, std::memory_order_relaxed);
         if (mode == GlobalWrite::DeclareImmutable) {
           shared_->immutableGlobals.insert(name);
         } else if (mode == GlobalWrite::DeclareMutable) {
@@ -1340,6 +1369,18 @@ const Value* VM::findGlobal(const std::string& name) const {
 }
 
 std::string VM::namespaceHint(const std::string& name) const {
+  std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
+  const std::uint64_t generation = shared_->globalsGeneration.load(std::memory_order_relaxed);
+  if (generation != hintCacheGeneration_) {
+    hintCache_.clear();
+    hintCacheGeneration_ = generation;
+  } else if (auto cached = hintCache_.find(name); cached != hintCache_.end()) {
+    // The hint depends on the globals table only, so the same name asked twice
+    // with no write in between is answered without walking the namespaces
+    // again. That is the repeated-typo case a REPL hits.
+    return cached->second;
+  }
+  ++hintWalks_;
   // Breadth-first over the visible global tables, so the shortest path to
   // `name` wins and the shallowest namespace is suggested first. Only maps are
   // descended into, `visited` makes a table that contains itself (or a cycle of
@@ -1356,7 +1397,6 @@ std::string VM::namespaceHint(const std::string& name) const {
   // Seeds are visited in sorted order so the suggestion is deterministic: the
   // globals table is an unordered_map, and two tables holding the same member
   // must not make the message depend on hash order.
-  std::lock_guard<std::recursive_mutex> lock(shared_->mutex);
   std::vector<std::string> roots;
   for (const auto& entry : shared_->globals) {
     // Hidden globals (`$module$...`, `$imp$...` and the `$`-helpers) are not
@@ -1369,9 +1409,13 @@ std::string VM::namespaceHint(const std::string& name) const {
     const Map* map = &shared_->globals.at(root).map();
     if (visited.insert(map).second) queue.push_back({map, root, 1});
   }
+  std::string hint;
   for (std::size_t i = 0; i < queue.size(); ++i) {
     const Frame frame = queue[i];
-    if (frame.map->get(name) != nullptr) return frame.path + "." + name;
+    if (frame.map->get(name) != nullptr) {
+      hint = frame.path + "." + name;
+      break;
+    }
     if (frame.depth >= kMaxDepth) continue;
     for (const auto& entry : frame.map->entries) {
       if (!entry.second.isMap()) continue;
@@ -1381,7 +1425,12 @@ std::string VM::namespaceHint(const std::string& name) const {
       }
     }
   }
-  return "";
+  // Store the answer, the empty "no hint" one included, so a repeated miss is
+  // a lookup. Bounded so a long session cannot grow the cache without limit.
+  shared_->hintCacheActive.store(true, std::memory_order_relaxed);
+  if (hintCache_.size() >= kMaxHintCacheEntries) hintCache_.clear();
+  hintCache_.emplace(name, hint);
+  return hint;
 }
 
 // ------------------------------------------------------------------- threads

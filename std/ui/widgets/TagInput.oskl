@@ -18,6 +18,7 @@ class TagInput extends Column {
   chipsRow: any;
   onTags: function;
 
+  /** Creates the widget. */
   fn init(tags: array, placeholder: string, onTags: function) {
     super(8, []);
     self.tags = [];
@@ -85,6 +86,7 @@ class TagInput extends Column {
     return true;
   }
 
+  /** Adds `tag` to the selected tags; true when it was not present. */
   fn addTag(tag: string): bool {
     let trimmed = tag.trim();
     if (trimmed == "" || self.tags.contains(trimmed)) {
@@ -96,6 +98,7 @@ class TagInput extends Column {
     return true;
   }
 
+  /** Removes `tag` from the selected tags; true when it was present. */
   fn removeTag(tag: string): bool {
     var i = 0;
     while (i < len(self.tags)) {
@@ -118,6 +121,7 @@ class TagInput extends Column {
     return false;
   }
 
+  /** Commits the current edit. */
   fn commit(): bool {
     let added = self.addTag(self.entry.value);
     self.entry.value = "";
@@ -126,6 +130,7 @@ class TagInput extends Column {
     return added;
   }
 
+  /** Replaces the selected tags. */
   fn setTags(tags: array): bool {
     let before = self.tags;
     self.tags = [];
@@ -145,6 +150,7 @@ class TagInput extends Column {
     return changed;
   }
 
+  /** Returns the values. */
   fn values(): array {
     let copy = [];
     var i = 0;
@@ -155,6 +161,7 @@ class TagInput extends Column {
     return copy;
   }
 
+  /** Returns the text. */
   fn text(): string {
     return self.tags.join(", ");
   }

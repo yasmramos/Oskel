@@ -28,6 +28,43 @@ namespace {
 // reaches.
 constexpr int kMaxCompileDepth = 256;
 
+// True for a `nil` literal, the right-hand side of the `x != nil` narrowing
+// check (PHASE 6.7.4).
+bool isNilLiteral(const Expr& expr) {
+  const auto* literal = std::get_if<LiteralExpr>(&expr.node);
+  return literal != nullptr && literal->value.isNil();
+}
+
+// True when a statement cannot fall through: `return`, `break`, `continue`, a
+// block whose last statement cannot fall through, an `if` with both branches
+// closed, or a `switch` with a `default` and every clause closed. Used by the
+// flow narrowing: `if (isError(v)) { return ...; }` proves `v` is not an error
+// on the code that follows. Anything the walk does not list falls through, so a
+// construct it does not understand loses the narrowing instead of widening it.
+bool stmtAlwaysExits(const Stmt& stmt) {
+  return std::visit(
+      [](const auto& node) -> bool {
+        using T = std::decay_t<decltype(node)>;
+        if constexpr (std::is_same_v<T, ReturnStmt> || std::is_same_v<T, BreakStmt> ||
+                      std::is_same_v<T, ContinueStmt>) {
+          return true;
+        } else if constexpr (std::is_same_v<T, BlockStmt>) {
+          return !node.stmts.empty() && stmtAlwaysExits(*node.stmts.back());
+        } else if constexpr (std::is_same_v<T, IfStmt>) {
+          return node.elseBranch != nullptr && stmtAlwaysExits(*node.thenBranch) &&
+                 stmtAlwaysExits(*node.elseBranch);
+        } else if constexpr (std::is_same_v<T, SwitchStmt>) {
+          if (node.defaultBody == nullptr || !stmtAlwaysExits(*node.defaultBody)) return false;
+          for (const SwitchCase& clause : node.cases) {
+            if (clause.body == nullptr || !stmtAlwaysExits(*clause.body)) return false;
+          }
+          return true;
+        }
+        return false;
+      },
+      stmt.node);
+}
+
 // True when the static type is a `Future`, including a union that can hold one.
 // A union is rejected because the runtime value may be the future branch.
 bool isFutureType(const TypeRef& type) {
@@ -1265,7 +1302,18 @@ void Compiler::pushScope() {
 
 void Compiler::popScope() {
   if (scopes_.size() <= 1) return;
-  nextLocal_ = scopes_.back().baseSlot;
+  const int baseSlot = scopes_.back().baseSlot;
+  // A slot a scope hands back is reused by a later sibling scope. The narrowing
+  // is keyed by slot, so the entries of the scope that is leaving must go or
+  // the next binding at the same slot inherits the old alternative.
+  for (auto it = narrowing_.locals.begin(); it != narrowing_.locals.end();) {
+    if (it->first >= baseSlot) {
+      it = narrowing_.locals.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  nextLocal_ = baseSlot;
   scopes_.pop_back();
 }
 
@@ -1277,6 +1325,9 @@ int Compiler::allocLocalSlot() {
 
 int Compiler::declareLocal(const std::string& name, bool isImmutable, const TypeRef& type) {
   int slot = allocLocalSlot();
+  // A fresh binding owns the slot: any narrowing the slot carried from an
+  // earlier binding no longer describes it.
+  narrowing_.locals.erase(slot);
   Scope& scope = scopes_.back();
   LocalVar var{name, slot, isImmutable, type};
   var.boxed = boxLocals_ && name != "$frame";
@@ -1378,6 +1429,9 @@ const EnumMember* Compiler::checkCaseLabelName(const std::string& name, int line
 // --------------------------------------------------------------- type checks
 
 void Compiler::declareGlobalType(const std::string& name, const TypeRef& type) {
+  // A declaration re-binds the name, so a narrowing recorded for the previous
+  // binding no longer describes it.
+  narrowing_.globals.erase(name);
   if (type.isPresent()) {
     globalTypes_[name] = type;
   } else {
@@ -2117,7 +2171,11 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
   }
   if (const auto* variable = std::get_if<VariableExpr>(&expr.node)) {
     LocalVar local;
-    if (resolveLocal(variable->name, local)) return local.type;
+    if (resolveLocal(variable->name, local)) {
+      auto narrowed = narrowing_.locals.find(local.slot);
+      if (narrowed != narrowing_.locals.end()) return narrowed->second;
+      return local.type;
+    }
     // Inside a method `self` is the instance, captured from the constructor's
     // own `self` binding. It resolves as an upvalue, not as a local of this
     // frame, so the local lookup above misses it; typing it here is what lets
@@ -2127,6 +2185,8 @@ TypeRef Compiler::inferExprType(const Expr& expr) const {
     if (variable->name == "self" && !currentOwnerClass_.empty()) {
       return TypeRef{currentOwnerClass_, false};
     }
+    auto narrowed = narrowing_.globals.find(variable->name);
+    if (narrowed != narrowing_.globals.end()) return narrowed->second;
     TypeRef global;
     if (lookupGlobalType(variable->name, global)) return global;
     return TypeRef{};
@@ -2355,6 +2415,7 @@ void Compiler::resetChunk(const std::string& name) {
   nextLocal_ = 0;
   maxLocal_ = 0;
   scopes_.clear();
+  narrowing_ = NarrowingState{};
   loops_.clear();
   deferStack_.clear();
   funcStack_.clear();
@@ -2380,6 +2441,7 @@ void Compiler::resetChunk(const std::string& name) {
 }
 
 void Compiler::clearSession() {
+  narrowing_ = NarrowingState{};
   globalConsts_.clear();
   userGlobals_.clear();
   globalTypes_.clear();
@@ -3057,6 +3119,10 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   // restored around the module, exactly as `compileFunctionProto` does for a
   // function. A module that imports another module nests these save/restores.
   Bytecode savedChunk = std::move(bc_);
+  // A module body is its own frame: the narrowing of the importing chunk does
+  // not apply to it.
+  NarrowingState savedNarrowing = std::move(narrowing_);
+  narrowing_ = NarrowingState{};
   auto savedUpvalueNames = std::move(currentUpvalueNames_);
   const int savedNextReg = nextReg_;
   const int savedMaxReg = maxReg_;
@@ -3144,12 +3210,17 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
     for (const auto& child : block->stmts) {
       if (!child) continue;
       const std::string* name = nullptr;
+      bool isPublic = false;
       if (const auto* let = std::get_if<LetStmt>(&child->node)) {
         name = &let->name;
+        isPublic = let->isPublic;
       } else if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
         name = &fn->name;
+        isPublic = fn->isPublic;
       }
-      if (name != nullptr && !name->empty() && (*name)[0] != '_') {
+      // A leading '_' is the private marker; `@Public` is the one way to export
+      // such a name.
+      if (name != nullptr && !name->empty() && ((*name)[0] != '_' || isPublic)) {
         symbols.push_back(*name);
       }
     }
@@ -3193,7 +3264,7 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
       if (!child) continue;
       const auto* decl = std::get_if<FnDeclStmt>(&child->node);
       if (!decl || !decl->deprecated) continue;
-      if (decl->name.empty() || decl->name[0] == '_') continue;
+      if (decl->name.empty() || (decl->name[0] == '_' && !decl->isPublic)) continue;
       module.deprecated.insert(decl->name);
     }
   }
@@ -3252,6 +3323,7 @@ ImportedModule Compiler::importModule(const StmtPtr& program, const std::string&
   declaredGlobals_ = std::move(savedDeclaredGlobals);
   modulePath_ = std::move(savedModulePath);
   moduleImportNames_ = std::move(savedModuleImportNames);
+  narrowing_ = std::move(savedNarrowing);
   return module;
 }
 
@@ -3277,12 +3349,24 @@ void Compiler::compileModuleBody(const StmtPtr& program) {
 
   // Return the module's public surface as a table: { name = value, ... }.
   // Every top-level declaration lives in the scope pushed above; one that
-  // starts with '_' stays private and is simply left out of the table.
+  // starts with '_' stays private and is simply left out of the table, unless
+  // it carries `@Public`.
+  std::unordered_set<std::string> publicNames;
+  if (const auto* block = program ? std::get_if<BlockStmt>(&program->node) : nullptr) {
+    for (const auto& child : block->stmts) {
+      if (!child) continue;
+      if (const auto* let = std::get_if<LetStmt>(&child->node)) {
+        if (let->isPublic) publicNames.insert(let->name);
+      } else if (const auto* fn = std::get_if<FnDeclStmt>(&child->node)) {
+        if (fn->isPublic) publicNames.insert(fn->name);
+      }
+    }
+  }
   int table = allocReg();
   emit(OpCode::NEWTABLE, table, 0, 1);
   for (const auto& entry : scopes_.back().vars) {
     const std::string& name = entry.first;
-    if (name.empty() || name[0] == '_') continue;
+    if (name.empty() || (name[0] == '_' && publicNames.count(name) == 0)) continue;
     int value = allocReg();
     emit(OpCode::GETLOCAL, value, entry.second.slot);
     emit(OpCode::SETTABLE, value, table, -addString(name) - 1);
@@ -3418,17 +3502,27 @@ void Compiler::compileImport(const ImportStmt& import, int line, int col) {
         interfaces.insert(entry.first);
       }
     }
+    // An annotation is a compile-time export too: the parser already made its
+    // name visible, and importing it binds nothing.
+    std::unordered_set<std::string> annotations;
+    if (annotationScanner_) {
+      for (const auto& entry : annotationScanner_(import.module)) {
+        annotations.insert(entry.first);
+      }
+    }
     for (const std::string& name : names) {
       const bool isValue = std::find(module.symbols.begin(), module.symbols.end(), name) !=
                            module.symbols.end();
       if (!isValue && module.enums.find(name) == module.enums.end() &&
-          interfaces.find(name) == interfaces.end()) {
+          interfaces.find(name) == interfaces.end() &&
+          annotations.find(name) == annotations.end()) {
         fail("module '" + import.module + "' has no export named '" + name + "'", line, col);
       }
     }
     names.erase(std::remove_if(names.begin(), names.end(),
                                [&](const std::string& name) {
-                                 return interfaces.find(name) != interfaces.end();
+                                 return interfaces.find(name) != interfaces.end() ||
+                                        annotations.find(name) != annotations.end();
                                }),
                 names.end());
   }
@@ -4675,6 +4769,11 @@ int Compiler::compileFunctionProto(const std::string& name, const std::vector<Pa
   // Save the parent chunk and its compilation state. Functions are compiled
   // into their own proto with fresh registers, locals, scopes and loops.
   Bytecode parent = std::move(bc_);
+  // The narrowing of the enclosing frame does not apply to this body: its local
+  // slots restart at zero, and the body may run after the branch that narrowed
+  // a variable has exited.
+  NarrowingState parentNarrowing = std::move(narrowing_);
+  narrowing_ = NarrowingState{};
   auto parentUpvalueNames = std::move(currentUpvalueNames_);
   const int parentNextReg = nextReg_;
   const int parentMaxReg = maxReg_;
@@ -4847,6 +4946,7 @@ int Compiler::compileFunctionProto(const std::string& name, const std::vector<Pa
 
   int index = static_cast<int>(bc_.children.size());
   bc_.children.push_back(std::make_shared<Bytecode>(std::move(proto)));
+  narrowing_ = std::move(parentNarrowing);
   return index;
 }
 
@@ -4870,8 +4970,8 @@ int Compiler::compileAsyncFunctionValue(const std::string& name, const std::vect
     ExprPtr value =
         makeExpr(IndexExpr{std::move(args), literal(Value(static_cast<int64_t>(i)))}, line, col);
     TypeRef type = param.variadic ? TypeRef{"array", false} : param.type;
-    bodyStatements.push_back(
-        makeStmt(LetStmt{param.name, type, std::move(value), Tok::Let}, line, col));
+    bodyStatements.push_back(makeStmt(
+        LetStmt{param.name, type, std::move(value), Tok::Let, -1, DocComment{}}, line, col));
   }
   if (const auto* block = std::get_if<BlockStmt>(&body->node)) {
     for (const StmtPtr& statement : block->stmts) bodyStatements.push_back(statement);
@@ -4924,11 +5024,12 @@ int Compiler::compileAsyncFunctionValue(const std::string& name, const std::vect
   std::vector<StmtPtr> factoryStatements;
   factoryStatements.push_back(
       makeStmt(LetStmt{"$future", TypeRef{}, makeExpr(MapExpr{std::move(futureEntries)}, line, col),
-                       Tok::Let},
+                       Tok::Let, -1, DocComment{}},
                line, col));
-  factoryStatements.push_back(makeStmt(
-      LetStmt{"$task", TypeRef{}, makeExpr(MapExpr{std::move(taskEntries)}, line, col), Tok::Let},
-      line, col));
+  factoryStatements.push_back(
+      makeStmt(LetStmt{"$task", TypeRef{}, makeExpr(MapExpr{std::move(taskEntries)}, line, col),
+                       Tok::Let, -1, DocComment{}},
+               line, col));
   ExprPtr taskId =
       makeExpr(IndexExpr{variable("$task"), literal(Value(std::string("id")))}, line, col);
   factoryStatements.push_back(makeStmt(
@@ -5029,23 +5130,209 @@ int Compiler::compileLambda(const LambdaExpr& lambda, int line, int col) {
   return reg;
 }
 
+void Compiler::narrowTo(NarrowingState& state, const Expr& target, const TypeRef& type) const {
+  if (!type.isPresent()) return;
+  const auto* variable = std::get_if<VariableExpr>(&target.node);
+  if (variable == nullptr) return;
+  LocalVar local;
+  if (resolveLocal(variable->name, local)) {
+    state.locals[local.slot] = type;
+    return;
+  }
+  // An upvalue is not typed by `inferExprType`, so a narrowing on it would be
+  // invisible; skip it rather than record a global entry that names a local of
+  // an enclosing frame.
+  if (currentUpvalueNames_.count(variable->name) != 0) return;
+  state.globals[variable->name] = type;
+}
+
+TypeRef Compiler::narrowedTypeOf(const Expr& target, const NarrowingState& state) const {
+  const auto* variable = std::get_if<VariableExpr>(&target.node);
+  if (variable != nullptr) {
+    LocalVar local;
+    if (resolveLocal(variable->name, local)) {
+      auto narrowed = state.locals.find(local.slot);
+      if (narrowed != state.locals.end()) return narrowed->second;
+    } else {
+      auto narrowed = state.globals.find(variable->name);
+      if (narrowed != state.globals.end()) return narrowed->second;
+    }
+  }
+  return inferExprType(target);
+}
+
+TypeRef Compiler::withoutNullability(const Expr& target, const NarrowingState& state) const {
+  TypeRef type = narrowedTypeOf(target, state);
+  if (!type.isPresent()) return TypeRef{};
+  type.nullable = false;
+  return type;
+}
+
+TypeRef Compiler::complementFor(const Expr& target, const std::string& member,
+                                const NarrowingState& state) const {
+  TypeRef current = narrowedTypeOf(target, state);
+  if (!current.isPresent() || current.name == "any") return TypeRef{};
+  if (current.isUnion()) {
+    TypeRef result;
+    bool any = false;
+    for (const std::string& alternative : current.members()) {
+      if (alternative == member) continue;
+      if (!any) {
+        result.name = alternative;
+        any = true;
+      } else if (alternative != result.name) {
+        result.alternatives.push_back(alternative);
+      }
+    }
+    if (!any) return TypeRef{};
+    result.nullable = current.nullable && member != "nil";
+    return result;
+  }
+  if (current.name == member) {
+    // The only member is gone; all that can remain is `nil`.
+    if (current.nullable && member != "nil") return TypeRef{"nil", false};
+    return TypeRef{};
+  }
+  // Removing a member the type never had leaves it unchanged, and the declared
+  // type already says so.
+  return TypeRef{};
+}
+
+void Compiler::collectNarrowing(const Expr& condition, bool positive, NarrowingState& state) const {
+  if (const auto* unary = std::get_if<UnaryExpr>(&condition.node)) {
+    if (unary->op == Tok::Bang) {
+      collectNarrowing(*unary->operand, !positive, state);
+      return;
+    }
+  }
+  if (const auto* binary = std::get_if<BinaryExpr>(&condition.node)) {
+    if (binary->op == Tok::AmpAmp) {
+      // A true conjunction proves both sides; a false one proves neither, since
+      // either operand may have failed.
+      if (positive) {
+        collectNarrowing(*binary->lhs, true, state);
+        collectNarrowing(*binary->rhs, true, state);
+      }
+      return;
+    }
+    if (binary->op == Tok::PipePipe) {
+      // Only a false disjunction proves both sides false.
+      if (!positive) {
+        collectNarrowing(*binary->lhs, false, state);
+        collectNarrowing(*binary->rhs, false, state);
+      }
+      return;
+    }
+    if (binary->op == Tok::EqEq || binary->op == Tok::BangEq) {
+      const bool equal = binary->op == Tok::EqEq;
+      const bool matches = positive == equal;
+
+      // `type(x) == "T"` / `"T" == type(x)`. The call is only the builtin when
+      // the name is not shadowed by a binding.
+      LocalVar local;
+      const bool typeIsBuiltin = !resolveLocal("type", local) &&
+                                 currentUpvalueNames_.count("type") == 0 &&
+                                 declaredGlobals_.count("type") == 0;
+      const Expr* subject = nullptr;
+      std::string member;
+      if (typeIsBuiltin) {
+        auto typeSubject = [&](const Expr& callExpr, const Expr& value) -> const Expr* {
+          const auto* call = std::get_if<CallExpr>(&callExpr.node);
+          if (call == nullptr || call->args.size() != 1) return nullptr;
+          const auto* callee = std::get_if<VariableExpr>(&call->callee->node);
+          if (callee == nullptr || callee->name != "type") return nullptr;
+          const auto* literal = std::get_if<LiteralExpr>(&value.node);
+          if (literal == nullptr || !literal->value.isStr()) return nullptr;
+          member = literal->value.asStr();
+          return call->args[0].get();
+        };
+        subject = typeSubject(*binary->lhs, *binary->rhs);
+        if (subject == nullptr) subject = typeSubject(*binary->rhs, *binary->lhs);
+      }
+      if (subject != nullptr) {
+        if (matches) {
+          narrowTo(state, *subject, TypeRef{member, false});
+        } else {
+          TypeRef rest = complementFor(*subject, member, state);
+          if (rest.isPresent()) narrowTo(state, *subject, rest);
+        }
+        return;
+      }
+
+      // `x == nil` / `x != nil`: the false branch of one is the true branch of
+      // the other, so both spellings narrow the same way.
+      const Expr* nilSubject = nullptr;
+      if (isNilLiteral(*binary->rhs) && std::get_if<VariableExpr>(&binary->lhs->node) != nullptr) {
+        nilSubject = binary->lhs.get();
+      } else if (isNilLiteral(*binary->lhs) &&
+                 std::get_if<VariableExpr>(&binary->rhs->node) != nullptr) {
+        nilSubject = binary->rhs.get();
+      }
+      if (nilSubject != nullptr) {
+        if (matches) {
+          narrowTo(state, *nilSubject, TypeRef{"nil", false});
+        } else {
+          TypeRef rest = withoutNullability(*nilSubject, state);
+          if (rest.isPresent()) narrowTo(state, *nilSubject, rest);
+        }
+      }
+      return;
+    }
+    return;
+  }
+  if (const auto* call = std::get_if<CallExpr>(&condition.node)) {
+    if (call->args.size() != 1) return;
+    const auto* callee = std::get_if<VariableExpr>(&call->callee->node);
+    if (callee == nullptr || callee->name != "isError") return;
+    LocalVar local;
+    if (resolveLocal("isError", local) || currentUpvalueNames_.count("isError") != 0 ||
+        declaredGlobals_.count("isError") != 0) {
+      return;
+    }
+    const Expr& subject = *call->args[0];
+    if (positive) {
+      narrowTo(state, subject, TypeRef{"error", false});
+    } else {
+      TypeRef rest = complementFor(subject, "error", state);
+      if (rest.isPresent()) narrowTo(state, subject, rest);
+    }
+  }
+}
+
 void Compiler::compileIf(const IfStmt& s) {
   int condition = compileExpr(*s.condition);
   int elseJump = emitJump(OpCode::JMP_IF_FALSE, condition);
   freeReg();
 
+  // The condition is compiled, so an upvalue it mentioned is now known and
+  // `collectNarrowing` will not mistake it for a global. Each branch gets its
+  // own copy of the narrowing in force; a nested `else if` starts from the
+  // negation of the outer condition.
+  const NarrowingState saved = narrowing_;
+  NarrowingState thenState = narrowing_;
+  collectNarrowing(*s.condition, true, thenState);
+  NarrowingState elseState = narrowing_;
+  collectNarrowing(*s.condition, false, elseState);
+
   // The `then` branch always creates a scope, like `execBlock(..., true)`.
+  narrowing_ = std::move(thenState);
   compileScopedBlock(*s.thenBranch);
+  // A `then` branch that cannot fall through means reaching the statement after
+  // the `if` proves the condition false, so the negation stays in force there.
+  const bool thenExits = stmtAlwaysExits(*s.thenBranch);
 
   if (s.elseBranch) {
     int endJump = emitJump(OpCode::JMP);
     patchJump(elseJump, currentOffset());
     // `else { ... }` creates a scope because it is a BlockStmt; `else if` is
     // compiled in the current scope, exactly like `exec` in the interpreter.
+    narrowing_ = std::move(elseState);
     compileStmt(*s.elseBranch);
     patchJump(endJump, currentOffset());
+    narrowing_ = saved;
   } else {
     patchJump(elseJump, currentOffset());
+    narrowing_ = thenExits ? std::move(elseState) : saved;
   }
 }
 
@@ -6040,6 +6327,7 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
     // declared or inferred type. Compound assignments (+=, ...) are left alone
     // because their result type is not tracked statically.
     if (assign.op == Tok::Eq) {
+      TypeRef assignedType = inferExprType(*assign.value);
       TypeRef targetType;
       if (isLocal) {
         targetType = local.type;
@@ -6047,8 +6335,25 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
         lookupGlobalType(name, targetType);
       }
       if (targetType.isPresent()) {
-        checkAssignable(inferExprType(*assign.value), targetType, "'" + name + "'",
-                        assign.value->line, assign.value->col);
+        checkAssignable(assignedType, targetType, "'" + name + "'", assign.value->line,
+                        assign.value->col);
+      }
+      // The write re-establishes the flow narrowing from the value just
+      // stored; an unknown value clears it and falls back to the declared
+      // type. A nested function's own slots are never narrowed, so the local
+      // entry is only meaningful for this frame.
+      if (isLocal) {
+        if (assignedType.isPresent()) {
+          narrowing_.locals[local.slot] = assignedType;
+        } else {
+          narrowing_.locals.erase(local.slot);
+        }
+      } else if (upvalueSlot < 0) {
+        if (assignedType.isPresent()) {
+          narrowing_.globals[name] = assignedType;
+        } else {
+          narrowing_.globals.erase(name);
+        }
       }
       // A global function is a first-class value: `f = (x, y) => x + y;`
       // replaces it with a function of a different arity. The recorded
@@ -6093,12 +6398,27 @@ int Compiler::compileAssign(const AssignExpr& assign, int line, int col) {
     if (isLogicalAssignOp(assign.op)) {
       int current = allocReg();
       readTarget(current);
+      // The result is either the old value or the right-hand side, so the
+      // narrowed alternative no longer holds.
+      if (isLocal) {
+        narrowing_.locals.erase(local.slot);
+      } else if (upvalueSlot < 0) {
+        narrowing_.globals.erase(name);
+      }
       return compileLogicalAssign(assign, current, [&] { writeTarget(current); });
     }
 
     OpCode op;
     if (!compoundOpCode(assign.op, op)) {
       fail("unsupported compound assignment operator", assign.opLine, assign.opCol);
+    }
+
+    // `x += y` can change the alternative (`s += 1` stays a string, `n += 1.5`
+    // becomes a double), so the narrowed type is dropped.
+    if (isLocal) {
+      narrowing_.locals.erase(local.slot);
+    } else if (upvalueSlot < 0) {
+      narrowing_.globals.erase(name);
     }
 
     int current = allocReg();
@@ -6417,7 +6737,8 @@ int Compiler::compileStructLiteral(const StructLitExpr& literal, int line, int c
     }
   }
 
-  // Lower to a map, in declaration order so the runtime table has a stable
+  // Lower to a map whose entries follow the *declaration* order, not the
+  // literal's order, so every value of the struct has the same runtime table
   // shape. Each value is checked against its field's annotation when it has
   // one.
   int table = allocReg();

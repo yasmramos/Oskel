@@ -216,12 +216,14 @@ DLL, an ILT/IAT per DLL and a `jmp [rip + IAT]` thunk per import. A generated
   layout settles in one pass and no region is patched after hashing.
   `codesign --verify --strict` recomputes every page hash on macOS CI.
 - **`-r`**: `linkRelocatableMachO` combines objects into a new `MH_OBJECT`.
-- **ARM64** (PHASE 10.3f) has the container halves only: `buildRelocatableObject`
-  emits an `MH_OBJECT` with `CPU_TYPE_ARM64` and the four AArch64 relocation
-  shapes, and `linkMachOExecutable` emits an `MH_EXECUTE` with 12-byte
-  `adrp`/`ldr`/`br` stubs and `BRANCH26`/`UNSIGNED` relocations. There is no
-  arm64 code emitter yet, so no arm64 image is runnable; `PAGE21`/`PAGEOFF12`,
-  arm64 compact unwind and arm64 `-r` are rejected.
+- **ARM64** (PHASE 10.3f) has the container halves and the runtime prelude:
+  `buildRelocatableObject` emits an `MH_OBJECT` with `CPU_TYPE_ARM64` and the
+  four AArch64 relocation shapes, `linkMachOExecutable` emits an `MH_EXECUTE`
+  with 12-byte `adrp`/`ldr`/`br` stubs and `BRANCH26`/`UNSIGNED` relocations,
+  and `arm64::emitRuntimePrelude` emits `oskel_write`/`oskel_exit` over
+  libSystem plus an entry that writes a message. The scalar lowering and
+  `print` are the next piece, so no arm64 Oskel program is runnable yet;
+  `PAGE21`/`PAGEOFF12`, arm64 compact unwind and arm64 `-r` are rejected.
 
 ## Diagnostics and exit codes
 

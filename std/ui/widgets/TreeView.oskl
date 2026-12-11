@@ -53,6 +53,7 @@ class TreeView extends Component implements contracts.Interactive {
   dropBackground: int = 0xFFE0E7FF;
   suppressActivate: bool = false;
 
+  /** Creates the widget. */
   fn init(nodes: array, onSelect: function) {
     self.nodes = nodes;
     self.onSelect = onSelect;
@@ -61,6 +62,7 @@ class TreeView extends Component implements contracts.Interactive {
     }
   }
 
+  /** Returns the widget with `rowHeight`. */
   fn withRowHeight(rowHeight: int) {
     self.rowHeight = rowHeight;
     if (self.rowHeight < 1) {
@@ -69,16 +71,19 @@ class TreeView extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the widget with `indent` indentation. */
   fn withIndent(indent: int) {
     self.indent = indent > 0 ? indent : 0;
     return self;
   }
 
+  /** Returns the widget with its padding and font size set. */
   fn withSize(size: int) {
     self.size = size;
     return self;
   }
 
+  /** Returns the widget with its preferred width. */
   fn withPreferredWidth(width: int) {
     self.preferredWidth = width > 0 ? width : 0;
     return self;
@@ -87,6 +92,7 @@ class TreeView extends Component implements contracts.Interactive {
   // Load a branch's children on first expansion. The callback receives the
   // node and mutates its `children`; `loaded` is then set so the callback runs
   // once per node.
+  /** Registers the load-more callback. */
   fn withLazy(onLoad: function) {
     self.onLoad = onLoad;
     return self;
@@ -95,6 +101,7 @@ class TreeView extends Component implements contracts.Interactive {
   // Drag a row onto another row. A branch target receives the node as a new
   // last child; a leaf target inserts it after the leaf. `onMove` receives
   // `(node, parentArray, index)` after the move.
+  /** Registers the drag callback. */
   fn withDraggable(onMove: function) {
     self.onMove = onMove;
     self.draggable = onMove != nil;
@@ -108,6 +115,7 @@ class TreeView extends Component implements contracts.Interactive {
 
   // Rename the selected node. `onRename` receives `(node, newLabel)` after
   // Return commits; Escape or `cancelRename()` discards the draft.
+  /** Registers the rename callback. */
   fn withRenamable(onRename: function) {
     self.onRename = onRename;
     self.renamable = onRename != nil;
@@ -117,6 +125,7 @@ class TreeView extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(background: int, hoverBackground: int, selectedBackground: int,
                color: int, selectedColor: int) {
     self.background = background;
@@ -127,6 +136,7 @@ class TreeView extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the widget with its `disabled` flag set from `enabled`. */
   fn withDisabled(enabled: bool) {
     super.withDisabled(enabled);
     if (enabled) {
@@ -180,10 +190,12 @@ class TreeView extends Component implements contracts.Interactive {
     return len(self._visible());
   }
 
+  /** Returns the number of visible items. */
   fn visibleCount(): int {
     return self._rowCount();
   }
 
+  /** Returns the selected node, or `nil`. */
   fn selectedNode(): any {
     let rows = self._visible();
     if (self.selected < 0 || self.selected >= len(rows)) {
@@ -192,6 +204,7 @@ class TreeView extends Component implements contracts.Interactive {
     return rows[self.selected].node;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     return [self.preferredWidth,
             self._rowCount() * self.rowHeight + self.padding * 2];
@@ -201,6 +214,7 @@ class TreeView extends Component implements contracts.Interactive {
     return len(text) * int(self.size * 0.6);
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     let background = self.disabled ? self.disabledBackground : self.background;
     internal.pushRound(out, "rect", self.x, self.y, self.w, self.h, background,
@@ -263,6 +277,7 @@ class TreeView extends Component implements contracts.Interactive {
     }
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     if (self.disabled) {
       var changed = false;
@@ -290,6 +305,7 @@ class TreeView extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     if (self.disabled) {
       if (self.pressed) {
@@ -332,6 +348,7 @@ class TreeView extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Clears the pressed state; true when it was set. */
   fn clearPressed(): bool {
     self.suppressActivate = false;
     var changed = super.clearPressed();
@@ -344,6 +361,7 @@ class TreeView extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Drags to `x, y`; true when the drag continued. */
   fn dragTo(x: int, y: int): bool {
     if (!self.dragging || !self.draggable) {
       return false;
@@ -387,6 +405,7 @@ class TreeView extends Component implements contracts.Interactive {
     return false;
   }
 
+  /** Ends the drag; true when one was active. */
   fn dropDrag(): bool {
     self.suppressActivate = false;
     if (!self.dragging || !self.draggable || self.dragNode == nil) {
@@ -470,6 +489,7 @@ class TreeView extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Adjusts the value by `delta`; true when it changed. */
   fn adjust(delta: int): bool {
     let count = self._rowCount();
     if (self.disabled || count == 0 || delta == 0) {
@@ -490,6 +510,7 @@ class TreeView extends Component implements contracts.Interactive {
     return self.select(target);
   }
 
+  /** Selects the first item; true when it changed. */
   fn selectFirst(): bool {
     if (self._rowCount() == 0) {
       return false;
@@ -497,6 +518,7 @@ class TreeView extends Component implements contracts.Interactive {
     return self.select(0);
   }
 
+  /** Selects the last item; true when it changed. */
   fn selectLast(): bool {
     let count = self._rowCount();
     if (count == 0) {
@@ -505,6 +527,7 @@ class TreeView extends Component implements contracts.Interactive {
     return self.select(count - 1);
   }
 
+  /** Moves the caret by `delta` pages; true when it moved. */
   fn page(delta: int): bool {
     if (delta == 0) {
       return false;
@@ -517,6 +540,7 @@ class TreeView extends Component implements contracts.Interactive {
     return self.adjust(delta * rows);
   }
 
+  /** Selects item `index`; true when it changed. */
   fn select(index: int): bool {
     let rows = self._visible();
     if (self.disabled || len(rows) == 0) {
@@ -540,6 +564,7 @@ class TreeView extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Expands the focused node; true when it was collapsed. */
   fn expand(): bool {
     if (self.disabled) {
       return false;
@@ -557,6 +582,7 @@ class TreeView extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Collapses the focused node; true when it was expanded. */
   fn collapse(): bool {
     if (self.disabled) {
       return false;
@@ -573,6 +599,7 @@ class TreeView extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     if (self.dragging) {
       return self.dropDrag();
@@ -590,6 +617,7 @@ class TreeView extends Component implements contracts.Interactive {
     return false;
   }
 
+  /** Starts renaming the focused item; true when it started. */
   fn beginRename(): bool {
     let rows = self._visible();
     if (!self.renamable || self.disabled || self.selected < 0 ||
@@ -604,6 +632,7 @@ class TreeView extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Commits the rename; true when one was active. */
   fn commitRename(): bool {
     if (!self.editing || self.editNode == nil) {
       return false;
@@ -618,6 +647,7 @@ class TreeView extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Cancels the rename; true when one was active. */
   fn cancelRename(): bool {
     if (!self.editing) {
       return false;
@@ -626,6 +656,7 @@ class TreeView extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Inserts `text` at the edit caret; true when handled. */
   fn insertEdit(text: string): bool {
     if (!self.editing) {
       return false;
@@ -636,6 +667,7 @@ class TreeView extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Deletes the character before the edit caret; true when handled. */
   fn backspaceEdit(): bool {
     if (!self.editing || self.editCaret <= 0) {
       return false;
@@ -646,6 +678,7 @@ class TreeView extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Deletes the character after the edit caret; true when handled. */
   fn deleteEdit(): bool {
     if (!self.editing || self.editCaret >= len(self.editValue)) {
       return false;
@@ -655,6 +688,7 @@ class TreeView extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Moves the edit caret by `delta` characters; true when it moved. */
   fn moveEditCaret(delta: int): bool {
     if (!self.editing) {
       return false;
@@ -673,10 +707,12 @@ class TreeView extends Component implements contracts.Interactive {
     return true;
   }
 
+  /** Commits the edit and submits it; true when handled. */
   fn submitEdit(): bool {
     return self.commitRename();
   }
 
+  /** Returns the editor's `[x, y, width, height]` text area. */
   fn editArea(): array {
     let rows = self._visible();
     if (!self.editing || self.selected < 0 || self.selected >= len(rows)) {

@@ -1,0 +1,9 @@
+// expect-exit: 65
+// expect-message: cannot assign 'int \| string' to 'int' in 'n'
+// A branch that falls through does not narrow the code after the `if`: the
+// value may still hold either alternative there.
+fn f(v: int | string): int {
+  if (type(v) == "int") { }
+  let n: int = v;
+  return n;
+}

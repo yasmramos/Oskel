@@ -29,12 +29,14 @@ class Rating extends Component implements contracts.Interactive {
   hoverIndex: int = -1;
   pressedIndex: int = -1;
 
+  /** Creates the widget. */
   fn init(value: int, max: int, onChange: function) {
     self.value = value;
     self.max = max > 0 ? max : 5;
     self.onChange = onChange;
   }
 
+  /** Returns the widget with its colours set. */
   fn withStyle(color: int, emptyColor: int, hoverColor: int) {
     self.color = color;
     self.emptyColor = emptyColor;
@@ -42,27 +44,32 @@ class Rating extends Component implements contracts.Interactive {
     return self;
   }
 
+  /** Returns the widget with its padding and font size set. */
   fn withSize(size: int) {
     self.size = size > 0 ? size : 20;
     return self;
   }
 
+  /** Returns the widget with `gap` pixels between children. */
   fn withGap(gap: int) {
     self.gap = gap > 0 ? gap : 0;
     return self;
   }
 
+  /** Returns the rating with its filled and empty glyphs. */
   fn withGlyphs(filled: string, empty: string) {
     self.star = filled;
     self.emptyStar = empty;
     return self;
   }
 
+  /** Measures the widget within `maxWidth` using `measure` for text. */
   fn measure(maxWidth: int, measure: function): array {
     let width = self.max * self.size + (self.max - 1) * self.gap;
     return [width, int(self.size * 1.4)];
   }
 
+  /** Appends the widget's display-list commands to `out`. */
   fn collect(out: array) {
     var i = 0;
     while (i < self.max) {
@@ -87,6 +94,7 @@ class Rating extends Component implements contracts.Interactive {
     }
   }
 
+  /** Returns the deepest interactive widget at `x, y`, or `nil`. */
   fn hitTest(x: int, y: int) {
     if (self.disabled || !internal.contains(self, x, y)) {
       return nil;
@@ -106,6 +114,7 @@ class Rating extends Component implements contracts.Interactive {
     return -1;
   }
 
+  /** Updates the hover state for `x, y`; true when it changed. */
   fn setHover(x: int, y: int): bool {
     var changed = super.setHover(x, y);
     let next = (self.disabled || !self.contains(x, y)) ? -1 : self._indexAt(x);
@@ -116,6 +125,7 @@ class Rating extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Updates the pressed state for `x, y`; true when it changed. */
   fn setPressed(x: int, y: int): bool {
     var changed = super.setPressed(x, y);
     let next = (self.disabled || !self.contains(x, y)) ? -1 : self._indexAt(x);
@@ -126,6 +136,7 @@ class Rating extends Component implements contracts.Interactive {
     return changed;
   }
 
+  /** Activates the widget; true when it handled the activation. */
   fn activate(): bool {
     let index = self.pressedIndex;
     self.pressedIndex = -1;
@@ -139,6 +150,7 @@ class Rating extends Component implements contracts.Interactive {
     return self._set(next);
   }
 
+  /** Adjusts the value by `delta`; true when it changed. */
   fn adjust(delta: int): bool {
     if (self.disabled || delta == 0) {
       return false;
@@ -146,10 +158,12 @@ class Rating extends Component implements contracts.Interactive {
     return self._set(self.value + delta);
   }
 
+  /** Selects the first item; true when it changed. */
   fn selectFirst(): bool {
     return self._set(0);
   }
 
+  /** Selects the last item; true when it changed. */
   fn selectLast(): bool {
     return self._set(self.max);
   }
