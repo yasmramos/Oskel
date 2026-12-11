@@ -387,7 +387,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     so the AOT backend does not have to allocate a result array in the middle
     of a park. PHASE 11.2.6d builds `std.internal.net_async` on top:
     `recvSome`/`recvExact` await readiness and then `recv`, so a socket read no
-    longer blocks the task (`tests/72_net_async.oskl`). Remaining gaps, all
+    longer blocks the task (`tests/134_net_async.oskl`). Remaining gaps, all
     recorded here rather than hidden: a freestanding or hosted **Linux** image
     parks in `poll(2)`; a **Windows** image waits on kernel handles with
     `WaitForMultipleObjects` and parks the timer in `Sleep`, answering a disk
@@ -406,13 +406,13 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     unhandled-rejection diagnostics; 11.2.5 tags the future map as class
     `Future`, so `type(future)` is `"Future"`, indexing an `any`-erased future
     is rejected, and the protocol lives under private `$`-prefixed keys. Tests:
-    `tests/65_async.oskl`, `tests/65_async_modules.oskl`,
-    `tests/71_async_scheduler.oskl`, `tests/71_async_suspend.oskl`,
-    `tests/71_async_suspend_b.oskl`, `tests/71_async_errors.oskl`,
+    `tests/65_async.oskl`, `tests/119_async_modules.oskl`,
+    `tests/125_async_scheduler.oskl`, `tests/129_async_suspend.oskl`,
+    `tests/130_async_suspend_b.oskl`, `tests/124_async_errors.oskl`,
     `tests/72_async_top_level.oskl`, `tests/73_async_event_loop.oskl`,
-    `tests/71_net_sockets.oskl`, `tests/72_net_async.oskl`,
+    `tests/131_net_sockets.oskl`, `tests/134_net_async.oskl`,
     `tests/native_build_async_scheduler.oskl`,
-    `tests/native_build_async_event_loop.oskl`, `tests/71_async_surface.oskl`,
+    `tests/native_build_async_event_loop.oskl`, `tests/127_async_surface.oskl`,
     `tests/native_build_async_top_level.oskl`,
     `tests/native_build_async_event_loop_wasm.oskl`,
     `tests/errors/async_{spawn_outside,yield_outside,spawn_non_future,await_nested_fn,future_any_index,unhandled_rejection,deadlock}.oskl`,
@@ -440,10 +440,10 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     `std.internal.net`: a hosted IPv4 TCP binding over `extern "C"`
     (`socket`/`bind`/`listen`/`accept`/`connect`/`send`/`recv`/`getsockname`/
     `shutdown`/`close`), with a loopback server and client in
-    `tests/71_net_sockets.oskl` on the VM and the hosted AOT binary. The
+    `tests/131_net_sockets.oskl` on the VM and the hosted AOT binary. The
     asynchronous half is `std.internal.net_async`: `recvSome`/`recvExact` await
     descriptor readiness through the event loop instead of blocking
-    (`tests/72_net_async.oskl`). The dedicated refusal landed too: the module is a recorded host requirement, so
+    (`tests/134_net_async.oskl`). The dedicated refusal landed too: the module is a recorded host requirement, so
     `--mode freestanding` and WebAssembly each report
     their own message (exit 65, no binary) instead of an unresolved libc symbol
     (`oskel.build_net_{freestanding,wasm}_error`,
@@ -466,7 +466,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     the socket helpers count UTF-8 bytes, so a multibyte body round-trips. The
     async `recvExact` accumulates raw bytes and decodes once at the end (and
     compares the byte length, not `len`), so a multibyte character split across
-    two reads decodes whole; `tests/72_net_async.oskl` sends the two bytes of
+    two reads decodes whole; `tests/134_net_async.oskl` sends the two bytes of
     `é` in separate writes to pin it. Still open: TLS (a crypto library the
     project does not vendor).
     arm64 macOS is a separate ABI case for the hosted image. A real-network test is still out of scope; the loopback fixture is
@@ -925,7 +925,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
       high-water now ends that chunk's walk instead of running the map, the
       clear and the sweep out of the segment -- a broken chain above a rewind
       leaks, it never frees.
-      Still open: the image of `tests/64_std_fs.oskl` segfaults where the VM
+      Still open: the image of `tests/118_std_fs.oskl` segfaults where the VM
       passes, and it does so only with the collector enabled (with the state
       slot forced off the image prints `std.fs ok`). The fixture bisects to
       `testCopyFile`, and it is the **large block** path: drop the
@@ -1016,7 +1016,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
         reached the lookup before the bump path clamped it, so it indexed one
         head *before* the table and took whatever sits there as a pointer. An
         empty string or an empty file is exactly that request, which is why
-        `64_std_fs` crashed in `testCopyFile` -- its empty-file case, and only
+        `118_std_fs` crashed in `testCopyFile` -- its empty-file case, and only
         after the large-file case had run a collection. The clamp is the first
         thing `oskel_alloc` does now.
 
