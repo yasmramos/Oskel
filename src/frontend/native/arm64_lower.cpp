@@ -127,8 +127,7 @@ Encoder::Label addString(Encoder& e, std::vector<Blob>& blobs, const std::string
   blob.bytes.assign(8, '\0');
   const std::uint64_t length = text.size();
   for (int i = 0; i < 8; ++i) {
-    blob.bytes[static_cast<std::size_t>(i)] =
-        static_cast<char>((length >> (8 * i)) & 0xFFu);
+    blob.bytes[static_cast<std::size_t>(i)] = static_cast<char>((length >> (8 * i)) & 0xFFu);
   }
   blob.bytes += text;
   blobs.push_back(std::move(blob));
@@ -160,8 +159,8 @@ void addOp(Encoder& e) { e.addReg(1, 1, 3); }
 void subOp(Encoder& e) { e.subReg(1, 1, 3); }
 void mulOp(Encoder& e) { e.mul(1, 1, 3); }
 
-void emitIntBinary(Encoder& e, Encoder::Label label, const Runtime& rt,
-                   const Message& message, void (*op)(Encoder&)) {
+void emitIntBinary(Encoder& e, Encoder::Label label, const Runtime& rt, const Message& message,
+                   void (*op)(Encoder&)) {
   Encoder::Label bad = e.newLabel();
   e.bind(label);
   e.cmpImm(0, static_cast<std::uint32_t>(kTagInt));
@@ -212,8 +211,8 @@ void emitMod(Encoder& e, const Runtime& rt) {
   emitFailCall(e, rt.fail, rt.divZero);
 }
 
-void emitCompare(Encoder& e, Encoder::Label label, const Runtime& rt,
-                 const Message& message, Encoder::Cond cond) {
+void emitCompare(Encoder& e, Encoder::Label label, const Runtime& rt, const Message& message,
+                 Encoder::Cond cond) {
   Encoder::Label bad = e.newLabel();
   e.bind(label);
   e.cmpImm(0, static_cast<std::uint32_t>(kTagInt));
@@ -230,9 +229,8 @@ void emitCompare(Encoder& e, Encoder::Label label, const Runtime& rt,
 
 // Equality is total over `int`, `bool` and `nil`; every other pair is the
 // runtime error the VM raises.
-void emitEquality(Encoder& e, Encoder::Label label, const Runtime& rt,
-                  const Message& message, Encoder::Cond cond,
-                  std::uint64_t nilResult) {
+void emitEquality(Encoder& e, Encoder::Label label, const Runtime& rt, const Message& message,
+                  Encoder::Cond cond, std::uint64_t nilResult) {
   Encoder::Label notInt = e.newLabel();
   Encoder::Label boolCase = e.newLabel();
   Encoder::Label bad = e.newLabel();
@@ -336,9 +334,8 @@ void emitCall(Encoder& e, const Runtime& rt) {
 // `print` over the scalar values the lowering supports: `str`, `int`, `bool`
 // and `nil`. Arguments are separated by a space and the line ends with `\n`,
 // exactly like the VM's builtin.
-void emitPrint(Encoder& e, const Runtime& rt, const Message& space,
-               const Message& newline, const Message& trueText,
-               const Message& falseText, const Message& nilText) {
+void emitPrint(Encoder& e, const Runtime& rt, const Message& space, const Message& newline,
+               const Message& trueText, const Message& falseText, const Message& nilText) {
   Encoder::Label loop = e.newLabel();
   Encoder::Label done = e.newLabel();
   Encoder::Label noSpace = e.newLabel();
@@ -510,8 +507,7 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan) {
       static_cast<std::uint32_t>(16 * proto.numRegisters);
   int localCount = 0;
   for (const Instruction& ins : proto.code) {
-    if (ins.op == OpCode::DECLLOCAL || ins.op == OpCode::SETLOCAL ||
-        ins.op == OpCode::GETLOCAL) {
+    if (ins.op == OpCode::DECLLOCAL || ins.op == OpCode::SETLOCAL || ins.op == OpCode::GETLOCAL) {
       if (ins.b < 0) throw LoweringError("arm64: negative local index");
       if (ins.b + 1 > localCount) localCount = ins.b + 1;
     }
@@ -633,17 +629,39 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan) {
         const Runtime& rt = requireRuntime();
         Encoder::Label helper = rt.add;
         switch (ins.op) {
-          case OpCode::ADD: helper = rt.add; break;
-          case OpCode::SUB: helper = rt.sub; break;
-          case OpCode::MUL: helper = rt.mul; break;
-          case OpCode::DIV: helper = rt.div; break;
-          case OpCode::MOD: helper = rt.mod; break;
-          case OpCode::EQ: helper = rt.eq; break;
-          case OpCode::NEQ: helper = rt.neq; break;
-          case OpCode::LT: helper = rt.lt; break;
-          case OpCode::LTE: helper = rt.lte; break;
-          case OpCode::GT: helper = rt.gt; break;
-          default: helper = rt.gte; break;
+          case OpCode::ADD:
+            helper = rt.add;
+            break;
+          case OpCode::SUB:
+            helper = rt.sub;
+            break;
+          case OpCode::MUL:
+            helper = rt.mul;
+            break;
+          case OpCode::DIV:
+            helper = rt.div;
+            break;
+          case OpCode::MOD:
+            helper = rt.mod;
+            break;
+          case OpCode::EQ:
+            helper = rt.eq;
+            break;
+          case OpCode::NEQ:
+            helper = rt.neq;
+            break;
+          case OpCode::LT:
+            helper = rt.lt;
+            break;
+          case OpCode::LTE:
+            helper = rt.lte;
+            break;
+          case OpCode::GT:
+            helper = rt.gt;
+            break;
+          default:
+            helper = rt.gte;
+            break;
         }
         e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b));
         e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b + 8));
@@ -658,9 +676,15 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan) {
         e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b));
         e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b + 8));
         switch (static_cast<UnaryOp>(ins.c)) {
-          case UnaryOp::Negate: e.bl(rt.neg); break;
-          case UnaryOp::Not: e.bl(rt.notOp); break;
-          case UnaryOp::BitNot: e.bl(rt.bnot); break;
+          case UnaryOp::Negate:
+            e.bl(rt.neg);
+            break;
+          case UnaryOp::Not:
+            e.bl(rt.notOp);
+            break;
+          case UnaryOp::BitNot:
+            e.bl(rt.bnot);
+            break;
           default:
             throw LoweringError("arm64: unknown unary operator");
         }
@@ -687,8 +711,7 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan) {
         e.b(after);
         e.bind(notBool);
         e.cmpImm(0, static_cast<std::uint32_t>(kTagNil));
-        e.bCond(ins.op == OpCode::JMP_IF_FALSE ? Encoder::Eq : Encoder::Ne,
-                target);
+        e.bCond(ins.op == OpCode::JMP_IF_FALSE ? Encoder::Eq : Encoder::Ne, target);
         e.bind(after);
         break;
       }
@@ -803,8 +826,7 @@ GlobalPlan collectGlobals(const Bytecode& proto) {
   return plan;
 }
 
-void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program,
-              const Runtime& rt) {
+void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, const Runtime& rt) {
   e.stpPre(29, 30, 31, -2);
   e.addImm(29, 31, 0);
   // x22 is callee-saved: a C caller (the libSystem entry point) owns it, so
@@ -812,8 +834,7 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program,
   e.stpPre(22, 23, 31, -2);
   std::uint32_t globalsFrame = 0;
   if (globals.count > 0) {
-    const std::uint32_t globalsBytes =
-        static_cast<std::uint32_t>(16 * globals.count);
+    const std::uint32_t globalsBytes = static_cast<std::uint32_t>(16 * globals.count);
     globalsFrame = globalsBytes + 32;
     adjustStack(e, globalsFrame, false);  // the table and the `print` closure
     e.addImm(kGlobalsBase, 31, 0);        // mov x22, sp
@@ -832,10 +853,8 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program,
       e.strUoff(10, 9, 16);
       e.strUoff(10, 9, 24);
       e.movz(10, static_cast<std::uint16_t>(kTagFunc));
-      e.strUoff(10, kGlobalsBase,
-                static_cast<std::uint32_t>(16 * globals.printSlot));
-      e.strUoff(9, kGlobalsBase,
-                static_cast<std::uint32_t>(16 * globals.printSlot + 8));
+      e.strUoff(10, kGlobalsBase, static_cast<std::uint32_t>(16 * globals.printSlot));
+      e.strUoff(9, kGlobalsBase, static_cast<std::uint32_t>(16 * globals.printSlot + 8));
     }
   }
   e.bl(program);

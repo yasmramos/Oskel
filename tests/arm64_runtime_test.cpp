@@ -206,8 +206,8 @@ static void testObjectAndImage() {
 }
 
 #if defined(__APPLE__) && defined(__aarch64__)
-static void runImage(const std::vector<std::uint8_t>& image,
-                     const std::string& expected, const char* what) {
+static void runImage(const std::vector<std::uint8_t>& image, const std::string& expected,
+                     const char* what) {
   char path[] = "/tmp/oskel-arm64-runtime-XXXXXX";
   const int fd = mkstemp(path);
   if (fd < 0) {
@@ -276,8 +276,7 @@ static void testProgram() {
   check(!helloImage.text.empty(), "the hello program lowers to code");
   check(helloImage.exports.size() == 1 && helloImage.exports[0].name == "main",
         "the hello program exports main");
-  check(helloImage.externals.size() == 2,
-        "the hello program imports two libSystem symbols");
+  check(helloImage.externals.size() == 2, "the hello program imports two libSystem symbols");
   bool hasWrite = false;
   bool hasExit = false;
   for (const ExternalRef& ref : helloImage.externals) {
