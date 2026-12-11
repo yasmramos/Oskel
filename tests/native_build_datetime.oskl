@@ -46,3 +46,7 @@ for sample in samples {
 }
 print("round trip =", allRound);
 print("valid =", isValid("2024-02-29"), isValid("2024-13-01"));
+print("years =", iso(addYears(date(2024, 2, 29), 1)), iso(addYears(date(2024, 2, 29), 4)));
+print("day =", iso(startOfDay(datetime(2024, 2, 29, 12, 0, 0))), iso(endOfDay(datetime(2024, 2, 29, 12, 0, 0))));
+print("month =", iso(startOfMonth(date(2024, 2, 29))), iso(endOfMonth(date(2024, 2, 29))));
+print("compare =", compare(date(2024, 1, 1), date(2024, 1, 2)), isBefore(date(2024, 1, 1), date(2024, 1, 2)));
