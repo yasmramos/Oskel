@@ -1,9 +1,11 @@
-// The `oskel.toml` manifest: loading, validation and the dependency table.
-//
-// A loaded manifest is a map with `name`, `version` and `entry` (the validated
-// `[package]` table), `dir` and `path` (absolute) and `deps`, a name ->
-// dependency record map. `load` answers `{ok, error, value}` rather than
-// raising, so the caller owns the exit code and the `oskelp: error:` line.
+/**
+ * The `oskel.toml` manifest: loading, validation and the dependency table.
+ *
+ * A loaded manifest is a map with `name`, `version` and `entry` (the validated
+ * `[package]` table), `dir` and `path` (absolute) and `deps`, a name ->
+ * dependency record map. `load` answers `{ok, error, value}` rather than
+ * raising, so the caller owns the exit code and the `oskelp: error:` line.
+ */
 
 import std.fs;
 import std.fs.dir as dirs;
@@ -17,6 +19,7 @@ import std.toml;
 
 // A package (and dependency) name is an Oskel identifier: a letter or `_`,
 // then letters, digits and `_`.
+/** True when `name` is a valid package name. */
 fn isIdentifier(name: string): bool {
   if (len(name) == 0) {
     return false;
@@ -44,6 +47,7 @@ fn _isDigit(character: string): bool {
   return character >= "0" && character <= "9";
 }
 
+/** Returns `target` as an absolute path. */
 fn absolute(target: string): string {
   if (path.isAbsolute(target)) {
     return path.normalize(target);
@@ -101,6 +105,7 @@ fn _dependency(name: string, value: any): map {
 }
 
 // Walks up from `directory` to the file system root looking for `oskel.toml`.
+/** Finds the manifest above `directory`. */
 fn findUpward(directory: string): string {
   var current = directory;
   while (true) {
@@ -118,6 +123,7 @@ fn findUpward(directory: string): string {
 
 // Parses `file` and answers the document, without requiring a `[package]`
 // table: a virtual workspace root has none.
+/** Reads and validates `file` as a manifest. */
 fn read(file: string): map {
   if (!fs.exists(file)) {
     return {ok: false, error: "cannot read '${file}'"};
@@ -130,6 +136,7 @@ fn read(file: string): map {
 }
 
 // Validates the `[package]` table of `document` and answers the manifest.
+/** Builds the manifest map from a parsed `document`. */
 fn fromDocument(document: map, file: string): map {
   let table = document["package"];
   if (type(table) != "map") {
@@ -228,6 +235,7 @@ fn fromDocument(document: map, file: string): map {
 
 // Loads `manifestPath`. A directory is accepted: `oskel.toml` is searched for
 // there and in every parent, so a command works from a subdirectory.
+/** Loads the manifest at `manifestPath`. */
 fn load(manifestPath: string): map {
   var file = absolute(manifestPath);
   if (dirs.isDir(file)) {
@@ -246,6 +254,7 @@ fn load(manifestPath: string): map {
 
 // The dependency names in sorted order, which is the order `tree`, the
 // lockfile and `metadata` print.
+/** Returns the dependency names of `manifest`. */
 fn dependencyNames(manifest: map): array {
   return manifest.deps.keys().sorted();
 }

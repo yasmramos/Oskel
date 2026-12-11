@@ -1169,11 +1169,12 @@ void allocateRegisters(const Bytecode& proto, Analysis& result) {
 // rejected rather than miscompiled.
 Analysis analyze(const Bytecode& proto) {
   Analysis result;
-  // `numRegs >= numParams` by construction: the max keeps every parameter in a
-  // register slot even when the compiler under-reported `numRegisters`, so the
-  // entry-state loop below and the emitter's argument copy always find a slot.
-  result.numRegs = std::max(proto.numRegisters, proto.numParams);
-  result.numLocals = std::max(proto.numLocals, 0);
+  // Both windows come from the proto's single derivation: `frameRegisters`
+  // keeps every parameter in a slot even when a hand-built proto
+  // under-reports `numRegisters`, so the entry-state loop below and the
+  // emitter's argument copy always find one.
+  result.numRegs = proto.frameRegisters();
+  result.numLocals = proto.frameLocals();
   const int total = result.numRegs + result.numLocals;
   // `emitProto` reserves 16*(total+1) bytes with `sub rsp, imm32`; a frame past
   // the signed 32-bit immediate would wrap the displacement. Reject the proto so

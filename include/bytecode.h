@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -327,6 +328,14 @@ struct Bytecode {
   int numRegisters = 0;
   // Number of local cells the frame needs.
   int numLocals = 0;
+  // The frame windows every consumer derives from: the VM sizes the register
+  // and local stacks with them, and the JIT's analysis sizes its frame with
+  // them. `numRegisters` is the compiler's high-water mark, but a hand-built
+  // proto (a test, an old image) may leave it below `numParams`, and the caller
+  // copies the arguments into R0..R(n-1) regardless, so the parameters are the
+  // floor.
+  int frameRegisters() const { return std::max(numRegisters, numParams); }
+  int frameLocals() const { return numLocals > 0 ? numLocals : 0; }
   // The source file this chunk was compiled from, as the command line spelled
   // it (PHASE 7g.3). A runtime error in an AOT binary names it, and an `.oskc`
   // image carries it so a binary built from the image reports the same

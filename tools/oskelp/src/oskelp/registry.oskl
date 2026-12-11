@@ -1,5 +1,7 @@
-// The local registry: `$OSKEL_REGISTRY/<name>/<version>/` holds a published
-// manifest and its `src/`, and an optional `.yanked` marker beside them.
+/**
+ * The local registry: `$OSKEL_REGISTRY/<name>/<version>/` holds a published
+ * manifest and its `src/`, and an optional `.yanked` marker beside them.
+ */
 
 import std.fs;
 import std.fs.dir as dirs;
@@ -10,6 +12,7 @@ import std.semver as semver;
 import oskelp.files as files;
 import oskelp.manifest as manifest;
 
+/** Returns the registry root directory. */
 fn root(): string {
   let value = process.env("OSKEL_REGISTRY");
   if (value == "") {
@@ -18,10 +21,12 @@ fn root(): string {
   return manifest.absolute(value);
 }
 
+/** True when `name` is a valid package name. */
 fn isIdentifier(name: string): bool {
   return manifest.isIdentifier(name);
 }
 
+/** True when `version` of `name` is yanked. */
 fn isYanked(name: string, version: string, registry: string): bool {
   if (registry == "") {
     return false;
@@ -30,6 +35,7 @@ fn isYanked(name: string, version: string, registry: string): bool {
 }
 
 // The published versions of `name`, oldest first.
+/** Returns the published versions of `name`. */
 fn versions(name: string, registry: string): map {
   let directory = path.join(registry, name);
   if (!dirs.isDir(directory)) {
@@ -47,6 +53,7 @@ fn versions(name: string, registry: string): map {
 
 // The highest published version, skipping yanked releases. A prerelease is
 // only considered when the caller asked for one.
+/** Returns the newest version, skipping prereleases unless asked. */
 fn latest(name: string, includePrerelease: bool): map {
   let base = root();
   if (base == "") {
@@ -81,6 +88,7 @@ fn latest(name: string, includePrerelease: bool): map {
 // requirement, otherwise the highest published version that satisfies it.
 // A pin is honoured even when yanked, so withdrawing a release cannot break a
 // project that already locked it.
+/** Selects a version for `requirement`. */
 fn select(name: string, requirement: string, pin: string, forced: string): map {
   let base = root();
   if (base == "") {
@@ -137,6 +145,7 @@ fn select(name: string, requirement: string, pin: string, forced: string): map {
 }
 
 // Copies the manifest and `src/` into `<registry>/<name>/<version>/`.
+/** Copies `package` into `registry`. */
 fn publish(package: map, registry: string): map {
   let base = registry == "" ? root() : manifest.absolute(registry);
   if (base == "") {
@@ -182,6 +191,7 @@ fn publish(package: map, registry: string): map {
 }
 
 // Writes or removes the `.yanked` marker of a published version.
+/** Marks or unmarks a version as yanked. */
 fn yank(name: string, version: string, registry: string, undo: bool): map {
   if (!isIdentifier(name)) {
     return {ok: false, error: "'${name}' is not a valid package name", exit: 64};

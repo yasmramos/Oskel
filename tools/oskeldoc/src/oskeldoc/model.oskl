@@ -1,9 +1,11 @@
-// The documentation model `oskel --docs-json` emits, plus the small helpers
-// the renderers need.
-//
-// The compiler owns parsing: this tool asks the engine that is running it for
-// the model of a file and never re-parses Oskel. That keeps one grammar in the
-// project, which is the rule the tooling migration follows.
+/**
+ * The documentation model `oskel --docs-json` emits, plus the small helpers
+ * the renderers need.
+ *
+ * The compiler owns parsing: this tool asks the engine that is running it for
+ * the model of a file and never re-parses Oskel. That keeps one grammar in the
+ * project, which is the rule the tooling migration follows.
+ */
 
 import std.fs;
 import std.json;
@@ -13,6 +15,7 @@ import std.path as pathlib;
 // Asks `oskel` for `path`'s model. `target` is where the compiler writes it;
 // the caller removes it. `$OSKEL` is the engine the launcher ran this program
 // with, so a renamed or relocated engine still works.
+/** Runs `oskel --docs-json` on `path` for `target` and returns the parsed model. */
 fn load(path: string, target: string): any {
   let engine = process.envOr("OSKEL", "oskel");
   let status = process.execArgs(engine, ["--docs-json", path, "-o", target]);
@@ -25,6 +28,7 @@ fn load(path: string, target: string): any {
 // The declarations of a model, or an empty array when the shape is wrong. A
 // hand-written model that omits `declarations` renders as an empty page instead
 // of crashing.
+/** Returns the declarations of `model`. */
 fn declarations(model: any): array {
   let value = model["declarations"];
   if (type(value) != "array") {
@@ -35,6 +39,7 @@ fn declarations(model: any): array {
 
 // A JSON string field as text; `nil` and a missing field are empty, so a
 // renderer never prints `nil`.
+/** Returns `value` as a string, or an empty string when it is `nil`. */
 fn text(value: any): string {
   if (value == nil) {
     return "";
@@ -45,6 +50,7 @@ fn text(value: any): string {
 // The module name of a path: the extension dropped and the directories joined
 // with dots, so `std/math.oskl` is `std.math`. An absolute path uses its base
 // name, because the directories above it are the machine's, not the module's.
+/** Derives the module name from `file` (`std/mem.oskl` -> `std.mem`). */
 fn moduleName(file: string): string {
   var name = pathlib.toSlashes(pathlib.withExtension(file, ""));
   if (pathlib.isAbsolute(name)) {
@@ -58,6 +64,7 @@ fn moduleName(file: string): string {
 
 // The declaration's signature as the source would spell it: `add(a: int, b:
 // int): int`. A method drops the return when it has none.
+/** Returns the signature line of `decl`. */
 fn signature(decl: any): string {
   var result = text(decl["name"]) + "(" + paramsText(decl["params"]) + ")";
   let returns = text(decl["returnType"]);
@@ -67,6 +74,7 @@ fn signature(decl: any): string {
   return result;
 }
 
+/** Renders `params` as `name: type, ...`. */
 fn paramsText(params: any): string {
   if (type(params) != "array") {
     return "";
@@ -87,6 +95,7 @@ fn paramsText(params: any): string {
 }
 
 // The declarations of one kind, in source order.
+/** Returns the declarations of `decls` whose kind is `kind`. */
 fn ofKind(decls: array, kind: string): array {
   let out = [];
   for decl in decls {
@@ -100,10 +109,12 @@ fn ofKind(decls: array, kind: string): array {
 // A leading underscore marks a binding private (docs/language.md §18.6). The
 // rendered page hides it; the JSON keeps it, because tooling may want the
 // whole module.
+/** True when `item` is private (its name starts with `_`). */
 fn isPrivate(item: any): bool {
   return text(item["name"]).startsWith("_");
 }
 
+/** Returns the public declarations of `document`. */
 fn publicDeclarations(document: any): array {
   let out = [];
   for decl in declarations(document) {
@@ -114,6 +125,7 @@ fn publicDeclarations(document: any): array {
   return out;
 }
 
+/** Returns the public members of `items`. */
 fn publicMembers(items: any): array {
   let out = [];
   if (type(items) != "array") {

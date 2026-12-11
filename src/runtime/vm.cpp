@@ -348,9 +348,7 @@ void VM::pushFrameImpl(FuncPtr function, std::size_t argCount, ArgAt argAt, std:
   // expects; the prologue then boxes them into local cells. A variadic
   // function packs its extra arguments into an array in the last slot instead.
   const std::size_t regBase = registers_.size();
-  const int registerCount = proto.numRegisters > proto.numParams ? proto.numRegisters
-                                                                 : proto.numParams;
-  registers_.resize(regBase + static_cast<std::size_t>(registerCount));
+  registers_.resize(regBase + static_cast<std::size_t>(proto.frameRegisters()));
   if (proto.variadic) {
     const std::size_t fixed = required;  // numParams - 1
     for (std::size_t i = 0; i < fixed; ++i) registers_[regBase + i] = argAt(i);
@@ -363,8 +361,7 @@ void VM::pushFrameImpl(FuncPtr function, std::size_t argCount, ArgAt argAt, std:
   }
 
   const std::size_t localBase = locals_.size();
-  const int localCount = proto.numLocals > 0 ? proto.numLocals : 0;
-  locals_.resize(localBase + static_cast<std::size_t>(localCount));
+  locals_.resize(localBase + static_cast<std::size_t>(proto.frameLocals()));
 
   // The closure's captured cells become the frame's upvalue window, so
   // GETUPVAL/SETUPVAL and nested CLOSUREs resolve through it (PHASE 6b).

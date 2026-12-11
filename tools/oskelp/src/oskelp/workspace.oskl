@@ -1,19 +1,21 @@
-// The `[workspace]` loader and member selection.
-//
-// A root `oskel.toml` that declares `[workspace] members = [...]` shares one
-// `oskel.lock`, one `.oskel/deps` and one `target/` across its members. The
-// root may carry a `[package]` table itself (then it is a member too) or be
-// virtual, with none.
-//
-// A loaded workspace is a map with `isWorkspace`, `rootDir`, `manifestPath`,
-// `members` (the loaded manifests, in declaration order), `memberNames`, the
-// `invokedMember` (the member the command was run from, if any) and `root`, the
-// synthetic manifest the resolver walks: its dependencies are the members, as
-// path dependencies.
-//
-// Paths are compared lexically (normalised), not canonically: the tool has no
-// `realpath` on the portable surface, and every path it builds is absolute and
-// normalised already.
+/**
+ * The `[workspace]` loader and member selection.
+ *
+ * A root `oskel.toml` that declares `[workspace] members = [...]` shares one
+ * `oskel.lock`, one `.oskel/deps` and one `target/` across its members. The
+ * root may carry a `[package]` table itself (then it is a member too) or be
+ * virtual, with none.
+ *
+ * A loaded workspace is a map with `isWorkspace`, `rootDir`, `manifestPath`,
+ * `members` (the loaded manifests, in declaration order), `memberNames`, the
+ * `invokedMember` (the member the command was run from, if any) and `root`, the
+ * synthetic manifest the resolver walks: its dependencies are the members, as
+ * path dependencies.
+ *
+ * Paths are compared lexically (normalised), not canonically: the tool has no
+ * `realpath` on the portable surface, and every path it builds is absolute and
+ * normalised already.
+ */
 
 import std.fs;
 import std.fs.dir as dirs;
@@ -26,6 +28,7 @@ const kRootName = "__oskelp_workspace__";
 // Two paths name the same file when their normalised spellings agree. The
 // tool has no `realpath` on the portable surface, and every path it builds is
 // absolute and normalised already, so this is enough.
+/** True when both paths name the same directory. */
 fn samePath(left: string, right: string): bool {
   return path.normalize(left) == path.normalize(right);
 }
@@ -134,6 +137,7 @@ fn _single(member: map): map {
 // Loads the workspace `manifestPath` belongs to. A member loads the workspace
 // that declares it, with `invokedMember` set, so a command run inside a member
 // covers that member alone.
+/** Loads the workspace that contains `manifestPath`. */
 fn load(manifestPath: string): map {
   var absolute = manifest.absolute(manifestPath);
   if (dirs.isDir(absolute)) {
@@ -252,6 +256,7 @@ fn load(manifestPath: string): map {
 // The manifest warnings, in the order the reference prints them: `prepareProject`
 // and the commands that read the workspace directly call this once after the
 // load; `tree` and `clean` stay silent.
+/** Prints the workspace warnings. */
 fn reportWarnings(workspace: map): void {
   for member in workspace.members {
     for warning in member.warnings {
@@ -260,6 +265,7 @@ fn reportWarnings(workspace: map): void {
   }
 }
 
+/** Returns member `name`, or `nil`. */
 fn findMember(workspace: map, name: string): map {
   for member in workspace.members {
     if (member.name == name) {
@@ -271,6 +277,7 @@ fn findMember(workspace: map, name: string): map {
 
 // `build`/`check`/`test`/`bench`: a named member wins, otherwise the member the
 // command was invoked from, otherwise every member.
+/** Returns the members selected by `requested`. */
 fn selectMembers(workspace: map, requested: string): map {
   let selected = [];
   if (requested != "") {
@@ -297,6 +304,7 @@ fn selectMembers(workspace: map, requested: string): map {
 // `run`/`add`/`remove`/`publish`/`update`: one member. An explicit `--package`
 // wins, then the invoked member, then the only member; an ambiguous workspace is
 // an error instead of an arbitrary pick.
+/** Returns the one member a command operates on. */
 fn selectOneMember(workspace: map, requested: string): map {
   if (requested != "") {
     let member = findMember(workspace, requested);

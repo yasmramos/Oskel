@@ -1,18 +1,20 @@
-// The build cache behind `oskelp build`.
-//
-// The compiler writes the exact list of files it read (`--deps-file`), and the
-// cache keeps a copy of each of them beside the binary. A build is up to date
-// when the compiler is the same, the target and mode are the same, the binary
-// is still there and every listed file still has the same contents.
-//
-// Contents, not modification times. An Oskel source is small enough to compare
-// byte for byte, and a timestamp has one-second granularity: an edit that keeps
-// the file's size and lands in the same second would pass a timestamp check and
-// leave a stale binary. Comparing contents also turns a checkout that only
-// refreshes mtimes into a cache hit.
-//
-// The standard library is covered by the same mechanism, because the compiler
-// lists the `std` modules it loaded like any other file.
+/**
+ * The build cache behind `oskelp build`.
+ *
+ * The compiler writes the exact list of files it read (`--deps-file`), and the
+ * cache keeps a copy of each of them beside the binary. A build is up to date
+ * when the compiler is the same, the target and mode are the same, the binary
+ * is still there and every listed file still has the same contents.
+ *
+ * Contents, not modification times. An Oskel source is small enough to compare
+ * byte for byte, and a timestamp has one-second granularity: an edit that keeps
+ * the file's size and lands in the same second would pass a timestamp check and
+ * leave a stale binary. Comparing contents also turns a checkout that only
+ * refreshes mtimes into a cache hit.
+ *
+ * The standard library is covered by the same mechanism, because the compiler
+ * lists the `std` modules it loaded like any other file.
+ */
 
 import std.fs;
 import std.fs.dir as dirs;
@@ -25,6 +27,7 @@ let _KEYS = ["compiler", "compiler-size", "compiler-modified", "target", "mode",
 
 // The cache directory of one package: `target/.oskelp/<name>`. It lives inside
 // `target/`, so `oskelp clean` removes it with the rest of the build output.
+/** Returns the cache directory of `name` under `rootDir`. */
 @MustUse
 fn directory(rootDir: string, name: string): string {
   return path.join(path.join(path.join(rootDir, "target"), ".oskelp"), name);
@@ -35,6 +38,7 @@ fn directory(rootDir: string, name: string): string {
 //
 // A missing, unreadable or malformed entry answers false: the cache is an
 // optimisation, never a source of truth.
+/** True when `binary` matches the stored copies in `context`. */
 @MustUse
 fn upToDate(cacheDir: string, context: map, binary: string): bool {
   let checked = pcall(() => _check(cacheDir, context, binary));
@@ -76,6 +80,7 @@ fn _check(cacheDir: string, context: map, binary: string): bool {
 // The manifest is removed before the copies are written and written again last,
 // so an interrupted store leaves no entry instead of one that describes copies
 // it never finished.
+/** Stores `depsFile`'s inputs and `binary` in the cache. */
 fn store(cacheDir: string, context: map, depsFile: string, binary: string): void {
   let manifestPath = path.join(cacheDir, "manifest");
   let deps = [];

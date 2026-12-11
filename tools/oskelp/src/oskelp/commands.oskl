@@ -1,5 +1,7 @@
-// The commands. Each one answers an exit code and prints the tool's contract;
-// `oskelp.end_to_end` pins the workflow and the messages.
+/**
+ * The commands. Each one answers an exit code and prints the tool's contract;
+ * `oskelp.end_to_end` pins the workflow and the messages.
+ */
 
 import std.fs;
 import std.fs.dir as dirs;
@@ -22,10 +24,12 @@ const kUsage = 64;
 const kIoError = 66;
 const kTestsFailed = 101;
 
+/** Prints `message`. */
 fn report(message: string): void {
   eprint("oskelp: error: ${message}");
 }
 
+/** Prints `warning: message`. */
 fn warn(message: string): void {
   eprint("oskelp: warning: ${message}");
 }
@@ -98,6 +102,7 @@ fn _writeSkeleton(directory: string, name: string): void {
   _writeIfMissing(path.join(directory, "tests/smoke.oskl"), _testTemplate(name));
 }
 
+/** Creates a new package directory. */
 fn commandNew(target: string, name: string, vcs: string): int {
   if (!_validVcs(vcs)) {
     report("unknown --vcs '${vcs}' (supported: none, git)");
@@ -123,6 +128,7 @@ fn commandNew(target: string, name: string, vcs: string): int {
   return 0;
 }
 
+/** Creates a manifest in the current directory. */
 fn commandInit(target: string, name: string, vcs: string): int {
   if (!_validVcs(vcs)) {
     report("unknown --vcs '${vcs}' (supported: none, git)");
@@ -239,6 +245,7 @@ fn _validRequirement(requirement: string): bool {
   return true;
 }
 
+/** Adds a dependency to the manifest. */
 fn commandAdd(name: string, pathOption: string, version: string, manifestPath: string, packageName: string): int {
   let loaded = workspace.load(manifestPath);
   if (!loaded.ok) {
@@ -382,6 +389,7 @@ fn commandAdd(name: string, pathOption: string, version: string, manifestPath: s
   return 0;
 }
 
+/** Removes a dependency from the manifest. */
 fn commandRemove(name: string, manifestPath: string, packageName: string): int {
   if (!registry.isIdentifier(name)) {
     report("'${name}' is not a valid dependency name");
@@ -484,6 +492,7 @@ fn _buildMember(ws: map, package: map, target: string, mode: string, depsDir: st
   return 0;
 }
 
+/** Builds the package's entry with the compiler. */
 fn commandBuild(manifestPath: string, target: string, mode: string, locked: bool, packageName: string): int {
   let prepared = project.prepare(manifestPath, locked, true);
   if (!prepared.ok) {
@@ -504,6 +513,7 @@ fn commandBuild(manifestPath: string, target: string, mode: string, locked: bool
   return 0;
 }
 
+/** Runs the package's entry on the VM or as a native image. */
 fn commandRun(manifestPath: string, nativeMode: bool, target: string, mode: string, locked: bool, extra: array, packageName: string): int {
   let prepared = project.prepare(manifestPath, locked, true);
   if (!prepared.ok) {
@@ -537,6 +547,7 @@ fn commandRun(manifestPath: string, nativeMode: bool, target: string, mode: stri
   return project.run(engine, arguments, environment, package.dir);
 }
 
+/** Checks the package's sources. */
 fn commandCheck(manifestPath: string, locked: bool, packageName: string): int {
   let prepared = project.prepare(manifestPath, locked, true);
   if (!prepared.ok) {
@@ -606,6 +617,7 @@ fn _display(ws: map, package: map, file: string): string {
   return ws.isWorkspace ? package.name + "/" + relative : relative;
 }
 
+/** Runs the test files, one process per case. */
 fn commandTest(manifestPath: string, filter: string, nativeMode: bool, target: string, mode: string, locked: bool, packageName: string): int {
   let prepared = project.prepare(manifestPath, locked, true);
   if (!prepared.ok) {
@@ -762,6 +774,7 @@ fn _millis(value: double): string {
 // `oskelp bench`: runs every `.oskl` file under `benches/` and reports the best
 // wall-clock time of `iterations` runs. A benchmark is a whole program, so the
 // time includes interpreter or binary startup, exactly as in the reference.
+/** Times the benchmark files. */
 fn commandBench(manifestPath: string, filter: string, nativeMode: bool, target: string, mode: string, locked: bool, iterations: int, packageName: string): int {
   let prepared = project.prepare(manifestPath, locked, true);
   if (!prepared.ok) {
@@ -894,6 +907,7 @@ fn _printNode(package: map, resolution: map, prefix: string, last: bool, root: b
   }
 }
 
+/** Prints the dependency tree. */
 fn commandTree(manifestPath: string, packageName: string): int {
   let prepared = project.resolveOnly(manifestPath);
   if (!prepared.ok) {
@@ -915,6 +929,7 @@ fn commandTree(manifestPath: string, packageName: string): int {
   return 0;
 }
 
+/** Removes `target/`. */
 fn commandClean(manifestPath: string): int {
   let loaded = workspace.load(manifestPath);
   if (!loaded.ok) {
@@ -927,6 +942,7 @@ fn commandClean(manifestPath: string): int {
   return 0;
 }
 
+/** Copies the package into the registry. */
 fn commandPublish(manifestPath: string, packageName: string, registryPath: string): int {
   let loaded = workspace.load(manifestPath);
   if (!loaded.ok) {
@@ -949,6 +965,7 @@ fn commandPublish(manifestPath: string, packageName: string, registryPath: strin
   return 0;
 }
 
+/** Marks a registry version as yanked or restores it. */
 fn commandYank(name: string, version: string, registryPath: string, undo: bool): int {
   let result = registry.yank(name, version, registryPath, undo);
   if (!result.ok) {
@@ -961,6 +978,7 @@ fn commandYank(name: string, version: string, registryPath: string, undo: bool):
 
 // `update` covers the whole workspace: a name is declared when any member
 // declares it, and a path requirement in any member rules out `--precise`.
+/** Re-resolves the dependencies, optionally pinning `name`. */
 fn commandUpdate(manifestPath: string, name: string, precise: string): int {
   if (name != "" && !registry.isIdentifier(name)) {
     report("'${name}' is not a valid dependency name");
@@ -1079,6 +1097,7 @@ fn _joinRequirements(requirements: array): string {
   return out;
 }
 
+/** Prints the newer versions a requirement allows. */
 fn commandOutdated(manifestPath: string): int {
   let loaded = workspace.load(manifestPath);
   if (!loaded.ok) {
@@ -1188,6 +1207,7 @@ fn _include(name: string, packages: map, included: map): void {
   }
 }
 
+/** Prints the workspace graph as JSON. */
 fn commandMetadata(manifestPath: string, locked: bool, packageName: string, noDeps: bool, formatVersion: int): int {
   var ws = nil;
   var graph = {packages: {}, order: []};
