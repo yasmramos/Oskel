@@ -82,4 +82,8 @@ print("largeLast =", decoded[100][0], decoded[100][2]);
 print("largeMaps =", len(toMaps(decoded)), toMaps(decoded)[99]["id"]);
 print("largeText =", len(text));
 
+let reader = CsvReader(",");
+reader.feed("a,\"b c\"\n");
+print("reader =", reader.next(), reader.hasNext());
+
 print("std.csv ok");

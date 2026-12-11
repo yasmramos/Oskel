@@ -422,3 +422,79 @@ fn fromMaps(records: array, columns: array): array {
   }
   return rows;
 }
+
+// --- public: CsvReader ------------------------------------------------------
+
+// Reads CSV records from chunks: `feed` appends text (a chunk may split a
+// quoted field anywhere, newlines included), `hasNext` says whether a complete
+// record is buffered, `next` parses it, and `close` flushes the final record
+// that has no trailing newline. The delimiter defaults to `,`.
+//
+//   let r = CsvReader();
+//   r.feed("a,\"b");
+//   r.feed(" c\"\n");
+//   r.next() // ["a", "b c"]
+class CsvReader {
+  buffer: string;
+  delimiter: string;
+  closed: bool;
+
+  fn init(delimiter: string): void {
+    _checkDelimiter(delimiter);
+    self.buffer = "";
+    self.delimiter = delimiter;
+    self.closed = false;
+  }
+
+  fn feed(text: string): void {
+    self.buffer = self.buffer + text;
+  }
+
+  fn close(): void {
+    self.closed = true;
+  }
+
+  // The index of the newline that ends the next record, or -1 when the record
+  // is incomplete (an unterminated quoted field, or no newline yet).
+  fn _recordEnd(): int {
+    var inQuotes = false;
+    var i = 0;
+    while (i < len(self.buffer)) {
+      let c = self.buffer[i];
+      if (c == "\"") {
+        if (inQuotes && i + 1 < len(self.buffer) && self.buffer[i + 1] == "\"") {
+          i = i + 2;
+          continue;
+        }
+        inQuotes = !inQuotes;
+      } else if (c == "\n" && !inQuotes) {
+        return i;
+      }
+      i = i + 1;
+    }
+    return -1;
+  }
+
+  fn hasNext(): bool {
+    return self._recordEnd() >= 0 || (self.closed && self.buffer != "");
+  }
+
+  fn next(): array {
+    let end = self._recordEnd();
+    var record = "";
+    if (end < 0) {
+      if (!self.closed || self.buffer == "") {
+        panic("csv.lines: no complete record is buffered");
+      }
+      record = self.buffer;
+      self.buffer = "";
+    } else {
+      record = self.buffer[0:end];
+      self.buffer = self.buffer[end + 1:len(self.buffer)];
+    }
+    if (len(record) > 0 && record[len(record) - 1] == "\r") {
+      record = record[0:len(record) - 1];
+    }
+    return parseWith(record, self.delimiter)[0];
+  }
+}
