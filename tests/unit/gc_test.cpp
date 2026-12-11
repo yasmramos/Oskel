@@ -1,14 +1,11 @@
-// Tests for the cycle collector (src/core/gc.h).
+// Tests for the cycle collector (src/core/gc.h), on GoogleTest.
+//
+// The checks are active in Release: GoogleTest does not compile them out.
 // They count tracked objects instead of measuring memory, so the results are
 // deterministic and independent of the allocator.
 
-// Release builds define NDEBUG, which would compile every assert() out and
-// leave the suite green without testing anything.
-#ifdef NDEBUG
-#undef NDEBUG
-#endif
+#include <gtest/gtest.h>
 
-#include <cassert>
 #include <cstdio>
 #include <memory>
 
@@ -23,30 +20,30 @@ std::size_t settledCount() {
   return gcTrackedCount();
 }
 
-void testSelfReferencingArray() {
+TEST(Gc, SelfReferencingArray) {
   const std::size_t base = settledCount();
   {
     ArrayPtr array = makeArray();
     array->items.push_back(Value(array));
   }
   // Reference counting alone leaks it: the array still owns itself.
-  assert(gcTrackedCount() == base + 1);
+  EXPECT_EQ(gcTrackedCount(), base + 1);
   gcCollect();
-  assert(gcTrackedCount() == base);
+  EXPECT_EQ(gcTrackedCount(), base);
 }
 
-void testSelfReferencingMap() {
+TEST(Gc, SelfReferencingMap) {
   const std::size_t base = settledCount();
   {
     MapPtr map = makeMap();
     map->set("self", Value(map));
   }
-  assert(gcTrackedCount() == base + 1);
+  EXPECT_EQ(gcTrackedCount(), base + 1);
   gcCollect();
-  assert(gcTrackedCount() == base);
+  EXPECT_EQ(gcTrackedCount(), base);
 }
 
-void testMutualCycle() {
+TEST(Gc, MutualCycle) {
   const std::size_t base = settledCount();
   {
     ArrayPtr a = makeArray();
@@ -54,38 +51,38 @@ void testMutualCycle() {
     a->items.push_back(Value(b));
     b->set("back", Value(a));
   }
-  assert(gcTrackedCount() == base + 2);
+  EXPECT_EQ(gcTrackedCount(), base + 2);
   gcCollect();
-  assert(gcTrackedCount() == base);
+  EXPECT_EQ(gcTrackedCount(), base);
 }
 
-void testAcyclicObjectsFreedWithoutTheCollector() {
+TEST(Gc, AcyclicObjectsFreedWithoutTheCollector) {
   const std::size_t base = settledCount();
   {
     ArrayPtr outer = makeArray();
     outer->items.push_back(Value(makeArray()));
     outer->items.push_back(Value(makeMap()));
   }
-  assert(gcTrackedCount() == base);
+  EXPECT_EQ(gcTrackedCount(), base);
 }
 
-void testReferencedCycleSurvives() {
+TEST(Gc, ReferencedCycleSurvives) {
   const std::size_t base = settledCount();
   ArrayPtr array = makeArray();
   array->items.push_back(Value(array));
   array->items.push_back(Value(int64_t{7}));
   gcCollect();
-  assert(gcTrackedCount() == base + 1);
-  assert(array->items.size() == 2);
-  assert(array->items[1].asInt() == 7);
-  assert(array->items[0].isArray() && &array->items[0].arr() == array.get());
+  EXPECT_EQ(gcTrackedCount(), base + 1);
+  EXPECT_EQ(array->items.size(), 2);
+  EXPECT_EQ(array->items[1].asInt(), 7);
+  EXPECT_TRUE(array->items[0].isArray() && &array->items[0].arr() == array.get());
 
   array = ArrayPtr();
   gcCollect();
-  assert(gcTrackedCount() == base);
+  EXPECT_EQ(gcTrackedCount(), base);
 }
 
-void testEverythingReachableFromAnOutsideReferenceSurvives() {
+TEST(Gc, EverythingReachableFromAnOutsideReferenceSurvives) {
   const std::size_t base = settledCount();
   ArrayPtr root = makeArray();
   {
@@ -94,16 +91,16 @@ void testEverythingReachableFromAnOutsideReferenceSurvives() {
     child->set("parent", Value(root));
   }
   gcCollect();
-  assert(gcTrackedCount() == base + 2);
-  assert(root->items[0].isMap());
-  assert(root->items[0].map().get("parent") != nullptr);
+  EXPECT_EQ(gcTrackedCount(), base + 2);
+  EXPECT_TRUE(root->items[0].isMap());
+  EXPECT_TRUE(root->items[0].map().get("parent") != nullptr);
 
   root = ArrayPtr();
   gcCollect();
-  assert(gcTrackedCount() == base);
+  EXPECT_EQ(gcTrackedCount(), base);
 }
 
-void testGarbageNextToLiveObjects() {
+TEST(Gc, GarbageNextToLiveObjects) {
   const std::size_t base = settledCount();
   ArrayPtr live = makeArray();
   live->items.push_back(Value(int64_t{1}));
@@ -112,13 +109,13 @@ void testGarbageNextToLiveObjects() {
     garbage->items.push_back(Value(garbage));
   }
   gcCollect();
-  assert(gcTrackedCount() == base + 1);
-  assert(live->items.size() == 1);
+  EXPECT_EQ(gcTrackedCount(), base + 1);
+  EXPECT_EQ(live->items.size(), 1);
 }
 
 // The shape behind every leak this collector exists for: a function stored in
 // the cell it captures (a recursive closure).
-void testFunctionAndCellCycle() {
+TEST(Gc, FunctionAndCellCycle) {
   const std::size_t base = settledCount();
   {
     CellPtr cell = makeRef<Cell>();
@@ -128,9 +125,9 @@ void testFunctionAndCellCycle() {
     function->upvalues.push_back(cell);
     cell->track();
   }
-  assert(gcTrackedCount() == base + 2);
+  EXPECT_EQ(gcTrackedCount(), base + 2);
   gcCollect();
-  assert(gcTrackedCount() == base);
+  EXPECT_EQ(gcTrackedCount(), base);
 }
 
 // `track()` is idempotent: an object already in the registry must not be linked
@@ -139,19 +136,19 @@ void testFunctionAndCellCycle() {
 // neighbours), and `trackedCount` would count it twice -- the collector would
 // then free an object that is still reachable. Only `link()` lacks the guard;
 // `track()` has it, and this pins it (BACKLOG §8 item 3).
-void testTrackIsIdempotent() {
+TEST(Gc, TrackIsIdempotent) {
   const std::size_t base = settledCount();
   {
     ArrayPtr array = makeArray();
     array->track();
     array->track();
     array->track();
-    assert(gcTrackedCount() == base + 1);
+    EXPECT_EQ(gcTrackedCount(), base + 1);
   }
-  assert(gcTrackedCount() == base);
+  EXPECT_EQ(gcTrackedCount(), base);
 }
 
-void testCellStaysAliveThroughAClosure() {
+TEST(Gc, CellStaysAliveThroughAClosure) {
   const std::size_t base = settledCount();
   FuncPtr escaped;
   {
@@ -169,17 +166,17 @@ void testCellStaysAliveThroughAClosure() {
   gcCollect();
   // The outside handle keeps the function, its cell and the captured array
   // alive: three tracked objects reachable from `escaped`.
-  assert(gcTrackedCount() == base + 3);
-  assert(escaped->upvalues.size() == 1);
-  assert(escaped->upvalues[0]->value.isArray());
-  assert(escaped->upvalues[0]->value.arr().items[0].asInt() == 42);
+  EXPECT_EQ(gcTrackedCount(), base + 3);
+  EXPECT_EQ(escaped->upvalues.size(), 1);
+  EXPECT_TRUE(escaped->upvalues[0]->value.isArray());
+  EXPECT_EQ(escaped->upvalues[0]->value.arr().items[0].asInt(), 42);
 
   escaped = FuncPtr();
   gcCollect();
-  assert(gcTrackedCount() == base);
+  EXPECT_EQ(gcTrackedCount(), base);
 }
 
-void testRecursiveFunctionsSharingACellIsCollected() {
+TEST(Gc, RecursiveFunctionsSharingACellIsCollected) {
   const std::size_t base = settledCount();
   for (int i = 0; i < 100; ++i) {
     CellPtr cell = makeRef<Cell>();
@@ -197,15 +194,15 @@ void testRecursiveFunctionsSharingACellIsCollected() {
     scope->set("odd", Value(odd));
     cell->value = Value(scope);
   }
-  assert(gcTrackedCount() == base + 400);
+  EXPECT_EQ(gcTrackedCount(), base + 400);
   gcCollect();
-  assert(gcTrackedCount() == base);
+  EXPECT_EQ(gcTrackedCount(), base);
 }
 
 // State captured inside a std::function is invisible to the collector. Such an
 // object looks referenced from outside, so it is kept (a leak at worst), never
 // freed while something can still reach it.
-void testReferencesHiddenInNativesAreNeverFreed() {
+TEST(Gc, ReferencesHiddenInNativesAreNeverFreed) {
   const std::size_t base = settledCount();
   FuncPtr method = makeRef<Function>();
   {
@@ -215,23 +212,23 @@ void testReferencesHiddenInNativesAreNeverFreed() {
   }
   method = FuncPtr();
   gcCollect();
-  assert(gcTrackedCount() == base + 2);
+  EXPECT_EQ(gcTrackedCount(), base + 2);
 }
 
 // The trigger policy: the live count, clamped. The cap is what bounds the
 // memory a program can accumulate in unreachable cycles -- without it the
 // threshold grew with the live set, so a program holding ten million objects
 // let ten million garbage ones pile up before the next pass.
-void testThresholdPolicyIsCapped() {
-  assert(gcThresholdFor(0) == kGcMinThreshold);
-  assert(gcThresholdFor(1) == kGcMinThreshold);
-  assert(gcThresholdFor(kGcMinThreshold) == kGcMinThreshold);
+TEST(Gc, ThresholdPolicyIsCapped) {
+  EXPECT_EQ(gcThresholdFor(0), kGcMinThreshold);
+  EXPECT_EQ(gcThresholdFor(1), kGcMinThreshold);
+  EXPECT_EQ(gcThresholdFor(kGcMinThreshold), kGcMinThreshold);
   // Between the bounds it follows the live count, so a collection every
   // O(live) allocations keeps its cost per allocation constant.
-  assert(gcThresholdFor(500000) == 500000);
+  EXPECT_EQ(gcThresholdFor(500000), 500000);
   // Past the cap it stays flat.
-  assert(gcThresholdFor(10 * kGcMaxThreshold) == kGcMaxThreshold);
-  assert(gcThresholdFor(1000 * kGcMaxThreshold) == gcThresholdFor(10 * kGcMaxThreshold));
+  EXPECT_EQ(gcThresholdFor(10 * kGcMaxThreshold), kGcMaxThreshold);
+  EXPECT_EQ(gcThresholdFor(1000 * kGcMaxThreshold), gcThresholdFor(10 * kGcMaxThreshold));
 }
 
 #ifdef OSKEL_GC_STRESS
@@ -240,19 +237,19 @@ void testThresholdPolicyIsCapped() {
 // `-DOSKEL_GC_STRESS=ON`. One call must therefore be enough to reclaim a
 // cycle: below the threshold the normal build collects nothing here, which is
 // the difference this pins.
-void testStressModeCollectsAtEverySafePoint() {
+TEST(Gc, StressModeCollectsAtEverySafePoint) {
   const std::size_t base = settledCount();
   ArrayPtr array = makeArray();
   array->items.push_back(Value(array));
   array = ArrayPtr();  // the cycle is the only reference left
-  assert(gcTrackedCount() == base + 1);
+  EXPECT_EQ(gcTrackedCount(), base + 1);
   gcCollectIfNeeded();
-  assert(gcTrackedCount() == base);
+  EXPECT_EQ(gcTrackedCount(), base);
 }
 #endif
 
 #ifndef OSKEL_GC_STRESS
-void testCollectionRunsAutomaticallyAfterEnoughAllocations() {
+TEST(Gc, CollectionRunsAutomaticallyAfterEnoughAllocations) {
   const std::size_t base = settledCount();
   for (int i = 0; i < 5000; ++i) {
     ArrayPtr array = makeArray();
@@ -260,7 +257,7 @@ void testCollectionRunsAutomaticallyAfterEnoughAllocations() {
     gcCollectIfNeeded();
   }
   // Below the threshold nothing has been collected yet.
-  assert(gcTrackedCount() == base + 5000);
+  EXPECT_EQ(gcTrackedCount(), base + 5000);
 
   for (int i = 0; i < 20000; ++i) {
     ArrayPtr array = makeArray();
@@ -268,9 +265,9 @@ void testCollectionRunsAutomaticallyAfterEnoughAllocations() {
     gcCollectIfNeeded();
   }
   // Past it, the garbage is reclaimed without an explicit gcCollect().
-  assert(gcTrackedCount() < base + 15000);
+  EXPECT_TRUE(gcTrackedCount() < base + 15000);
   gcCollect();
-  assert(gcTrackedCount() == base);
+  EXPECT_EQ(gcTrackedCount(), base);
 }
 #endif
 
@@ -303,14 +300,14 @@ void mapVisitChildren(const GcNode& node, GcNode::Visitor visitor, void* context
 const GcNode::Ops allocatingMapOps = {plainRefCount, mapVisitChildren, allocatingClear,
                                       retainingPin};
 
-void testObjectsCreatedDuringCollection() {
+TEST(Gc, ObjectsCreatedDuringCollection) {
   const std::size_t base = settledCount();
   {
     MapPtr map = makeMap();
     map->set("self", Value(map));
     map->ops = &allocatingMapOps;
   }
-  assert(gcTrackedCount() == base + 1);
+  EXPECT_EQ(gcTrackedCount(), base + 1);
 
   // The map is garbage, so the pass clears it, and each clear allocates a
   // tracked array. Those arrays are held outside the collector, so they are
@@ -320,37 +317,13 @@ void testObjectsCreatedDuringCollection() {
   gcCollect();
   spawnGraveyard = nullptr;
 
-  assert(spawned.size() == 1);
-  assert(gcTrackedCount() == base + 1);
+  EXPECT_EQ(spawned.size(), 1);
+  EXPECT_EQ(gcTrackedCount(), base + 1);
   // Once the outside reference is gone the next pass reclaims it, so an object
   // created during a collection is not leaked.
   spawned.clear();
   gcCollect();
-  assert(gcTrackedCount() == base);
+  EXPECT_EQ(gcTrackedCount(), base);
 }
 
 }  // namespace
-
-int main() {
-  testSelfReferencingArray();
-  testTrackIsIdempotent();
-  testSelfReferencingMap();
-  testMutualCycle();
-  testObjectsCreatedDuringCollection();
-  testAcyclicObjectsFreedWithoutTheCollector();
-  testReferencedCycleSurvives();
-  testEverythingReachableFromAnOutsideReferenceSurvives();
-  testGarbageNextToLiveObjects();
-  testFunctionAndCellCycle();
-  testCellStaysAliveThroughAClosure();
-  testRecursiveFunctionsSharingACellIsCollected();
-  testReferencesHiddenInNativesAreNeverFreed();
-  testThresholdPolicyIsCapped();
-#ifdef OSKEL_GC_STRESS
-  testStressModeCollectsAtEverySafePoint();
-#else
-  testCollectionRunsAutomaticallyAfterEnoughAllocations();
-#endif
-  std::puts("gc tests passed");
-  return 0;
-}

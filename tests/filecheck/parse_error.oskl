@@ -1,0 +1,8 @@
+let x = ;
+
+// RUN: %oskel -c %s
+// EXIT: 65
+// CHECK: {{.*}}:1:9: error: expected an expression, found ';'
+// CHECK-NEXT:   |
+// CHECK-NEXT: 1 | let x = ;
+// CHECK-NEXT:   |         ^

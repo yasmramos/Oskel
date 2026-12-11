@@ -21,7 +21,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 
 | # | Area | P0 | P1 | P2 | P3 | Done | Open |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 0 | 1 | 15 | 1 |
+| 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 0 | 0 | 17 | 0 |
 | 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 1 | 4 | 7 | 5 |
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 6 | 3 | 9 | 9 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
@@ -41,15 +41,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 11 | 4 |
 | 20 | Tooling and project | 0 | 0 | 9 | 3 | 19 | 12 |
-| | **Total** | **0** | **10** | **43** | **28** | **179** | **81** |
+| | **Total** | **0** | **10** | **43** | **27** | **181** | **80** |
 
 <!-- backlog-dashboard:end -->
 
 
 ## 1. VM (`src/runtime/vm.cpp`)
-
-7. **[P3]** `JitFunction* jitFor` is not invalidated if the `Bytecode` changes;
-   key the cache on the proto identity/version.
 
 ---
 
@@ -375,9 +372,12 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     NUL-terminated (`__compact_unwind` is exactly 16 bytes), so the linker
     reads section names with a bounded `fixedString`. Still open here: ARM64,
     which needs its own slice before any of this can be exercised on an Apple
-    Silicon host; the plan is in `docs/phase10-arm64-design.md`, and the
-    `aarch64-macos-aapcs64` target fails with a dedicated message (exit 65, no
-    output) until the emitter exists.
+    Silicon host; the plan is in `docs/phase10-arm64-design.md`. The encoder,
+    the container and the runtime prelude/entry are in the tree
+    (`arm64::emitRuntimePrelude` emits `oskel_write`/`oskel_exit` over libSystem
+    and `arm64_runtime_test` runs the image on an arm64 macOS host), but the
+    scalar lowering is not, so the `aarch64-macos-aapcs64` target still fails
+    with a dedicated message (exit 65, no output).
 
 32. **[P1]** `async`/`await` has a scheduler (PHASE 11.2.2), a resumable
     state-machine splitter (PHASE 11.2.3a/11.2.3b) and a top-level `await`

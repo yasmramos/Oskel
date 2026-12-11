@@ -1,9 +1,11 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "bytecode.h"
+#include "native/codegen.h"
 
 // The arm64 lowering (PHASE 10.3f.3). It is a parallel emitter, not a
 // re-parameterised `CodeGen`: the x86-64 interface is x86-specific, and the
@@ -23,5 +25,18 @@ std::vector<std::uint8_t> lowerEmptyMain();
 // stack, based at x19. Any other opcode, and a non-scalar `LOADK`, throws
 // `LoweringError` rather than emitting a wrong binary.
 std::vector<std::uint8_t> lowerArm64Chunk(const Bytecode& proto);
+
+// The arm64 runtime prelude (PHASE 10.3f.3b): `oskel_write` and `oskel_exit`
+// over libSystem, plus a `main` that writes `message` to standard output. It is
+// the entry convention the scalar lowering will call into; the image is closed
+// by `linkMachOExecutable` (or the host linker) and the two libSystem calls
+// travel as `BRANCH26` relocations to `write` and `exit`.
+struct RuntimePrelude {
+  std::vector<std::uint8_t> text;
+  std::vector<ExternalRef> externals;
+  std::vector<ExportedSymbol> exports;
+};
+
+RuntimePrelude emitRuntimePrelude(const std::string& message = "hello\n");
 
 }  // namespace arm64

@@ -1689,8 +1689,13 @@ corpus are clean.
   record, a zero return value and `ret`, wrapped by `arm64_lower_test` into an
   `MH_OBJECT` and a structural `MH_EXECUTE`. `arm64::lowerArm64Chunk` lowers
   `LOADK` (nil/bool/int), `MOVE`, `RETURN` and `HALT` over a 16-byte register
-  file based at x19; any other opcode throws `LoweringError`. The CLI still
-  rejects the target; the runtime and `print` are the next pieces.
+  file based at x19; any other opcode throws `LoweringError`. The runtime
+  prelude and entry landed as `arm64::emitRuntimePrelude`: `oskel_write` and
+  `oskel_exit` call libSystem's `write`/`exit` through `BRANCH26` relocations,
+  and a `main` writes a message embedded in `__text` with `adr`.
+  `arm64_runtime_test` checks the words, the object and the image on every host
+  and runs the image on an arm64 macOS host. The CLI still rejects the target;
+  the scalar lowering and `print` are the next pieces.
 - The multi-object e2e helper is an `OBJECT` library compiled with
   `-fno-sanitize=all` when the build is sanitized: the object is linked into a
   plain emitted binary that does not carry the ASan runtime. The archive test

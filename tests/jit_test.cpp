@@ -706,6 +706,61 @@ int main() {
     }
   }
 
+  // --- An edited proto is a different function ------------------------------
+  {
+    // The cache keys on the proto object, so it must also notice when the
+    // proto's executable content changes: an embedder that edits a chunk and
+    // runs it again would otherwise be served the body compiled from the old
+    // code (BACKLOG §1 item 7).
+    Bytecode bc = compileSource(arith);
+    std::shared_ptr<Bytecode> proto = bc.children.front();
+    check(proto->name == "add", "the fixture picks the add proto");
+    Jit jit;
+    JitFunction* first = jit.get(proto);
+    check(first != nullptr, "the add proto compiles");
+    if (first) {
+      check(first->call({Value(20), Value(22)}).asInt() == 42, "the compiled add computes");
+    }
+    // `add(a, b) { return a + b; }` has no constant to edit, so rewrite the
+    // body: SUB where ADD was. `touch()` is the hook that says the compiled
+    // body is stale.
+    for (Instruction& in : proto->code) {
+      if (in.op == OpCode::ADD) in.op = OpCode::SUB;
+    }
+    proto->touch();
+    JitFunction* second = jit.get(proto);
+    check(second != nullptr, "the edited proto compiles again");
+    if (second) {
+      check(second->call({Value(20), Value(22)}).asInt() == -2,
+            "the recompiled body runs the edited code");
+    }
+    check(jit.compiledCount() == 1, "the revision replaces the entry instead of adding one");
+
+    // The tiered entry notices too: an edit after the proto was compiled
+    // starts the call count over, so the old body cannot answer the new code.
+    Bytecode hotBc = compileSource(arith);
+    std::shared_ptr<Bytecode> hotProto = hotBc.children.front();
+    Jit hot;
+    for (std::uint32_t i = 1; i < Jit::kHotThreshold; ++i) {
+      check(hot.getHot(hotProto) == nullptr, "the hot fixture starts cold");
+    }
+    check(hot.getHot(hotProto) != nullptr, "the hot fixture compiles at the threshold");
+    for (Instruction& in : hotProto->code) {
+      if (in.op == OpCode::ADD) in.op = OpCode::SUB;
+    }
+    hotProto->touch();
+    check(hot.getHot(hotProto) == nullptr, "an edited proto is cold again");
+    JitFunction* recompiled = nullptr;
+    for (std::uint32_t i = 0; i < Jit::kHotThreshold && recompiled == nullptr; ++i) {
+      recompiled = hot.getHot(hotProto);
+    }
+    check(recompiled != nullptr, "the edited hot proto compiles after the threshold");
+    if (recompiled) {
+      check(recompiled->call({Value(20), Value(22)}).asInt() == -2,
+            "the recompiled hot body runs the edited code");
+    }
+  }
+
   // --- Tiered entry: cold calls stay interpreted, then compile once ----------
   {
     Bytecode bc = compileSource(arith);

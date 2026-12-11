@@ -29,6 +29,17 @@ may change between minor versions.
   section is untouched. The contract is in `docs/oskelp.md`, the schema in
   `docs/annotations.md`, and `oskelp.end_to_end` plus five `manifest` cases pin
   the workflow and the validation.
+- **arm64 runtime prelude and entry (PHASE 10.3f.3b).** The arm64 slice gained
+  the runtime half the scalar lowering will call into: `arm64::emitRuntimePrelude`
+  emits `oskel_write`/`oskel_exit` over libSystem's `write`/`exit` (as
+  `BRANCH26` relocations resolved by the Mach-O linker) and a `main` that writes
+  a message embedded in `__text` with `adr`. The encoder grew `adr`, `adrp`,
+  `ldr` (literal), `msub`, `cset`, `tst`, `neg`, `mvn`, `ldrb`/`strb`/`ldrsb`
+  and an external `bl`, each pinned against an independent assembler in
+  `arm64_codegen_test`. `arm64_runtime_test` checks the words, the object and
+  the linked image on every host and runs the image on an arm64 macOS host; the
+  CLI still rejects `aarch64-macos-aapcs64` until the lowering covers a real
+  program.
 - **`oskel --annotations-json` and `oskelc --annotations-json`.** A front-end
   query that writes the user annotations model as JSON (format version 1):
   every `@interface` the module declared, with each field's default folded to
