@@ -344,8 +344,9 @@ documents it, so an ordinary comment between the doc comment and the
 declaration detaches it. A comment that starts after code (`x = 1; /// note`)
 is an ordinary comment, and so are `////` and `/**/`.
 
-A doc comment at the very top of the file documents the module itself, not the
-first declaration; every later doc comment documents its own declaration.
+A doc comment at the top of the file **separated from the first declaration by
+a blank line** documents the module itself; a doc comment written directly
+above a declaration documents that declaration, first one included.
 
 A doc comment attaches to a module-level `fn`, `class` (and its fields and
 methods), `struct` and its fields, `enum` and its members, `@interface` and its

@@ -163,6 +163,7 @@ class Lexer {
         token.fileDoc = fileDoc_;
         token.fileDocLine = fileDocLine_;
         token.fileDocCol = fileDocCol_;
+        token.fileDocEndLine = firstDocLastLine_;
       }
       tokens.push_back(std::move(token));
       emittedAny_ = true;

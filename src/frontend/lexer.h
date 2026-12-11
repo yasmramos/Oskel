@@ -173,6 +173,7 @@ struct Token {
   std::string fileDoc;
   int fileDocLine = 0;
   int fileDocCol = 0;
+  int fileDocEndLine = 0;
 
   bool is(Tok t) const { return type == t; }
 };
