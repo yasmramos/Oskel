@@ -448,22 +448,182 @@ fn _storedDeflate(data: array): array {
   return out;
 }
 
-// A zlib stream (RFC 1950) of `data` made of stored blocks.
+// --- public: the LZ77 + fixed-Huffman encoder ------------------------------
+
+fn _min(a: int, b: int): int {
+  return a < b ? a : b;
+}
+
+fn _hashAt(data: array, at: int): int {
+  return ((data[at] * 31 + data[at + 1]) * 31 + data[at + 2]) % 65536;
+}
+
+fn _insert(data: array, head: array, prev: array, at: int): void {
+  if (at + 2 >= len(data)) {
+    return;
+  }
+  let slot = _hashAt(data, at);
+  prev[at] = head[slot];
+  head[slot] = at;
+}
+
+fn _writeBit(state: map, bit: int): void {
+  state.acc = state.acc | ((bit & 1) << state.count);
+  state.count = state.count + 1;
+  if (state.count == 8) {
+    state.out.push(state.acc & 0xFF);
+    state.acc = 0;
+    state.count = 0;
+  }
+}
+
+// DEFLATE extra bits and the fixed literal/length code are written LSB-first;
+// a Huffman code is written most significant bit first.
+fn _writeBits(state: map, value: int, count: int): void {
+  var i = 0;
+  while (i < count) {
+    _writeBit(state, (value >> i) & 1);
+    i = i + 1;
+  }
+}
+
+fn _writeCode(state: map, code: int, bits: int): void {
+  var i = bits - 1;
+  while (i >= 0) {
+    _writeBit(state, (code >> i) & 1);
+    i = i - 1;
+  }
+}
+
+fn _flushBits(state: map): void {
+  if (state.count > 0) {
+    state.out.push(state.acc & 0xFF);
+    state.acc = 0;
+    state.count = 0;
+  }
+}
+
+fn _writeLiteral(state: map, value: int): void {
+  if (value <= 143) {
+    _writeCode(state, 0x30 + value, 8);
+  } else if (value <= 255) {
+    _writeCode(state, 0x190 + (value - 144), 9);
+  } else if (value <= 279) {
+    _writeCode(state, value - 256, 7);
+  } else {
+    _writeCode(state, 0xC0 + (value - 280), 8);
+  }
+}
+
+fn _writeLength(state: map, length: int): void {
+  var i = 28;
+  while (i > 0 && _LENGTH_BASE[i] > length) {
+    i = i - 1;
+  }
+  let code = 257 + i;
+  if (code <= 279) {
+    _writeCode(state, code - 256, 7);
+  } else {
+    _writeCode(state, 0xC0 + (code - 280), 8);
+  }
+  _writeBits(state, length - _LENGTH_BASE[i], _LENGTH_EXTRA[i]);
+}
+
+fn _writeDistance(state: map, distance: int): void {
+  var i = 29;
+  while (i > 0 && _DISTANCE_BASE[i] > distance) {
+    i = i - 1;
+  }
+  _writeCode(state, i, 5);
+  _writeBits(state, distance - _DISTANCE_BASE[i], _DISTANCE_EXTRA[i]);
+}
+
+// One fixed-Huffman block over `data`, with greedy LZ77 matches found through
+// a hash chain over the 32 KiB window.
+fn _fixedDeflate(data: array): array {
+  let state = {out: [], acc: 0, count: 0};
+  _writeBit(state, 1);
+  _writeBits(state, 1, 2);
+  let head = [];
+  for i in 0..65536 {
+    head.push(-1);
+  }
+  let prev = [];
+  for i in 0..len(data) {
+    prev.push(-1);
+  }
+  var at = 0;
+  while (at < len(data)) {
+    var bestLength = 0;
+    var bestDistance = 0;
+    if (at + 2 < len(data)) {
+      let slot = _hashAt(data, at);
+      var candidate = head[slot];
+      var chain = 0;
+      let limit = _min(258, len(data) - at);
+      while (candidate >= 0 && at - candidate <= 32768 && chain < 64) {
+        var length = 0;
+        while (length < limit && data[candidate + length] == data[at + length]) {
+          length = length + 1;
+        }
+        if (length > bestLength) {
+          bestLength = length;
+          bestDistance = at - candidate;
+          if (length >= limit) {
+            break;
+          }
+        }
+        candidate = prev[candidate];
+        chain = chain + 1;
+      }
+    }
+    if (bestLength >= 3) {
+      _writeLength(state, bestLength);
+      _writeDistance(state, bestDistance);
+      var i = 0;
+      while (i < bestLength) {
+        _insert(data, head, prev, at + i);
+        i = i + 1;
+      }
+      at = at + bestLength;
+    } else {
+      _writeLiteral(state, data[at]);
+      _insert(data, head, prev, at);
+      at = at + 1;
+    }
+  }
+  _writeLiteral(state, 256);
+  _flushBits(state);
+  return state.out;
+}
+
+// The smaller of the fixed-Huffman encoding and the stored one, so a stream is
+// never larger than the plain fallback.
+fn _deflate(data: array): array {
+  let stored = _storedDeflate(data);
+  if (len(data) < 64) {
+    return stored;
+  }
+  let fixed = _fixedDeflate(data);
+  return len(fixed) < len(stored) ? fixed : stored;
+}
+
+// A zlib stream (RFC 1950) of `data`.
 @MustUse
 fn zlibEncode(data: array): array {
   let out = [0x78, 0x01];
-  for value in _storedDeflate(data) {
+  for value in _deflate(data) {
     out[len(out)] = value;
   }
   _pushU32BE(out, adler32(data));
   return out;
 }
 
-// A gzip stream (RFC 1952) of `data` made of stored blocks.
+// A gzip stream (RFC 1952) of `data`.
 @MustUse
 fn gzipEncode(data: array): array {
   let out = [0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 0xFF];
-  for value in _storedDeflate(data) {
+  for value in _deflate(data) {
     out[len(out)] = value;
   }
   _pushU32LE(out, hash.crc32(data));

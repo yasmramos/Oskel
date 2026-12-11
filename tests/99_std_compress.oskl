@@ -60,6 +60,22 @@ while (j < 100000) {
 assertEq(gzipDecode(gzipEncode(big)), big);
 assertEq(zlibDecode(zlibEncode(big)), big);
 
+// The encoder compresses: LZ77 matches over the fixed Huffman tree.
+let packed = gzipEncode(fromString(dynText));
+assert(len(packed) < 200);
+assertEq(toString(gzipDecode(packed)), dynText);
+let packedZlib = zlibEncode(fromString(dynText));
+assert(len(packedZlib) < 200);
+assertEq(toString(zlibDecode(packedZlib)), dynText);
+// Every byte value survives the literal and match paths.
+let allBytes = [];
+var b = 0;
+while (b < 256) {
+  allBytes.push(b);
+  b = b + 1;
+}
+assertEq(gzipDecode(gzipEncode(allBytes)), allBytes);
+
 // Errors are runtime errors, not silent truncation.
 let e1 = pcall(() => gzipDecode([0x1F, 0x8B]));
 assert(!e1.ok);
