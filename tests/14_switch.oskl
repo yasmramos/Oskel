@@ -159,16 +159,16 @@ assertEq(localLabel(41), false);
 // fixed value too.
 fn makeMatcher(): function {
   const TARGET = 99;
-  fn match(n: int): string {
+  fn matches(n: int): string {
     switch (n) {
       case TARGET: { return "yes"; }
       default: { return "no"; }
     }
   }
-  return match;
+  return matches;
 }
-let match = makeMatcher();
-assertEq(match(99), "yes");
-assertEq(match(98), "no");
+let matcher = makeMatcher();
+assertEq(matcher(99), "yes");
+assertEq(matcher(98), "no");
 
 print("ok");

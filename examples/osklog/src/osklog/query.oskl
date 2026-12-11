@@ -77,12 +77,12 @@ fn parseWhere(text: string): map {
   if (trimmed == "") {
     return {ok: false, condition: nil, error: "the condition is empty"};
   }
-  var match = _firstOf(trimmed, [">=", "<=", "==", "!=", "~="]);
-  if (match.at < 0) {
-    match = _firstOf(trimmed, [">", "<", "=", "~"]);
+  var found = _firstOf(trimmed, [">=", "<=", "==", "!=", "~="]);
+  if (found.at < 0) {
+    found = _firstOf(trimmed, [">", "<", "=", "~"]);
   }
-  var op = match.text;
-  var at = match.at;
+  var op = found.text;
+  var at = found.at;
   if (op == "") {
     let containsAt = trimmed.indexOf(" contains ");
     if (containsAt >= 0) {

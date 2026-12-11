@@ -18,8 +18,8 @@ assertEq(find("a+", "xxaaabyy").start, 2);
 assertEq(find("a+", "xxaaabyy").end, 5);
 assertEq(find("z", "abc"), nil);
 
-assertEq(match("a+", "aaab").text, "aaa");
-assertEq(match("a+", "baaa"), nil);
+assertEq(matches("a+", "aaab").text, "aaa");
+assertEq(matches("a+", "baaa"), nil);
 assertEq(fullMatch("a+", "aaa").text, "aaa");
 assertEq(fullMatch("a+", "aaab"), nil);
 assertEq(fullMatch("a|ab", "ab").text, "ab");

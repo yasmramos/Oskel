@@ -937,9 +937,9 @@ fn _matchMap(regex: map, text: string, result: map): map {
 fn _searchFrom(regex: map, text: string, start: int): any {
   var pos = start;
   while (pos <= len(text)) {
-    let match = _matchAt(regex, text, pos);
-    if (match != nil) {
-      return match;
+    let found = _matchAt(regex, text, pos);
+    if (found != nil) {
+      return found;
     }
     pos = pos + 1;
   }
@@ -978,7 +978,7 @@ fn find(pattern: any, text: any): any {
 // the whole text; `fullMatch` is the stricter operation.
 /** Returns the first match at the start of `text`, or `nil`. */
 @MustUse
-fn match(pattern: any, text: any): any {
+fn matches(pattern: any, text: any): any {
   let regex = _regex(pattern);
   let subject = _text(text);
   return _matchAt(regex, subject, 0);
@@ -1017,18 +1017,18 @@ fn findAll(pattern: any, text: any): array {
   let out = [];
   var pos = 0;
   while (pos <= len(subject)) {
-    let match = _searchFrom(regex, subject, pos);
-    if (match == nil) {
+    let found = _searchFrom(regex, subject, pos);
+    if (found == nil) {
       break;
     }
-    out[len(out)] = match;
-    if (match.end == match.start) {
-      if (match.end >= len(subject)) {
+    out[len(out)] = found;
+    if (found.end == found.start) {
+      if (found.end >= len(subject)) {
         break;
       }
-      pos = match.end + 1;
+      pos = found.end + 1;
     } else {
-      pos = match.end;
+      pos = found.end;
     }
   }
   return out;
@@ -1045,32 +1045,32 @@ fn _hasKey(value: map, key: string): bool {
   return false;
 }
 
-fn _groupText(match: map, index: int): string {
+fn _groupText(found: map, index: int): string {
   if (index == 0) {
-    return match.text;
+    return found.text;
   }
-  if (index < 1 || index > len(match.groups)) {
+  if (index < 1 || index > len(found.groups)) {
     panic("std.regex: replacement names unknown group " + str(index));
   }
-  let group = match.groups[index - 1];
+  let group = found.groups[index - 1];
   if (group == nil) {
     return "";
   }
   return group.text;
 }
 
-fn _namedText(match: map, name: string): string {
-  if (!_hasKey(match.named, name)) {
+fn _namedText(found: map, name: string): string {
+  if (!_hasKey(found.named, name)) {
     panic("std.regex: replacement names unknown group '" + name + "'");
   }
-  let group = match.named[name];
+  let group = found.named[name];
   if (group == nil) {
     return "";
   }
   return group.text;
 }
 
-fn _expand(match: map, replacement: string): string {
+fn _expand(found: map, replacement: string): string {
   var out = "";
   var i = 0;
   while (i < len(replacement)) {
@@ -1100,15 +1100,15 @@ fn _expand(match: map, replacement: string): string {
       }
       let name = replacement[i + 2:close];
       if (_isAllDigits(name)) {
-        out = out + _groupText(match, int(name));
+        out = out + _groupText(found, int(name));
       } else {
-        out = out + _namedText(match, name);
+        out = out + _namedText(found, name);
       }
       i = close + 1;
       continue;
     }
     if (next >= "0" && next <= "9") {
-      out = out + _groupText(match, int(next));
+      out = out + _groupText(found, int(next));
       i = i + 2;
       continue;
     }
@@ -1125,11 +1125,11 @@ fn replace(pattern: any, text: any, replacement: any): string {
   let regex = _regex(pattern);
   let subject = _text(text);
   let template = _replacement(replacement);
-  let match = _searchFrom(regex, subject, 0);
-  if (match == nil) {
+  let found = _searchFrom(regex, subject, 0);
+  if (found == nil) {
     return subject;
   }
-  return subject[0:match.start] + _expand(match, template) + subject[match.end:len(subject)];
+  return subject[0:found.start] + _expand(found, template) + subject[found.end:len(subject)];
 }
 
 // Replaces every non-overlapping match. A zero-length match still inserts the
@@ -1144,21 +1144,21 @@ fn replaceAll(pattern: any, text: any, replacement: any): string {
   var last = 0;
   var pos = 0;
   while (pos <= len(subject)) {
-    let match = _searchFrom(regex, subject, pos);
-    if (match == nil) {
+    let found = _searchFrom(regex, subject, pos);
+    if (found == nil) {
       break;
     }
-    out = out + subject[last:match.start] + _expand(match, template);
-    last = match.end;
-    if (match.end == match.start) {
-      if (match.end >= len(subject)) {
+    out = out + subject[last:found.start] + _expand(found, template);
+    last = found.end;
+    if (found.end == found.start) {
+      if (found.end >= len(subject)) {
         break;
       }
-      out = out + subject[match.end:match.end + 1];
-      last = match.end + 1;
-      pos = match.end + 1;
+      out = out + subject[found.end:found.end + 1];
+      last = found.end + 1;
+      pos = found.end + 1;
     } else {
-      pos = match.end;
+      pos = found.end;
     }
   }
   return out + subject[last:len(subject)];
@@ -1176,19 +1176,19 @@ fn split(pattern: any, text: any): array {
   var last = 0;
   var pos = 0;
   while (pos <= len(subject)) {
-    let match = _searchFrom(regex, subject, pos);
-    if (match == nil) {
+    let found = _searchFrom(regex, subject, pos);
+    if (found == nil) {
       break;
     }
-    out[len(out)] = subject[last:match.start];
-    last = match.end;
-    if (match.end == match.start) {
-      if (match.end >= len(subject)) {
+    out[len(out)] = subject[last:found.start];
+    last = found.end;
+    if (found.end == found.start) {
+      if (found.end >= len(subject)) {
         break;
       }
-      pos = match.end + 1;
+      pos = found.end + 1;
     } else {
-      pos = match.end;
+      pos = found.end;
     }
   }
   out[len(out)] = subject[last:len(subject)];

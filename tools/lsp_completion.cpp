@@ -611,6 +611,11 @@ void collectLocals(const Stmt& stmt, const std::vector<Token>& tokens, Context& 
             if (branch.body != nullptr) collectLocals(*branch.body, tokens, context);
           }
           if (node.defaultBody != nullptr) collectLocals(*node.defaultBody, tokens, context);
+        } else if constexpr (std::is_same_v<Node, MatchStmt>) {
+          for (const MatchArm& arm : node.arms) {
+            if (arm.body != nullptr) collectLocals(*arm.body, tokens, context);
+          }
+          if (node.defaultBody != nullptr) collectLocals(*node.defaultBody, tokens, context);
         } else if constexpr (std::is_same_v<Node, DeferStmt>) {
           if (node.body != nullptr) collectLocals(*node.body, tokens, context);
         }

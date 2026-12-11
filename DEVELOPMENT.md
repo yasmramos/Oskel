@@ -484,6 +484,23 @@ previous one.
   `const`/`let` in the same frame; the compiler rejects any other name, so a
   label stays a fixed value), optional single `default`; compiles to the
   existing `EQ`/`IN`/`JMP` opcodes (no new opcode). See `docs/language.md` §6.10.
+- **`match` / pattern matching** (PHASE 6.10.1) — **done**: a statement that
+  dispatches on the *shape* of a value, evaluated once, with the first matching
+  arm (and a true guard) running and no fallthrough. Patterns are literals,
+  `const`/enum values, integer ranges (`1..=5`), type names (`int`, `error`,
+  `array`, ...), `error(e)`, struct/class destructuring (`Point { x, y }`,
+  nested), array destructuring with `...rest`, `let name` and `_`; several
+  patterns may share an arm, and an arm may carry a guard (`case int if n > 0`).
+  A type pattern narrows the subject inside the arm through the existing
+  `NarrowingState`, so a `int | error` value is usable as each alternative. The
+  match must be **exhaustive** (a `default`, a `let`/`_`, every enum member,
+  both `bool` literals, or every union alternative plus `nil` when nullable),
+  and a pattern after a catch-all is rejected. It compiles to the existing
+  `EQ`/`IN`/`GETTABLE`/`LT`/`JMP` opcodes plus the `type`/`len`/`$slice`
+  builtins, so it adds no opcode and runs identically on the VM, the AOT backend
+  and WebAssembly. `match` is a keyword, so the standard library's matchers are
+  now `std.glob.matches` and `std.regex.matches`. See `docs/language.md`
+  §6.10.1, `tests/149_match.oskl` and `tests/errors/match_*.oskl`.
 - **`native fn`** for internal FFI (stdlib in Oskel) — **done**: a bodyless,
   module-level declaration (`native fn sqrt(x: float): float;`) that binds a
   name to a function the host provides. It emits no bytecode and adds no

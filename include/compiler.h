@@ -102,6 +102,20 @@ struct ImportedModule {
 //   - `switch` on literals and integer ranges (no fallthrough)
 //   - Java-style `import` (qualified, wildcard, alias and selective forms)
 //     with compile-time conflict detection
+//   - `match` over types, literals, ranges and destructured shapes (PHASE
+//     6.10.1), exhaustive and lowering to the existing opcodes
+//
+// One name a `match` pattern binds. The value is produced while the pattern is
+// tested and stored into a local once the arm matches, so the test and the
+// binding share one evaluation.
+struct PatternBinding {
+  std::string name;
+  TypeRef type;
+  int reg = -1;
+  int line = 0;
+  int col = 0;
+};
+
 class Compiler {
  public:
   Compiler() = default;
@@ -1074,6 +1088,24 @@ class Compiler {
   void compileFor(const ForStmt& stmt);
   void compileForIn(const ForInStmt& stmt);
   void compileSwitch(const SwitchStmt& stmt);
+  void compileMatch(const MatchStmt& stmt);
+  // Emits the tests for one pattern against `subject`, which holds the value
+  // being matched. Returns true when the pattern is irrefutable. A test that
+  // fails jumps to `failJumps` (patched by the caller to the next pattern or the
+  // next arm), so a nested pattern never falls through to a test it does not
+  // own. `valueType` is the static type of the value, used for a binding.
+  bool emitPatternTest(const Pattern& pattern, int subject, const TypeRef& valueType,
+                       std::vector<PatternBinding>& bindings, std::vector<int>& failJumps);
+  // A fixed pattern value: a literal, a signed literal, an immutable binding or
+  // an enum member. Returns a register holding it and rejects anything else.
+  int compilePatternValue(const Expr& value, int line, int col);
+  void checkMatchExhaustive(const MatchStmt& stmt, const TypeRef& subjectType);
+  // The type a pattern proves for the subject, so the arm body sees it narrowed.
+  TypeRef patternNarrowType(const Pattern& pattern) const;
+  // A pattern calls a builtin (`type`, `len`, `$slice`); a program-level binding
+  // of the name would shadow it, so the pattern is rejected instead of silently
+  // testing against the user's value.
+  void requirePatternBuiltin(const std::string& name, int line, int col);
 
   // The **implicit arena mark** (BACKLOG §6 item 49). A loop whose every
   // iteration keeps its allocations to itself rewinds the arena at the end of
