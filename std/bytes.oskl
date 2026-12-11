@@ -34,7 +34,7 @@ fn _isByte(value: any): bool {
 
 // True when every item is a byte. A non-array value is not a byte string.
 @MustUse
-/// True when `bytes` is an array of integers in `0..255`.
+/** True when `bytes` is an array of integers in `0..255`. */
 fn isValid(bytes: any): bool {
   if (type(bytes) != "array") {
     return false;
@@ -113,7 +113,7 @@ fn _isContinuation(value: int): bool {
 //
 //   fromString("hé") -> [104, 195, 169]
 @MustUse
-/// Encodes the UTF-8 bytes of `s` as an array.
+/** Encodes the UTF-8 bytes of `s` as an array. */
 fn fromString(s: string): array {
   let out = [];
   for ch in s {
@@ -128,7 +128,7 @@ fn fromString(s: string): array {
 //
 //   byteLength("hé") -> 3
 @MustUse
-/// Returns the number of UTF-8 bytes in `s`.
+/** Returns the number of UTF-8 bytes in `s`. */
 fn byteLength(s: string): int {
   var total = 0;
   for ch in s {
@@ -142,7 +142,7 @@ fn byteLength(s: string): int {
 //
 //   toString([104, 195, 169]) -> "hé"
 @MustUse
-/// Decodes a UTF-8 byte array; invalid UTF-8 raises.
+/** Decodes a UTF-8 byte array; invalid UTF-8 raises. */
 fn toString(bytes: array): string {
   _checkBytes(bytes);
   var out = "";
@@ -224,7 +224,7 @@ fn _hexValue(c: string): int {
 //
 //   hexEncode([0, 15, 255]) -> "000fff"
 @MustUse
-/// Returns the lower-case hexadecimal text of `bytes`.
+/** Returns the lower-case hexadecimal text of `bytes`. */
 fn hexEncode(bytes: array): string {
   _checkBytes(bytes);
   var out = "";
@@ -239,7 +239,7 @@ fn hexEncode(bytes: array): string {
 //
 //   hexDecode("000fff") -> [0, 15, 255]
 @MustUse
-/// Decodes hexadecimal text (either case, an optional `0x`) into bytes.
+/** Decodes hexadecimal text (either case, an optional `0x`) into bytes. */
 fn hexDecode(text: string): array {
   if (len(text) % 2 != 0) {
     panic("std.bytes.hexDecode: expected an even number of digits");
@@ -323,14 +323,14 @@ fn _base64Encode(bytes: array, alphabet: string, padded: bool): string {
 //
 //   base64Encode(fromString("foobar")) -> "Zm9vYmFy"
 @MustUse
-/// Encodes `bytes` with the RFC 4648 Base64 alphabet, padded.
+/** Encodes `bytes` with the RFC 4648 Base64 alphabet, padded. */
 fn base64Encode(bytes: array): string {
   return _base64Encode(bytes, _B64_STANDARD, true);
 }
 
 // URL-safe Base64 without padding, as used in URLs and JWT segments.
 @MustUse
-/// Encodes `bytes` with the URL-safe Base64 alphabet, unpadded.
+/** Encodes `bytes` with the URL-safe Base64 alphabet, unpadded. */
 fn base64UrlEncode(bytes: array): string {
   return _base64Encode(bytes, _B64_URL, false);
 }
@@ -393,14 +393,14 @@ fn _base64Decode(text: string, urlSafe: bool): array {
 
 // Decodes standard Base64. Padded and unpadded input are both accepted.
 @MustUse
-/// Decodes Base64 text in either alphabet, padded or not.
+/** Decodes Base64 text in either alphabet, padded or not. */
 fn base64Decode(text: string): array {
   return _base64Decode(text, false);
 }
 
 // Decodes URL-safe Base64, accepting optional padding.
 @MustUse
-/// Decodes URL-safe Base64 text in either alphabet, padded or not.
+/** Decodes URL-safe Base64 text in either alphabet, padded or not. */
 fn base64UrlDecode(text: string): array {
   return _base64Decode(text, true);
 }
@@ -409,7 +409,7 @@ fn base64UrlDecode(text: string): array {
 
 // Reads one unsigned byte.
 @MustUse
-/// Reads a unsigned 8-bit integer at `offset`.
+/** Reads a unsigned 8-bit integer at `offset`. */
 fn readU8(bytes: array, offset: int): int {
   _checkBytes(bytes);
   _checkRange(bytes, offset, 1);
@@ -418,7 +418,7 @@ fn readU8(bytes: array, offset: int): int {
 
 // Reads one signed byte.
 @MustUse
-/// Reads a signed 8-bit integer at `offset`.
+/** Reads a signed 8-bit integer at `offset`. */
 fn readI8(bytes: array, offset: int): int {
   let value = readU8(bytes, offset);
   return value >= 0x80 ? value - 0x100 : value;
@@ -426,7 +426,7 @@ fn readI8(bytes: array, offset: int): int {
 
 // Reads a little-endian unsigned 16-bit integer.
 @MustUse
-/// Reads a unsigned 16-bit little-endian integer at `offset`.
+/** Reads a unsigned 16-bit little-endian integer at `offset`. */
 fn readU16LE(bytes: array, offset: int): int {
   _checkBytes(bytes);
   _checkRange(bytes, offset, 2);
@@ -435,7 +435,7 @@ fn readU16LE(bytes: array, offset: int): int {
 
 // Reads a big-endian unsigned 16-bit integer.
 @MustUse
-/// Reads a unsigned 16-bit big-endian integer at `offset`.
+/** Reads a unsigned 16-bit big-endian integer at `offset`. */
 fn readU16BE(bytes: array, offset: int): int {
   _checkBytes(bytes);
   _checkRange(bytes, offset, 2);
@@ -444,7 +444,7 @@ fn readU16BE(bytes: array, offset: int): int {
 
 // Reads a little-endian signed 16-bit integer.
 @MustUse
-/// Reads a signed 16-bit little-endian integer at `offset`.
+/** Reads a signed 16-bit little-endian integer at `offset`. */
 fn readI16LE(bytes: array, offset: int): int {
   let value = readU16LE(bytes, offset);
   return value >= 0x8000 ? value - 0x10000 : value;
@@ -452,7 +452,7 @@ fn readI16LE(bytes: array, offset: int): int {
 
 // Reads a big-endian signed 16-bit integer.
 @MustUse
-/// Reads a signed 16-bit big-endian integer at `offset`.
+/** Reads a signed 16-bit big-endian integer at `offset`. */
 fn readI16BE(bytes: array, offset: int): int {
   let value = readU16BE(bytes, offset);
   return value >= 0x8000 ? value - 0x10000 : value;
@@ -460,7 +460,7 @@ fn readI16BE(bytes: array, offset: int): int {
 
 // Reads a little-endian unsigned 32-bit integer.
 @MustUse
-/// Reads a unsigned 32-bit little-endian integer at `offset`.
+/** Reads a unsigned 32-bit little-endian integer at `offset`. */
 fn readU32LE(bytes: array, offset: int): int {
   _checkBytes(bytes);
   _checkRange(bytes, offset, 4);
@@ -472,7 +472,7 @@ fn readU32LE(bytes: array, offset: int): int {
 
 // Reads a big-endian unsigned 32-bit integer.
 @MustUse
-/// Reads a unsigned 32-bit big-endian integer at `offset`.
+/** Reads a unsigned 32-bit big-endian integer at `offset`. */
 fn readU32BE(bytes: array, offset: int): int {
   _checkBytes(bytes);
   _checkRange(bytes, offset, 4);
@@ -484,7 +484,7 @@ fn readU32BE(bytes: array, offset: int): int {
 
 // Reads a little-endian signed 32-bit integer.
 @MustUse
-/// Reads a signed 32-bit little-endian integer at `offset`.
+/** Reads a signed 32-bit little-endian integer at `offset`. */
 fn readI32LE(bytes: array, offset: int): int {
   let value = readU32LE(bytes, offset);
   return value >= 0x80000000 ? value - 0x100000000 : value;
@@ -492,7 +492,7 @@ fn readI32LE(bytes: array, offset: int): int {
 
 // Reads a big-endian signed 32-bit integer.
 @MustUse
-/// Reads a signed 32-bit big-endian integer at `offset`.
+/** Reads a signed 32-bit big-endian integer at `offset`. */
 fn readI32BE(bytes: array, offset: int): int {
   let value = readU32BE(bytes, offset);
   return value >= 0x80000000 ? value - 0x100000000 : value;
@@ -500,7 +500,7 @@ fn readI32BE(bytes: array, offset: int): int {
 
 // Encodes an unsigned byte.
 @MustUse
-/// Returns the bytes of a unsigned 8-bit `value`.
+/** Returns the bytes of a unsigned 8-bit `value`. */
 fn writeU8(value: int): array {
   if (value < 0 || value > 0xFF) {
     panic("std.bytes.writeU8: value must be in 0..255");
@@ -510,7 +510,7 @@ fn writeU8(value: int): array {
 
 // Encodes a signed byte.
 @MustUse
-/// Returns the bytes of a signed 8-bit `value`.
+/** Returns the bytes of a signed 8-bit `value`. */
 fn writeI8(value: int): array {
   if (value < -0x80 || value > 0x7F) {
     panic("std.bytes.writeI8: value must be in -128..127");
@@ -520,7 +520,7 @@ fn writeI8(value: int): array {
 
 // Encodes a little-endian unsigned 16-bit integer.
 @MustUse
-/// Returns the bytes of a unsigned 16-bit little-endian `value`.
+/** Returns the bytes of a unsigned 16-bit little-endian `value`. */
 fn writeU16LE(value: int): array {
   if (value < 0 || value > 0xFFFF) {
     panic("std.bytes.writeU16LE: value must be in 0..65535");
@@ -530,7 +530,7 @@ fn writeU16LE(value: int): array {
 
 // Encodes a big-endian unsigned 16-bit integer.
 @MustUse
-/// Returns the bytes of a unsigned 16-bit big-endian `value`.
+/** Returns the bytes of a unsigned 16-bit big-endian `value`. */
 fn writeU16BE(value: int): array {
   if (value < 0 || value > 0xFFFF) {
     panic("std.bytes.writeU16BE: value must be in 0..65535");
@@ -540,7 +540,7 @@ fn writeU16BE(value: int): array {
 
 // Encodes a little-endian signed 16-bit integer.
 @MustUse
-/// Returns the bytes of a signed 16-bit little-endian `value`.
+/** Returns the bytes of a signed 16-bit little-endian `value`. */
 fn writeI16LE(value: int): array {
   if (value < -0x8000 || value > 0x7FFF) {
     panic("std.bytes.writeI16LE: value must be in -32768..32767");
@@ -550,7 +550,7 @@ fn writeI16LE(value: int): array {
 
 // Encodes a big-endian signed 16-bit integer.
 @MustUse
-/// Returns the bytes of a signed 16-bit big-endian `value`.
+/** Returns the bytes of a signed 16-bit big-endian `value`. */
 fn writeI16BE(value: int): array {
   if (value < -0x8000 || value > 0x7FFF) {
     panic("std.bytes.writeI16BE: value must be in -32768..32767");
@@ -560,7 +560,7 @@ fn writeI16BE(value: int): array {
 
 // Encodes a little-endian unsigned 32-bit integer.
 @MustUse
-/// Returns the bytes of a unsigned 32-bit little-endian `value`.
+/** Returns the bytes of a unsigned 32-bit little-endian `value`. */
 fn writeU32LE(value: int): array {
   if (value < 0 || value > 0xFFFFFFFF) {
     panic("std.bytes.writeU32LE: value must be in 0..4294967295");
@@ -575,7 +575,7 @@ fn writeU32LE(value: int): array {
 
 // Encodes a big-endian unsigned 32-bit integer.
 @MustUse
-/// Returns the bytes of a unsigned 32-bit big-endian `value`.
+/** Returns the bytes of a unsigned 32-bit big-endian `value`. */
 fn writeU32BE(value: int): array {
   if (value < 0 || value > 0xFFFFFFFF) {
     panic("std.bytes.writeU32BE: value must be in 0..4294967295");
@@ -590,7 +590,7 @@ fn writeU32BE(value: int): array {
 
 // Encodes a little-endian signed 32-bit integer.
 @MustUse
-/// Returns the bytes of a signed 32-bit little-endian `value`.
+/** Returns the bytes of a signed 32-bit little-endian `value`. */
 fn writeI32LE(value: int): array {
   if (value < -0x80000000 || value > 0x7FFFFFFF) {
     panic("std.bytes.writeI32LE: value must be in -2147483648..2147483647");
@@ -600,7 +600,7 @@ fn writeI32LE(value: int): array {
 
 // Encodes a big-endian signed 32-bit integer.
 @MustUse
-/// Returns the bytes of a signed 32-bit big-endian `value`.
+/** Returns the bytes of a signed 32-bit big-endian `value`. */
 fn writeI32BE(value: int): array {
   if (value < -0x80000000 || value > 0x7FFFFFFF) {
     panic("std.bytes.writeI32BE: value must be in -2147483648..2147483647");
@@ -612,7 +612,7 @@ fn writeI32BE(value: int): array {
 
 // A new array with `left` followed by `right`.
 @MustUse
-/// Returns the concatenation of two byte arrays.
+/** Returns the concatenation of two byte arrays. */
 fn concat(left: array, right: array): array {
   _checkBytes(left);
   _checkBytes(right);
@@ -628,7 +628,7 @@ fn concat(left: array, right: array): array {
 
 // The bytes in `[start, end)`.
 @MustUse
-/// Returns the bytes in `[start, end)`.
+/** Returns the bytes in `[start, end)`. */
 fn slice(bytes: array, start: int, end: int): array {
   _checkBytes(bytes);
   if (start < 0 || end < start || end > len(bytes)) {
@@ -645,7 +645,7 @@ fn slice(bytes: array, start: int, end: int): array {
 
 // The first index of `needle` in `bytes`, or `-1`. An empty needle is at 0.
 @MustUse
-/// Returns the first index of `needle` in `bytes`, or `-1`.
+/** Returns the first index of `needle` in `bytes`, or `-1`. */
 fn indexOf(bytes: array, needle: array): int {
   _checkBytes(bytes);
   _checkBytes(needle);
@@ -676,14 +676,14 @@ fn indexOf(bytes: array, needle: array): int {
 
 // True when `needle` occurs in `bytes`. The empty needle occurs everywhere.
 @MustUse
-/// True when `bytes` contains `needle`.
+/** True when `bytes` contains `needle`. */
 fn contains(bytes: array, needle: array): bool {
   return indexOf(bytes, needle) >= 0;
 }
 
 // True when `bytes` starts with `prefix`.
 @MustUse
-/// True when `bytes` starts with `prefix`.
+/** True when `bytes` starts with `prefix`. */
 fn startsWith(bytes: array, prefix: array): bool {
   _checkBytes(bytes);
   _checkBytes(prefix);
@@ -695,7 +695,7 @@ fn startsWith(bytes: array, prefix: array): bool {
 
 // True when `bytes` ends with `suffix`.
 @MustUse
-/// True when `bytes` ends with `suffix`.
+/** True when `bytes` ends with `suffix`. */
 fn endsWith(bytes: array, suffix: array): bool {
   _checkBytes(bytes);
   _checkBytes(suffix);
@@ -707,7 +707,7 @@ fn endsWith(bytes: array, suffix: array): bool {
 
 // True when both arrays hold the same bytes.
 @MustUse
-/// True when both arrays hold the same bytes.
+/** True when both arrays hold the same bytes. */
 fn equals(left: array, right: array): bool {
   _checkBytes(left);
   _checkBytes(right);
@@ -726,7 +726,7 @@ fn equals(left: array, right: array): bool {
 
 // Lexicographic comparison: `-1`, `0` or `1`.
 @MustUse
-/// Returns `-1`, `0` or `1` for the lexicographic order of the two arrays.
+/** Returns `-1`, `0` or `1` for the lexicographic order of the two arrays. */
 fn compare(left: array, right: array): int {
   _checkBytes(left);
   _checkBytes(right);
@@ -751,7 +751,7 @@ fn compare(left: array, right: array): int {
 
 // A new array with the bytes in reverse order.
 @MustUse
-/// Returns a reversed copy.
+/** Returns a reversed copy. */
 fn reversed(bytes: array): array {
   _checkBytes(bytes);
   let out = [];
@@ -765,7 +765,7 @@ fn reversed(bytes: array): array {
 
 // `bytes` repeated `count` times.
 @MustUse
-/// Returns `bytes` repeated `count` times.
+/** Returns `bytes` repeated `count` times. */
 fn repeat(bytes: array, count: int): array {
   _checkBytes(bytes);
   if (count < 0) {
@@ -784,7 +784,7 @@ fn repeat(bytes: array, count: int): array {
 
 // A new array of `count` zero bytes. A negative count is a runtime error.
 @MustUse
-/// Returns `count` zero bytes.
+/** Returns `count` zero bytes. */
 fn zero(count: int): array {
   if (count < 0) {
     panic("std.bytes.zero: count must not be negative");
@@ -800,7 +800,7 @@ fn zero(count: int): array {
 
 // True when every byte is below `0x80`.
 @MustUse
-/// True when every byte is below `0x80`.
+/** True when every byte is below `0x80`. */
 fn isAscii(bytes: array): bool {
   _checkBytes(bytes);
   for value in bytes {

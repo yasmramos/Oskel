@@ -24,14 +24,14 @@ import std.io as _io;
 let File = FileClass;
 
 // Opens `path` and returns a `File`. `mode` is `"r"`, `"w"` or `"a"`.
-/// Opens `path` in `mode` (`"r"`, `"w"`, `"a"`, with an optional `b`).
+/** Opens `path` in `mode` (`"r"`, `"w"`, `"a"`, with an optional `b`). */
 @MustUse
 fn open(path: string, mode: string): FileClass {
   return File(path, mode);
 }
 
 // Reads the whole file. The handle is closed even when the read fails.
-/// Reads the whole file at `path` as text.
+/** Reads the whole file at `path` as text. */
 @MustUse
 fn readText(path: string): string {
   let file = File(path, "r");
@@ -40,7 +40,7 @@ fn readText(path: string): string {
 }
 
 // Creates or truncates `path` and writes `text`.
-/// Writes `text` to `path`, creating or truncating it.
+/** Writes `text` to `path`, creating or truncating it. */
 fn writeText(path: string, text: string): void {
   let file = File(path, "w");
   defer { file.close(); }
@@ -48,7 +48,7 @@ fn writeText(path: string, text: string): void {
 }
 
 // Creates `path` if needed and appends `text` at the end.
-/// Appends `text` to `path`, creating it when absent.
+/** Appends `text` to `path`, creating it when absent. */
 fn appendText(path: string, text: string): void {
   let file = File(path, "a");
   defer { file.close(); }
@@ -58,7 +58,7 @@ fn appendText(path: string, text: string): void {
 // Every line of `path`, without the newline (a trailing `\r` is dropped). A
 // file ending with a newline does not gain an empty last line, so `writeLines`
 // and `readLines` round-trip an array.
-/// Reads `path` and returns its lines.
+/** Reads `path` and returns its lines. */
 @MustUse
 fn readLines(path: string): array {
   return _io.splitLines(readText(path));
@@ -66,7 +66,7 @@ fn readLines(path: string): array {
 
 // Creates or truncates `path` and writes one line per element. A line that
 // contains a newline is rejected: the file would not read back as the array.
-/// Writes `lines` to `path`, one per line.
+/** Writes `lines` to `path`, one per line. */
 fn writeLines(path: string, lines: array): void {
   for line in lines {
     if (type(line) != "string") {
@@ -86,7 +86,7 @@ fn writeLines(path: string, lines: array): void {
 // Copies `from` to `to` in 64 KiB chunks. `to` is created or truncated. A
 // source and destination that name the same path are rejected before `to` is
 // opened, so a copy never truncates its input.
-/// Copies `from` to `to`, replacing `to` when it exists.
+/** Copies `from` to `to`, replacing `to` when it exists. */
 fn copyFile(from: string, to: string): void {
   if (from == to) {
     panic("copyFile: source and destination are the same path");
@@ -107,7 +107,7 @@ fn copyFile(from: string, to: string): void {
 // True when `path` can be opened for reading. Use
 // `std.fs.dir.stat(path).isFile` to require a regular file; this predicate
 // stays on the streaming surface so it works in every AOT image.
-/// True when `path` names an existing file or directory.
+/** True when `path` names an existing file or directory. */
 @MustUse
 fn exists(path: string): bool {
   return fileExists(path);

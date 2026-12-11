@@ -44,7 +44,7 @@ const _SEP = "/";
 // uses. `normalize`, `join` and `split` call it before they look at the path;
 // a caller that hands a path to a builtin directly can use it too. A drive
 // letter (`C:\a`) keeps its colon and becomes `C:/a`.
-/// Returns `p` with every `\` replaced by `/`, so a Windows path compares like a POSIX one.
+/** Returns `p` with every `\` replaced by `/`, so a Windows path compares like a POSIX one. */
 @MustUse
 fn toSlashes(p: string): string {
   var out = "";
@@ -126,7 +126,7 @@ fn _trimmedEnd(p: string): int {
 //   join("/", "usr", "bin") -> "/usr/bin"
 //   join("a", "", "b")    -> "a/b"
 //   join()                -> ""
-/// Joins the arguments with `/`, collapsing duplicate separators.
+/** Joins the arguments with `/`, collapsing duplicate separators. */
 @MustUse
 fn join(rest: string...): string {
   var raw = "";
@@ -151,7 +151,7 @@ fn join(rest: string...): string {
 //   basename("/a/b/")      -> "b"
 //   basename("/")          -> "/"
 //   basename("a")          -> "a"
-/// Returns the last segment of `p` (the file or directory name).
+/** Returns the last segment of `p` (the file or directory name). */
 @MustUse
 fn basename(p: string): string {
   let text = toSlashes(p);
@@ -176,7 +176,7 @@ fn basename(p: string): string {
 //   dirname("/a")         -> "/"
 //   dirname("a/b")        -> "a"
 //   dirname("a")          -> "."
-/// Returns `p` without its last segment (`"."` when there is none).
+/** Returns `p` without its last segment (`"."` when there is none). */
 @MustUse
 fn dirname(p: string): string {
   let text = toSlashes(p);
@@ -220,7 +220,7 @@ fn dirname(p: string): string {
 //   extension("a.tar.gz")   -> ".gz"
 //   extension("noext")      -> ""
 //   extension(".bashrc")    -> ""
-/// Returns the extension of the last segment, including the dot (`""` when absent).
+/** Returns the extension of the last segment, including the dot (`""` when absent). */
 @MustUse
 fn extension(p: string): string {
   let name = basename(p);
@@ -240,7 +240,7 @@ fn extension(p: string): string {
 //   stem("/a/b/c.txt") -> "c"
 //   stem("a.tar.gz")   -> "a.tar"
 //   stem(".bashrc")    -> ".bashrc"
-/// Returns the last segment without its extension.
+/** Returns the last segment without its extension. */
 @MustUse
 fn stem(p: string): string {
   let name = basename(p);
@@ -257,7 +257,7 @@ fn stem(p: string): string {
 //
 //   withExtension("a/b/c.txt", ".md") -> "a/b/c.md"
 //   withExtension("c", "md")          -> "c.md"
-/// Returns `p` with its extension replaced by `ext` (an empty `ext` removes it).
+/** Returns `p` with its extension replaced by `ext` (an empty `ext` removes it). */
 @MustUse
 fn withExtension(p: string, ext: string): string {
   var suffix = ext;
@@ -271,7 +271,7 @@ fn withExtension(p: string, ext: string): string {
 //
 //   withBasename("a/b/c.txt", "d.md") -> "a/b/d.md"
 //   withBasename("c.txt", "d.md")     -> "d.md"
-/// Returns `p` with its last segment replaced by `name`.
+/** Returns `p` with its last segment replaced by `name`. */
 @MustUse
 fn withBasename(p: string, name: string): string {
   return _replaceName(p, name);
@@ -300,7 +300,7 @@ fn _replaceName(p: string, name: string): string {
 //   split("a/b/") -> ["a", "b"]
 //   split("/")    -> ["/"]
 //   split("")     -> []
-/// Returns the segments of `p` as an array.
+/** Returns the segments of `p` as an array. */
 @MustUse
 fn split(p: string): array {
   let text = toSlashes(p);
@@ -337,14 +337,14 @@ fn split(p: string): array {
 //   isAbsolute("C:/a") -> true on Windows, false elsewhere
 //   isAbsolute("a")  -> false
 //   isAbsolute("")   -> false
-/// True when `p` is absolute (`/x`, or a drive letter on Windows).
+/** True when `p` is absolute (`/x`, or a drive letter on Windows). */
 @MustUse
 fn isAbsolute(p: string): bool {
   return _root(p) != "";
 }
 
 // True when the path does not start with a separator.
-/// True when `p` is not absolute.
+/** True when `p` is not absolute. */
 @MustUse
 fn isRelative(p: string): bool {
   return !isAbsolute(p);
@@ -361,7 +361,7 @@ fn isRelative(p: string): bool {
 //   normalize("a/../../b")   -> "../b"
 //   normalize("a//b/")       -> "a/b"
 //   normalize("/..")         -> "/"
-/// Resolves `.` and `..` segments and collapses duplicate separators.
+/** Resolves `.` and `..` segments and collapses duplicate separators. */
 @MustUse
 fn normalize(p: string): string {
   let root = _root(p);
@@ -420,7 +420,7 @@ fn _joinComponents(components: array): string {
 //   relative("/a/b", "/a/c")   -> "../c"
 //   relative("/a", "/a")       -> "."
 //   relative("a", "b")         -> "../b"
-/// Returns the path from `from` to `to` (both normalized).
+/** Returns the path from `from` to `to` (both normalized). */
 @MustUse
 fn relative(from: string, to: string): string {
   let start = normalize(from);

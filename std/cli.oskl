@@ -229,7 +229,7 @@ fn _defaultOf(option: map): any {
 
 // Parses `arguments` (usually `args()`) against `spec`. The result is
 // `{ok, options, positionals, errors, help}` and never aborts on user input.
-/// Parses the argument vector against `spec` and returns the options, positionals and help flag.
+/** Parses the argument vector against `spec` and returns the options, positionals and help flag. */
 @MustUse
 fn parse(arguments: any, spec: any): map {
   _checkSpec(spec);
@@ -400,7 +400,7 @@ fn _optionLabel(option: map): string {
 
 // The help text for `spec`: a usage line, the description and one line per
 // option and positional.
-/// Renders the help text of `spec`.
+/** Renders the help text of `spec`. */
 @MustUse
 fn usage(spec: any): string {
   _checkSpec(spec);

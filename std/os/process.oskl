@@ -47,14 +47,14 @@ fn _isWindows(): bool {
 
 // True when `name` is set, even to the empty string.
 @MustUse
-/// True when the environment variable is set.
+/** True when the environment variable is set. */
 fn hasEnv(name: string): bool {
   return getenv(name) != nil;
 }
 
 // The value of `name`, or `""` when it is not set.
 @MustUse
-/// Returns the environment variable, or `nil` when it is unset.
+/** Returns the environment variable, or `nil` when it is unset. */
 fn env(name: string): string {
   let value = getenv(name);
   if (value == nil) {
@@ -65,7 +65,7 @@ fn env(name: string): string {
 
 // The value of `name`, or `fallback` when it is not set.
 @MustUse
-/// Returns the environment variable, or `fallback` when it is unset.
+/** Returns the environment variable, or `fallback` when it is unset. */
 fn envOr(name: string, fallback: string): string {
   let value = getenv(name);
   if (value == nil) {
@@ -77,7 +77,7 @@ fn envOr(name: string, fallback: string): string {
 // The user's home directory: `HOME` on POSIX and `USERPROFILE` (or
 // `HOMEDRIVE` + `HOMEPATH`) on Windows; `""` when none is set.
 @MustUse
-/// Returns the home directory, or `nil` when the host does not report one.
+/** Returns the home directory, or `nil` when the host does not report one. */
 fn homeDir(): string {
   if (_isWindows()) {
     let profile = envOr("USERPROFILE", "");
@@ -92,7 +92,7 @@ fn homeDir(): string {
 // A directory for temporary files: the first of `TMPDIR`, `TMP` and `TEMP`
 // that is set; `/tmp` on POSIX and `.` on Windows when none is.
 @MustUse
-/// Returns the temporary directory.
+/** Returns the temporary directory. */
 fn tmpDir(): string {
   let names = ["TMPDIR", "TMP", "TEMP"];
   for name in names {
@@ -107,7 +107,7 @@ fn tmpDir(): string {
 // The current user's name: `USER` on POSIX and `USERNAME` on Windows; `""`
 // when it is not set.
 @MustUse
-/// Returns the current user name, or `nil` when the host does not report one.
+/** Returns the current user name, or `nil` when the host does not report one. */
 fn userName(): string {
   return _isWindows() ? envOr("USERNAME", "") : envOr("USER", "");
 }
@@ -116,7 +116,7 @@ fn userName(): string {
 // reopens them around an embedded quote; `cmd.exe` puts it in double quotes and
 // doubles an embedded one, which is what the C runtime's argument parser undoes.
 @MustUse
-/// Quotes `text` for the host shell (`sh` or `cmd.exe`).
+/** Quotes `text` for the host shell (`sh` or `cmd.exe`). */
 fn shellQuote(text: string): string {
   if (_isWindows()) {
     var out = "\"";
@@ -144,7 +144,7 @@ fn shellQuote(text: string): string {
 // C `system` status packs a signal death and an exit code, and `exec` decodes
 // both, so a killed child reads as `128 + signal` the way a shell reports it.
 // `-1` means the shell itself could not be started.
-/// Runs `command` through the shell and returns its exit code.
+/** Runs `command` through the shell and returns its exit code. */
 fn exec(command: string): int {
   let status = system(command);
   // The ABI may hand `-1` back sign-extended or zero-extended.
@@ -163,7 +163,7 @@ fn exec(command: string): int {
 
 // Runs `program` with `args`, each argument quoted so the shell passes it
 // through unchanged, and answers its exit code.
-/// Runs `program` with `args` without a shell and returns its exit code.
+/** Runs `program` with `args` without a shell and returns its exit code. */
 fn execArgs(program: string, args: array): int {
   let parts = [];
   parts.push(shellQuote(program));
