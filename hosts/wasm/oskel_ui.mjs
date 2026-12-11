@@ -385,7 +385,9 @@ export class OskelUiHost {
         before.y !== after.y || before.w !== after.w ||
         before.h !== after.h || before.color !== after.color ||
         before.text !== after.text || before.size !== after.size ||
-        before.radius !== after.radius;
+        before.radius !== after.radius ||
+        before.family !== after.family ||
+        before.fontFile !== after.fontFile;
       if (!different) continue;
       if ((before && (before.kind === 'clip' || before.kind === 'clipEnd')) ||
           (after && (after.kind === 'clip' || after.kind === 'clipEnd'))) {
@@ -526,7 +528,10 @@ export class OskelUiHost {
       }
       if (kind === 'text') {
         const size = Math.max(1, cmd.size || 14);
-        ctx.font = `${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+        const family = cmd.family
+          ? String(cmd.family)
+          : 'system-ui, -apple-system, "Segoe UI", sans-serif';
+        ctx.font = `${size}px ${family}`;
         ctx.fillStyle = argb(cmd.color);
         ctx.fillText(cmd.text ?? '', cmd.x, cmd.y);
         continue;

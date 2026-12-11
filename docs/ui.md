@@ -214,6 +214,49 @@ program can rebuild its tree with another theme at run time. `examples/ui/window
 does exactly that: its "Dark theme" button rebuilds the content and reapplies
 the tokens.
 
+## Fonts and high-density displays
+
+A window can select the face for every text command in its tree:
+
+```oskel
+let root = ui.Window("Demo", 480, 320, ui.Text("Hello", 24))
+  .withFontFamily("Inter");
+```
+
+`examples/ui/fonts.oskl` renders the same tree with a serif face; the body
+wraps with the selected metric, so the screenshot is also the layout proof.
+
+![Oskel fonts](../examples/ui/screenshots/fonts.png)
+
+`withFontFile("assets/Inter.ttf")` loads a specific file and wins over the
+family. An empty family restores the backend default; a family the host does
+not know, or an unreadable file, falls back to that default instead of failing
+the frame. Both values travel in every display-list command as `family` and
+`fontFile`, so a renderer never has to guess which face the layout used.
+
+The Skia window backend passes `skia_ui.measure` to `layoutWith`; that measurer
+reads the same family/file, so layout and drawing share one metric. A font
+change is part of `ui.damage`, so the next frame repaints the text even when
+its box did not move.
+
+The browser host applies `family` as a CSS `font-family`. It cannot load
+`fontFile` by itself; a browser program declares the face with `@font-face` and
+passes the same family name, or keeps the default stack.
+
+High-density windows are automatic on the native backend. `std.ui.window`
+creates the SDL window with `SDL_WINDOW_HIGH_PIXEL_DENSITY`, lays the tree out
+in logical coordinates and paints the display list at the window's pixel
+ratio. `std.internal.skia_window.Target` keeps `logicalWidth`/`logicalHeight`
+for layout and damage, `width`/`height` for the Skia surface, texture and pixel
+buffer, and `scale` for the ratio. A resize or a DPI change recreates all three
+together, and a damage rectangle is converted to physical pixels only when it
+is read back and uploaded. A headless target can select the pair explicitly:
+
+```oskel
+let target = backend.Target(renderer, 160, 120);
+_ = target.resizePixels(80, 60, 160, 120);
+```
+
 ## Animation
 
 `std/ui/animation.oskl` is a pure-Oskel animation layer. It never reads a
@@ -703,8 +746,8 @@ history is per field and a new edit clears the redo stack.
   the line between characters.
 - `layoutWith(root, width, height, measure)` takes a renderer-supplied
   `measure(text, size)` that returns the advance width in pixels. The Skia
-  window backend passes `skia_ui.measure`, which asks the same font it draws
-  with, so layout and drawing share one metric.
+  window backend passes `skia_ui.measure`, which asks the same family or file
+  it draws with, so layout and drawing share one metric.
 - A window uses its own `width`/`height`; a window built with
   `withResponsive()` follows the viewport instead, which is how a resizable
   host window reflows. Any other root uses the viewport passed to

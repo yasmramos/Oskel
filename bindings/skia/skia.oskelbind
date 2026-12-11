@@ -39,6 +39,11 @@ function drawText(canvas: Canvas, text: string, x: float, y: float, font: const 
 # renderer instead of the fixed headless advance.
 function measureText(text: string, size: float): float cpp "skia_bridge::measureText"
 
+# The same advance with an installed family or a font file. An empty family and
+# an empty file mean the default face; a missing family or unreadable file also
+# falls back to it, so a layout never fails on a host without the font.
+function measureTextFamily(text: string, size: float, family: string, file: string): float cpp "skia_bridge::measureTextFamily"
+
 # Draw a decoded image into the given destination rectangle. The facade keeps
 # the sampling options out of the descriptor, so a Skia version bump only
 # touches the C++ side.
@@ -66,6 +71,8 @@ class Font {
   ctor()
   dtor
   method setSize(size: float): void
+  method setFamily(family: string): bool
+  method setFile(path: string): bool
 }
 
 class Canvas {
@@ -74,6 +81,7 @@ class Canvas {
   method clear(color: uint32): void
   method save(): int
   method restore(): void
+  method scale(sx: float, sy: float): void
   method clipRect(rect: const Rect&): void
   method drawRect(rect: const Rect&, paint: const Paint&): void
   method drawCircle(cx: float, cy: float, radius: float, paint: const Paint&): void
