@@ -98,7 +98,11 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
   provider's fields and defaults. `oskel --annotations-json <file>` (and the
   `oskelc` twin) writes the declarations and uses, with defaults and arguments
   folded and the declaring module of each imported use, for a processor to read
-  (`docs/annotations.md`); there is no runtime reflection.
+  (`docs/annotations.md`); there is no runtime reflection. A project declares
+  its processors in `oskel.toml` (`[annotations] processors = [...]`), and
+  `oskelp build`/`run`/`check`/`test`/`bench` run them over that model before
+  compiling, with the modules they generate living under `src/` so the compiler
+  imports them like any other (`docs/oskelp.md`).
 - `@Deprecated` functions: every call or reference warns at its position, and the flag follows the export across modules.
 - Modules with Java-style `import`, and C interop via `extern "C"` / `native fn`.
 - Built-in standard library: strings, arrays, maps, math, files, network address text, hosted POSIX TCP sockets (`std.internal.net`) and asynchronous socket reads (`std.internal.net_async`), the hosted C error surface (`std.clib`) and utilities.

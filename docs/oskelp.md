@@ -140,6 +140,8 @@ text = "^1.0.0"
 | `package.entry` | no | Defaults to `src/<name>/main.oskl`. |
 | `package.authors` | no | An array of strings. |
 | `dependencies.<name>` | — | `{ path = "..." }`, optionally `version = "..."`, or a version requirement string. |
+| `annotations.processors` | no | Programs run over the project's annotation model before every command that compiles. |
+| `annotations.output` | no | Where the processors write generated modules; defaults to `src/generated`. |
 
 The parser is a deliberately small TOML subset: comments, `[section]` and
 `[section.sub]` headers, basic strings with the usual escapes, integers,
@@ -331,6 +333,71 @@ of failing; no entry is kept, so such a project always rebuilds. The compiler
 and the project manager ship together, so this only affects a hand-installed
 engine.
 
+## Annotation processing
+
+A user `@interface` is compile-time metadata: the compiler validates every use
+and then erases it, so no run time can read it. A project that wants code out
+of those annotations declares a processor, and `oskelp` hands it the model the
+compiler produced:
+
+```toml
+[annotations]
+processors = ["processors/routes.oskl"]
+output = "src/generated"
+```
+
+Before every command that compiles (`build`, `run`, `check`, `test`, `bench`)
+`oskelp` does the following, per package:
+
+1. clears `output`, which belongs to the processors;
+2. runs `oskel --annotations-json` once per module under `src/`, writing one
+   model per file into `target/annotations/` (`src/app/routes.oskl` becomes
+   `target/annotations/app/routes.json`);
+3. merges them into `target/annotations/annotations.json`, a document with
+   `formatVersion`, `package` and `modules` (each module's own model, verbatim);
+4. runs each processor in order, with the same `OSKEL_MODULE_ROOT` and
+   `OSKEL_PACKAGES` the compiler gets, and fails the command if one exits
+   non-zero.
+
+A processor is an ordinary Oskel program -- top-level code, not a `main`
+function -- that receives two arguments:
+
+```oskel
+let argv = args();   // argv[0]: the model, argv[1]: the output directory
+```
+
+It reads the JSON with `std.json` and writes the modules it generates into
+`argv[1]`. Because `output` lives under `src/`, those modules are ordinary
+modules of the package: with the default, `src/generated/routes.oskl` is
+imported as `import generated.routes;`. A module file name in PascalCase is a
+class module and must export exactly one public name, so a generated namespace
+module uses a lowercase name.
+
+A package that another package imports must generate **inside `src/<name>/`**
+(`output = "src/annlib/generated"`): a dependency exposes exactly its own
+`src/<name>/` directory, materialised as `.oskel/deps/<name>/`, so a module
+outside it never reaches a consumer. The default suits an application, whose
+modules no one imports. `oskelp publish` runs the processors before copying, so
+the published `src/` carries current generated modules, and it ships the
+processor files with them, so the published package still builds on its own; a
+processor outside the package directory cannot travel and is refused.
+
+The query is available on its own, which is how a processor is debugged:
+
+```sh
+oskelp annotations                # the merged document on stdout
+oskelp annotations --output m.json
+oskelp annotations --package beta
+```
+
+Nothing is generated when the section is absent, so a project that does not use
+annotations behaves exactly as before. The output directory must be strictly
+inside `src/`: it is the only module root, so a generated module anywhere else
+could not be imported, and a value naming `src/` itself would be deleted
+wholesale by the refresh. There is one processing round per invocation: a
+generated module's own annotations are visible on the next command, not during
+the same one.
+
 ## Commands
 
 Every project command -- `build`, `run`, `check`, `test`, `bench`, `metadata`,
@@ -392,6 +459,11 @@ Copies `oskel.toml` and `src/` to
 package with a path dependency, a package that depends on itself, and a
 missing entry or `src/<name>/` directory. The registry directory is created
 on demand. In a workspace, `--package` selects the member to publish.
+
+A package with annotation processors is processed before it is copied, so the
+published `src/` carries the generated modules a consumer imports, and the
+processor files are copied beside them (see
+[Annotation processing](#annotation-processing)).
 
 ### `oskelp update [<name>] [--precise <version>]`
 
@@ -651,6 +723,19 @@ every member. `--format-version` currently accepts only `1`; another
 value is a usage error (`64`). A manifest or lockfile that cannot be read is
 `66`, and an unresolved dependency is `1`.
 
+### `oskelp annotations [--package <name>] [--output <file>]`
+
+Prints the project's annotation model: one document with `formatVersion`, the
+package name and every module's own model (`annotations` and `uses`), in source
+order. It is the exact input a processor receives, so it is the way to debug
+one. The per-module models and the merged document are written under
+`target/annotations/`; `--output` also writes the document to a file. The
+command resolves the dependency graph like a build but runs no processor, and
+it needs `--package` in a workspace with several members. A module that cannot
+be compiled is reported and the command exits with the compiler's status.
+See [Annotation processing](#annotation-processing) for the manifest table and
+the processor contract, and [annotations.md](annotations.md) for the schema.
+
 ### `oskelp clean`
 
 Removes `target/` and `.oskel/`. In a workspace it removes the root copies.
@@ -734,9 +819,9 @@ OSKEL_MODULE_ROOT=tools/oskelp/src oskel build --mode hosted \
 ```
 
 It covers `new`, `init`, `add`, `remove`, `build`, `run`, `check`, `test`,
-`bench`, `tree`, `clean`, `publish`, `yank`, `update`, `outdated` and
-`metadata`, including `--locked`, `--precise` and the `[workspace]` member
-selection. It reads and writes `oskel.toml` through `std.toml` (edited as
+`bench`, `tree`, `clean`, `publish`, `yank`, `update`, `outdated`, `metadata`
+and `annotations`, including `--locked`, `--precise` and the `[workspace]`
+member selection. It reads and writes `oskel.toml` through `std.toml` (edited as
 text, so comments and ordering survive), `oskel.lock` (version 1,
 `[packages.<name>]` with `version` and `source`, where the source is
 `path+<as written>` or `registry+<name>@<version>`), and `.oskel/deps/<name>`
@@ -750,10 +835,18 @@ and runs the suite through that image where the AOT backend can run; and
 `oskelp.end_to_end` drives the launcher through the whole user workflow -- a
 path dependency, a published registry dependency, `--locked`, `update`,
 `update --precise`, `yank`, `outdated`, `metadata`, `bench`, the build cache, a
-two-member workspace with its error paths, `-p` and `--help`. The native test keeps the
+two-member workspace with its error paths, annotation processors (the model,
+the generated modules, the stale-output refresh, the failure paths and
+publish/consume), `-p` and `--help`. The native test keeps the
 tool a VM/AOT fixture for the engine: `std.toml`, `std.semver`, `std.fs`,
 `std.fs.dir`, `std.os.process`, `std.path` and the process helpers all have to
 behave identically for it to pass.
+
+Annotation processing is `annotations.oskl`: it collects the model, merges the
+per-module documents by concatenation (there is no second JSON writer) and runs
+the processors; `commands.oskl` and the publish path call it. `manifest.oskl`
+owns the `[annotations]` table, so its validation and warnings live with the
+rest of the manifest.
 
 The build cache is `cache.oskl`: it keeps the entry under
 `target/.oskelp/<name>/` and answers whether a build can be skipped. Its unit
@@ -825,5 +918,8 @@ identically.
   this as "there is one profile", not "the release profile is missing".
 - No expected-failure tests or parallel test execution; a test is a `@Test`
   function or a whole file that exits `0`.
+- Annotation processing is one round per command: a processor cannot declare a
+  new annotation for a later round, and a generated module's own uses are read
+  on the next invocation.
 
 These are tracked in `docs/BACKLOG.md` §20.
