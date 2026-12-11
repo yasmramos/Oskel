@@ -454,8 +454,8 @@ fn _scan(text: string): map {
 // --- tokens -----------------------------------------------------------------
 
 // The tokens of `text`; raises on a malformed statement.
-@MustUse
 /** Splits SQL text into tokens (words, strings, quoted identifiers, comments). */
+@MustUse
 fn tokenize(text: string): array {
   if (type(text) != "string") {
     panic("std.sql.tokenize: expected a string");
@@ -468,8 +468,8 @@ fn tokenize(text: string): array {
 }
 
 // The tokens of `text` without aborting: `{ok, value, error}`.
-@MustUse
 /** Returns `{ok, value, error}` instead of raising on malformed text. */
+@MustUse
 fn tryTokenize(text: string): map {
   if (type(text) != "string") {
     panic("std.sql.tokenize: expected a string");
@@ -482,8 +482,8 @@ fn tryTokenize(text: string): map {
 }
 
 // True when `text` is lexically valid and every `?N` is in range.
-@MustUse
 /** True when `text` tokenizes as SQL. */
+@MustUse
 fn isValid(text: string): bool {
   if (type(text) != "string") {
     return false;
@@ -499,8 +499,8 @@ fn isValid(text: string): bool {
 // identifier or a comment. A segment with no statement (only whitespace or
 // comments) is dropped, and the returned statements keep the comments and the
 // formatting they had.
-@MustUse
 /** Splits a script into statements on `;`, ignoring `;` in strings and comments. */
+@MustUse
 fn splitStatements(text: string): array {
   if (type(text) != "string") {
     panic("std.sql.splitStatements: expected a string");
@@ -548,8 +548,8 @@ fn _rejectNul(text: string, who: string): void {
 }
 
 // One identifier, double-quoted, with an embedded `"` doubled.
-@MustUse
 /** Quotes an identifier with double quotes, doubling an embedded one. */
+@MustUse
 fn quoteIdent(name: string): string {
   if (type(name) != "string") {
     panic("std.sql.quoteIdent: expected a string");
@@ -563,8 +563,8 @@ fn quoteIdent(name: string): string {
 
 // A dotted name, one part per array element: `["main", "people"]` becomes
 // `"main"."people"`. A dot inside a part stays inside its quotes.
-@MustUse
 /** Quotes every part of a dotted name and joins them. */
+@MustUse
 fn quoteQualified(parts: array): string {
   if (type(parts) != "array") {
     panic("std.sql.quoteQualified: expected an array of identifiers");
@@ -582,8 +582,8 @@ fn quoteQualified(parts: array): string {
 }
 
 // One string literal, single-quoted, with an embedded `'` doubled.
-@MustUse
 /** Quotes a string literal, doubling an embedded quote. */
+@MustUse
 fn quoteLiteral(text: string): string {
   if (type(text) != "string") {
     panic("std.sql.quoteLiteral: expected a string");
@@ -596,8 +596,8 @@ fn quoteLiteral(text: string): string {
 // A non-finite number has no SQL literal, so it is an error. A value that
 // should be data in a statement is better bound as a parameter; this is for
 // the places a placeholder cannot reach (a DDL default, for example).
-@MustUse
 /** Renders a value as an SQL literal (`NULL`, a number, a quoted string). */
+@MustUse
 fn quoteValue(value: any): string {
   if (value == nil) {
     return "NULL";
@@ -640,8 +640,8 @@ fn quoteValue(value: any): string {
 // --- placeholders -----------------------------------------------------------
 
 // The explicit placeholder `?index`; `index` starts at 1.
-@MustUse
 /** Returns the placeholder of position `index` (`?` or `$n`). */
+@MustUse
 fn placeholder(index: int): string {
   if (type(index) != "int") {
     panic("std.sql.placeholder: expected an integer");
@@ -654,8 +654,8 @@ fn placeholder(index: int): string {
 
 // `count` placeholders separated by `, `: `?1, ?2, ?3`. Zero is the empty
 // string.
-@MustUse
 /** Returns `count` placeholders separated by commas. */
+@MustUse
 fn placeholders(count: int): string {
   if (type(count) != "int") {
     panic("std.sql.placeholders: expected an integer");
@@ -736,8 +736,8 @@ fn _parameterNumber(digits: string): int {
 
 // The number of parameters of `text`, which is the highest index SQLite would
 // assign.
-@MustUse
 /** Returns how many placeholders the statement has. */
+@MustUse
 fn parameterCount(text: string): int {
   if (type(text) != "string") {
     panic("std.sql.parameterCount: expected a string");
@@ -759,8 +759,8 @@ fn parameterCount(text: string): int {
 // `{sql, params}`. The key of `values` is the placeholder as written, sigil
 // included (`{":id": 1}`, `{"?5": 2}`); a repeated name shares its slot. An
 // anonymous `?` is an error because it has no key, and so is a missing value.
-@MustUse
 /** Rewrites `:name` placeholders to positional ones and returns the values in order. */
+@MustUse
 fn bindNamed(text: string, values: map): map {
   let result = tryBindNamed(text, values);
   if (!result.ok) {
@@ -770,8 +770,8 @@ fn bindNamed(text: string, values: map): map {
 }
 
 // `bindNamed` without aborting: `{ok, value, error}`.
-@MustUse
 /** Returns `{ok, value, error}` for a named binding. */
+@MustUse
 fn tryBindNamed(text: string, values: map): map {
   if (type(text) != "string") {
     panic("std.sql.bindNamed: expected a string");
@@ -847,8 +847,8 @@ fn tryBindNamed(text: string, values: map): map {
 
 // Splits a possibly-qualified name on its dots, respecting a quoted part:
 // `main.people` is `["main", "people"]` and `"a.b"` is `["a.b"]`.
-@MustUse
 /** Splits a dotted name into its parts, respecting quoted parts. */
+@MustUse
 fn splitQualified(name: string): array {
   if (type(name) != "string") {
     panic("std.sql.splitQualified: expected a string");
@@ -886,8 +886,8 @@ fn splitQualified(name: string): array {
 
 // Quotes a possibly-qualified name: `main.people` becomes `"main"."people"`.
 // A dot inside quotes stays inside its identifier (`"a.b"` becomes `"a.b"`).
-@MustUse
 /** Quotes a possibly dotted name part by part. */
+@MustUse
 fn quoteName(name: string): string {
   return quoteQualified(splitQualified(name));
 }
@@ -1610,8 +1610,8 @@ fn _insertRows(table: string, columns: array, rows: array, who: string): map {
 //   limit     a non-negative integer
 //   offset    a non-negative integer; needs `limit`
 //   distinct  a boolean
-@MustUse
 /** Builds a `SELECT` statement from an options map. */
+@MustUse
 fn select(options: map): map {
   let who = "std.sql.select";
   if (type(options) != "map") {
@@ -1668,8 +1668,8 @@ fn select(options: map): map {
 
 // Builds an `INSERT` for one row from `{table, row}`; `row` maps a column name
 // to its value and its insertion order is the column order.
-@MustUse
 /** Builds an `INSERT` statement from an options map. */
+@MustUse
 fn insert(options: map): map {
   let who = "std.sql.insert";
   if (type(options) != "map") {
@@ -1703,8 +1703,8 @@ fn insert(options: map): map {
 
 // Builds an `INSERT` for many rows from `{table, columns, rows}`, where every
 // row is an array with one value per column.
-@MustUse
 /** Builds a multi-row `INSERT` from an options map. */
+@MustUse
 fn insertMany(options: map): map {
   let who = "std.sql.insertMany";
   if (type(options) != "map") {
@@ -1751,8 +1751,8 @@ fn insertMany(options: map): map {
 // catch-all clause) and must be a column of `row`; `update` defaults to every
 // row column except the conflict target, and each assignment reads
 // `excluded."column"`, so the parameters are only the inserted values.
-@MustUse
 /** Builds an `INSERT ... ON CONFLICT` statement. */
+@MustUse
 fn upsert(options: map): map {
   let who = "std.sql.upsert";
   if (type(options) != "map") {
@@ -1848,8 +1848,8 @@ fn _optionFlag(options: map, key: string, who: string): bool {
 
 // Builds `INSERT INTO t [(columns)] SELECT ...` from `{table, query,
 // columns?}`; the query's parameters become the statement's.
-@MustUse
 /** Builds an `INSERT ... SELECT` statement. */
+@MustUse
 fn insertSelect(options: map): map {
   let who = "std.sql.insertSelect";
   if (type(options) != "map") {
@@ -1940,8 +1940,8 @@ fn _checkNames(names: array, columns: array, who: string, key: string): void {
 
 // Builds an `UPDATE` from `{table, set, where}`; `set` maps a column name to
 // its new value. A missing `where` updates every row.
-@MustUse
 /** Builds an `UPDATE` statement. */
+@MustUse
 fn update(options: map): map {
   let who = "std.sql.update";
   if (type(options) != "map") {
@@ -1978,8 +1978,8 @@ fn update(options: map): map {
 }
 
 // Builds a `DELETE` from `{table, where}`. A missing `where` deletes every row.
-@MustUse
 /** Builds a `DELETE` statement. */
+@MustUse
 fn deleteFrom(options: map): map {
   let who = "std.sql.deleteFrom";
   if (type(options) != "map") {
@@ -2005,8 +2005,8 @@ fn deleteFrom(options: map): map {
 // offset?}`. Every query is a `{sql, params}` map; their parameters are
 // renumbered to follow the earlier ones, and `orderBy`/`limit`/`offset` apply
 // to the whole compound.
-@MustUse
 /** Builds a `UNION` of the given queries. */
+@MustUse
 fn union(options: map): map {
   let who = "std.sql.union";
   if (type(options) != "map") {
@@ -2777,8 +2777,8 @@ class _Union {
 }
 
 // A table-scoped builder: `table("people")` starts a statement on `people`.
-@MustUse
 /** Returns a table reference for the builder. */
+@MustUse
 fn table(name: string): any {
   if (type(name) != "string") {
     panic("std.sql.table: expected a table name");
@@ -2816,8 +2816,8 @@ fn _copyJoins(joins: array): array {
 }
 
 // A searched CASE as a select column; an empty alias leaves it unnamed.
-@MustUse
 /** Starts a `CASE` expression for the builder. */
+@MustUse
 fn case_(alias: string): any {
   if (type(alias) != "string") {
     panic("std.sql.case: expected a column alias");
@@ -2989,8 +2989,8 @@ fn _indent(depth: int): string {
 // whitespace that keeps them apart. Every token is copied verbatim, so a
 // string, an identifier and a number keep their spelling. A hint comment is a
 // comment, so it is dropped too.
-@MustUse
 /** Removes comments and collapses whitespace. */
+@MustUse
 fn minify(text: string): string {
   if (type(text) != "string") {
     panic("std.sql.minify: expected a string");
@@ -3065,8 +3065,8 @@ fn _breakBefore(word: string, previous: string, previousPrevious: string,
 // indented by its parenthesis depth, and `ON` sits under its join. Comments are
 // kept, and a `--` comment always ends its line because it would otherwise
 // swallow the rest of the statement.
-@MustUse
 /** Formats SQL text with one clause per line. */
+@MustUse
 fn format(text: string): string {
   if (type(text) != "string") {
     panic("std.sql.format: expected a string");

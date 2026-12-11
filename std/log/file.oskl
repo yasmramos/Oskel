@@ -27,6 +27,7 @@ import std.log as _log;
 // is created when the appender is built; `append` (true by default) keeps the
 // existing content, false truncates it. `level` and `encoder` work as in
 // `consoleAppender`.
+/** Returns an appender that appends formatted lines to `path`. */
 @MustUse
 fn fileAppender(path: string, rest: any...): map {
   var options = {};
@@ -59,6 +60,7 @@ fn fileAppender(path: string, rest: any...): map {
 // becomes `path.2`, and so on up to `maxFiles` backups (default 3), and the
 // oldest backup is removed. A line larger than `maxBytes` goes into a fresh
 // file instead of looping.
+/** Returns an appender that appends to `path` and rotates it when it grows too large. */
 @MustUse
 fn rollingFileAppender(path: string, rest: any...): map {
   var options = {};

@@ -27,6 +27,7 @@ fn _decode(values: array): string {
 }
 
 // Wait for `fd` to be readable, then read up to `maxBytes` and decode them.
+/** Reads whatever is available, parking until the socket is readable. */
 async fn recvSome(fd: int, maxBytes: int, timeoutMs: int): map {
   if (maxBytes <= 0) {
     return {ok: true, data: "", error: nil};
@@ -50,6 +51,7 @@ async fn recvSome(fd: int, maxBytes: int, timeoutMs: int): map {
 // character split across two reads decodes whole instead of failing half at a
 // time. `count` is a byte count, so it is compared with the byte length, not
 // with `len` of the decoded text.
+/** Reads exactly `count` bytes, parking until they arrive. */
 async fn recvExact(fd: int, count: int, timeoutMs: int): map {
   if (count <= 0) {
     return {ok: true, data: "", error: nil};

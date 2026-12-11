@@ -19,6 +19,7 @@ import std.internal.skia_ui as skia_ui;
 import std.ui as ui;
 
 // Skia's real font metric, shared by layout and drawing.
+/** Measures `text` with the renderer's font. */
 fn measure(text: string, size: int): int {
   return skia_ui.measure(text, size);
 }
@@ -29,18 +30,31 @@ fn measure(text: string, size: int): int {
  * the old size into a texture of the new one.
  */
 class Target {
+  /** The window width in pixels. */
   width: int;
+  /** The window height in pixels. */
   height: int;
+  /** The logical width. */
   logicalWidth: int;
+  /** The logical height. */
   logicalHeight: int;
+  /** The display scale factor. */
   scale: double;
+  /** The SDL renderer. */
   renderer: ptr;
+  /** The streaming texture the frame is uploaded to. */
   texture: ptr;
+  /** The Skia surface. */
   surface;
+  /** The Skia canvas. */
   canvas;
+  /** The frame pixels. */
   pixels: ptr;
+  /** The previous frame, used for damage tracking. */
   previous;
+  /** True once the frame was presented. */
   presented: int;
+  /** Creates a window and its Skia surface. */
 
   fn init(renderer: ptr, width: int, height: int) {
     self.renderer = renderer;
@@ -72,6 +86,7 @@ class Target {
     self.previous = nil;
     return true;
   }
+  /** Closes the window. */
 
   fn close() {
     if (self.texture != nil) {
@@ -86,9 +101,11 @@ class Target {
   }
 
   // Force the next frame to repaint the whole window.
+  /** Requests a repaint. */
   fn invalidate(): void {
     self.previous = nil;
   }
+  /** Resizes the window. */
 
   fn resize(width: int, height: int): bool {
     self.close();
@@ -102,6 +119,7 @@ class Target {
 
   // A high-density window has a logical size and a larger pixel size. The
   // surface and texture follow the pixels; layout and commands stay logical.
+  /** Resizes the pixel buffer. */
   fn resizePixels(logicalWidth: int, logicalHeight: int,
                   pixelWidth: int, pixelHeight: int): bool {
     self.close();
@@ -116,6 +134,7 @@ class Target {
     }
     return self._create();
   }
+  /** Returns the current frame buffer. */
 
   fn frame(root): bool {
     let commands = ui.commands(root);
@@ -172,6 +191,7 @@ class Target {
 // Dispatch a complete press/release at window coordinates to the deepest
 // interactive widget. Returns true when a handler ran, so the caller can lay
 // the tree out again.
+/** Sends a synthetic click at `x, y`. */
 fn click(root: any, x: int, y: int): bool {
   return ui.click(root, x, y);
 }
@@ -186,6 +206,7 @@ fn _windowPixelSize(window: ptr): array {
   }
   return [sdl.loadU32(w, 0), sdl.loadU32(h, 0)];
 }
+/** Runs the event loop, rendering `root` until the window closes. */
 
 fn run(title: string, root: any, width: int, height: int, maxFrames: int): int {
   if (!sdl.initVideo()) {

@@ -29,41 +29,48 @@ let arch = arch;
 let exit = exit;
 
 // The current working directory.
+/** Returns the current working directory. */
 @MustUse
 fn cwd(): string {
   return _dir.currentDir();
 }
 
 // Changes the current working directory.
+/** Changes the current working directory. */
 fn chdir(path: string): void {
   _dir.changeDir(path);
 }
 
 // True when the program is running on Windows.
+/** True when the program runs on Windows. */
 @MustUse
 fn isWindows(): bool {
   return platform() == "windows";
 }
 
 // True when the program is running on Linux.
+/** True when the program runs on Linux. */
 @MustUse
 fn isLinux(): bool {
   return platform() == "linux";
 }
 
 // True when the program is running on macOS.
+/** True when the program runs on macOS. */
 @MustUse
 fn isMacOs(): bool {
   return platform() == "macos";
 }
 
 // The path separator: `"\\"` on Windows and `"/"` elsewhere.
+/** The directory separator (`\\` on Windows, `/` elsewhere). */
 @MustUse
 fn pathSeparator(): string {
   return isWindows() ? "\\" : "/";
 }
 
 // The line separator: `"\r\n"` on Windows and `"\n"` elsewhere.
+/** The line separator (`\r\n` on Windows, `\n` elsewhere). */
 @MustUse
 fn lineSeparator(): string {
   return isWindows() ? "\r\n" : "\n";
@@ -71,6 +78,7 @@ fn lineSeparator(): string {
 
 // The separator between the entries of a path list (`PATH`): `";"` on Windows
 // and `":"` elsewhere.
+/** The separator between the entries of a path list (`;` on Windows, `:` elsewhere). */
 @MustUse
 fn envSeparator(): string {
   return isWindows() ? ";" : ":";

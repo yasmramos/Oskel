@@ -961,6 +961,7 @@ fn stringify(value: any, rest: int...): string {
  * r.eof()    // true
  */
 class JsonReader {
+  /** The parser state shared by the reader methods. */
   state: map;
 
   /** Creates a reader over `text`, which may hold several JSON documents. */
@@ -1008,7 +1009,9 @@ class JsonReader {
  * lines.next().a // 1
  */
 class JsonLines {
+  /** The partial line left by the previous `next()`. */
   buffer: string;
+  /** True once `close()` was called. */
   closed: bool;
 
   /** Creates an empty newline-delimited JSON reader. */

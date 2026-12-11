@@ -548,8 +548,8 @@ fn _parseAlternation(state: map): map {
 
 // --- compilation ------------------------------------------------------------
 
-@MustUse
 /** Compiles `pattern` with the `flags` string (`i`, `m`, `s`, `x`). */
+@MustUse
 fn compileWith(pattern: any, flags: any): map {
   if (type(pattern) != "string") {
     panic("std.regex: expected a pattern string");
@@ -589,14 +589,14 @@ fn compileWith(pattern: any, flags: any): map {
   };
 }
 
-@MustUse
 /** Compiles `pattern` with no flags. */
+@MustUse
 fn compile(pattern: any): map {
   return compileWith(pattern, "");
 }
 
-@MustUse
 /** Returns `{ok, value, error}` instead of raising on a malformed pattern. */
+@MustUse
 fn tryCompileWith(pattern: any, flags: any): map {
   let attempt = pcall(() => compileWith(pattern, flags));
   if (attempt.ok) {
@@ -605,20 +605,20 @@ fn tryCompileWith(pattern: any, flags: any): map {
   return {ok: false, value: nil, error: attempt.error.message};
 }
 
-@MustUse
 /** Returns `{ok, value, error}` instead of raising on a malformed pattern. */
+@MustUse
 fn tryCompile(pattern: any): map {
   return tryCompileWith(pattern, "");
 }
 
-@MustUse
 /** True when `pattern` compiles with `flags`. */
+@MustUse
 fn isValidWith(pattern: any, flags: any): bool {
   return tryCompileWith(pattern, flags).ok;
 }
 
-@MustUse
 /** True when `pattern` compiles. */
+@MustUse
 fn isValid(pattern: any): bool {
   return tryCompile(pattern).ok;
 }
@@ -949,8 +949,8 @@ fn _searchFrom(regex: map, text: string, start: int): any {
 // --- public matching --------------------------------------------------------
 
 // True when the pattern occurs anywhere in `text`.
-@MustUse
 /** True when the pattern matches anywhere in `text`. */
+@MustUse
 fn test(pattern: any, text: any): bool {
   let regex = _regex(pattern);
   let subject = _text(text);
@@ -958,8 +958,8 @@ fn test(pattern: any, text: any): bool {
 }
 
 // The first match anywhere in `text`, or `nil`.
-@MustUse
 /** Returns the first match anywhere in `text`, or `nil`. */
+@MustUse
 fn search(pattern: any, text: any): any {
   let regex = _regex(pattern);
   let subject = _text(text);
@@ -968,16 +968,16 @@ fn search(pattern: any, text: any): any {
 
 // The first match anywhere in `text`, or `nil`. `search` is the descriptive
 // name and `find` is the short one; both are the same operation.
-@MustUse
 /** Returns the first match anywhere in `text`, or `nil`. */
+@MustUse
 fn find(pattern: any, text: any): any {
   return search(pattern, text);
 }
 
 // The first match at the start of `text`, or `nil`. The match need not cover
 // the whole text; `fullMatch` is the stricter operation.
-@MustUse
 /** Returns the first match at the start of `text`, or `nil`. */
+@MustUse
 fn match(pattern: any, text: any): any {
   let regex = _regex(pattern);
   let subject = _text(text);
@@ -985,8 +985,8 @@ fn match(pattern: any, text: any): any {
 }
 
 // The match that covers all of `text`, or `nil`.
-@MustUse
 /** Returns the match that covers all of `text`, or `nil`. */
+@MustUse
 fn fullMatch(pattern: any, text: any): any {
   let regex = _regex(pattern);
   let subject = _text(text);
@@ -1009,8 +1009,8 @@ fn fullMatch(pattern: any, text: any): any {
 
 // Every non-overlapping match, in order. A zero-length match advances by one
 // code point so the walk always terminates.
-@MustUse
 /** Returns every non-overlapping match in `text`. */
+@MustUse
 fn findAll(pattern: any, text: any): array {
   let regex = _regex(pattern);
   let subject = _text(text);
@@ -1119,8 +1119,8 @@ fn _expand(match: map, replacement: string): string {
 }
 
 // Replaces the first match anywhere in `text`.
-@MustUse
 /** Replaces the first match anywhere in `text`. */
+@MustUse
 fn replace(pattern: any, text: any, replacement: any): string {
   let regex = _regex(pattern);
   let subject = _text(text);
@@ -1134,8 +1134,8 @@ fn replace(pattern: any, text: any, replacement: any): string {
 
 // Replaces every non-overlapping match. A zero-length match still inserts the
 // replacement and advances by one code point.
-@MustUse
 /** Replaces every non-overlapping match. */
+@MustUse
 fn replaceAll(pattern: any, text: any, replacement: any): string {
   let regex = _regex(pattern);
   let subject = _text(text);
@@ -1167,8 +1167,8 @@ fn replaceAll(pattern: any, text: any, replacement: any): string {
 // Splits `text` at every match. The empty string before the first match and
 // after the last one are kept, so an empty pattern yields an empty segment at
 // both ends and one segment per code point.
-@MustUse
 /** Splits `text` on every match of the pattern. */
+@MustUse
 fn split(pattern: any, text: any): array {
   let regex = _regex(pattern);
   let subject = _text(text);
@@ -1197,8 +1197,8 @@ fn split(pattern: any, text: any): array {
 
 // Escapes the characters that have a special meaning outside a class, so the
 // result matches `text` literally.
-@MustUse
 /** Escapes the regular-expression metacharacters in `text`. */
+@MustUse
 fn escape(text: any): string {
   let subject = _text(text);
   var out = "";

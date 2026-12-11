@@ -377,6 +377,7 @@ void indexSet(Runtime& rt, const Value& object, const Value& index, Value value,
     if (!index.isStr()) rt.fail("map keys must be strings", line, col);
     if (!object.map().className.empty())
       rt.fail("cannot index a class instance; use .field", line, col);
+    rt.noteMapMutation();
     object.map().set(index.asStr(), std::move(value));
     return;
   }
@@ -447,6 +448,7 @@ void memberSet(Runtime &rt, const Value &object, const std::string &name,
                Value value, int line, int col) {
   if (object.isMap()) {
     rt.invalidateBoundMethods();
+    rt.noteMapMutation();
     if (object.map().methods && object.map().methods->has(name)) {
       if (object.map().methods->sharedMethods) {
         // The table belongs to the class, not to this instance: a reassigned

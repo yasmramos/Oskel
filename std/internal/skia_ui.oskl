@@ -14,6 +14,7 @@ import std.ui.widgets.internal as internal;
 // Decoded images are shared across frames; a frame that draws the same path
 // does not decode the file again. `clearCache` releases them at shutdown.
 let _images = {};
+/** Clears the text and image caches. */
 
 fn clearCache(): void {
   for path in _images {
@@ -43,11 +44,13 @@ fn _image(path: string): any {
 // The advance width Skia uses for `text` at `size` with the window's selected
 // family or file. `std.ui.layoutWith` takes this as its measurer, so layout and
 // drawing share one font metric.
+/** Measures `text` with the renderer's font. */
 fn measure(text: string, size: int): int {
   return int(skia.measureTextFamily(text, size,
                                     internal.defaultFontFamily(),
                                     internal.defaultFontFile()) + 0.5);
 }
+/** Fills a rectangle. */
 
 fn fillRect(canvas: skia.Canvas, paint: skia.Paint, x: int, y: int, w: int, h: int): void {
   let rect = skia.Rects.make(x, y, x + w, y + h);
@@ -60,6 +63,7 @@ fn fillRect(canvas: skia.Canvas, paint: skia.Paint, x: int, y: int, w: int, h: i
 // keeps the display list's `radius` field renderable without a new binding.
 // The paint must already have anti-aliasing on; the bands overlap the circles
 // by one pixel so no seam shows at the join.
+/** Fills a rounded rectangle. */
 fn fillRoundRect(canvas: skia.Canvas, paint: skia.Paint, x: int, y: int,
                  w: int, h: int, radius: int): void {
   var r = radius;
@@ -164,12 +168,14 @@ fn _drawCommand(cmd: map, canvas: skia.Canvas): void {
     canvas.restore();
   }
 }
+/** Renders the widget tree. */
 
 fn render(commands: array, canvas: skia.Canvas): void {
   for cmd in commands {
     _drawCommand(cmd, canvas);
   }
 }
+/** Renders inside a clip. */
 
 fn renderClipped(commands: array, canvas: skia.Canvas, x: int, y: int, w: int, h: int): void {
   for cmd in commands {
@@ -190,6 +196,7 @@ fn renderClipped(commands: array, canvas: skia.Canvas, x: int, y: int, w: int, h
 
 // Repaint only `damage` (x, y, w, h): clear that rectangle to the window
 // background, then redraw every command that touches it, clipped to it.
+/** Renders only the damaged region. */
 fn renderDamage(commands: array, canvas: skia.Canvas, damage: array): void {
   renderDamageScaled(commands, canvas, damage, 1.0);
 }
@@ -197,6 +204,7 @@ fn renderDamage(commands: array, canvas: skia.Canvas, damage: array): void {
 // The same repaint with the window's pixel ratio. Commands and damage stay in
 // logical coordinates; the canvas scale turns them into physical pixels, so a
 // high-density display gets sharp text without a second layout pass.
+/** Renders the damaged region at a scale. */
 fn renderDamageScaled(commands: array, canvas: skia.Canvas, damage: array,
                       scale: double): void {
   if (len(damage) != 4) {

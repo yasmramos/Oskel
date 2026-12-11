@@ -49,6 +49,7 @@ let _arenaRelease = arenaRelease;
 // The read/write surface shared by `Buffer` and `Span`. A class supplies
 // `length`, `at`, `setAt` and `_checkRange`; the typed accessors, `bytes`,
 // `toString`, `copy` and `fill` are inherited from here.
+  /** A view over a byte buffer: typed reads and writes plus the bulk helpers. */
 trait ByteView {
   fn length(): int;
   fn at(index: int): int;
@@ -63,20 +64,24 @@ trait ByteView {
 
   // --- unsigned reads -------------------------------------------------------
 
+  /** Reads an unsigned 8-bit integer at `index`. */
   fn u8(index: int): int {
     return self.at(index);
   }
 
+  /** Reads an unsigned 16-bit integer, little-endian at `index`. */
   fn u16LE(index: int): int {
     self._checkRange(index, 2);
     return self.at(index) | (self.at(index + 1) << 8);
   }
 
+  /** Reads an unsigned 16-bit integer, big-endian at `index`. */
   fn u16BE(index: int): int {
     self._checkRange(index, 2);
     return (self.at(index) << 8) | self.at(index + 1);
   }
 
+  /** Reads an unsigned 32-bit integer, little-endian at `index`. */
   fn u32LE(index: int): int {
     self._checkRange(index, 4);
     return self.at(index)
@@ -85,6 +90,7 @@ trait ByteView {
       | (self.at(index + 3) << 24);
   }
 
+  /** Reads an unsigned 32-bit integer, big-endian at `index`. */
   fn u32BE(index: int): int {
     self._checkRange(index, 4);
     return (self.at(index) << 24)
@@ -93,8 +99,10 @@ trait ByteView {
       | self.at(index + 3);
   }
 
-  // A 64-bit value above 2^63-1 is the corresponding negative `int`, because
-  // every Oskel integer is a signed 64-bit value.
+  /**
+   * A 64-bit value above 2^63-1 is the corresponding negative `int`, because
+   * every Oskel integer is a signed 64-bit value.
+   */
   fn u64LE(index: int): int {
     self._checkRange(index, 8);
     return self.at(index)
@@ -107,6 +115,7 @@ trait ByteView {
       | (self.at(index + 7) << 56);
   }
 
+  /** Reads an unsigned 64-bit integer, big-endian at `index`. */
   fn u64BE(index: int): int {
     self._checkRange(index, 8);
     return (self.at(index) << 56)
@@ -121,47 +130,57 @@ trait ByteView {
 
   // --- signed reads ---------------------------------------------------------
 
+  /** Reads a signed 8-bit integer at `index`. */
   fn i8(index: int): int {
     let value = self.u8(index);
     return value >= 0x80 ? value - 0x100 : value;
   }
 
+  /** Reads a signed 16-bit integer, little-endian at `index`. */
   fn i16LE(index: int): int {
     let value = self.u16LE(index);
     return value >= 0x8000 ? value - 0x10000 : value;
   }
 
+  /** Reads a signed 16-bit integer, big-endian at `index`. */
   fn i16BE(index: int): int {
     let value = self.u16BE(index);
     return value >= 0x8000 ? value - 0x10000 : value;
   }
 
+  /** Reads a signed 32-bit integer, little-endian at `index`. */
   fn i32LE(index: int): int {
     let value = self.u32LE(index);
     return value >= 0x80000000 ? value - 0x100000000 : value;
   }
 
+  /** Reads a signed 32-bit integer, big-endian at `index`. */
   fn i32BE(index: int): int {
     let value = self.u32BE(index);
     return value >= 0x80000000 ? value - 0x100000000 : value;
   }
 
-  // The 64-bit pattern is already the signed value, so the unsigned read is
-  // the signed read.
+  /**
+   * The 64-bit pattern is already the signed value, so the unsigned read is
+   * the signed read.
+   */
   fn i64LE(index: int): int {
     return self.u64LE(index);
   }
 
+  /** Reads a signed 64-bit integer, big-endian at `index`. */
   fn i64BE(index: int): int {
     return self.u64BE(index);
   }
 
   // --- unsigned writes ------------------------------------------------------
 
+  /** Writes an unsigned 8-bit integer at `index`. */
   fn setU8(index: int, value: int): void {
     self.setAt(index, value);
   }
 
+  /** Writes an unsigned 16-bit integer, little-endian at `index`. */
   fn setU16LE(index: int, value: int): void {
     self._checkRange(index, 2);
     if (value < 0 || value > 0xFFFF) {
@@ -171,6 +190,7 @@ trait ByteView {
     self.setAt(index + 1, (value >> 8) & 0xFF);
   }
 
+  /** Writes an unsigned 16-bit integer, big-endian at `index`. */
   fn setU16BE(index: int, value: int): void {
     self._checkRange(index, 2);
     if (value < 0 || value > 0xFFFF) {
@@ -180,6 +200,7 @@ trait ByteView {
     self.setAt(index + 1, value & 0xFF);
   }
 
+  /** Writes an unsigned 32-bit integer, little-endian at `index`. */
   fn setU32LE(index: int, value: int): void {
     self._checkRange(index, 4);
     if (value < 0 || value > 0xFFFFFFFF) {
@@ -191,6 +212,7 @@ trait ByteView {
     self.setAt(index + 3, (value >> 24) & 0xFF);
   }
 
+  /** Writes an unsigned 32-bit integer, big-endian at `index`. */
   fn setU32BE(index: int, value: int): void {
     self._checkRange(index, 4);
     if (value < 0 || value > 0xFFFFFFFF) {
@@ -202,6 +224,7 @@ trait ByteView {
     self.setAt(index + 3, value & 0xFF);
   }
 
+  /** Writes an unsigned 64-bit integer, little-endian at `index`. */
   fn setU64LE(index: int, value: int): void {
     self._checkRange(index, 8);
     self.setAt(index, value & 0xFF);
@@ -214,6 +237,7 @@ trait ByteView {
     self.setAt(index + 7, (value >> 56) & 0xFF);
   }
 
+  /** Writes an unsigned 64-bit integer, big-endian at `index`. */
   fn setU64BE(index: int, value: int): void {
     self._checkRange(index, 8);
     self.setAt(index, (value >> 56) & 0xFF);
@@ -228,6 +252,7 @@ trait ByteView {
 
   // --- signed writes --------------------------------------------------------
 
+  /** Writes a signed 8-bit integer at `index`. */
   fn setI8(index: int, value: int): void {
     self._checkRange(index, 1);
     if (value < -0x80 || value > 0x7F) {
@@ -236,6 +261,7 @@ trait ByteView {
     self.setAt(index, value < 0 ? value + 0x100 : value);
   }
 
+  /** Writes a signed 16-bit integer, little-endian at `index`. */
   fn setI16LE(index: int, value: int): void {
     if (value < -0x8000 || value > 0x7FFF) {
       panic("mem: value " + str(value) + " is out of range for i16");
@@ -243,6 +269,7 @@ trait ByteView {
     self.setU16LE(index, value < 0 ? value + 0x10000 : value);
   }
 
+  /** Writes a signed 16-bit integer, big-endian at `index`. */
   fn setI16BE(index: int, value: int): void {
     if (value < -0x8000 || value > 0x7FFF) {
       panic("mem: value " + str(value) + " is out of range for i16");
@@ -250,6 +277,7 @@ trait ByteView {
     self.setU16BE(index, value < 0 ? value + 0x10000 : value);
   }
 
+  /** Writes a signed 32-bit integer, little-endian at `index`. */
   fn setI32LE(index: int, value: int): void {
     if (value < -0x80000000 || value > 0x7FFFFFFF) {
       panic("mem: value " + str(value) + " is out of range for i32");
@@ -257,6 +285,7 @@ trait ByteView {
     self.setU32LE(index, value < 0 ? value + 0x100000000 : value);
   }
 
+  /** Writes a signed 32-bit integer, big-endian at `index`. */
   fn setI32BE(index: int, value: int): void {
     if (value < -0x80000000 || value > 0x7FFFFFFF) {
       panic("mem: value " + str(value) + " is out of range for i32");
@@ -264,56 +293,68 @@ trait ByteView {
     self.setU32BE(index, value < 0 ? value + 0x100000000 : value);
   }
 
-  // A signed 64-bit value already has its two's-complement bytes, so the
-  // unsigned writer is the signed writer.
+  /**
+   * A signed 64-bit value already has its two's-complement bytes, so the
+   * unsigned writer is the signed writer.
+   */
   fn setI64LE(index: int, value: int): void {
     self.setU64LE(index, value);
   }
 
+  /** Writes a signed 64-bit integer, big-endian at `index`. */
   fn setI64BE(index: int, value: int): void {
     self.setU64BE(index, value);
   }
 
   // --- floating point -------------------------------------------------------
 
-  // IEEE-754 binary32, widened to the language's `float`. The bytes are read
-  // and written through the integer accessors, so the host's byte order never
-  // matters.
+  /**
+   * IEEE-754 binary32, widened to the language's `float`. The bytes are read
+   * and written through the integer accessors, so the host's byte order never
+   * matters.
+   */
   fn f32LE(index: int): float {
     self._checkRange(index, 4);
     return _bitsFloat(self.u32LE(index));
   }
 
+  /** Reads an IEEE-754 binary32, big-endian at `index`. */
   fn f32BE(index: int): float {
     self._checkRange(index, 4);
     return _bitsFloat(self.u32BE(index));
   }
 
+  /** Reads an IEEE-754 binary64, little-endian at `index`. */
   fn f64LE(index: int): double {
     self._checkRange(index, 8);
     return _bitsDouble(self.u64LE(index));
   }
 
+  /** Reads an IEEE-754 binary64, big-endian at `index`. */
   fn f64BE(index: int): double {
     self._checkRange(index, 8);
     return _bitsDouble(self.u64BE(index));
   }
 
+  /** Writes an IEEE-754 binary32, little-endian at `index`. */
   fn setF32LE(index: int, value: double): void {
     self._checkRange(index, 4);
     self.setU32LE(index, _floatBits(value));
   }
 
+  /** Writes an IEEE-754 binary32, big-endian at `index`. */
   fn setF32BE(index: int, value: double): void {
     self._checkRange(index, 4);
     self.setU32BE(index, _floatBits(value));
   }
 
+  /** Writes an IEEE-754 binary64, little-endian at `index`. */
   fn setF64LE(index: int, value: double): void {
     self._checkRange(index, 8);
     self.setU64LE(index, _doubleBits(value));
   }
 
+  /** Writes an IEEE-754 binary64, big-endian at `index`. */
   fn setF64BE(index: int, value: double): void {
     self._checkRange(index, 8);
     self.setU64BE(index, _doubleBits(value));
@@ -321,7 +362,9 @@ trait ByteView {
 
   // --- views and bulk helpers ----------------------------------------------
 
-  // A copy of the bytes in this view, composable with `std.bytes`.
+  /**
+   * A copy of the bytes in this view, composable with `std.bytes`.
+   */
   fn bytes(): array {
     self._checkRange(0, 0);
     let out = [];
@@ -333,12 +376,16 @@ trait ByteView {
     return out;
   }
 
-  // Decodes the view as UTF-8. For raw bytes use `bytes()`.
+  /**
+   * Decodes the view as UTF-8. For raw bytes use `bytes()`.
+   */
   fn toString(): string {
     return std.bytes.toString(self.bytes());
   }
 
-  // A new owned `Buffer` with the bytes of this view.
+  /**
+   * A new owned `Buffer` with the bytes of this view.
+   */
   fn copy(): Buffer {
     self._checkRange(0, 0);
     let out = Buffer(self.length());
@@ -350,7 +397,9 @@ trait ByteView {
     return out;
   }
 
-  // Writes `value` into every byte of this view.
+  /**
+   * Writes `value` into every byte of this view.
+   */
   fn fill(value: int): void {
     self._checkRange(0, 0);
     self._checkByte(value);
@@ -502,37 +551,37 @@ class Reader {
     return start;
   }
 
-  /** Reads a unsigned 8-bit integer and advances the cursor. */
+  /** Reads an unsigned 8-bit integer and advances the cursor. */
   fn readU8(): int {
     return self._view.u8(self._take(1));
   }
 
-  /** Reads a unsigned 16-bit little-endian integer and advances the cursor. */
+  /** Reads an unsigned 16-bit little-endian integer and advances the cursor. */
   fn readU16LE(): int {
     return self._view.u16LE(self._take(2));
   }
 
-  /** Reads a unsigned 16-bit big-endian integer and advances the cursor. */
+  /** Reads an unsigned 16-bit big-endian integer and advances the cursor. */
   fn readU16BE(): int {
     return self._view.u16BE(self._take(2));
   }
 
-  /** Reads a unsigned 32-bit little-endian integer and advances the cursor. */
+  /** Reads an unsigned 32-bit little-endian integer and advances the cursor. */
   fn readU32LE(): int {
     return self._view.u32LE(self._take(4));
   }
 
-  /** Reads a unsigned 32-bit big-endian integer and advances the cursor. */
+  /** Reads an unsigned 32-bit big-endian integer and advances the cursor. */
   fn readU32BE(): int {
     return self._view.u32BE(self._take(4));
   }
 
-  /** Reads a unsigned 64-bit little-endian integer and advances the cursor. */
+  /** Reads an unsigned 64-bit little-endian integer and advances the cursor. */
   fn readU64LE(): int {
     return self._view.u64LE(self._take(8));
   }
 
-  /** Reads a unsigned 64-bit big-endian integer and advances the cursor. */
+  /** Reads an unsigned 64-bit big-endian integer and advances the cursor. */
   fn readU64BE(): int {
     return self._view.u64BE(self._take(8));
   }
@@ -675,37 +724,37 @@ class Writer {
     return start;
   }
 
-  /** Writes a unsigned 8-bit integer and advances the cursor. */
+  /** Writes an unsigned 8-bit integer and advances the cursor. */
   fn writeU8(value: int): void {
     self._view.setU8(self._take(1), value);
   }
 
-  /** Writes a unsigned 16-bit little-endian integer and advances the cursor. */
+  /** Writes an unsigned 16-bit little-endian integer and advances the cursor. */
   fn writeU16LE(value: int): void {
     self._view.setU16LE(self._take(2), value);
   }
 
-  /** Writes a unsigned 16-bit big-endian integer and advances the cursor. */
+  /** Writes an unsigned 16-bit big-endian integer and advances the cursor. */
   fn writeU16BE(value: int): void {
     self._view.setU16BE(self._take(2), value);
   }
 
-  /** Writes a unsigned 32-bit little-endian integer and advances the cursor. */
+  /** Writes an unsigned 32-bit little-endian integer and advances the cursor. */
   fn writeU32LE(value: int): void {
     self._view.setU32LE(self._take(4), value);
   }
 
-  /** Writes a unsigned 32-bit big-endian integer and advances the cursor. */
+  /** Writes an unsigned 32-bit big-endian integer and advances the cursor. */
   fn writeU32BE(value: int): void {
     self._view.setU32BE(self._take(4), value);
   }
 
-  /** Writes a unsigned 64-bit little-endian integer and advances the cursor. */
+  /** Writes an unsigned 64-bit little-endian integer and advances the cursor. */
   fn writeU64LE(value: int): void {
     self._view.setU64LE(self._take(8), value);
   }
 
-  /** Writes a unsigned 64-bit big-endian integer and advances the cursor. */
+  /** Writes an unsigned 64-bit big-endian integer and advances the cursor. */
   fn writeU64BE(value: int): void {
     self._view.setU64BE(self._take(8), value);
   }

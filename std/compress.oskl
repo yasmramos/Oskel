@@ -270,8 +270,8 @@ fn _huffmanBlock(state: map, out: array, lit: map, dist: map): void {
 // --- public: decoding ------------------------------------------------------
 
 // The raw DEFLATE payload of `data` (RFC 1951), without a zlib or gzip header.
-@MustUse
 /** Decompresses a raw DEFLATE stream (RFC 1951). */
+@MustUse
 fn inflate(data: array): array {
   let state = {data: data, pos: 0, bit: 0};
   let out = [];
@@ -305,8 +305,8 @@ fn _u32le(data: array, offset: int): int {
 }
 
 // The Adler-32 checksum of `data`, the trailer of a zlib stream.
-@MustUse
 /** Returns the Adler-32 checksum of `data`. */
+@MustUse
 fn adler32(data: array): int {
   var a = 1;
   var b = 0;
@@ -318,8 +318,8 @@ fn adler32(data: array): int {
 }
 
 // Whether `data` starts with a valid zlib header (RFC 1950).
-@MustUse
 /** True when `data` starts with a zlib header (RFC 1950). */
+@MustUse
 fn isZlib(data: array): bool {
   if (len(data) < 2) {
     return false;
@@ -331,15 +331,15 @@ fn isZlib(data: array): bool {
 }
 
 // Whether `data` starts with the gzip magic (RFC 1952).
-@MustUse
 /** True when `data` starts with a gzip header (RFC 1952). */
+@MustUse
 fn isGzip(data: array): bool {
   return len(data) >= 2 && data[0] == 0x1F && data[1] == 0x8B;
 }
 
 // The payload of a zlib stream, with the Adler-32 trailer verified.
-@MustUse
 /** Decompresses a zlib stream and verifies its Adler-32. */
+@MustUse
 fn zlibDecode(data: array): array {
   if (!isZlib(data)) {
     panic("std.compress.zlibDecode: not a zlib stream");
@@ -358,8 +358,8 @@ fn zlibDecode(data: array): array {
 }
 
 // The payload of a gzip stream, with the CRC-32 and size trailers verified.
-@MustUse
 /** Decompresses a gzip stream and verifies its CRC-32 and length. */
+@MustUse
 fn gzipDecode(data: array): array {
   if (!isGzip(data)) {
     panic("std.compress.gzipDecode: not a gzip stream");
@@ -618,8 +618,8 @@ fn _deflate(data: array): array {
 }
 
 // A zlib stream (RFC 1950) of `data`.
-@MustUse
 /** Wraps `data` in a zlib stream made of stored DEFLATE blocks. */
+@MustUse
 fn zlibEncode(data: array): array {
   let out = [0x78, 0x01];
   for value in _deflate(data) {
@@ -630,8 +630,8 @@ fn zlibEncode(data: array): array {
 }
 
 // A gzip stream (RFC 1952) of `data`.
-@MustUse
 /** Wraps `data` in a gzip stream made of stored DEFLATE blocks. */
+@MustUse
 fn gzipEncode(data: array): array {
   let out = [0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 0xFF];
   for value in _deflate(data) {

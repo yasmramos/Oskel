@@ -36,43 +36,43 @@ let clock = clock;
 let exit = exit;
 
 // The target's pointer width in bytes: 8 on x86-64 and AArch64, 4 on wasm32.
-@MustUse
 /** Returns the pointer size in bytes. */
+@MustUse
 fn pointerSize(): int {
   return arch() == "wasm32" ? 4 : 8;
 }
 
 // True when the target uses 64-bit pointers.
-@MustUse
 /** True on a 64-bit target. */
+@MustUse
 fn is64Bit(): bool {
   return pointerSize() == 8;
 }
 
 // True when the target is Windows.
-@MustUse
 /** True on Windows. */
+@MustUse
 fn isWindows(): bool {
   return platform() == "windows";
 }
 
 // True when the target is Linux.
-@MustUse
 /** True on Linux. */
+@MustUse
 fn isLinux(): bool {
   return platform() == "linux";
 }
 
 // True when the target is macOS.
-@MustUse
 /** True on macOS. */
+@MustUse
 fn isMacOs(): bool {
   return platform() == "macos";
 }
 
 // True when the target is a bare-metal image.
-@MustUse
 /** True in a bare-metal image. */
+@MustUse
 fn isBareMetal(): bool {
   return platform() == "freestanding";
 }

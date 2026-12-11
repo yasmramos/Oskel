@@ -29,16 +29,19 @@ fn joinLines(lines: array): string {
   return text.joinLines(lines);
 }
 
+/** Splits `s` at the first `separator` into `{head, tail}`; `tail` is empty when the separator is absent. */
 @MustUse
 fn splitOnce(s: string, separator: string): map {
   return text.splitOnce(s, separator);
 }
 
+/** Prefixes every non-empty line of `s` with `prefix`. */
 @MustUse
 fn indent(s: string, prefix: string): string {
   return text.indent(s, prefix);
 }
 
+/** Removes the longest common leading whitespace from every line of `s`. */
 @MustUse
 fn dedent(s: string): string {
   return text.dedent(s);
@@ -47,6 +50,7 @@ fn dedent(s: string): string {
 // Copies the rest of `reader` into `writer` and answers the number of code
 // points copied. Both are duck-typed: `reader` needs `readAll()` and `writer`
 // needs `write(text)`.
+/** Copies every character from `reader` to `writer` and returns the count. */
 @MustUse
 fn copy(reader: any, writer: any): int {
   let chunk = reader.readAll();
