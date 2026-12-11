@@ -63,8 +63,9 @@ std::string renderExportHeader(const Bytecode& bytecode, const std::string& head
     }
     out += ");\n";
   }
-  out += "\n/* Runs the module body once. Every entry point does it on the first\n"
-         "   call, so a caller needs it only to report a failure up front. */\n";
+  out +=
+      "\n/* Runs the module body once. Every entry point does it on the first\n"
+      "   call, so a caller needs it only to report a failure up front. */\n";
   out += "void oskel_module_init(void);\n\n";
   out += "#ifdef __cplusplus\n}\n#endif\n\n";
   out += "#endif /* " + guard + " */\n";
