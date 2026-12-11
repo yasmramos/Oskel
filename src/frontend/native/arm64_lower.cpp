@@ -70,6 +70,7 @@ struct Runtime {
   Encoder::Label write;
   Encoder::Label exit;
   Encoder::Label fail;
+  Encoder::Label arityFail;
   Encoder::Label call;
   Encoder::Label closure;  // AotClosure* oskel_closure(void* code, long arity, long upvalueCount)
   Encoder::Label cellNew;  // AotValue* oskel_cell_new(AotValue v)
@@ -213,6 +214,16 @@ void emitFailCall(Encoder& e, Encoder::Label fail, const Message& message) {
   e.adr(0, message.label);
   e.movImm64(1, message.text.size());
   e.b(fail);
+}
+
+// The arity guard keeps the caller's count in x1; move it out of the way before
+// the message pointer and length take x0/x1, then tail-call the helper that
+// appends `, got N`.
+void emitArityFailCall(Encoder& e, Encoder::Label arityFail, const Message& message) {
+  e.movReg(2, 1);
+  e.adr(0, message.label);
+  e.movImm64(1, message.text.size());
+  e.b(arityFail);
 }
 
 void addOp(Encoder& e) { e.addReg(1, 1, 3); }
@@ -625,6 +636,60 @@ void emitFail(Encoder& e, const Runtime& rt) {
   e.ret();
 }
 
+// `void oskel_arity_fail(const char* msg, long len, long argc)`: writes the
+// fixed prefix, then `, got ` and the count in decimal, and exits 70 -- the
+// wording the x86-64 backend and the VM share.
+void emitArityFail(Encoder& e, const Runtime& rt, const Message& got) {
+  e.bind(rt.arityFail);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.subImm(31, 31, 32);  // the decimal buffer
+  e.movReg(19, 0);       // msg
+  e.movReg(20, 1);       // len
+  e.movReg(21, 2);       // argc
+  e.movz(0, 2);
+  e.movReg(1, 19);
+  e.movReg(2, 20);
+  e.bl(rt.write);
+  e.movz(0, 2);
+  e.adr(1, got.label);
+  e.movImm64(2, got.text.size());
+  e.bl(rt.write);
+  // The count, right to left, into [sp, sp + 16).
+  e.addImm(9, 31, 0);
+  e.addImm(10, 9, 16);
+  e.movReg(11, 10);
+  e.movReg(12, 21);
+  Encoder::Label digits = e.newLabel();
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.cbnz(12, digits);
+  e.subImm(11, 11, 1);
+  e.movz(13, '0');
+  e.strb(13, 11, 0);
+  e.b(done);
+  e.bind(digits);
+  e.movz(14, 10);
+  e.bind(loop);
+  e.udiv(15, 12, 14);
+  e.msub(16, 15, 14, 12);
+  e.addImm(16, 16, '0');
+  e.subImm(11, 11, 1);
+  e.strb(16, 11, 0);
+  e.movReg(12, 15);
+  e.cbnz(12, loop);
+  e.bind(done);
+  e.subReg(2, 10, 11);
+  e.movz(0, 2);
+  e.movReg(1, 11);
+  e.bl(rt.write);
+  e.movz(0, 70);
+  e.bl(rt.exit);
+  e.ret();
+}
+
 void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame& frame) {
   const std::uint32_t frameBytes = frame.frameBytes;
   const bool needsFrame = frameBytes > 0;
@@ -669,7 +734,7 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
     Encoder::Label arityOk = e.newLabel();
     e.cmpImm(1, static_cast<std::uint32_t>(proto.numParams));
     e.bCond(Encoder::Eq, arityOk);
-    emitFailCall(e, rt.fail, *frame.arity);
+    emitArityFailCall(e, rt.arityFail, *frame.arity);
     e.bind(arityOk);
     for (int i = 0; i < proto.numParams; ++i) {
       e.ldrUoff(9, 0, static_cast<std::uint32_t>(16 * i));
@@ -1273,6 +1338,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   rt.write = e.newLabel();
   rt.exit = e.newLabel();
   rt.fail = e.newLabel();
+  rt.arityFail = e.newLabel();
   rt.call = e.newLabel();
   rt.closure = e.newLabel();
   rt.cellNew = e.newLabel();
@@ -1307,6 +1373,8 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   const std::size_t writeCall = emitWrite(e, rt.write);
   const std::size_t exitCall = emitExit(e, rt.exit);
   emitFail(e, rt);
+  const Message got = addMessage(e, blobs, ", got ");
+  emitArityFail(e, rt, got);
   emitIntBinary(e, rt.add, rt, rt.badArith, addOp);
   emitIntBinary(e, rt.sub, rt, rt.badArith, subOp);
   emitIntBinary(e, rt.mul, rt, rt.badArith, mulOp);
