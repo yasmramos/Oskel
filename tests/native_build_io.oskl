@@ -100,3 +100,10 @@ print("class =", std.io.StringReader("class").readAll(),
 print("namespace =", reader.StringReader("namespace").readAll(),
       writer.StringWriter().write("n").toString());
 print("textModule =", std.io.text.splitLines("x\ny"), std.io.text.joinLines(["x", "y"]));
+print("splitOnce =", splitOnce("a=b", "=").head, splitOnce("a=b", "=").tail);
+print("indent =", indent("a\nb", "  "));
+print("dedent =", dedent("  a\n    b"));
+let until = StringReader("a,b");
+print("until =", until.readUntil(","), until.readUntil(","), until.eof());
+let sink = StringWriter();
+print("copy =", copy(StringReader("hi"), sink), sink.toString());

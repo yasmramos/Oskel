@@ -17,6 +17,17 @@ fn stripCR(line: string): string {
   return line;
 }
 
+// Splits `text` at the first `separator`: `{found, head, tail}`. When the
+// separator is absent, `head` is the whole text and `tail` is `""`.
+@MustUse
+fn splitOnce(text: string, separator: string): map {
+  let at = text.indexOf(separator);
+  if (at < 0) {
+    return {found: false, head: text, tail: ""};
+  }
+  return {found: true, head: text[0:at], tail: text[at + len(separator):len(text)]};
+}
+
 // Splits text on `\n`, dropping one trailing `\r` from each line. A trailing
 // newline does not produce an extra empty line, so `joinLines` round-trips
 // text that has no trailing newline.
@@ -40,6 +51,45 @@ fn splitLines(text: string): array {
     out[len(out)] = stripCR(text[start:len(text)]);
   }
   return out;
+}
+
+// Prefixes every non-empty line with `prefix`.
+@MustUse
+fn indent(text: string, prefix: string): string {
+  let lines = splitLines(text);
+  let out = [];
+  for line in lines {
+    out[len(out)] = line == "" ? "" : prefix + line;
+  }
+  return joinLines(out);
+}
+
+// Removes the common leading whitespace of the non-blank lines, keeping the
+// relative indentation. Text with no common indentation is returned unchanged.
+@MustUse
+fn dedent(text: string): string {
+  let lines = splitLines(text);
+  var common = -1;
+  for line in lines {
+    if (line.trim() == "") {
+      continue;
+    }
+    var n = 0;
+    while (n < len(line) && (line[n] == " " || line[n] == "\t")) {
+      n = n + 1;
+    }
+    if (common < 0 || n < common) {
+      common = n;
+    }
+  }
+  if (common <= 0) {
+    return text;
+  }
+  let out = [];
+  for line in lines {
+    out[len(out)] = len(line) >= common ? line[common:len(line)] : "";
+  }
+  return joinLines(out);
 }
 
 // Joins lines with `\n` between them, without a trailing newline.

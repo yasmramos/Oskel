@@ -84,6 +84,22 @@ class StringReader {
     return textlib.stripCR(line);
   }
 
+  // Reads up to `delimiter` (excluded) and consumes it when present. When it is
+  // absent, returns the rest and advances to the end. An empty delimiter
+  // returns `""` without advancing.
+  fn readUntil(delimiter: string): string {
+    if (delimiter == "") {
+      return "";
+    }
+    let at = self.rest().indexOf(delimiter);
+    if (at < 0) {
+      return self.readAll();
+    }
+    let out = self.text[self.pos:self.pos + at];
+    self.pos = self.pos + at + len(delimiter);
+    return out;
+  }
+
   // The rest of the text and advance to the end.
   fn readAll(): string {
     let out = self.rest();

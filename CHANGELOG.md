@@ -36,6 +36,12 @@ may change between minor versions.
   (`feed`/`hasNext`/`next`/`close`) yields `{name, table}` per section block,
   so a large document is read one section at a time.
 
+
+- **`std.io` text helpers.** `splitOnce` (`{found, head, tail}`),
+  `indent`/`dedent` and `copy(reader, writer)`, plus
+  `StringReader.readUntil(delimiter)`; all pure Oskel, so the VM, the AOT
+  binary and WebAssembly agree.
+
 - **Carousel.** `std.ui.Carousel` shows one slide at a time with `<`/`>`
   controls and an `n / total` label. `next()`, `previous()` and `goTo(i)` wrap
   in both directions, `current()`, `count()` and `index` read it, and
