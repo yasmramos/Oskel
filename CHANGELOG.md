@@ -23,6 +23,13 @@ may change between minor versions.
 - **`oskel --docs-json` and `oskelc --docs-json`.** A front-end query that
   parses one module and writes its documentation model as JSON (format version
   1), with no lowering and no binary. `-o` writes it to a file.
+- **Standard library documentation.** Every `std` module carries a module doc,
+  every class a class doc, and the core modules (`math`, `strings`,
+  `collections`, `bytes`, `json`, `datetime`, `regex`, `url`, `net`, `log`,
+  `cli`, `test`, `fs`, `path`, `io`, `mem`, `thread`, `semver`, `uuid`,
+  `rand`, `hash`, `stats`, `toml`, `sql`, `database`, `sqlite`, `http`, `csv`,
+  `ini`, `decimal`, `ffi`, `glob`, `terminal`, `os.process`, `sys`)
+  document each public function, method and field.
 - **`oskeldoc`.** The documentation generator, written in Oskel and run on the
   VM by a small launcher, like `oskelp`. It renders the model to Markdown (the
   default), to a semantic HTML page (`--format html`: `<section>` per kind, the
