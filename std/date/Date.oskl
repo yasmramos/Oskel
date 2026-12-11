@@ -1,0 +1,109 @@
+// `std.date.Date` is a class module: one file, one public class. The
+// PascalCase file name is what makes `import std.date.Date;` bind the class
+// itself instead of the module table (docs/language.md §18.6).
+//
+// A civil calendar day with methods. The value stays interoperable with
+// `std.datetime`: `toMap()` answers the plain struct the free functions take.
+//
+//   let d = Date(2024, 2, 29);
+//   d.addDays(1).iso()   // "2024-03-01"
+import std.datetime as dt;
+
+class Date {
+  year: int;
+  month: int;
+  day: int;
+
+  fn init(year: int, month: int, day: int): void {
+    let checked = dt.date(year, month, day);
+    self.year = checked.year;
+    self.month = checked.month;
+    self.day = checked.day;
+  }
+
+  // The `std.datetime` struct (a map) for this day.
+  fn toMap(): map {
+    return dt.date(self.year, self.month, self.day);
+  }
+
+  fn iso(): string {
+    return dt.iso(self.toMap());
+  }
+
+  fn format(pattern: string): string {
+    return dt.format(self.toMap(), pattern);
+  }
+
+  fn addDays(count: int): Date {
+    let moved = dt.addDays(self.toMap(), count);
+    return Date(moved.year, moved.month, moved.day);
+  }
+
+  fn addMonths(count: int): Date {
+    let moved = dt.addMonths(self.toMap(), count);
+    return Date(moved.year, moved.month, moved.day);
+  }
+
+  fn addYears(count: int): Date {
+    let moved = dt.addYears(self.toMap(), count);
+    return Date(moved.year, moved.month, moved.day);
+  }
+
+  fn weekday(): int {
+    return dt.weekday(self.toMap());
+  }
+
+  fn weekdayName(): string {
+    return dt.weekdayName(self.toMap());
+  }
+
+  fn monthName(): string {
+    return dt.monthName(self.toMap());
+  }
+
+  fn dayOfYear(): int {
+    return dt.dayOfYear(self.toMap());
+  }
+
+  fn isoWeek(): int {
+    return dt.isoWeek(self.toMap());
+  }
+
+  fn isoWeekYear(): int {
+    return dt.isoWeekYear(self.toMap());
+  }
+
+  fn startOfMonth(): Date {
+    let first = dt.startOfMonth(self.toMap());
+    return Date(first.year, first.month, first.day);
+  }
+
+  fn endOfMonth(): Date {
+    let last = dt.endOfMonth(self.toMap());
+    return Date(last.year, last.month, last.day);
+  }
+
+  fn daysUntil(other: Date): int {
+    return dt.daysBetween(self.toMap(), other.toMap());
+  }
+
+  fn compare(other: Date): int {
+    return dt.compare(self.toMap(), other.toMap());
+  }
+
+  fn isBefore(other: Date): bool {
+    return self.compare(other) < 0;
+  }
+
+  fn isAfter(other: Date): bool {
+    return self.compare(other) > 0;
+  }
+
+  fn isSameDay(other: Date): bool {
+    return self.compare(other) == 0;
+  }
+
+  fn equals(other: Date): bool {
+    return self.compare(other) == 0;
+  }
+}
