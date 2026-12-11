@@ -167,7 +167,8 @@ void testDocsJsonCarriesTheModel() {
       "fn add(a: int): int { return a; }\n";
   Parser parser(lex(source), "docs_test.oskl");
   const StmtPtr program = parser.parseProgram();
-  const std::string json = docsJson("docs_test.oskl", *program, parser.declaredInterfaces(), parser.moduleDoc());
+  const std::string json =
+      docsJson("docs_test.oskl", *program, parser.declaredInterfaces(), parser.moduleDoc());
   assert(json.find("\"formatVersion\": 1") != std::string::npos);
   assert(json.find("\"moduleDoc\": \"Module doc.\"") != std::string::npos);
   assert(json.find("\"kind\": \"class\"") != std::string::npos);
@@ -184,7 +185,8 @@ void testDocsJsonEscapesText() {
   const std::string source = "/// A \"quoted\" line.\nfn f() {}\n";
   Parser parser(lex(source), "docs_test.oskl");
   const StmtPtr program = parser.parseProgram();
-  const std::string json = docsJson("docs_test.oskl", *program, parser.declaredInterfaces(), parser.moduleDoc());
+  const std::string json =
+      docsJson("docs_test.oskl", *program, parser.declaredInterfaces(), parser.moduleDoc());
   assert(json.find("A \\\"quoted\\\" line.") != std::string::npos);
 }
 
