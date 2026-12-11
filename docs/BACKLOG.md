@@ -23,7 +23,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 0 | 0 | 17 | 0 |
 | 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 1 | 4 | 7 | 5 |
-| 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 6 | 3 | 9 | 9 |
+| 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 3 | 10 | 8 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 3 | 0 | 9 | 4 |
 | 6 | AOT backend (`src/frontend/native/lower.cpp`, `src/frontend/native/runtime.cpp`) | 0 | 7 | 6 | 1 | 45 | 14 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 11 | 4 |
 | 20 | Tooling and project | 0 | 0 | 9 | 3 | 19 | 12 |
-| | **Total** | **0** | **10** | **43** | **27** | **181** | **80** |
+| | **Total** | **0** | **10** | **42** | **27** | **182** | **79** |
 
 <!-- backlog-dashboard:end -->
 
@@ -97,19 +97,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 17. **[P3]** `compileExpression` (REPL) does not handle an entry that is a
     `let`/`fn`; the statement/expression split relies on the heuristic
     `isStatementStart`.
-
-18. **[P2] Unions have no consumer.** A union (`int | error`, `int | string`)
-    constrains what may be stored, but nothing consumes it: there is no `match`
-    and no flow-sensitive narrowing, so `if (type(x) == "int")` does not make
-    `x` an `int` for the checker and a union member cannot be used where the
-    narrower type is required. `docs/language.md` §4.5 now says so explicitly
-    and points at this item. Closing it means designing a narrowing form (a
-    `match` over the alternatives, or narrowing on `isError`/`type` in an `if`)
-    with the same VM/AOT/WASM parity every other construct has; until then a
-    union stays an assignment-and-documentation aid, which is a deliberate
-    decision, not an oversight. The alternative closure — declaring unions
-    documentation-only in `DEVELOPMENT.md` and removing this item — is equally
-    acceptable and cheaper.
 
 ---
 

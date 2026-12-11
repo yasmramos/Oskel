@@ -1215,6 +1215,169 @@ void testUnionTypes() {
   expectCompileError("fn f(): void | int { return 1; }\n", "void union member");
 }
 
+// PHASE 6.7.4: flow-sensitive narrowing. `if (type(x) == "T")` makes `x` a `T`
+// inside the branch, so a union value can be used where one alternative is
+// required. The narrowing is compile-time metadata only, so it changes no
+// instruction; a branch that cannot fall through keeps the negation in force on
+// the code after the `if`.
+void testUnionNarrowing() {
+  // The then branch narrows to the checked alternative, the else branch to the
+  // complement of the union.
+  expectCompiles(
+      "fn f(v: int | string): int {\n"
+      "  if (type(v) == \"int\") { let n: int = v; return n; }\n"
+      "  return 0;\n"
+      "}\n");
+  expectCompiles(
+      "fn f(v: int | string): int {\n"
+      "  if (type(v) == \"int\") { return 0; } else { let s: string = v; return len(s); }\n"
+      "}\n");
+  // `!=` swaps the branches, and the reversed operand order is the same check.
+  expectCompiles(
+      "fn f(v: int | string): int {\n"
+      "  if (type(v) != \"int\") { return 0; } else { let n: int = v; return n; }\n"
+      "}\n");
+  expectCompiles(
+      "fn f(v: int | string): int {\n"
+      "  if (\"int\" == type(v)) { let n: int = v; return n; }\n"
+      "  return 0;\n"
+      "}\n");
+  // `isError` and `!isError`.
+  expectCompiles(
+      "fn f(v: int | error): int {\n"
+      "  if (isError(v)) { return 0; } else { let n: int = v; return n; }\n"
+      "}\n");
+  expectCompiles(
+      "fn f(v: int | error): int {\n"
+      "  if (!isError(v)) { let n: int = v; return n; }\n"
+      "  return 0;\n"
+      "}\n");
+  // A guard clause keeps the negation after the `if`.
+  expectCompiles(
+      "fn f(v: int | error): int {\n"
+      "  if (isError(v)) { return 0; }\n"
+      "  let n: int = v;\n"
+      "  return n;\n"
+      "}\n");
+  // `&&` narrows both operands, and composes two checks on one variable.
+  expectCompiles(
+      "fn f(v: int | string, w: int | error): int {\n"
+      "  if (type(v) == \"int\" && !isError(w)) { let a: int = v; let b: int = w; return a + b; }\n"
+      "  return 0;\n"
+      "}\n");
+  expectCompiles(
+      "fn f(v: int | string | bool): int {\n"
+      "  if (type(v) != \"int\" && type(v) != \"string\") { let b: bool = v; return 0; }\n"
+      "  return 0;\n"
+      "}\n");
+  // `||` proves both operands false in its else branch, and nothing in its
+  // true one.
+  expectCompiles(
+      "fn f(v: int | string | bool): int {\n"
+      "  if (type(v) == \"int\" || type(v) == \"string\") { return 0; }\n"
+      "  else { let b: bool = v; return 0; }\n"
+      "}\n");
+  expectCompileError(
+      "fn f(v: int | string): int {\n"
+      "  if (type(v) == \"int\" || type(v) == \"string\") { let n: int = v; return n; }\n"
+      "  return 0;\n"
+      "}\n",
+      "a true disjunction proves neither side");
+  // `x != nil` drops the `?`.
+  expectCompiles(
+      "fn f(v: string?): string {\n"
+      "  if (v != nil) { let s: string = v; return s; }\n"
+      "  return \"\";\n"
+      "}\n");
+  // An `any`/unannotated value narrows to the checked alternative too: the
+  // check is a run-time guarantee, so the assumption is sound.
+  expectCompiles(
+      "fn f(v: any): int {\n"
+      "  if (type(v) == \"int\") { let n: int = v; return n; }\n"
+      "  return 0;\n"
+      "}\n");
+  // A global narrows like a local.
+  expectCompiles(
+      "var g: int | string = 1;\n"
+      "if (type(g) == \"int\") { let n: int = g; }\n");
+
+  // Without a check the union still does not fit a single type.
+  expectCompileError("fn f(v: int | string): int { return v; }\n", "no narrowing");
+  // The narrowing does not escape a branch that falls through.
+  expectCompileError(
+      "fn f(v: int | string): int {\n"
+      "  if (type(v) == \"int\") { }\n"
+      "  let n: int = v;\n"
+      "  return n;\n"
+      "}\n",
+      "narrowing does not escape a falling-through branch");
+  // Reassigning the alternative inside the branch clears the narrowing.
+  expectCompileError(
+      "fn f(v: int | string): int {\n"
+      "  if (type(v) == \"int\") { v = \"s\"; let n: int = v; return n; }\n"
+      "  return 0;\n"
+      "}\n",
+      "reassignment clears the narrowing");
+  // A shadowing binding keeps its own type.
+  expectCompileError(
+      "fn f(v: int | string): int {\n"
+      "  if (type(v) == \"int\") { let v = \"s\"; let n: int = v; return n; }\n"
+      "  return 0;\n"
+      "}\n",
+      "a shadowing let is not narrowed");
+  // A member access is not a simple variable and is not narrowed.
+  expectCompileError(
+      "struct S { v: int | string; }\n"
+      "fn f(s: S): int {\n"
+      "  if (type(s.v) == \"int\") { let n: int = s.v; return n; }\n"
+      "  return 0;\n"
+      "}\n",
+      "a member is not narrowed");
+  // A user `type`/`isError` shadows the builtin, so the check proves nothing.
+  expectCompileError(
+      "fn type(x: any): string { return \"int\"; }\n"
+      "fn f(v: int | string): int {\n"
+      "  if (type(v) == \"int\") { let n: int = v; return n; }\n"
+      "  return 0;\n"
+      "}\n",
+      "a shadowed type() does not narrow");
+  expectCompileError(
+      "fn isError(x: any): bool { return false; }\n"
+      "fn f(v: int | error): int {\n"
+      "  if (isError(v)) { return 0; }\n"
+      "  let n: int = v;\n"
+      "  return n;\n"
+      "}\n",
+      "a shadowed isError() does not narrow");
+  // A slot a scope hands back is reused by a later sibling scope; the new
+  // binding must not inherit the old narrowing (the string-to-int error is the
+  // proof: a stale `int` would have accepted it).
+  expectCompileErrorContaining(
+      "fn f(): string {\n"
+      "  { var a: any = 1; a = 2; }\n"
+      "  let b: string = \"s\";\n"
+      "  let n: int = b;\n"
+      "  return b;\n"
+      "}\n",
+      "cannot assign 'string' to 'int'", "a reused slot keeps the new binding's type");
+
+  // Narrowing emits no instruction: the same program with an `any` parameter
+  // (which needs no narrowing) compiles to the same code.
+  Bytecode narrowed = compileSource(
+      "fn f(v: int | string): int {\n"
+      "  if (type(v) == \"int\") { let n: int = v; return n; }\n"
+      "  return 0;\n"
+      "}\n");
+  Bytecode plain = compileSource(
+      "fn f(v: any): int {\n"
+      "  if (type(v) == \"int\") { let n: int = v; return n; }\n"
+      "  return 0;\n"
+      "}\n");
+  assert(narrowed.code.size() == plain.code.size());
+  assert(narrowed.children.size() == plain.children.size());
+  assert(narrowed.children[0]->code.size() == plain.children[0]->code.size());
+}
+
 // Captures stderr so a test can assert on the exact snippet a diagnostic
 // prints. The alignment of the `|` guide lines and the `^` caret is part of the
 // contract: a caret must sit under the character the column points at.
@@ -2475,6 +2638,7 @@ int main() {
   testTypeAnnotationsAreErased();
   testTypeAnnotationsAccepted();
   testUnionTypes();
+  testUnionNarrowing();
   testDiagnosticSnippetAlignment();
   testDiagnosticSnippetLineEndings();
   testDiagnosticSnippetUtf8Caret();

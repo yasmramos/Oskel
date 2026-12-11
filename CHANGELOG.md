@@ -10,6 +10,20 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **Flow-sensitive union narrowing.** A union now has a consumer: the type
+  checker narrows a value in the branch that proves an alternative, so
+  `if (type(x) == "int")` makes `x` an `int` for the checker and `isError(x)`,
+  `!isError(x)` and `x != nil` narrow the same way. The `else` branch gets the
+  union with the checked member removed (`int | string` becomes `string`),
+  `&&`/`||` narrow both operands in the branch that proves them, and a `then`
+  branch that cannot fall through (`return`/`break`/`continue`) keeps its
+  negation in force on the code after the `if`, so the guard-clause idiom works.
+  The narrowing is compile-time metadata, erased like every annotation, so the
+  bytecode is unchanged and the VM, AOT and WASM engines agree by construction.
+  It covers simple variables in the current function; an assignment replaces
+  the narrowed type. `docs/language.md` §4.5 documents the rules,
+  `tests/110_union_narrowing.oskl` is the VM/AOT fixture and
+  `tests/compiler_test.cpp::testUnionNarrowing` pins the checker.
 - **`oskelp` annotation processors.** A package declares
   `[annotations] processors = [...]` (and optionally `output`, default
   `src/generated`) in `oskel.toml`; before every command that compiles
