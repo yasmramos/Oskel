@@ -1,6 +1,8 @@
-// Phase 0 spike: an Oskel program calling the front end through the C ABI.
-// It is not the language server yet; it proves that Oskel can reach the
-// lexer/parser/checker/formatter without a C++ type crossing the boundary.
+/**
+ * Phase 0 spike: an Oskel program calling the front end through the C ABI.
+ * It is not the language server yet; it proves that Oskel can reach the
+ * lexer/parser/checker/formatter without a C++ type crossing the boundary.
+ */
 
 extern "C" {
   fn oskel_frontend_check(source: cstring, name: cstring, argv0: cstring): ptr;
@@ -9,6 +11,7 @@ extern "C" {
   fn oskel_frontend_result_free(result: ptr): void;
 }
 
+/** Calls the front-end C ABI and prints the answers. */
 fn main(): void {
   let checked = oskel_frontend_check(
   "fn main(): void {\n  let x: int = 1;\n}\n", "spike.oskl", "oskel");

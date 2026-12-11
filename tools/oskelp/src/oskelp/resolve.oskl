@@ -1,6 +1,8 @@
-// The dependency graph. A path dependency is loaded where it lives; a registry
-// dependency is picked from `$OSKEL_REGISTRY/<name>/<version>/`, preferring the
-// version `oskel.lock` pinned while it still satisfies the manifest.
+/**
+ * The dependency graph. A path dependency is loaded where it lives; a registry
+ * dependency is picked from `$OSKEL_REGISTRY/<name>/<version>/`, preferring the
+ * version `oskel.lock` pinned while it still satisfies the manifest.
+ */
 
 import std.fs;
 import std.fs.dir as dirs;
@@ -11,6 +13,7 @@ import std.semver as semver;
 import oskelp.manifest as manifest;
 import oskelp.registry as registry;
 
+/** Returns the registry root directory. */
 fn registryRoot(): string {
   let root = process.env("OSKEL_REGISTRY");
   if (root == "") {
@@ -136,6 +139,7 @@ fn _visit(package: map, source: string, state: map): map {
 // and a resolved member is flagged so it stays out of `oskel.lock` and
 // `.oskel/deps`. `overrides` replaces a member's manifest while `add`/`remove`
 // resolve an edit that is not on disk yet.
+/** Resolves the dependency graph of `root`. */
 fn resolveGraph(root: map, pins: map, forced: map, memberNames: array, overrides: map): map {
   let state = {
     packages: {},

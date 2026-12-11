@@ -1,9 +1,11 @@
-// `oskel-lsp` implemented in Oskel.
-//
-// The server owns the JSON-RPC framing, the document store, the capabilities,
-// diagnostics and formatting. The compiler and the symbol index stay in C++
-// behind the `oskel_frontend_c` ABI, so this file is the protocol layer that
-// can move first while the front end is replaced component by component.
+/**
+ * `oskel-lsp` implemented in Oskel.
+ *
+ * The server owns the JSON-RPC framing, the document store, the capabilities,
+ * diagnostics and formatting. The compiler and the symbol index stay in C++
+ * behind the `oskel_frontend_c` ABI, so this file is the protocol layer that
+ * can move first while the front end is replaced component by component.
+ */
 
 import std.bytes as bytes;
 import std.json as json;
@@ -835,6 +837,7 @@ fn _usage(): string {
   "  --version  print the version and stop\n";
 }
 
+/** Runs the language server on standard input and output. */
 fn main(): void {
   let argv = args();
   var index = 0;
