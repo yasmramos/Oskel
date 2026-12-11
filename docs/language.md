@@ -3425,10 +3425,26 @@ Host builtins:
 | Function | Description |
 | --- | --- |
 | `abs(n)` | Absolute value. |
-| `min(a, ...)` | Minimum of at least one argument. |
-| `max(a, ...)` | Maximum of at least one argument. |
+| `min(a, ...)` / `max(a, ...)` | Minimum / maximum of at least one argument. |
 | `clamp(n, minimum, maximum)` | Limits `n` to the interval. |
-| `PI`, `E` | Constants. |
+| `sign(n)` | `-1`, `0` or `1`. |
+| `log2(n)` / `log10(n)` | Base-2 / base-10 logarithm (a `log` ratio; a non-positive value is the same error as `log`). |
+| `hypot(x, y)` | `sqrt(x*x + y*y)`. |
+| `lerp(a, b, t)` | `a + (b - a) * t`. |
+| `approxEqual(a, b, epsilon)` | `abs(a - b) <= epsilon`. |
+| `isNaN(n)` / `isFinite(n)` / `isInfinite(n)` | The three IEEE predicates. |
+| `roundTo(n, digits)` | `n` rounded to `digits` decimal places; a negative count is an error. |
+| `gcd(a, b)` / `lcm(a, b)` | Integer greatest common divisor / least common multiple (non-negative). |
+| `toRadians(deg)` / `toDegrees(rad)` | Angle conversion. |
+| `PI`, `E`, `TAU` | Constants. |
+| `DEGREES_TO_RADIANS`, `RADIANS_TO_DEGREES` | Conversion factors. |
+| `LN2`, `LN10` | Natural logarithms of 2 and 10. |
+| `INFINITY`, `NAN` | IEEE values. |
+
+`log2` and `log10` are `log` ratios (`log(x) / LN2`, `log(x) / LN10`), so
+they add no host symbol and work on every backend; `INFINITY` and `NAN` are
+module-level values because a `const` initializer must be a literal
+(`double("inf")`/`double("nan")` are the only spellings the language has).
 
 `floor`, `ceil` and `round` return the same `int` if they receive an `int`, and a `double` for a `float` or `double` argument (like Java's `Math.floor`, which takes and returns `double`).
 
