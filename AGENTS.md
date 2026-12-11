@@ -801,6 +801,16 @@ what is not true rather than reporting it as a caveat:
   Measured effect: `fib` 48.7 -> 27.8 ms, a 20M-iteration loop 350 -> 137 ms.
   The remaining gap is the call itself (`oskel_call` plus the argument window
   copy and the arity check in the callee), ~10 ns against ~1.5 ns for C.
+  A frame stores the closure it was entered with in the `self` slot only when
+  a proto can read it back: `GETUPVAL`/`SETUPVAL` walk the captured cells
+  through it and a `CLOSURE` can re-export an upvalue the frame has, and
+  neither exists without an upvalue table (`frame.writesSelf`). The slot stays
+  reserved, because the frame shape is fixed, but the store is gone -- 22 772
+  of them over the 218 AOT fixtures, 62 080 bytes of `.text`. Do not reuse
+  `frame.hasSelf` for this: that flag means "this is a function proto, not the
+  root chunk", and it decides which epilogue a `RETURN` emits and whether a
+  `HALT` is rejected, so clearing it for a proto with no upvalues makes the
+  frame run the root epilogue and mis-compiles the body.
   A function's epilogue ends in `leave` (`c9`), not `mov rsp, rbp; pop rbp`:
   one byte instead of four and one instruction instead of two, on every
   `RETURN` of every proto. Over the 218 AOT fixtures that is 234 354
