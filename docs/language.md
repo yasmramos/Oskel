@@ -145,6 +145,7 @@ The language surface this reference documents is implemented on the development 
    - [12.37 Glob patterns](#1237-glob-patterns)
    - [12.38 SQL text](#1238-sql-text)
    - [12.39 Database API](#1239-database-api)
+   - [12.40 Compression](#1240-compression)
 13. [Errors and diagnostics](#13-errors-and-diagnostics)
    - [13.1 Recovering from an error: `pcall`](#131-recovering-from-an-error-pcall)
    - [13.2 Errors as values](#132-errors-as-values)
@@ -6157,6 +6158,37 @@ See [Database](database.md) for the full reference, the SQLite mapping and the
 driver-writing guide.
 
 ---
+
+### 12.40 Compression
+
+`std.compress` reads and writes the DEFLATE formats: `inflate` is the raw
+RFC 1951 payload, `zlibDecode`/`gzipDecode` add the RFC 1950 / RFC 1952
+framing and verify the checksum, and `zlibEncode`/`gzipEncode` write a stream
+of stored (uncompressed) blocks — valid and deterministic, with no match
+finder. `adler32` is the zlib checksum; the gzip CRC-32 is `std.hash.crc32`.
+
+| Function | Description |
+| --- | --- |
+| `inflate(bytes)` | The raw DEFLATE payload (stored, fixed- and dynamic-Huffman blocks). |
+| `zlibDecode(bytes)` / `gzipDecode(bytes)` | The payload, with the Adler-32 / CRC-32 and size trailers verified. |
+| `zlibEncode(bytes)` / `gzipEncode(bytes)` | A valid stream of stored blocks. |
+| `isZlib(bytes)` / `isGzip(bytes)` | Whether the data starts with that framing. |
+| `adler32(bytes)` | The Adler-32 checksum. |
+
+```oskl
+import std.compress.*;
+
+let text = std.bytes.fromString("hello");
+let packed = gzipEncode(text);
+print(std.bytes.toString(gzipDecode(packed))); // "hello"
+```
+
+`std.http.client` decodes a `Content-Encoding: gzip` (or `x-gzip`/`deflate`)
+reply before it hands the `Response` back, chunked or not: the body is the
+text, the field becomes `identity` and `Content-Length` is rewritten. A
+compressed reply that also used `Transfer-Encoding: chunked` loses its
+trailers, which the text path of `std.http.message` keeps for an uncompressed
+one.
 
 ## 13. Errors and diagnostics
 

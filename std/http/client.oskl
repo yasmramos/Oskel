@@ -27,6 +27,8 @@
 // `get` block until the peer answers, so they need a server in another thread
 // or process.
 
+import std.bytes as _bytes;
+import std.compress as _compress;
 import std.internal.net as _net;
 import std.http.message as _message;
 import std.http.Request;
@@ -73,6 +75,92 @@ fn receive(fd: int, limit: int): string {
   return _net.recvUntilClose(fd, limit, "std.http.client.receive");
 }
 
+// The reply as raw bytes, which `readResponse` needs to look at a compressed
+// body before it becomes text.
+fn receiveBytes(fd: int, limit: int): array {
+  return _net.recvUntilCloseBytes(fd, limit, "std.http.client.receive");
+}
+
+// The index of the `\r\n\r\n` that ends the header block, or -1.
+fn _headerEnd(raw: array): int {
+  var i = 0;
+  while (i + 3 < len(raw)) {
+    if (raw[i] == 13 && raw[i + 1] == 10 && raw[i + 2] == 13 && raw[i + 3] == 10) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+fn _hexValue(c: string): int {
+  let code = ord(c);
+  if (code >= 48 && code <= 57) {
+    return code - 48;
+  }
+  if (code >= 65 && code <= 70) {
+    return code - 55;
+  }
+  if (code >= 97 && code <= 102) {
+    return code - 87;
+  }
+  return -1;
+}
+
+// The payload of a chunked body, read as bytes: the sizes are hexadecimal byte
+// counts and the trailers are ignored. Only used when the body is also
+// compressed, because `std.http.message` decodes a chunked body as text.
+fn _dechunk(raw: array, who: string): array {
+  let out = [];
+  var pos = 0;
+  while (pos < len(raw)) {
+    var end = pos;
+    while (end + 1 < len(raw) && !(raw[end] == 13 && raw[end + 1] == 10)) {
+      end = end + 1;
+    }
+    if (end + 1 >= len(raw)) {
+      panic(who + ": truncated chunk size");
+    }
+    let line = _bytes.toString(raw[pos:end]);
+    var size = 0;
+    var digits = 0;
+    var i = 0;
+    while (i < len(line)) {
+      let c = line[i];
+      if (c == ";" || c == " " || c == "\t") {
+        break;
+      }
+      let value = _hexValue(c);
+      if (value < 0) {
+        panic(who + ": invalid chunk size '" + line + "'");
+      }
+      size = size * 16 + value;
+      digits = digits + 1;
+      i = i + 1;
+    }
+    if (digits == 0) {
+      panic(who + ": invalid chunk size '" + line + "'");
+    }
+    pos = end + 2;
+    if (size == 0) {
+      return out;
+    }
+    if (pos + size > len(raw)) {
+      panic(who + ": truncated chunk");
+    }
+    var j = 0;
+    while (j < size) {
+      out.push(raw[pos + j]);
+      j = j + 1;
+    }
+    pos = pos + size;
+    if (pos + 1 < len(raw) && raw[pos] == 13 && raw[pos + 1] == 10) {
+      pos = pos + 2;
+    }
+  }
+  return out;
+}
+
 // Half-close and release the descriptor.
 fn close(fd: int): int {
   return _net.closeSocket(fd);
@@ -81,8 +169,74 @@ fn close(fd: int): int {
 // Read and parse one reply, as `{ok, value, error}`. A reply that is not a
 // well-formed message is an error value, so a caller can report it without the
 // process dying. A chunked body is decoded by the parser.
+// The value of a header field in a head block, or nil. The lookup is
+// case-insensitive and the head is the text before the body.
+fn _fieldValue(head: string, name: string): string? {
+  for line in head.split("\r\n") {
+    let colon = line.indexOf(":");
+    if (colon > 0 && line[0:colon].trim().lower() == name) {
+      return line[colon + 1:len(line)].trim();
+    }
+  }
+  return nil;
+}
+
+// The head without the framing fields a decoded body no longer has.
+fn _rewriteHead(head: string): string {
+  let lines = [];
+  for line in head.split("\r\n") {
+    if (line == "") {
+      continue;
+    }
+    let colon = line.indexOf(":");
+    if (colon > 0) {
+      let field = line[0:colon].trim().lower();
+      if (field == "transfer-encoding" || field == "content-encoding" ||
+          field == "content-length") {
+        continue;
+      }
+    }
+    lines.push(line);
+  }
+  return lines.join("\r\n") + "\r\n\r\n";
+}
+
+// Read and parse the reply. A `Content-Encoding: gzip` (or `x-gzip`/`deflate`)
+// body is decoded here, chunked or not, and the field becomes `identity`; a
+// plain body follows the text path of `std.http.message` (which keeps the
+// trailers of a chunked message).
 fn readResponse(fd: int, limit: int): map {
-  return _message.tryParseResponse(receive(fd, limit));
+  let raw = receiveBytes(fd, limit);
+  let split = _headerEnd(raw);
+  if (split < 0) {
+    return _message.tryParseResponse(_bytes.toString(raw));
+  }
+  let head = _bytes.toString(raw[0:split + 4]);
+  let coding = _fieldValue(head, "content-encoding");
+  var name = "";
+  if (coding != nil) {
+    name = str(coding).trim().lower();
+  }
+  if (name != "gzip" && name != "x-gzip" && name != "deflate") {
+    return _message.tryParseResponse(head + _bytes.toString(raw[split + 4:len(raw)]));
+  }
+  var body = raw[split + 4:len(raw)];
+  let transfer = _fieldValue(head, "transfer-encoding");
+  if (transfer != nil && str(transfer).trim().lower().contains("chunked")) {
+    body = _dechunk(body, "std.http.client.receive");
+  }
+  if (name == "deflate") {
+    body = _compress.zlibDecode(body);
+  } else {
+    body = _compress.gzipDecode(body);
+  }
+  let text = _bytes.toString(body);
+  let result = _message.tryParseResponse(_rewriteHead(head) + text);
+  if (result.ok) {
+    result.value.setHeader("Content-Encoding", "identity");
+    result.value.setHeader("Content-Length", str(_bytes.byteLength(text)));
+  }
+  return result;
 }
 
 // The whole exchange: connect, send, read, parse, close. `Host` is added from
