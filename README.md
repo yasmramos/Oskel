@@ -201,6 +201,11 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
 
 Version **0.7.0**. The language is functional and covered by a test suite, but it is not yet considered stable or complete. See the [limitations](#limitations-and-roadmap) section and the [changelog](CHANGELOG.md) for what each release contains.
 
+If you are here to change the engine rather than use it, start with
+[docs/architecture.md](docs/architecture.md): the value model, the runtime
+contract, the module ABI and the portability strategy in one place, plus a map
+of which file owns which decision.
+
 ## Requirements
 
 - A C++17 compiler: `g++`, `clang++` or MSVC.

@@ -27,7 +27,7 @@ fn label(value: int | string | error): string {
       out = "few";
     }
     case int: {
-      let n: int = value;  // the pattern narrowed the union to int
+      let n: int = value; // the pattern narrowed the union to int
       out = "int:" + str(n);
     }
     case string if len(value) > 3: {
@@ -38,7 +38,7 @@ fn label(value: int | string | error): string {
       out = "short:" + value;
     }
     case error(e): {
-      let message: string = e.message;  // ... and the binding is an error
+      let message: string = e.message; // ... and the binding is an error
       out = "error:" + message;
     }
   }

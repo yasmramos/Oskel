@@ -13,9 +13,11 @@
 
 struct Expr;
 struct Stmt;
+struct Pattern;
 
 using ExprPtr = std::shared_ptr<Expr>;
 using StmtPtr = std::shared_ptr<Stmt>;
+using PatternPtr = std::shared_ptr<Pattern>;
 
 // ------------------------------------------------------------- type annotations
 
@@ -430,10 +432,34 @@ struct LambdaExpr {
   bool isAsync = false;
 };
 
-using ExprNode = std::variant<LiteralExpr, InterpExpr, VariableExpr, ArrayExpr, MapExpr,
-                              StructLitExpr, UnaryExpr, BinaryExpr, AssignExpr, TernaryExpr,
-                              CallExpr, IndexExpr, SliceExpr, MemberExpr, NonNullExpr, AwaitExpr,
-                              SpawnExpr, YieldExpr, RangeExpr, TryExpr, CatchExpr, LambdaExpr>;
+// One `case` of a `match`: one or more patterns (an or-pattern, like a
+// `switch` label list), an optional guard and the body to run. A `match`
+// statement gives each arm a `{ ... }` block (`body`); a `match` used as a
+// value gives it an expression (`value`), and exactly one of the two is set.
+struct MatchArm {
+  std::vector<PatternPtr> patterns;
+  ExprPtr guard;  // may be null
+  StmtPtr body;   // BlockStmt, statement form
+  ExprPtr value;  // expression form
+};
+
+// The same construct where a value is expected (`return match (...) { ... }`,
+// `let x = match (...) { ... }`, an argument). Each arm answers an expression
+// instead of running a block, and the first arm whose pattern matches (and
+// whose guard is true) produces the value of the whole `match`. It is an
+// expression, so the exhaustiveness rule still applies: the compiler has to
+// prove that some arm always answers.
+struct MatchExpr {
+  ExprPtr subject;
+  std::vector<MatchArm> arms;
+  ExprPtr defaultValue;  // may be null
+};
+
+using ExprNode =
+    std::variant<LiteralExpr, InterpExpr, VariableExpr, ArrayExpr, MapExpr, StructLitExpr,
+                 UnaryExpr, BinaryExpr, AssignExpr, TernaryExpr, CallExpr, IndexExpr, SliceExpr,
+                 MemberExpr, NonNullExpr, AwaitExpr, SpawnExpr, YieldExpr, RangeExpr, TryExpr,
+                 CatchExpr, LambdaExpr, MatchExpr>;
 
 struct Expr {
   // Position convention: every Expr/Stmt carries the line/col of the token
@@ -852,8 +878,6 @@ struct SwitchStmt {
 // A `match` pattern (PHASE 6.10.1). A pattern is a compile-time description of
 // one test plus the names it binds; it adds no opcode and no runtime type, so
 // the VM, the AOT backend and WebAssembly agree by construction.
-struct Pattern;
-using PatternPtr = std::shared_ptr<Pattern>;
 
 // `1`, `-2`, `"a"`, `true`, `nil`, `Color.RED`, `LIMIT`: a fixed value,
 // compared with `EQ`.
@@ -911,14 +935,6 @@ struct Pattern {
   PatternNode node;
   int line = 0;
   int col = 0;
-};
-
-// One `case` of a `match`: one or more patterns (an or-pattern, like a
-// `switch` label list), an optional guard and the block to run.
-struct MatchArm {
-  std::vector<PatternPtr> patterns;
-  ExprPtr guard;  // may be null
-  StmtPtr body;   // BlockStmt
 };
 
 // `match (subject) { case PATTERN: { ... } default: { ... } }` (PHASE 6.10.1).
@@ -1042,6 +1058,16 @@ inline void collectNodeChildren(Node& node, std::vector<ExprPtr>& exprs,
     pushChild(exprs, node.condition);
     pushChild(exprs, node.thenExpr);
     pushChild(exprs, node.elseExpr);
+  } else if constexpr (std::is_same_v<T, MatchExpr>) {
+    pushChild(exprs, node.subject);
+    for (MatchArm& arm : node.arms) {
+      for (PatternPtr& pattern : arm.patterns) {
+        if (pattern) collectPatternChildren(*pattern, exprs);
+      }
+      pushChild(exprs, arm.guard);
+      pushChild(exprs, arm.value);
+    }
+    pushChild(exprs, node.defaultValue);
   } else if constexpr (std::is_same_v<T, CallExpr>) {
     pushChild(exprs, node.callee);
     for (ExprPtr& arg : node.args) pushChild(exprs, arg);

@@ -29,7 +29,7 @@
 //
 // PHASE 6 adds functions, collections and iteration. PHASE 6f retires the
 // temporary `PRINT` opcode (every `print` arity compiles to `CALL` to the
-// builtin), leaving 39 opcodes. 40 is a hard ceiling; the retirement ladder
+// builtin), leaving 41 opcodes. 50 is the hard ceiling; the retirement ladder
 // for a new opcode is in DEVELOPMENT.md §3.3.
 
 enum class OpCode : std::uint8_t {

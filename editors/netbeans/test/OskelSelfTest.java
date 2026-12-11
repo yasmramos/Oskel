@@ -14,7 +14,8 @@ import java.util.List;
  * this drives ({@code OskelCompiler}, {@code OskelLanguageServer},
  * {@code OskelDiagnostics}, {@code OskelPairing}, {@code OskelIndentation},
  * {@code OskelComments}, {@code OskelFolding}, {@code OskelFormatter} and
- * {@code OskelRunner}) import nothing from NetBeans on purpose, so plain {@code javac} and
+ * {@code OskelRunner}) import nothing from NetBeans on purpose, so plain
+ * {@code javac} and
  * {@code java} exercise them; {@code tests/check_netbeans_module.cmake}
  * compiles this file against the real compiler and runs it.
  *

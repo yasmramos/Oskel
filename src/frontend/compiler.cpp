@@ -251,8 +251,18 @@ bool exprContainsAsync(const Expr& expr) {
                  (node.fallback && exprContainsAsync(*node.fallback));
         } else if constexpr (std::is_same_v<T, LambdaExpr>) {
           return node.isAsync || (node.body && stmtContainsAsync(*node.body));
-        } else {
+        } else if constexpr (std::is_same_v<T, MatchExpr>) {
+          if (node.subject && exprContainsAsync(*node.subject)) return true;
+          for (const MatchArm& arm : node.arms) {
+            if (arm.guard && exprContainsAsync(*arm.guard)) return true;
+            if (arm.value && exprContainsAsync(*arm.value)) return true;
+          }
+          return node.defaultValue && exprContainsAsync(*node.defaultValue);
+        } else if constexpr (std::is_same_v<T, LiteralExpr> || std::is_same_v<T, VariableExpr>) {
           return false;
+        } else {
+          static_assert(astDependentFalse<T>,
+                        "exprContainsAsync: add the new expression node here");
         }
       },
       expr.node);
@@ -318,8 +328,13 @@ bool stmtContainsAsync(const Stmt& stmt) {
             if (decl.body && stmtContainsAsync(*decl.body)) return true;
           }
           return false;
-        } else {
+        } else if constexpr (std::is_same_v<T, StructDeclStmt> || std::is_same_v<T, EnumDeclStmt> ||
+                             std::is_same_v<T, AnnotationDeclStmt> ||
+                             std::is_same_v<T, BreakStmt> || std::is_same_v<T, ContinueStmt> ||
+                             std::is_same_v<T, ImportStmt>) {
           return false;
+        } else {
+          static_assert(astDependentFalse<T>, "stmtContainsAsync: add the new statement node here");
         }
       },
       stmt.node);
@@ -396,8 +411,20 @@ bool exprContainsSuspension(const Expr& expr) {
         } else if constexpr (std::is_same_v<T, CatchExpr>) {
           return (node.operand && exprContainsSuspension(*node.operand)) ||
                  (node.fallback && exprContainsSuspension(*node.fallback));
-        } else {
+        } else if constexpr (std::is_same_v<T, MatchExpr>) {
+          if (node.subject && exprContainsSuspension(*node.subject)) return true;
+          for (const MatchArm& arm : node.arms) {
+            if (arm.guard && exprContainsSuspension(*arm.guard)) return true;
+            if (arm.value && exprContainsSuspension(*arm.value)) return true;
+          }
+          return node.defaultValue && exprContainsSuspension(*node.defaultValue);
+        } else if constexpr (std::is_same_v<T, LiteralExpr> || std::is_same_v<T, VariableExpr> ||
+                             std::is_same_v<T, LambdaExpr>) {
+          // A lambda body is its own step, so its `await` is not this one's.
           return false;
+        } else {
+          static_assert(astDependentFalse<T>,
+                        "exprContainsSuspension: add the new expression node here");
         }
       },
       expr.node);
@@ -454,8 +481,17 @@ bool stmtContainsSuspension(const Stmt& stmt) {
           return node.defaultBody && stmtContainsSuspension(*node.defaultBody);
         } else if constexpr (std::is_same_v<T, DeferStmt>) {
           return node.body && stmtContainsSuspension(*node.body);
-        } else {
+        } else if constexpr (std::is_same_v<T, FnDeclStmt>) {
+          // A nested function is its own step; its body does not suspend this one.
           return false;
+        } else if constexpr (std::is_same_v<T, StructDeclStmt> || std::is_same_v<T, EnumDeclStmt> ||
+                             std::is_same_v<T, AnnotationDeclStmt> ||
+                             std::is_same_v<T, BreakStmt> || std::is_same_v<T, ContinueStmt> ||
+                             std::is_same_v<T, ImportStmt> || std::is_same_v<T, ExternBlockStmt>) {
+          return false;
+        } else {
+          static_assert(astDependentFalse<T>,
+                        "stmtContainsSuspension: add the new statement node here");
         }
       },
       stmt.node);
@@ -6340,7 +6376,8 @@ TypeRef Compiler::patternNarrowType(const Pattern& pattern) const {
   return TypeRef{};
 }
 
-void Compiler::checkMatchExhaustive(const MatchStmt& s, const TypeRef& subjectType) {
+void Compiler::checkMatchExhaustive(const Expr& subject, const std::vector<MatchArm>& arms,
+                                    bool hasDefault, const TypeRef& subjectType) {
   // A catch-all without a guard makes the match exhaustive whatever the subject
   // is; a guarded one can fall through, so it proves nothing.
   bool catchAll = false;
@@ -6350,7 +6387,7 @@ void Compiler::checkMatchExhaustive(const MatchStmt& s, const TypeRef& subjectTy
   bool coveredTrue = false;
   bool coveredFalse = false;
 
-  for (const MatchArm& arm : s.arms) {
+  for (const MatchArm& arm : arms) {
     const bool guarded = arm.guard != nullptr;
     for (const PatternPtr& pattern : arm.patterns) {
       if (!pattern) continue;
@@ -6389,10 +6426,10 @@ void Compiler::checkMatchExhaustive(const MatchStmt& s, const TypeRef& subjectTy
           pattern->node);
     }
   }
-  if (catchAll || s.defaultBody) return;
+  if (catchAll || hasDefault) return;
 
-  const int line = s.subject->line;
-  const int col = s.subject->col;
+  const int line = subject.line;
+  const int col = subject.col;
   const std::string subjectName = subjectType.isPresent() ? subjectType.name : std::string();
 
   auto missingMessage = [&](const std::vector<std::string>& missing) {
@@ -6456,15 +6493,12 @@ void Compiler::checkMatchExhaustive(const MatchStmt& s, const TypeRef& subjectTy
        line, col);
 }
 
-void Compiler::compileMatch(const MatchStmt& s) {
-  const TypeRef subjectType = inferExprType(*s.subject);
-  checkMatchExhaustive(s, subjectType);
-
+void Compiler::checkMatchArms(const std::vector<MatchArm>& arms) {
   // An or-pattern cannot bind: the arm body would see a name only one of the
   // alternatives produced. A catch-all makes every later pattern and arm
   // unreachable unless a guard can still fail.
-  for (size_t i = 0; i < s.arms.size(); ++i) {
-    const MatchArm& arm = s.arms[i];
+  for (size_t i = 0; i < arms.size(); ++i) {
+    const MatchArm& arm = arms[i];
     for (size_t k = 0; k < arm.patterns.size(); ++k) {
       const PatternPtr& pattern = arm.patterns[k];
       if (!pattern) continue;
@@ -6473,12 +6507,18 @@ void Compiler::compileMatch(const MatchStmt& s) {
              pattern->line, pattern->col);
       }
       if (patternIsCatchAll(*pattern) && arm.guard == nullptr &&
-          (k + 1 < arm.patterns.size() || i + 1 < s.arms.size())) {
+          (k + 1 < arm.patterns.size() || i + 1 < arms.size())) {
         fail("unreachable pattern after a catch-all; a 'let'/'_' pattern must be the last one",
              pattern->line, pattern->col);
       }
     }
   }
+}
+
+void Compiler::compileMatch(const MatchStmt& s) {
+  const TypeRef subjectType = inferExprType(*s.subject);
+  checkMatchArms(s.arms);
+  checkMatchExhaustive(*s.subject, s.arms, s.defaultBody != nullptr, subjectType);
 
   const int subject = compileExpr(*s.subject);
   const int base = nextReg_;
@@ -6561,6 +6601,101 @@ void Compiler::compileMatch(const MatchStmt& s) {
   }
   for (int jump : endJumps) patchJump(jump, end);
   freeReg();  // the subject
+}
+
+int Compiler::compileMatchExpr(const MatchExpr& s) {
+  const TypeRef subjectType = inferExprType(*s.subject);
+  checkMatchArms(s.arms);
+  checkMatchExhaustive(*s.subject, s.arms, s.defaultValue != nullptr, subjectType);
+
+  const int subject = compileExpr(*s.subject);
+  // A value the static check could not prove (a subject whose runtime type is
+  // outside the one it was declared with) answers nil instead of whatever the
+  // last failed test left in the slot.
+  const int result = allocReg();
+  emit(OpCode::LOADK, result, addConstant(Value()));
+  const int base = nextReg_;
+  const NarrowingState saved = narrowing_;
+
+  const size_t armCount = s.arms.size();
+  std::vector<int> testStart(armCount, 0);
+  std::vector<int> bodyStart(armCount, 0);
+  std::vector<std::vector<int>> matchJumps(armCount);
+  std::vector<std::vector<int>> guardJumps(armCount);
+  std::vector<int> noMatch(armCount, -1);
+  std::vector<int> endJumps;
+
+  for (size_t i = 0; i < armCount; ++i) {
+    const MatchArm& arm = s.arms[i];
+    testStart[i] = currentOffset();
+    std::vector<PatternBinding> bindings;
+    std::vector<int> pendingFails;
+    for (const PatternPtr& pattern : arm.patterns) {
+      const int patternStart = currentOffset();
+      for (int jump : pendingFails) patchJump(jump, patternStart);
+      pendingFails.clear();
+      emitPatternTest(*pattern, subject, subjectType, bindings, pendingFails);
+      matchJumps[i].push_back(emitJump(OpCode::JMP));
+    }
+    const int fallThrough = currentOffset();
+    for (int jump : pendingFails) patchJump(jump, fallThrough);
+    noMatch[i] = emitJump(OpCode::JMP);
+
+    bodyStart[i] = currentOffset();
+    for (int jump : matchJumps[i]) patchJump(jump, bodyStart[i]);
+
+    narrowing_ = saved;
+    if (arm.patterns.size() == 1) {
+      const TypeRef narrowed = patternNarrowType(*arm.patterns.front());
+      if (narrowed.isPresent()) narrowTo(narrowing_, *s.subject, narrowed);
+    }
+    pushScope();
+    for (const PatternBinding& binding : bindings) {
+      const int slot = declareLocal(binding.name, true, binding.type);
+      if (boxLocals_) {
+        int box = emitBoxNew(binding.reg, binding.line, binding.col);
+        emit(OpCode::DECLLOCAL, box, slot);
+        freeReg();
+      } else {
+        emit(OpCode::DECLLOCAL, binding.reg, slot);
+      }
+    }
+    if (nextReg_ > base) freeReg(nextReg_ - base);
+    if (arm.guard) {
+      int guard = compileExpr(*arm.guard);
+      guardJumps[i].push_back(emitJump(OpCode::JMP_IF_FALSE, guard));
+      freeReg();
+    }
+    const int value = compileExpr(*arm.value);
+    emit(OpCode::MOVE, result, value);
+    freeReg();  // the arm's value
+    endJumps.push_back(emitJump(OpCode::JMP));
+    popScope();
+    if (nextReg_ > base) freeReg(nextReg_ - base);
+  }
+
+  narrowing_ = saved;
+  const int defaultStart = currentOffset();
+  if (s.defaultValue) {
+    const int value = compileExpr(*s.defaultValue);
+    emit(OpCode::MOVE, result, value);
+    freeReg();
+  }
+  const int end = currentOffset();
+
+  for (size_t i = 0; i < armCount; ++i) {
+    const int target = (i + 1 < armCount) ? testStart[i + 1] : defaultStart;
+    patchJump(noMatch[i], target);
+    for (int jump : guardJumps[i]) patchJump(jump, target);
+  }
+  for (int jump : endJumps) patchJump(jump, end);
+
+  // Answer the value in the subject's slot, the lowest register of the two, so
+  // the caller frees it like any other expression (`compileTernary` does the
+  // same with its condition).
+  emit(OpCode::MOVE, subject, result);
+  freeReg();  // the result slot
+  return subject;
 }
 
 size_t Compiler::loopTarget(const std::string& label) const {
@@ -7740,6 +7875,7 @@ int Compiler::compileExpr(const Expr& expr) {
             return compileLambda(lambda, expr.line, expr.col);
           },
           [&](const TernaryExpr& ternary) -> int { return compileTernary(ternary); },
+          [&](const MatchExpr& match) -> int { return compileMatchExpr(match); },
           [&](const IndexExpr& index) -> int {
             checkFutureAccess(*index.object, expr.line, expr.col);
             int object = compileExpr(*index.object);

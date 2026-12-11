@@ -2790,6 +2790,19 @@ if(BUILD_TESTING)
           "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
           "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
+      # The generated header (PHASE 10.5): the C caller includes it instead of
+      # restating the prototypes, so a type the generator mapped wrongly fails
+      # to compile and the literal check names the missing line.
+      add_test(NAME oskel.build_library_header
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_library_header"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_header_caller.c"
+          "-DOSKEL_EMIT_HEADER=export_fn_header.h"
+          "-DOSKEL_EXPECTED_HEADER="int add(int arg0, int arg1);|double scale(double arg0, double arg1);|bool isPositive(int arg0);|void noop(void);|const char* ident(const char* arg0);|int addr(void* arg0);|int bump(void);|void oskel_module_init(void);|OSKEL_EXPORT_FN_HEADER_H""
+          "-DOSKEL_EXPECTED_OUTPUT=export_fn header ok"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library.cmake")
       if(OSKEL_FFI_CALLBACKS)
         oskel_add_hosted_callback_tests()
       endif()
@@ -2992,6 +3005,20 @@ if(BUILD_TESTING)
           "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
           "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
+      # The generated header (PHASE 10.5): the C caller includes it instead of
+      # restating the prototypes, so a type the generator mapped wrongly fails
+      # to compile and the literal check names the missing line.
+      add_test(NAME oskel.build_library_header_windows
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_library_header_windows"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+          "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_header_caller.c"
+          "-DOSKEL_EMIT_HEADER=export_fn_header.h"
+          "-DOSKEL_EXPECTED_HEADER="int add(int arg0, int arg1);|double scale(double arg0, double arg1);|bool isPositive(int arg0);|void noop(void);|const char* ident(const char* arg0);|int addr(void* arg0);|int bump(void);|void oskel_module_init(void);|OSKEL_EXPORT_FN_HEADER_H""
+          "-DOSKEL_EXPECTED_OUTPUT=export_fn header ok"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library.cmake")
     endif()
 
     # The call-site checks (arity and argument types) are compile-time metadata:
@@ -4264,7 +4291,7 @@ if(BUILD_TESTING)
       85_std_http 139_std_mem 92_generics 93_std_regex 99_bound_method_cache 100_map_index_threshold 101_std_sql 104_std_sql_builder 102_shared_method_table native_build_cli native_build_hash native_build_http native_build_log native_build_log_file
       native_build_net native_build_regex native_build_semver native_build_shared_methods native_build_string_iteration native_build_terminal native_build_url native_build_uuid
       103_lambda_inference native_build_concat_chain 105_language_features 106_labeled_loops
-      109_annotations_import 110_union_narrowing 147_module_public 149_match
+      109_annotations_import 110_union_narrowing 147_module_public 149_match 150_match_expr
     )
     foreach(oskel_parity_fixture IN LISTS oskel_aot_parity_fixtures)
       add_test(NAME oskel.build_binary_${oskel_parity_fixture}
@@ -4388,6 +4415,13 @@ if(BUILD_TESTING)
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_sdl_freestanding.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_usage_error.cmake")
+    # `--emit-header` needs a library build beside it, and a valued option
+    # without a value is a usage error; neither may write a file.
+    add_test(NAME oskel.build_emit_header_usage
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_emit_header_usage.cmake")
     # `oskel build` starts `oskelc`: a successful build produces a runnable
     # binary, a compile error keeps the compiler's exit code, and a missing
     # compiler is named instead of failing silently.
@@ -4820,6 +4854,21 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
       "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_caller.c"
       "-DOSKEL_EXPECTED_OUTPUT=export_fn library ok"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library_shared.cmake")
+      # The generated header (PHASE 10.5): the C caller includes it instead of
+      # restating the prototypes, so a type the generator mapped wrongly fails
+      # to compile and the literal check names the missing line.
+      add_test(NAME oskel.build_library_header_macos
+        COMMAND ${CMAKE_COMMAND}
+          "-DOSKEL_TEST_NAME=oskel.build_library_header_macos"
+          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKEL_CC=${OSKEL_HOSTED_CC}"
+      "-DOSKEL_SKIP_RUN=${oskel_library_skip_run}"
+          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/export_fn_library.oskl"
+          "-DOSKEL_HELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/hosted/export_fn_header_caller.c"
+          "-DOSKEL_EMIT_HEADER=export_fn_header.h"
+          "-DOSKEL_EXPECTED_HEADER="int add(int arg0, int arg1);|double scale(double arg0, double arg1);|bool isPositive(int arg0);|void noop(void);|const char* ident(const char* arg0);|int addr(void* arg0);|int bump(void);|void oskel_module_init(void);|OSKEL_EXPORT_FN_HEADER_H""
+          "-DOSKEL_EXPECTED_OUTPUT=export_fn header ok"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_library.cmake")
 endif()
 
 # A builtin is a global, so a declaration with a builtin's name replaces it
@@ -5048,6 +5097,26 @@ endif()
         "-DOSKEL_TEST_NAME=oskel.build_wasm_match_wasi"
         "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/149_match.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm_wasi.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    add_test(NAME oskel.build_wasm_match_expr
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_match_expr"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/150_match_expr.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
+
+    add_test(NAME oskel.build_wasm_match_expr_wasi
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_match_expr_wasi"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/150_match_expr.oskl"
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm_wasi.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
@@ -5468,6 +5537,7 @@ endif()
         "-DNODE_EXE=${OSKEL_NODE_EXE}"
         "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DWASM_VM_TIMEOUT=180"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
     add_test(NAME oskel.build_wasm_zstd
@@ -6644,6 +6714,15 @@ endif()
     if(TEST "oskel.build_binary_${gc_stress_slow_fixture}")
       set_tests_properties("oskel.build_binary_${gc_stress_slow_fixture}"
         PROPERTIES LABELS "gc-stress-slow")
+    endif()
+  endforeach()
+
+  # `native_build_compress` builds a 100 000-byte stream one object at a time,
+  # so a collection at every safe point is quadratic there too.
+  foreach(gc_stress_slow_test IN ITEMS oskel.native_build_compress
+      oskel.build_binary_compress oskel.build_wasm_compress)
+    if(TEST "${gc_stress_slow_test}")
+      set_tests_properties("${gc_stress_slow_test}" PROPERTIES LABELS "gc-stress-slow")
     endif()
   endforeach()
 

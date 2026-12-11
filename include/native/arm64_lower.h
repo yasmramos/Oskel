@@ -28,8 +28,8 @@ std::vector<std::uint8_t> lowerEmptyMain();
 // `LoweringError` rather than emitting a wrong binary. Without a runtime (this
 // entry point) the opcodes that need a helper -- arithmetic, calls, globals --
 // are rejected; `lowerArm64Program` supplies the helpers. `CLOSURE` needs the
-// child labels and the closure area that entry point owns, so it is rejected
-// here too.
+// runtime and the child labels that entry point owns, so it is rejected here
+// too.
 std::vector<std::uint8_t> lowerArm64Chunk(const Bytecode& proto);
 
 // The arm64 runtime prelude (PHASE 10.3f.3b): `oskel_write` and `oskel_exit`
@@ -51,16 +51,19 @@ RuntimePrelude emitRuntimePrelude(const std::string& message = "hello\n");
 // `print`) and a `main` that builds the globals table, seeds `print` and runs
 // the chunk.
 //
-// A top-level function is a `CLOSURE` in the root chunk: its closure is the
-// bare 32-byte `AotClosure` header, so it captures nothing and its body reads
-// its parameters from the caller's argument window and writes them to its own
-// register file. A nested function, a captured local, a variadic function and
-// every collection opcode are rejected with `LoweringError` rather than
-// mis-compiled. `==`/`!=` are total over int, bool, nil and string; a numeric
-// promotion across int/double is not lowered yet.
+// A function is a `CLOSURE`: its closure is the 32-byte `AotClosure` header
+// plus one cell pointer per captured local, allocated on the heap (`malloc`) so
+// it can outlive the frame that built it. A captured local lives in a shared
+// 16-byte cell; `GETUPVAL`/`SETUPVAL` read and write it through the closure,
+// and a nested function is lowered recursively. A variadic function, a boxed
+// upvalue (async) and every collection opcode are rejected with
+// `LoweringError` rather than mis-compiled. `==`/`!=` are total over int, bool,
+// nil, string and function identity; a numeric promotion across int/double is
+// not lowered yet.
 //
 // The image is not wired into `oskel build` yet: the target is still rejected
-// until the lowering covers captures, collections and the rest of the runtime.
+// until the lowering covers collections, float/double and the rest of the
+// runtime.
 struct Arm64Image {
   std::vector<std::uint8_t> text;
   std::vector<ExternalRef> externals;
