@@ -376,11 +376,14 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     reads section names with a bounded `fixedString`. Still open here: ARM64,
     which needs its own slice before any of this can be exercised on an Apple
     Silicon host; the plan is in `docs/phase10-arm64-design.md`. The encoder,
-    the container and the runtime prelude/entry are in the tree
-    (`arm64::emitRuntimePrelude` emits `oskel_write`/`oskel_exit` over libSystem
-    and `arm64_runtime_test` runs the image on an arm64 macOS host), but the
-    scalar lowering is not, so the `aarch64-macos-aapcs64` target still fails
-    with a dedicated message (exit 65, no output).
+    the container, the runtime prelude/entry and the scalar lowering are in the
+    tree (`arm64::lowerArm64Program` emits the helpers, `oskel_call`, `print`,
+    the globals table and `main`; `arm64_runtime_test` runs a hello, an
+    arithmetic, a loop and a bool/nil/branch fixture on an arm64 macOS host).
+    Closures/user functions, collections, float/double arithmetic and printing,
+    string equality and the rest of the runtime remain, so the
+    `aarch64-macos-aapcs64` target still fails with a dedicated message
+    (exit 65, no output).
 
 32. **[P1]** `async`/`await` has a scheduler (PHASE 11.2.2), a resumable
     state-machine splitter (PHASE 11.2.3a/11.2.3b) and a top-level `await`

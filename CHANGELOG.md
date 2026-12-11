@@ -10,6 +10,20 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **arm64 scalar lowering, globals, calls and `print` (PHASE 10.3f.3c).**
+  `arm64::lowerArm64Program` emits a complete image: `oskel_fail`, the integer
+  arithmetic and comparison helpers, `oskel_call`, a `print` over
+  `str`/`int`/`bool`/`nil`, the globals table (seeded with `print`) and the
+  locals area, plus a `main` that preserves the callee-saved `x22`. The
+  lowering covers `LOADK` (nil/bool/int/float/double/string), `MOVE`, the
+  integer arithmetic and comparison opcodes, `UNOP`, the branches,
+  `GETGLOBAL`/`SETGLOBAL`, `DECLLOCAL`/`SETLOCAL`/`GETLOCAL`,
+  `ARENA_MARK`/`ARENA_RELEASE`, `CALL`, `RETURN` and `HALT`; a shape it cannot
+  lower still throws `LoweringError` instead of emitting a wrong image.
+  `arm64_runtime_test` links a hello, an arithmetic, a loop and a
+  bool/nil/branch fixture and runs them on an arm64 macOS host. The CLI still
+  rejects `aarch64-macos-aapcs64` until closures, collections, float/double
+  arithmetic and the rest of the runtime land.
 - **arm64 runtime prelude and entry (PHASE 10.3f.3b).** The arm64 slice gained
   the runtime half the scalar lowering will call into: `arm64::emitRuntimePrelude`
   emits `oskel_write`/`oskel_exit` over libSystem's `write`/`exit` (as
