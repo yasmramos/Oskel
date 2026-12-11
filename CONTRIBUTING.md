@@ -164,13 +164,13 @@ closures, variadic `rest...` and the operators). When a construct is not
 lowered yet, the fixture belongs in `tests/errors/` as a clean failure, not in
 the parity set.
 
-## The 40-opcode budget
+## The 50-opcode budget
 
 The bytecode is the contract between the two engines. It is register-based and
-capped at **40 opcodes**, enforced by
+capped at **50 opcodes**, enforced by
 
 ```cpp
-static_assert(kOpcodeCount <= 40, "...");
+static_assert(kOpcodeCount <= 50, "...");
 ```
 
 in `include/bytecode.h`; the VM executes that table in `src/runtime/vm.cpp`.

@@ -4,6 +4,11 @@ Development guide for **Oskel**, a compiled programming language with a
 Lua-style internal architecture: the language specification, the
 architecture rules and the development phases.
 
+The system-level description -- the value model, the runtime contract, the
+module ABI and the portability strategy -- is
+[`docs/architecture.md`](docs/architecture.md). This file is the phase plan and
+the conventions that go with it.
+
 ---
 
 ## 1. Project identity
@@ -36,7 +41,7 @@ oskelc produces a self-contained native binary (freestanding by default:
 no libc and no runtime to install, or hosted when FFI/UI needs the host); end users never install Oskel or any runtime.
 
 The bytecode is designed from day one to be compiled to native. It is
-low-level (39 active opcodes under a hard ceiling of 40, 1:1 or 1:2 lowering to
+low-level (41 active opcodes under a hard ceiling of 50, 1:1 or 1:2 lowering to
 x86-64) so the AOT backend can generate efficient native code. Do NOT repeat Java's mistake (high-level
 bytecode that later turns out to be impossible to compile efficiently).
 
@@ -221,15 +226,15 @@ runtime source that nobody listed silently defaulted to the front end.
    | 3 | `BAND` `BOR` `BXOR` `SHL` `SHR` → `BITOP` | -4 |
    | 4 | `ADD` `SUB` `MUL` `DIV` `MOD` `POW` → `ARITH` | -5 |
 
-   **`PRINT` deletion (6f) frees one slot (39/40).** It does not postpone
-   rung 1.
+   **`PRINT` deletion (6f) freed one slot, and the arena scope took two back:**
+   the set is 41 of 50 today. That does not postpone rung 1.
 
 ### 3.4 Forbidden instructions
 
 4. **Forbidden**: `OP_EVAL_EXPR`, `OP_EXECUTE_STATEMENT`,
    `OP_CALL_METHOD_DYNAMIC`, `OP_IF`, `OP_WHILE`.
 
-### 3.5 Allowed instructions (the complete 40)
+### 3.5 Allowed instructions (the complete set)
 
 5. **Allowed**:
    - Load: `LOADK`, `MOVE`
@@ -242,7 +247,6 @@ runtime source that nobody listed silently defaulted to the front end.
    - Arena scope: `ARENA_MARK`, `ARENA_RELEASE`
    - Collections: `NEWTABLE`, `GETTABLE`, `SETTABLE`, `IN`
    - Iteration: `ITER`
-   - I/O: `PRINT` (**temporary**, see §3.6)
    - End: `HALT`
 
 ### 3.6 `PRINT` is retired
@@ -252,8 +256,9 @@ PHASE 6f: every `print` arity (including the single-argument form) compiles to
 `CALL` to the `print` builtin. The opcode is gone from the enum, the VM and the
 compiler.
 
-Removing `PRINT` freed one slot (39/40). The next opcode request (if any) starts
-at rung 1 of the §3.3 ladder.
+Removing `PRINT` freed one slot, and the arena scope took two back, so the set
+is 41 of 50 today. The next opcode request (if any) still starts at rung 1 of
+the §3.3 ladder.
 
 ### Explicit anti-goal
 
@@ -320,7 +325,7 @@ You cannot move on to the next phase without completing and testing the
 previous one.
 
 ### PHASE 1 — `include/bytecode.h` ✅
-- Define `enum class OpCode` with the 40 opcodes listed in §3.5
+- Define `enum class OpCode` with the opcodes listed in §3.5
 - Define `struct Instruction { OpCode op; int a, b, c; int jump; int line, col; }`
 - Define `struct Bytecode` with `code`, a tagged `constants` pool and `numRegisters`
 - `constants` is a `std::vector<Value>` so `int`, `float`, strings, booleans and
@@ -420,7 +425,7 @@ previous one.
 - Already in the tree: the shared `Value` (`value.cpp`) plus the cycle collector in `gc.cpp`. Slice 6a is done: top-level `fn` declarations, parameters, `return`, recursion and general calls compile and run on the VM. Slice 6b is done: `GETUPVAL`/`SETUPVAL`, upvalue descriptors, lambdas and closures that escape their defining scope (verified by `examples/closures.oskl` and `tests/09_lambdas.oskl`). The compiler still rejects collections and `for-in` with a `(Phase 6)` message; those land in 6c.
 - Memory in the VM: closures that capture each other's variables, and tables that contain themselves (directly or through a closure stored in them), form cycles that reference counting cannot free. A `Cell` registers with the cycle collector when a closure captures it, and `Function` must report its `upvalues` (the captured cells) as well as `capturedGcNodes` from `visit`; a missing edge makes every cycle through a cell immortal. The VM runs `gcCollectIfNeeded()` at `CLOSURE` and `NEWTABLE`, the instructions that create the objects cycles are made of, so a program that never creates a closure is still collected. Regression tests: `testCapturedCellsAreNotRetainedByTheVM`, `testClosureCyclesAreCollected`, `testTableCyclesAreCollectedWithoutClosures` and `testClosureStoredInTheTableItCapturesIsCollected` in `tests/vm_test.cpp`; build it with `-DOSKEL_GC_STRESS` to collect at every safe point.
 - **6f done**: `PRINT` retired. Every `print` arity compiles to `CALL`. The
-  opcode count is now 39/40.
+  opcode count was 39 of 40 then (41 of 50 today).
 
 ### PHASE 6.5 — Types and nullability (1.0)
 
@@ -534,7 +539,7 @@ previous one.
   `...` follows the optional element type (`rest...` or `parts: int...`) and
   must be the last parameter. A variadic function accepts `n - 1` or more
   arguments; the VM packs the extras into an array, so no opcode is added and
-  the bytecode count stays 39/40. The same rule applies to `native fn`
+  the bytecode count stays unchanged. The same rule applies to `native fn`
   signatures. See `docs/language.md` §7.1 and `tests/20_variadic.oskl`.
 - **Standard library: `std.math`** — **done**: the primitives that need C++
   (`sqrt`, `pow`, `sin`, `cos`, `tan`, `log`, `exp`, `floor`, `ceil`, `round`)
@@ -2418,6 +2423,17 @@ reassignment and a class whose method is read as a value (not shared).
   command reports an unsupported target rather than emitting bytes for an ABI
   the backend cannot produce, and the emitted binary embeds only the runtime,
   never the compiler (DEVELOPMENT.md §3, the GraalVM pitfall).
+  **The layout has one owner.** `include/native/value.h` is the description of
+  the boxed value and of every container header, and it now *derives* the
+  offsets and sizes the emitters use (`offsetof`/`sizeof`) and pins them with
+  `static_assert`s. The x86-64 lowering and runtime, the arm64 lowering and the
+  WebAssembly backend read those names instead of writing `+ 8` or `* 16`;
+  `src/core/value.h` does the same for the hosted `Value`, which is what the
+  JIT's frame addresses as memory. The WebAssembly map header is the x86-64 one
+  (seven words); that backend never builds the lazy hash index, so the two
+  index words stay zero. Before this, the same layout was written by hand in
+  five files and the WebAssembly map had already drifted to a five-word shape
+  while calling itself shared.
 
 ### PHASE 8 — JIT for the development VM 🔶 in progress
 
@@ -3283,7 +3299,7 @@ Phase 9: ✅ completed (the scalar core, arrays/maps, the array/string/map/range
 Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `class ... implements`, imported interfaces, and `extends`/`super`; see the sections above)
 Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF and PE images, the embedded runtime with every builtin it can back without the host, bare metal, and FFI in the hosted link mode -- scalars, `cstring`/`ptr`, a struct by value in both ABI classes, a callback with a struct parameter or return, and a C variadic, on Linux, macOS x86-64 and Windows; callback stubs are pooled in shared executable pages (7f.16); a struct in a variadic's fixed prefix is accepted by both engines, and a prefix that spills to the stack is rejected with a dedicated message, pinned by `tests/errors/variadic_prefix_spill.oskl`, BACKLOG §6 item 45)
 Phase 8: 🔶 in progress (JIT for the development VM, slices 1-6 done: integer and float/double leaf protos with constant folding, strength reduction, compare-branch fusion, web-based register allocation with copy coalescing and hot-call tiering)
-Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d done for x86-64 (`-r`, ad-hoc signature and `LC_FUNCTION_STARTS`; ARM64 has the encoder, the container, the runtime prelude/entry, the scalar lowering with `print`, and functions and captures; collections/float remain); 10.5 closes the library object into a shared library through the host C compiler (`--emit-shared`; the own linker has no `ET_DYN` yet))
+Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d done for x86-64 (`-r`, ad-hoc signature and `LC_FUNCTION_STARTS`; ARM64 has the encoder, the container, the runtime prelude/entry, the scalar lowering with `print`, and functions and captures; collections/float remain); 10.5 closes the library object into a shared library through the host C compiler (`--emit-shared`; the own linker has no `ET_DYN` yet) and writes its C header (`--emit-header`))
 Phase 13: ✅ completed (13.1: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v9 round trip; 13.2 adds the 32-bit sub-registers, 13.3 the 16-bit and low-byte sub-registers, 13.4 the high-byte registers, 13.5 the XMM registers and scalar double arithmetic, 13.6 explicit memory widths, 13.7 floating-point parameters/returns and 13.8 struct/callback parameters plus a C variadic; labels/branches and indexed memory operands landed)
 Phase 14: ✅ completed (14.1 `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; 14.2 `Reader`/`Writer` cursors and the `f32`/`f64` bit-cast accessors; 14.3 borrowed pointers for C writes)
 Phase 15: ✅ completed (15.1 real OS threads, shared heap and global table, `std.thread` `Thread`/`Mutex`/`Channel`; 15.2a hosted AOT `start`/`join`/`isAlive`/`currentId`/`pause`/`yield`; 15.2b hosted AOT `Mutex`; 15.2c hosted AOT `Channel`; 15.3 `Atomic`/`Condition`/`RwLock`/`thread.scope`; freestanding/WASM reject the module cleanly)
@@ -3353,7 +3369,7 @@ and is no longer in the tree.
 | Adding features without testing the previous one | Breaks incremental development |
 | Skipping the 7-point checklist | Creates architectural debt |
 | **External libraries beyond the standard library** | none; the FFI stubs, the emitter and the JIT are the project's own |
-| Superinstructions | Violate the 40-opcode ceiling |
+| Superinstructions | Violate the 50-opcode ceiling |
 | Inline caching | Changes the bytecode contract |
 | Runtime specialization | Changes the bytecode contract |
 | Full pattern matching, generators, transactions | Out of scope (2.0 may monomorphize concrete, annotated types on top of the post-1.0 erased generics). `async`/`await` has the PHASE 11.2.3a/11.2.3b state-machine splitter (real suspension for straight-line bodies, `if`, loops, `switch`, `defer`, `try` and ternary branches), the PHASE 11.2.4a top-level `await`, the PHASE 11.2.4b deadlock/unhandled-rejection diagnostics, the PHASE 11.2.5 runtime `Future` tag, the PHASE 11.2.5b cancellation and cooperative timer, the PHASE 11.2.6a async lambdas/chaining/combinators, and the PHASE 11.2.6d asynchronous socket reads on hosted POSIX; the bare-metal/wasm descriptor bindings remain optional. |

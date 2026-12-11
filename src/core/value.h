@@ -519,6 +519,19 @@ struct Value {
 static_assert(sizeof(Value) == 16, "Value must stay a 16-byte tagged union");
 static_assert(alignof(Value) == 8, "Value must stay 8-byte aligned");
 
+// The field offsets, for the code that addresses a value as memory instead of
+// as a C++ object: the JIT's register file (`src/runtime/jit/jit.cpp` writes a
+// slot's tag byte and its payload word) and the FFI trampoline's staging area.
+// They were literals there (`-16 * (slot + 1)`, `+ 8`), which is the same
+// fragility `native/value.h` removes for the generated code: the size was
+// pinned but not the fields, so reordering the tag and the union would have
+// kept the build green and mis-compiled every JIT'ed register access.
+constexpr std::size_t kValueSize = sizeof(Value);
+constexpr std::size_t kValueTagOffset = offsetof(Value, tag);
+constexpr std::size_t kValuePayloadOffset = offsetof(Value, data);
+static_assert(kValueSize == 16 && kValueTagOffset == 0 && kValuePayloadOffset == 8,
+              "a value is a one-byte tag, padding, then the 8-byte payload");
+
 // Cell holding a local variable. Locals live in cells so a closure can capture
 // the variable itself (not just its value) and share its mutations. It will be
 // used in PHASE 6; in PHASE 5 it already fixes the model.

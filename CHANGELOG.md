@@ -57,6 +57,11 @@ may change between minor versions.
   captures fixture (a counter closure, two closures over one cell, and a
   closure that survives its frame); a variadic function and a boxed async
   upvalue are still rejected with `LoweringError`.
+- **arm64 arity message carries the count (PHASE 10.3f.3f).** A wrong-arity
+  call to an arm64 function now reports `name() expects N argument(s), got M`,
+  like the VM and the x86-64 backend: the prologue's guard tail-calls
+  `oskel_arity_fail`, which writes the fixed prefix, `, got ` and the count in
+  decimal (a small stack buffer, no libSystem formatting), and exits 70.
 - **`@Deprecated(forRemoval = true)`.** The built-in attribute takes Java's one
   field: `forRemoval` is a boolean, so a function that will disappear warns
   `function 'f' is deprecated and will be removed` instead of the plain
@@ -682,6 +687,14 @@ may change between minor versions.
 
 ### Changed
 
+- **One layout for the boxed value.** The x86-64 lowering and runtime, the
+  arm64 lowering and the WebAssembly backend now derive every field offset and
+  header size from `include/native/value.h` (and the JIT from `src/core/value.h`)
+  instead of repeating the numbers, and the header's `static_assert`s pin the
+  ABI. The WebAssembly map header becomes the x86-64 one (56 bytes, class name
+  at 40, methods at 48); it never builds the lazy hash index, so those two words
+  stay zero. No program observes the change — the three engines still agree
+  byte for byte.
 - **`std.log` renders Logback's default pattern.** `format` prints
   `HH:mm:ss.SSS [thread] LEVEL logger - message` with UTC time (second
   resolution), the level padded to five characters, the logger name

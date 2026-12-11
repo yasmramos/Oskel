@@ -472,7 +472,7 @@ static void testProgram() {
            "true\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n"
            "true\ntrue\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\n",
            "float/double arithmetic matches the VM");
-  runImageFailure(arityExecutable, 70, "add() expects 2 arguments",
+  runImageFailure(arityExecutable, 70, "add() expects 2 arguments, got 1",
                   "a wrong arity exits 70 with the function's message");
 #endif
 }

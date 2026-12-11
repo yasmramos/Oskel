@@ -17,7 +17,13 @@ namespace {
 
 constexpr int kRegFileBase = 19;  // x19 holds the register-file base
 constexpr int kGlobalsBase = 22;  // x22 holds the globals-table base
-constexpr int kMaxFileRegisters = 2047;  // 16 * (n - 1) + 8 fits a scaled uoff
+constexpr int kMaxFileRegisters = 2047;  // kSlotSize * (n - 1) + kSlotPayload fits a scaled uoff
+
+// The boxed value layout (see `native/value.h`): a slot is a tag word then a
+// payload word, and every stride and payload offset below names these instead
+// of repeating the number.
+constexpr std::int64_t kSlotSize = static_cast<std::int64_t>(kAotValueSize);
+constexpr std::int64_t kSlotPayload = static_cast<std::int64_t>(kAotValuePayloadOffset);
 
 constexpr std::uint64_t kTagNil = static_cast<std::uint64_t>(AotTag::Nil);
 constexpr std::uint64_t kTagBool = static_cast<std::uint64_t>(AotTag::Bool);
@@ -70,6 +76,7 @@ struct Runtime {
   Encoder::Label write;
   Encoder::Label exit;
   Encoder::Label fail;
+  Encoder::Label arityFail;
   Encoder::Label call;
   Encoder::Label closure;  // AotClosure* oskel_closure(void* code, long arity, long upvalueCount)
   Encoder::Label cellNew;  // AotValue* oskel_cell_new(AotValue v)
@@ -149,10 +156,11 @@ Frame frameFor(const Bytecode& proto, bool isRoot, const std::vector<Encoder::La
       }
     }
   }
-  frame.fileBytes = static_cast<std::uint32_t>(16 * frame.registers);
-  frame.localsBytes = static_cast<std::uint32_t>(16 * frame.localCount);
+  frame.fileBytes = static_cast<std::uint32_t>(kSlotSize * frame.registers);
+  frame.localsBytes = static_cast<std::uint32_t>(kSlotSize * frame.localCount);
   frame.selfOffset = frame.fileBytes + frame.localsBytes;
-  frame.frameBytes = frame.fileBytes + frame.localsBytes + (isRoot ? 0u : 16u);
+  frame.frameBytes = frame.fileBytes + frame.localsBytes +
+                       (isRoot ? 0u : static_cast<std::uint32_t>(kSlotSize));
   frame.childLabels = childLabels;
   frame.children = children;
   frame.arity = arity;
@@ -203,8 +211,8 @@ void emitBlobs(Encoder& e, const std::vector<Blob>& blobs) {
 }
 
 void emitStore(Encoder& e, int reg, int tagReg, int payloadReg) {
-  e.strUoff(tagReg, kRegFileBase, static_cast<std::uint32_t>(16 * reg));
-  e.strUoff(payloadReg, kRegFileBase, static_cast<std::uint32_t>(16 * reg + 8));
+  e.strUoff(tagReg, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * reg));
+  e.strUoff(payloadReg, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * reg + kSlotPayload));
 }
 
 // `adr x0, message; mov x1, len; b fail` -- a tail call, so the helper never
@@ -213,6 +221,16 @@ void emitFailCall(Encoder& e, Encoder::Label fail, const Message& message) {
   e.adr(0, message.label);
   e.movImm64(1, message.text.size());
   e.b(fail);
+}
+
+// The arity guard keeps the caller's count in x1; move it out of the way before
+// the message pointer and length take x0/x1, then tail-call the helper that
+// appends `, got N`.
+void emitArityFailCall(Encoder& e, Encoder::Label arityFail, const Message& message) {
+  e.movReg(2, 1);
+  e.adr(0, message.label);
+  e.movImm64(1, message.text.size());
+  e.b(arityFail);
 }
 
 void addOp(Encoder& e) { e.addReg(1, 1, 3); }
@@ -813,6 +831,60 @@ void emitFail(Encoder& e, const Runtime& rt) {
   e.ret();
 }
 
+// `void oskel_arity_fail(const char* msg, long len, long argc)`: writes the
+// fixed prefix, then `, got ` and the count in decimal, and exits 70 -- the
+// wording the x86-64 backend and the VM share.
+void emitArityFail(Encoder& e, const Runtime& rt, const Message& got) {
+  e.bind(rt.arityFail);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.subImm(31, 31, 32);  // the decimal buffer
+  e.movReg(19, 0);       // msg
+  e.movReg(20, 1);       // len
+  e.movReg(21, 2);       // argc
+  e.movz(0, 2);
+  e.movReg(1, 19);
+  e.movReg(2, 20);
+  e.bl(rt.write);
+  e.movz(0, 2);
+  e.adr(1, got.label);
+  e.movImm64(2, got.text.size());
+  e.bl(rt.write);
+  // The count, right to left, into [sp, sp + 16).
+  e.addImm(9, 31, 0);
+  e.addImm(10, 9, 16);
+  e.movReg(11, 10);
+  e.movReg(12, 21);
+  Encoder::Label digits = e.newLabel();
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.cbnz(12, digits);
+  e.subImm(11, 11, 1);
+  e.movz(13, '0');
+  e.strb(13, 11, 0);
+  e.b(done);
+  e.bind(digits);
+  e.movz(14, 10);
+  e.bind(loop);
+  e.udiv(15, 12, 14);
+  e.msub(16, 15, 14, 12);
+  e.addImm(16, 16, '0');
+  e.subImm(11, 11, 1);
+  e.strb(16, 11, 0);
+  e.movReg(12, 15);
+  e.cbnz(12, loop);
+  e.bind(done);
+  e.subReg(2, 10, 11);
+  e.movz(0, 2);
+  e.movReg(1, 11);
+  e.bl(rt.write);
+  e.movz(0, 70);
+  e.bl(rt.exit);
+  e.ret();
+}
+
 void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame& frame) {
   const std::uint32_t frameBytes = frame.frameBytes;
   const bool needsFrame = frameBytes > 0;
@@ -833,9 +905,9 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
       addConstant(e, 20, kRegFileBase, frame.fileBytes);  // x20 = x19 + fileBytes
       for (int i = 0; i < frame.localCount; ++i) {
         e.movImm64(10, kTagUnset);
-        e.strUoff(10, 20, static_cast<std::uint32_t>(16 * i));
+        e.strUoff(10, 20, static_cast<std::uint32_t>(kSlotSize * i));
         e.movz(10, 0);
-        e.strUoff(10, 20, static_cast<std::uint32_t>(16 * i + 8));
+        e.strUoff(10, 20, static_cast<std::uint32_t>(kSlotSize * i + kSlotPayload));
       }
     }
     if (!frame.isRoot) {
@@ -857,13 +929,13 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
     Encoder::Label arityOk = e.newLabel();
     e.cmpImm(1, static_cast<std::uint32_t>(proto.numParams));
     e.bCond(Encoder::Eq, arityOk);
-    emitFailCall(e, rt.fail, *frame.arity);
+    emitArityFailCall(e, rt.arityFail, *frame.arity);
     e.bind(arityOk);
     for (int i = 0; i < proto.numParams; ++i) {
-      e.ldrUoff(9, 0, static_cast<std::uint32_t>(16 * i));
-      e.ldrUoff(10, 0, static_cast<std::uint32_t>(16 * i + 8));
-      e.strUoff(9, kRegFileBase, static_cast<std::uint32_t>(16 * i));
-      e.strUoff(10, kRegFileBase, static_cast<std::uint32_t>(16 * i + 8));
+      e.ldrUoff(9, 0, static_cast<std::uint32_t>(kSlotSize * i));
+      e.ldrUoff(10, 0, static_cast<std::uint32_t>(kSlotSize * i + kSlotPayload));
+      e.strUoff(9, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * i));
+      e.strUoff(10, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * i + kSlotPayload));
     }
   }
 
@@ -934,10 +1006,10 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         break;
       }
       case OpCode::MOVE:
-        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b));
-        e.strUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
-        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b + 8));
-        e.strUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.b));
+        e.strUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a));
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.b + kSlotPayload));
+        e.strUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a + kSlotPayload));
         break;
       case OpCode::ADD:
       case OpCode::SUB:
@@ -987,18 +1059,18 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             helper = rt.gte;
             break;
         }
-        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b));
-        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b + 8));
-        e.ldrUoff(2, kRegFileBase, static_cast<std::uint32_t>(16 * ins.c));
-        e.ldrUoff(3, kRegFileBase, static_cast<std::uint32_t>(16 * ins.c + 8));
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.b));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.b + kSlotPayload));
+        e.ldrUoff(2, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.c));
+        e.ldrUoff(3, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.c + kSlotPayload));
         e.bl(helper);
         emitStore(e, ins.a, 0, 1);
         break;
       }
       case OpCode::UNOP: {
         const Runtime& rt = requireRuntime();
-        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b));
-        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b + 8));
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.b));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.b + kSlotPayload));
         switch (static_cast<UnaryOp>(ins.c)) {
           case UnaryOp::Negate:
             e.bl(rt.neg);
@@ -1020,8 +1092,8 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         break;
       case OpCode::JMP_IF_FALSE:
       case OpCode::JMP_IF_TRUE: {
-        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
-        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a + kSlotPayload));
         Encoder::Label notBool = e.newLabel();
         Encoder::Label after = e.newLabel();
         const Encoder::Label target = targetOf(ins.jump);
@@ -1050,13 +1122,13 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
           throw LoweringError("arm64: undefined variable '" + name + "'");
         }
         const int slot = it->second;
-        e.ldrUoff(0, kGlobalsBase, static_cast<std::uint32_t>(16 * slot));
+        e.ldrUoff(0, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * slot));
         Encoder::Label ok = e.newLabel();
         e.cmpImm(0, static_cast<std::uint32_t>(kTagUnset));
         e.bCond(Encoder::Ne, ok);
         emitFailCall(e, rt.fail, rt.undefinedVar);
         e.bind(ok);
-        e.ldrUoff(1, kGlobalsBase, static_cast<std::uint32_t>(16 * slot + 8));
+        e.ldrUoff(1, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * slot + kSlotPayload));
         emitStore(e, ins.a, 0, 1);
         break;
       }
@@ -1071,54 +1143,54 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
           throw LoweringError("arm64: undefined variable '" + name + "'");
         }
         const int slot = it->second;
-        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
-        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
-        e.strUoff(0, kGlobalsBase, static_cast<std::uint32_t>(16 * slot));
-        e.strUoff(1, kGlobalsBase, static_cast<std::uint32_t>(16 * slot + 8));
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a + kSlotPayload));
+        e.strUoff(0, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * slot));
+        e.strUoff(1, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * slot + kSlotPayload));
         break;
       }
       case OpCode::DECLLOCAL:
       case OpCode::SETLOCAL: {
         const bool captured = frame.capturedSlots.count(ins.b) != 0;
-        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
-        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a + kSlotPayload));
         if (captured) {
           if (ins.op == OpCode::DECLLOCAL) {
             // A captured local lives in a 16-byte cell shared with its
             // closures; the slot holds the cell pointer.
             const Runtime& rt = requireRuntime();
             e.bl(rt.cellNew);
-            e.strUoff(0, 20, static_cast<std::uint32_t>(16 * ins.b));
+            e.strUoff(0, 20, static_cast<std::uint32_t>(kSlotSize * ins.b));
           } else {
-            e.ldrUoff(9, 20, static_cast<std::uint32_t>(16 * ins.b));
+            e.ldrUoff(9, 20, static_cast<std::uint32_t>(kSlotSize * ins.b));
             e.strUoff(0, 9, 0);
             e.strUoff(1, 9, 8);
           }
         } else {
-          e.strUoff(0, 20, static_cast<std::uint32_t>(16 * ins.b));
-          e.strUoff(1, 20, static_cast<std::uint32_t>(16 * ins.b + 8));
+          e.strUoff(0, 20, static_cast<std::uint32_t>(kSlotSize * ins.b));
+          e.strUoff(1, 20, static_cast<std::uint32_t>(kSlotSize * ins.b + kSlotPayload));
         }
         break;
       }
       case OpCode::GETLOCAL: {
         const bool captured = frame.capturedSlots.count(ins.b) != 0;
         if (captured) {
-          e.ldrUoff(9, 20, static_cast<std::uint32_t>(16 * ins.b));
+          e.ldrUoff(9, 20, static_cast<std::uint32_t>(kSlotSize * ins.b));
           e.ldrUoff(0, 9, 0);
           e.ldrUoff(1, 9, 8);
         } else {
-          e.ldrUoff(0, 20, static_cast<std::uint32_t>(16 * ins.b));
-          e.ldrUoff(1, 20, static_cast<std::uint32_t>(16 * ins.b + 8));
+          e.ldrUoff(0, 20, static_cast<std::uint32_t>(kSlotSize * ins.b));
+          e.ldrUoff(1, 20, static_cast<std::uint32_t>(kSlotSize * ins.b + kSlotPayload));
         }
         emitStore(e, ins.a, 0, 1);
         break;
       }
       case OpCode::CALL: {
         const Runtime& rt = requireRuntime();
-        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
-        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a + kSlotPayload));
         e.movImm64(2, static_cast<std::uint64_t>(ins.b));
-        e.movImm64(3, static_cast<std::uint64_t>(16 * (ins.a + 1)));
+        e.movImm64(3, static_cast<std::uint64_t>(kSlotSize * (ins.a + 1)));
         e.addReg(3, kRegFileBase, 3);
         e.bl(rt.call);
         emitStore(e, ins.a, 0, 1);
@@ -1149,7 +1221,7 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         for (std::size_t u = 0; u < child.upvalues.size(); ++u) {
           const UpvalDesc& up = child.upvalues[u];
           if (up.inParentLocal) {
-            e.ldrUoff(9, 20, static_cast<std::uint32_t>(16 * up.index));
+            e.ldrUoff(9, 20, static_cast<std::uint32_t>(kSlotSize * up.index));
           } else {
             if (frame.isRoot) {
               throw LoweringError("arm64: the root chunk cannot re-export an upvalue");
@@ -1177,8 +1249,8 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         if (frame.isRoot) throw LoweringError("arm64: the root chunk has no upvalues");
         e.ldrUoff(9, kRegFileBase, frame.selfOffset);
         e.ldrUoff(9, 9, static_cast<std::uint32_t>(32 + 8 * ins.b));
-        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
-        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a + kSlotPayload));
         e.strUoff(0, 9, 0);
         e.strUoff(1, 9, 8);
         break;
@@ -1187,8 +1259,8 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         if (frame.isRoot) {
           e.movz(0, 0);
         } else {
-          e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
-          e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
+          e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a));
+          e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a + kSlotPayload));
         }
         emitEpilogue();
         // An early `return` ends this path, not the body: the compiler puts the
@@ -1322,15 +1394,15 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
   e.stpPre(22, 23, 31, -2);
   std::uint32_t globalsFrame = 0;
   if (globals.count > 0) {
-    const std::uint32_t globalsBytes = static_cast<std::uint32_t>(16 * globals.count);
+    const std::uint32_t globalsBytes = static_cast<std::uint32_t>(kSlotSize * globals.count);
     globalsFrame = globalsBytes + 32;
     adjustStack(e, globalsFrame, false);  // the table and the `print` closure
     e.addImm(kGlobalsBase, 31, 0);        // mov x22, sp
     for (int i = 0; i < globals.count; ++i) {
       e.movImm64(10, kTagUnset);
-      e.strUoff(10, kGlobalsBase, static_cast<std::uint32_t>(16 * i));
+      e.strUoff(10, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * i));
       e.movz(10, 0);
-      e.strUoff(10, kGlobalsBase, static_cast<std::uint32_t>(16 * i + 8));
+      e.strUoff(10, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * i + kSlotPayload));
     }
     if (globals.printSlot >= 0) {
       addConstant(e, 9, kGlobalsBase, globalsBytes);  // the closure
@@ -1341,8 +1413,8 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
       e.strUoff(10, 9, 16);
       e.strUoff(10, 9, 24);
       e.movz(10, static_cast<std::uint16_t>(kTagFunc));
-      e.strUoff(10, kGlobalsBase, static_cast<std::uint32_t>(16 * globals.printSlot));
-      e.strUoff(9, kGlobalsBase, static_cast<std::uint32_t>(16 * globals.printSlot + 8));
+      e.strUoff(10, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * globals.printSlot));
+      e.strUoff(9, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * globals.printSlot + kSlotPayload));
     }
   }
   e.bl(program);
@@ -1461,6 +1533,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   rt.write = e.newLabel();
   rt.exit = e.newLabel();
   rt.fail = e.newLabel();
+  rt.arityFail = e.newLabel();
   rt.call = e.newLabel();
   rt.closure = e.newLabel();
   rt.cellNew = e.newLabel();
@@ -1495,6 +1568,8 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   const std::size_t writeCall = emitWrite(e, rt.write);
   const std::size_t exitCall = emitExit(e, rt.exit);
   emitFail(e, rt);
+  const Message got = addMessage(e, blobs, ", got ");
+  emitArityFail(e, rt, got);
   emitNumericBinary(e, rt.add, rt, rt.badArith, addOp, [](Encoder& e) { e.fadd(0, 0, 1); });
   emitNumericBinary(e, rt.sub, rt, rt.badArith, subOp, [](Encoder& e) { e.fsub(0, 0, 1); });
   emitNumericBinary(e, rt.mul, rt, rt.badArith, mulOp, [](Encoder& e) { e.fmul(0, 0, 1); });
