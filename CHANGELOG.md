@@ -676,6 +676,15 @@ may change between minor versions.
   and the path header no longer claims the AOT backend lacks the collection
   methods.
 
+- **arm64 float/double arithmetic (PHASE 10.3f.4a).** `+ - * / %`, the
+  comparisons and unary `-` accept `float` and `double`: an `int` widens with
+  `scvtf`, a `Float`/`Double` already carries the binary64 payload, a `Float`
+  result rounds back through `fcvt s0, d0`/`fcvt d0, s0`, and `%` calls
+  libSystem's `fmod`. `==`/`!=` compare numerically across `int`/`float`/
+  `double`, and the comparisons follow the VM's `lessThan` rules (`<=`/`>=`
+  answer true for an unordered pair, as the x86-64 backend does). The print
+  helper still cannot render a float/double; that half is the next slice.
+
 ### Changed
 
 - **One layout for the boxed value.** The x86-64 lowering and runtime, the
