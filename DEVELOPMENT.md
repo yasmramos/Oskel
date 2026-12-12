@@ -2593,7 +2593,7 @@ fixtures are `tests/jit_test.cpp`'s module-global block and
 Slice 8 (done) teaches the body **integer `POW` with a constant, non-negative
 exponent**. The interpreter's `intPow` is exponentiation by squaring over
 unsigned 64-bit arithmetic, so the emitter unrolls the same sequence over the
-exponent's bits (`x ** 2` is one `imul`, `x ** 5` is three) and the low 64 bits
+exponent's bits (`x ** 2` is two `imul`s, `x ** 5` is four) and the low 64 bits
 wrap identically. A negative exponent answers a double through `std::pow`, and
 a variable exponent needs a loop the leaf body does not have, so both stay
 interpreted, as does a float or double base. Constant propagation folds a power
