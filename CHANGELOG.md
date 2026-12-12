@@ -10,6 +10,10 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- NetBeans: the editor's own features are pinned as server-free. Only
+  `OskelLanguageServerProvider` may import the IDE's LSP client; the check fails
+  when any other source starts to, so completion, hover and go-to-definition
+  stay the only things that need `oskel-lsp`.
 - NetBeans: the installable `.nbm` is verified by the suite. The check builds
   it, unpacks it and asserts that its `Info/info.xml` names the module and
   declares the LSP client dependency, so a package that would not install fails
