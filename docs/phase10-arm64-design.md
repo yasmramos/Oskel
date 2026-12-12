@@ -45,9 +45,12 @@ model and standard library are unchanged.
   `print` over `str`/`int`/`bool`/`nil`, the globals table (seeded with
   `print`), the locals area and a `main` that preserves the callee-saved `x22`.
   `arm64_runtime_test` checks the words, the object and the image on every host
-  and runs a hello, an arithmetic, a loop and a bool/nil/branch fixture on an
-  arm64 macOS host. Closures/user functions, collections, float/double
-  arithmetic and printing, string equality and the rest of the runtime remain.
+  and runs a hello, an arithmetic, a loop, a bool/nil/branch, a functions, a
+  captures, a float/double arithmetic, a float/double print and a variadic
+  fixture on an arm64 macOS host. Closures/user functions, float/double
+  arithmetic and printing, string equality and variadic functions (a `rest...`
+  parameter packed into a fixed `AotArray`, read with `length` and indexing)
+  are done; collections (maps, strings as tables) remain.
 - The executable half is done structurally: `linkMachOExecutable` accepts
   `aarch64-macos-aapcs64`, writes `CPU_TYPE_ARM64`, a 12-byte
   `adrp`/`ldr`/`br` stub per import, and applies `BRANCH26`/`UNSIGNED`

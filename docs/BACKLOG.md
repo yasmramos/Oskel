@@ -356,9 +356,15 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     (`+ - * / %`, comparisons, unary `-`) and `==`/`!=` work on `int`, `float`
     and `double`, and `print` renders a float/double with the shortest
     round-trip text (`%.*g` digits plus the `to_chars` fixed/scientific choice).
-    Still open: the variadic tail and collections, so the
-    `aarch64-macos-aapcs64` target still fails with a dedicated message
-    (exit 65, no output).
+    Variadic functions lower: a `rest...` parameter is packed into a fixed
+    `AotArray` (a 24-byte header plus 16-byte items) by a runtime helper, the
+    body reads `rest.length` and indexes `rest[i]` (the array `GETTABLE`), and
+    the arity guard accepts `fixed` or more with the matching message
+    (`head() expects 1 argument or more, got 0`). The argument window grows up
+    with the arm64 register file, so the rest starts above the fixed
+    parameters. Still open: collections (maps, strings as tables), so the
+    `aarch64-macos-aapcs64` target is still not exposed on the CLI and fails
+    with a dedicated message (exit 65, no output).
 
 32. **[P1]** `async`/`await` has a scheduler (PHASE 11.2.2), a resumable
     state-machine splitter (PHASE 11.2.3a/11.2.3b) and a top-level `await`
