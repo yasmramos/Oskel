@@ -981,6 +981,7 @@ own, and both run the focused program in the editor and show what it prints.
 | Windows | `oskel-windows-x64.zip`, `oskel-windows-x64-setup.exe` |
 | macOS | `oskel-macos-arm64.tar.gz`, `.pkg`, `.dmg` |
 | Editor | `oskel-vscode.vsix` |
+| Editor (NetBeans) | `org-netbeans-modules-oskel.nbm` |
 
 The Windows setup defaults to a machine-wide install under Program Files and
 offers a per-user install that needs no elevation. It can add Oskel to the

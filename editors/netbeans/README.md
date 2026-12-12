@@ -153,6 +153,11 @@ Tools → Plugins → Downloaded → **Add Plugins...**, pick
 
 ## Develop
 
+Every release ships the module as `org-netbeans-modules-oskel.nbm`. Install it
+from the IDE: *Tools -> Plugins -> Downloaded -> Add Plugins*, pick the file and
+finish the wizard. The package is unsigned, so NetBeans asks for confirmation
+before installing it; that prompt is expected.
+
 Open `editors/netbeans` in NetBeans as a **NetBeans Module** project, or run the
 built cluster without touching the installation:
 

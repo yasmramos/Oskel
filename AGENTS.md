@@ -3048,6 +3048,14 @@ corpus are clean.
   hard-coding the path. `dpkg-deb`/`pkgbuild`/`hdiutil` are on their images;
   `rpmbuild` is installed on demand and the `.rpm` is skipped, not failed, if it
   cannot be.
+- The NetBeans module ships as a `.nbm` beside the `.vsix`: `ant nbm` in
+  `editors/netbeans` produces `org-netbeans-modules-oskel.nbm`, and
+  `artifacts.yml` builds it on the Linux runner with the same
+  `install-netbeans` action the `netbeans` CI job uses, so the platform the
+  module is compiled against and the one it is packaged with cannot drift. The
+  file is unsigned on purpose (a release has no signing key); NetBeans asks for
+  confirmation on install, which is the documented path in
+  `docs/RELEASING.md` and `editors/netbeans/README.md`.
 - `oskelc` (the host compiler) is the second entry point over the same front
   end: `oskel` links the runtime on top of it (VM, JIT, builtins, FFI
   marshalling) and `oskelc` links the front end alone, so the shipped compiler
