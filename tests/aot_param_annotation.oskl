@@ -1,0 +1,18 @@
+// expect-exit: 70
+// expect-message: unsupported operand types for '\+'
+// A parameter's annotation is not a proof: a call through a value is checked
+// by neither engine against the declared type, so `x` holds a string here.
+// The value is copied into a local the loop promotes to a callee-saved
+// register; reading that register as an unboxed int computed 4367803 instead
+// of reporting the operand error.
+fn loop(x: int): int {
+  var s = x;
+  var i = 0;
+  while (i < 3) {
+    s = s + 1;
+    i = i + 1;
+  }
+  return s;
+}
+let g = loop;
+print(g("s"));

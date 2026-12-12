@@ -764,11 +764,53 @@ enum class IntArith { Add, Sub, Mul };
 void emitIntArith(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst, IntArith op,
                   std::int64_t selector, bool lhsInRegs, ValuePair lhsPair = kLeftPair,
                   ValuePair rhsPair = kRightPair, FoldedOperand lhsImm = {},
-                  FoldedOperand rhsImm = {}) {
+                  FoldedOperand rhsImm = {}, bool provenInt = false) {
+  // The inline body: both operands are ints in the caller's pair, so the
+  // arithmetic wraps exactly as the helper's int path does. `provenInt` says
+  // the type analysis proved both operand slots hold an int, so the tag checks
+  // and the helper behind them cannot be reached.
+  auto loadOperands = [&]() {
+    if (!lhsInRegs && !lhsImm.folded) loadValue(cg, lhs, lhsPair.tag, lhsPair.payload);
+    if (!rhsImm.folded) loadValue(cg, rhs, rhsPair.tag, rhsPair.payload);
+    if (lhsImm.folded) {
+      // The tag is `Int` by construction and the result pair carries it out.
+      cg.movImm(lhsPair.tag, static_cast<std::int64_t>(AotTag::Int));
+      cg.movImm(lhsPair.payload, lhsImm.value);
+    }
+  };
+  auto emitOp = [&]() {
+    const bool rhsFits = rhsImm.value >= -2147483648LL && rhsImm.value <= 2147483647LL;
+    if (rhsImm.folded && !rhsFits) cg.movImm(rhsPair.payload, rhsImm.value);
+    switch (op) {
+      case IntArith::Add:
+        if (rhsImm.folded && rhsFits)
+          cg.addImm32(lhsPair.payload, static_cast<std::int32_t>(rhsImm.value));
+        else
+          cg.addReg(lhsPair.payload, rhsPair.payload);
+        break;
+      case IntArith::Sub:
+        if (rhsImm.folded && rhsFits)
+          cg.subRegImm32(lhsPair.payload, static_cast<std::int32_t>(rhsImm.value));
+        else
+          cg.subReg(lhsPair.payload, rhsPair.payload);
+        break;
+      case IntArith::Mul:
+        if (rhsImm.folded && rhsFits)
+          cg.imulImm32(lhsPair.payload, lhsPair.payload, static_cast<std::int32_t>(rhsImm.value));
+        else
+          cg.imulReg(lhsPair.payload, rhsPair.payload);
+        break;
+    }
+  };
+  if (provenInt) {
+    loadOperands();
+    emitOp();
+    storeValue(cg, dst, lhsPair.tag, lhsPair.payload);
+    return;
+  }
   CodeGen::Label slow = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
-  if (!lhsInRegs && !lhsImm.folded) loadValue(cg, lhs, lhsPair.tag, lhsPair.payload);
-  if (!rhsImm.folded) loadValue(cg, rhs, rhsPair.tag, rhsPair.payload);
+  loadOperands();
   if (!lhsImm.folded) {
     cg.cmpImm32(lhsPair.tag, static_cast<std::int32_t>(AotTag::Int));
     cg.jcc(Jcc::Ne, slow);
@@ -777,33 +819,7 @@ void emitIntArith(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst,
     cg.cmpImm32(rhsPair.tag, static_cast<std::int32_t>(AotTag::Int));
     cg.jcc(Jcc::Ne, slow);
   }
-  if (lhsImm.folded) {
-    // The tag is `Int` by construction and the result pair carries it out.
-    cg.movImm(lhsPair.tag, static_cast<std::int64_t>(AotTag::Int));
-    cg.movImm(lhsPair.payload, lhsImm.value);
-  }
-  const bool rhsFits = rhsImm.value >= -2147483648LL && rhsImm.value <= 2147483647LL;
-  if (rhsImm.folded && !rhsFits) cg.movImm(rhsPair.payload, rhsImm.value);
-  switch (op) {
-    case IntArith::Add:
-      if (rhsImm.folded && rhsFits)
-        cg.addImm32(lhsPair.payload, static_cast<std::int32_t>(rhsImm.value));
-      else
-        cg.addReg(lhsPair.payload, rhsPair.payload);
-      break;
-    case IntArith::Sub:
-      if (rhsImm.folded && rhsFits)
-        cg.subRegImm32(lhsPair.payload, static_cast<std::int32_t>(rhsImm.value));
-      else
-        cg.subReg(lhsPair.payload, rhsPair.payload);
-      break;
-    case IntArith::Mul:
-      if (rhsImm.folded && rhsFits)
-        cg.imulImm32(lhsPair.payload, lhsPair.payload, static_cast<std::int32_t>(rhsImm.value));
-      else
-        cg.imulReg(lhsPair.payload, rhsPair.payload);
-      break;
-  }
+  emitOp();
   cg.jmp(done);
   cg.bind(slow);
   // The helper reads the canonical pair; the result comes back in rax:rdx and
@@ -835,11 +851,38 @@ void emitIntArith(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst,
 void emitIntCompare(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int dst,
                     std::int64_t selector, Jcc cond, bool lhsInRegs, ValuePair lhsPair = kLeftPair,
                     ValuePair rhsPair = kRightPair, FoldedOperand lhsImm = {},
-                    FoldedOperand rhsImm = {}) {
+                    FoldedOperand rhsImm = {}, bool provenInt = false) {
+  // The inline body: two ints compare signed and the result is `{Bool, 0|1}`
+  // in rax:rdx. `provenInt` says the type analysis proved both operand slots
+  // hold an int, so the tag checks and the helper behind them cannot be
+  // reached.
+  auto loadOperands = [&]() {
+    if (!lhsInRegs && !lhsImm.folded) loadValue(cg, lhs, lhsPair.tag, lhsPair.payload);
+    if (!rhsImm.folded) loadValue(cg, rhs, rhsPair.tag, rhsPair.payload);
+    if (lhsImm.folded) cg.movImm(lhsPair.payload, lhsImm.value);
+  };
+  auto emitOp = [&]() {
+    const bool rhsFits = rhsImm.value >= -2147483648LL && rhsImm.value <= 2147483647LL;
+    if (rhsImm.folded && !rhsFits) cg.movImm(rhsPair.payload, rhsImm.value);
+    cg.xorReg(X64Reg::Rax, X64Reg::Rax);  // xor first: it writes the flags
+    if (rhsImm.folded && rhsFits)
+      cg.cmpImm32(lhsPair.payload, static_cast<std::int32_t>(rhsImm.value));
+    else
+      cg.cmpReg(lhsPair.payload, rhsPair.payload);
+    cg.setcc(cond, X64Reg::Rax);
+    cg.movzx(X64Reg::Rax, X64Reg::Rax);
+    cg.movReg(X64Reg::Rdx, X64Reg::Rax);
+    cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Bool));
+  };
+  if (provenInt) {
+    loadOperands();
+    emitOp();
+    storeValue(cg, dst, X64Reg::Rax, X64Reg::Rdx);
+    return;
+  }
   CodeGen::Label slow = cg.newLabel();
   CodeGen::Label done = cg.newLabel();
-  if (!lhsInRegs && !lhsImm.folded) loadValue(cg, lhs, lhsPair.tag, lhsPair.payload);
-  if (!rhsImm.folded) loadValue(cg, rhs, rhsPair.tag, rhsPair.payload);
+  loadOperands();
   if (!lhsImm.folded) {
     cg.cmpImm32(lhsPair.tag, static_cast<std::int32_t>(AotTag::Int));
     cg.jcc(Jcc::Ne, slow);
@@ -848,18 +891,7 @@ void emitIntCompare(CodeGen& cg, CodeGen::Label helper, int lhs, int rhs, int ds
     cg.cmpImm32(rhsPair.tag, static_cast<std::int32_t>(AotTag::Int));
     cg.jcc(Jcc::Ne, slow);
   }
-  if (lhsImm.folded) cg.movImm(lhsPair.payload, lhsImm.value);
-  const bool rhsFits = rhsImm.value >= -2147483648LL && rhsImm.value <= 2147483647LL;
-  if (rhsImm.folded && !rhsFits) cg.movImm(rhsPair.payload, rhsImm.value);
-  cg.xorReg(X64Reg::Rax, X64Reg::Rax);  // xor first: it writes the flags
-  if (rhsImm.folded && rhsFits)
-    cg.cmpImm32(lhsPair.payload, static_cast<std::int32_t>(rhsImm.value));
-  else
-    cg.cmpReg(lhsPair.payload, rhsPair.payload);
-  cg.setcc(cond, X64Reg::Rax);
-  cg.movzx(X64Reg::Rax, X64Reg::Rax);
-  cg.movReg(X64Reg::Rdx, X64Reg::Rax);
-  cg.movImm(X64Reg::Rax, static_cast<std::int64_t>(AotTag::Bool));
+  emitOp();
   cg.jmp(done);
   cg.bind(slow);
   if (lhsImm.folded) {
@@ -3011,12 +3043,12 @@ std::vector<std::vector<SlotTy>> slotTypes(const Bytecode& proto) {
   std::vector<std::vector<SlotTy>> state(
       size, std::vector<SlotTy>(static_cast<std::size_t>(total), SlotTy::Unknown));
   if (size == 0) return state;
-  for (int i = 0; i < proto.numParams && i < static_cast<int>(proto.paramTypes.size()); ++i) {
-    if (i >= regs) break;
-    const TypeDesc& declared = proto.paramTypes[static_cast<std::size_t>(i)];
-    const bool plain = !declared.nullable && declared.alternatives.empty();
-    state[0][static_cast<std::size_t>(i)] =
-        plain && declared.name == "int" ? SlotTy::Int : SlotTy::Other;
+  // A parameter's annotation is not a proof. A call through a value
+  // (`let g = f; g("s")`) is checked by neither engine against the declared
+  // type -- the body fails on its first use of the value -- so the slot starts
+  // `Other` and only an operation this analysis models can make it `Int`.
+  for (int i = 0; i < proto.numParams && i < regs; ++i) {
+    state[0][static_cast<std::size_t>(i)] = SlotTy::Other;
   }
 
   auto at = [&](std::vector<SlotTy>& s, int slot) -> SlotTy& {
@@ -3981,6 +4013,16 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
                       const std::vector<std::vector<SlotTy>>& types, int& carrySlot,
                       const ProtoSlots& slots, const FoldedOperand& folded = FoldedOperand{}) {
   const int fileRegisters = frame.fileRegisters;
+  // Both operand slots hold an int, so the arithmetic and comparison emitters
+  // can skip the tag checks that guard their inline bodies.
+  const auto provenInt = [&](int lhsReg, int rhsReg) {
+    if (index >= types.size() || lhsReg < 0 || rhsReg < 0) return false;
+    const std::vector<SlotTy>& row = types[index];
+    return static_cast<std::size_t>(lhsReg) < row.size() &&
+           static_cast<std::size_t>(rhsReg) < row.size() &&
+           row[static_cast<std::size_t>(lhsReg)] == SlotTy::Int &&
+           row[static_cast<std::size_t>(rhsReg)] == SlotTy::Int;
+  };
   const int carried = isJumpTarget ? -1 : carrySlot;
   carrySlot = -1;
   // The assignment in force for this instruction: every load/store below reads
@@ -4045,17 +4087,20 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
     case OpCode::ADD:
       emitIntArith(cg, rt.arithValues, instr.b, instr.c, instr.a, IntArith::Add,
                    static_cast<std::int64_t>(AotArithOp::Add), lhsInRegs, kLeftPair, kRightPair,
-                   foldedOperand(folded, instr.b), foldedOperand(folded, instr.c));
+                   foldedOperand(folded, instr.b), foldedOperand(folded, instr.c),
+                   provenInt(instr.b, instr.c));
       break;
     case OpCode::SUB:
       emitIntArith(cg, rt.arithValues, instr.b, instr.c, instr.a, IntArith::Sub,
                    static_cast<std::int64_t>(AotArithOp::Sub), lhsInRegs, kLeftPair, kRightPair,
-                   foldedOperand(folded, instr.b), foldedOperand(folded, instr.c));
+                   foldedOperand(folded, instr.b), foldedOperand(folded, instr.c),
+                   provenInt(instr.b, instr.c));
       break;
     case OpCode::MUL:
       emitIntArith(cg, rt.arithValues, instr.b, instr.c, instr.a, IntArith::Mul,
                    static_cast<std::int64_t>(AotArithOp::Mul), lhsInRegs, kLeftPair, kRightPair,
-                   foldedOperand(folded, instr.b), foldedOperand(folded, instr.c));
+                   foldedOperand(folded, instr.b), foldedOperand(folded, instr.c),
+                   provenInt(instr.b, instr.c));
       break;
     case OpCode::DIV:
       callBinaryWithSelector(cg, rt.arithValues, instr.b, instr.c, instr.a,
@@ -4148,7 +4193,7 @@ void lowerInstruction(std::size_t index, const Instruction& instr, const Bytecod
                                                  : Jcc::Ge;
       emitIntCompare(cg, rt.compareValues, instr.b, instr.c, instr.a, static_cast<std::int64_t>(op),
                      cond, lhsInRegs, kLeftPair, kRightPair, foldedOperand(folded, instr.b),
-                     foldedOperand(folded, instr.c));
+                     foldedOperand(folded, instr.c), provenInt(instr.b, instr.c));
       break;
     }
 
