@@ -1,0 +1,44 @@
+// A declaration and a block statement end at their `}`, so neither takes a
+// `;` after it. An expression that happens to end in `}` is an ordinary
+// statement and keeps its own terminator, which is the half that must not
+// disappear with the tolerance: `let p = Point { ... };` and
+// `let f = () => { ... };` are still the only spellings.
+struct Point { x: int; y: int }
+enum Color { Red, Green }
+interface Shape { fn area(): int; }
+class Box {
+  v: int;
+  fn init(v: int) { self.v = v; }
+  fn get(): int => self.v;
+}
+
+fn twice(n: int): int {
+  return n * 2;
+}
+
+let p = Point { x: 1, y: 2 };
+let f = () => { return 3; };
+print(p.x + p.y, f(), twice(5));
+
+var i = 0;
+while (i < 2) {
+  i += 1;
+}
+for (var k = 0; k < 3; k += 1) {
+  i += k;
+}
+if (i == 5) {
+  print("five");
+} else {
+  print("other");
+}
+switch (i) {
+  case 5: {
+    print("five");
+  }
+  default: {
+    print("other");
+  }
+}
+let label = match (i) { case 5: "five"; default: "other"; };
+print(label, Color.Red, Box(7).get());
