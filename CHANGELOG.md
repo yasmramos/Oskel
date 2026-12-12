@@ -15,6 +15,10 @@ may change between minor versions.
   that prints a line, and the suite builds a project through the same code,
   compiles the entry and runs it with `oskelp`, so the manifest the IDE writes
   is one `oskelp` reads.
+- NetBeans: the installable `.nbm` is verified by the suite. The check builds
+  it, unpacks it and asserts that its `Info/info.xml` names the module and
+  declares the LSP client dependency, so a package that would not install fails
+  before release instead of in a user's IDE.
 - NetBeans: a directory with an `oskel.toml` is a project. The module declares
   the project type in its layer and registers a `ProjectFactory`, so *Open
   Project* gives a project node whose Build, Run, Clean and Test are `oskelp`'s
@@ -747,6 +751,17 @@ may change between minor versions.
 
 ### Changed
 
+- **A `;` after a `}` is a syntax error.** The parser used to accept a
+  terminator after the closing brace of a declaration (`struct`, `class`,
+  `enum`, `interface`, `@interface`, `asm fn`, `fn`) and of a block statement
+  (`if`, `while`, `for`, `switch`, `match`, `defer`), and its statement loops
+  skipped a stray `;` altogether. The brace already ends the statement, so the
+  optional semicolon was a second spelling for the same program: it is gone and
+  `if (c) { };` now fails with `';' is not allowed after '}'; a declaration or a
+  block ends at its closing brace`. An expression that ends in `}` keeps its
+  `;` (`let p = Point { x: 1 };`, `let f = () => { 0 };`), because there the
+  brace closes a value, not the statement. No file in the standard library, the
+  tests, the examples or the tools used the removed form.
 - **One spelling for the runtime's messages.** `include/native/messages.h` owns
   the 143 sentences and fragments the VM, the x86-64 backend and the WebAssembly
   backend word for the same failure (`array index must be an integer`,
