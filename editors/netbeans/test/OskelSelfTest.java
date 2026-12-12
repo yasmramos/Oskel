@@ -310,6 +310,13 @@ public final class OskelSelfTest {
             Files.write(inProject.toPath(), "print(\"hello\");\n".getBytes(StandardCharsets.UTF_8));
             check(project.getCanonicalFile().equals(canonical(OskelRunner.projectRoot(inProject))),
                     "the manifest above the file is the project root");
+            check(OskelRunner.isProjectDirectory(project),
+                    "the manifest makes the directory a project");
+            check(!OskelRunner.isProjectDirectory(new File(project, "src")),
+                    "a subdirectory with no manifest is not a project of its own");
+            List<String> build = OskelRunner.projectCommand(compiler, project, "build");
+            check(build.size() == 2 && build.get(0).endsWith("oskelp") && build.get(1).equals("build"),
+                    "Build on a project is `oskelp build`, got " + build);
             List<String> command = OskelRunner.command(compiler, inProject);
             check(command.size() == 2 && command.get(0).endsWith("oskelp") && command.get(1).equals("run"),
                     "a file in a project runs through `oskelp run`, got " + command);
