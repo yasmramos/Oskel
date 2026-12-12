@@ -30,10 +30,11 @@ constexpr std::uint16_t kCharacteristicsRelocsStripped = 0x0001;
 
 constexpr int kImportCount = static_cast<int>(PeImport::Count);
 
-// The image imports from a single DLL (kernel32.dll). The import directory
-// table holds one descriptor per DLL, not one per imported function, so this
-// is 1 even though `kImportCount` functions are resolved from it.
-constexpr int kDllCount = 1;
+// The image imports from two DLLs: kernel32.dll for the Windows API and
+// msvcrt.dll for `__getmainargs`, which parses the process command line for
+// `args()` (the UCRT does not export it). The import directory table holds one
+// descriptor per DLL, and each DLL owns its own terminated ILT/IAT run.
+constexpr int kMaxDlls = 2;
 
 const char* importName(PeImport import) {
   switch (import) {
@@ -87,6 +88,8 @@ const char* importName(PeImport import) {
       return "WaitForMultipleObjects";
     case PeImport::Sleep:
       return "Sleep";
+    case PeImport::GetMainArgs:
+      return "__getmainargs";
     case PeImport::Count:
       break;
   }
@@ -94,35 +97,59 @@ const char* importName(PeImport import) {
 }
 
 constexpr const char* kKernel32 = "kernel32.dll";
+constexpr const char* kMsvcrt = "msvcrt.dll";
 
-// RVAs of the pieces of .idata. The order in the file is descriptors, the
-// import lookup table (ILT), the import address table (IAT), the hint/name
-// entries and finally the DLL name. Every piece is a multiple of the previous
+const char* dllOf(PeImport import) { return import == PeImport::GetMainArgs ? kMsvcrt : kKernel32; }
+
+// RVAs of the pieces of .idata. The order in the file is the descriptors, one
+// terminated ILT run per DLL, one terminated IAT run per DLL, the hint/name
+// entries and finally the DLL names. Every piece is a multiple of the previous
 // one's alignment, so the layout is fixed and can be computed before the bytes
 // are written.
 struct IdataLayout {
+  struct Dll {
+    const char* name;
+    std::uint32_t ilt;
+    std::uint32_t iat;
+    int first;  // index of the group's first import in `PeImport` order
+    int count;
+  };
   std::uint32_t descriptors;
-  std::uint32_t ilt;
-  std::uint32_t iat;
   std::uint32_t hintName;
-  std::uint32_t dllName;
+  std::uint32_t dllName;  // RVA of the first DLL name; the rest follow it
+  std::uint32_t dllNameRva[kMaxDlls];
+  Dll dlls[kMaxDlls];
+  int dllCount;
   std::uint32_t entryRva[kImportCount];  // hint/name entry per import
 };
 
 IdataLayout idataLayout() {
   IdataLayout layout{};
-  const std::uint32_t descriptorBytes =
-      static_cast<std::uint32_t>((kDllCount + 1) * 20);
-  const std::uint32_t thunkBytes =
-      static_cast<std::uint32_t>((kImportCount + 1) * 8);
+  // Group the imports by DLL. The enum puts every kernel32 name first and
+  // `__getmainargs` last, so the groups are contiguous.
+  for (int i = 0; i < kImportCount; ++i) {
+    const char* dll = dllOf(static_cast<PeImport>(i));
+    if (layout.dllCount == 0 || std::strcmp(layout.dlls[layout.dllCount - 1].name, dll) != 0) {
+      layout.dlls[layout.dllCount] = IdataLayout::Dll{dll, 0, 0, i, 0};
+      ++layout.dllCount;
+    }
+    ++layout.dlls[layout.dllCount - 1].count;
+  }
 
+  const std::uint32_t descriptorBytes = static_cast<std::uint32_t>((layout.dllCount + 1) * 20);
   layout.descriptors = kIdataRva;
-  layout.ilt = layout.descriptors + descriptorBytes;
-  layout.iat = layout.ilt + thunkBytes;
+  std::uint32_t cursor = layout.descriptors + descriptorBytes;
+  for (int g = 0; g < layout.dllCount; ++g) {
+    layout.dlls[g].ilt = cursor;
+    cursor += static_cast<std::uint32_t>((layout.dlls[g].count + 1) * 8);
+  }
+  for (int g = 0; g < layout.dllCount; ++g) {
+    layout.dlls[g].iat = cursor;
+    cursor += static_cast<std::uint32_t>((layout.dlls[g].count + 1) * 8);
+  }
 
   // Hint/name entries, each aligned to an even address (the name follows a
   // 2-byte hint, and Windows keeps the table word-aligned).
-  std::uint32_t cursor = layout.iat + thunkBytes;
   layout.hintName = cursor;
   for (int i = 0; i < kImportCount; ++i) {
     layout.entryRva[i] = cursor;
@@ -130,6 +157,10 @@ IdataLayout idataLayout() {
     if (cursor & 1u) ++cursor;
   }
   layout.dllName = cursor;
+  for (int g = 0; g < layout.dllCount; ++g) {
+    layout.dllNameRva[g] = cursor;
+    cursor += static_cast<std::uint32_t>(std::strlen(layout.dlls[g].name)) + 1;
+  }
   return layout;
 }
 
@@ -185,24 +216,32 @@ void appendCString(std::vector<std::uint8_t>& out, const char* text) {
 std::vector<std::uint8_t> buildIdata(const IdataLayout& layout) {
   std::vector<std::uint8_t> idata;
 
-  // 1. Import Directory Table: one descriptor per DLL (kernel32.dll is the
-  //    only one), then a null terminator. The single descriptor's ILT/IAT span
-  //    every imported function.
-  write32(idata, layout.ilt);        // OriginalFirstThunk (ILT RVA)
-  write32(idata, 0);                 // TimeDateStamp
-  write32(idata, 0);                 // ForwarderChain
-  write32(idata, layout.dllName);    // Name (DLL name RVA)
-  write32(idata, layout.iat);        // FirstThunk (IAT RVA)
+  // 1. Import Directory Table: one descriptor per DLL, then a null terminator.
+  //    Each descriptor names its own DLL and its own ILT/IAT run.
+  for (int g = 0; g < layout.dllCount; ++g) {
+    const IdataLayout::Dll& dll = layout.dlls[g];
+    write32(idata, dll.ilt);               // OriginalFirstThunk (ILT RVA)
+    write32(idata, 0);                     // TimeDateStamp
+    write32(idata, 0);                     // ForwarderChain
+    write32(idata, layout.dllNameRva[g]);  // Name (DLL name RVA)
+    write32(idata, dll.iat);               // FirstThunk (IAT RVA)
+  }
   for (int i = 0; i < 5; ++i) write32(idata, 0);  // terminator (20 bytes)
 
-  // 2. Import Lookup Table: the RVA of each hint/name entry, then a terminator.
-  for (int i = 0; i < kImportCount; ++i) write64(idata, layout.entryRva[i]);
-  write64(idata, 0);
+  // 2. Import Lookup Tables: each DLL's entries followed by its own terminator.
+  for (int g = 0; g < layout.dllCount; ++g) {
+    const IdataLayout::Dll& dll = layout.dlls[g];
+    for (int i = 0; i < dll.count; ++i) write64(idata, layout.entryRva[dll.first + i]);
+    write64(idata, 0);
+  }
 
-  // 3. Import Address Table: the loader overwrites each slot with the resolved
-  //    address, so it starts out identical to the ILT.
-  for (int i = 0; i < kImportCount; ++i) write64(idata, layout.entryRva[i]);
-  write64(idata, 0);
+  // 3. Import Address Tables: the loader overwrites each slot with the resolved
+  //    address, so each run starts out identical to its ILT.
+  for (int g = 0; g < layout.dllCount; ++g) {
+    const IdataLayout::Dll& dll = layout.dlls[g];
+    for (int i = 0; i < dll.count; ++i) write64(idata, layout.entryRva[dll.first + i]);
+    write64(idata, 0);
+  }
 
   // 4. Hint/Name entries: a 2-byte hint, the name and a NUL, word-aligned.
   for (int i = 0; i < kImportCount; ++i) {
@@ -211,8 +250,8 @@ std::vector<std::uint8_t> buildIdata(const IdataLayout& layout) {
     if (idata.size() & 1u) idata.push_back(0);
   }
 
-  // 5. DLL name.
-  appendCString(idata, kKernel32);
+  // 5. DLL names, in descriptor order.
+  for (int g = 0; g < layout.dllCount; ++g) appendCString(idata, layout.dlls[g].name);
 
   return idata;
 }
@@ -221,7 +260,14 @@ std::vector<std::uint8_t> buildIdata(const IdataLayout& layout) {
 
 std::uint32_t importIatRva(PeImport import) {
   const IdataLayout layout = idataLayout();
-  return layout.iat + static_cast<std::uint32_t>(import) * 8;
+  const int index = static_cast<int>(import);
+  for (int g = 0; g < layout.dllCount; ++g) {
+    const IdataLayout::Dll& dll = layout.dlls[g];
+    if (index >= dll.first && index < dll.first + dll.count) {
+      return dll.iat + static_cast<std::uint32_t>(index - dll.first) * 8;
+    }
+  }
+  return 0;
 }
 
 std::vector<std::uint8_t> buildStaticPe(const Target& target, const std::vector<std::uint8_t>& text,
@@ -357,15 +403,14 @@ std::vector<std::uint8_t> buildStaticPe(const Target& target, const std::vector<
 
   // DataDirectory[1] = Import Table.
   write32At(out, oh + 112 + 8, layout.descriptors);
-  write32At(out, oh + 112 + 12,
-            static_cast<std::uint32_t>((kDllCount + 1) * 20));
+  write32At(out, oh + 112 + 12, static_cast<std::uint32_t>((layout.dllCount + 1) * 20));
 
   // DataDirectory[12] = Import Address Table. Windows reads it to find the
   // bound thunks; a zero entry is tolerated by some loaders but not all, so
-  // publish the real range (every slot, including the null terminator).
-  write32At(out, oh + 112 + 12 * 8, layout.iat);
+  // publish the real range: every slot of every run, terminators included.
+  write32At(out, oh + 112 + 12 * 8, layout.dlls[0].iat);
   write32At(out, oh + 112 + 12 * 8 + 4,
-            static_cast<std::uint32_t>((kImportCount + 1) * 8));
+            static_cast<std::uint32_t>((kImportCount + layout.dllCount) * 8));
 
   // DataDirectory[3] = Exception Table (.pdata).
   if (hasRdata) {

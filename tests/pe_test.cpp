@@ -133,15 +133,15 @@ int main() {
   // DataDirectory[1] is the import table, inside .idata.
   check(read32(pe, kOh + 112 + 8) == 0x1000, "import directory RVA is 0x1000");
   // The import directory table holds one descriptor per DLL, not one per
-  // imported function, so a single kernel32.dll descriptor plus the terminator.
-  check(read32(pe, kOh + 112 + 12) == 2 * 20,
-        "import directory size is one descriptor + terminator");
+  // imported function: kernel32.dll and msvcrt.dll (`__getmainargs`), plus the
+  // terminator.
+  check(read32(pe, kOh + 112 + 12) == 3 * 20,
+        "import directory size is two descriptors + terminator");
   // DataDirectory[12] is the IAT; it must be published, not left zero. The
-  // range covers every slot plus the null terminator, so `Count + 1` thunks.
+  // range covers every slot of every run plus each run's null terminator.
   check(read32(pe, kOh + 112 + 12 * 8) == importIatRva(PeImport::WriteFile),
         "IAT directory points at the first slot");
-  check(read32(pe, kOh + 112 + 12 * 8 + 4) ==
-            (static_cast<int>(PeImport::Count) + 1) * 8,
+  check(read32(pe, kOh + 112 + 12 * 8 + 4) == (static_cast<int>(PeImport::Count) + 2) * 8,
         "IAT directory covers every slot");
 
   // --- Section headers ---
@@ -169,22 +169,12 @@ int main() {
   }
 
   // --- Import table ---
-  // The first import descriptor names kernel32.dll.
-  const std::uint32_t nameRva = read32(pe, idataPtr + 12);
-  const std::size_t dllNameOffset = idataPtr + (nameRva - idataVa);
-  check(std::memcmp(pe.data() + dllNameOffset, "kernel32.dll", 12) == 0,
-        "DLL name is kernel32.dll");
-
-  // The descriptor's OriginalFirstThunk and FirstThunk point into .idata.
-  const std::uint32_t iltRva = read32(pe, idataPtr + 0);
-  const std::uint32_t iatRva = read32(pe, idataPtr + 16);
-  check(iltRva >= idataVa, "import lookup table lives in .idata");
-  check(iatRva >= idataVa, "import address table lives in .idata");
-
   // Each import has a hint/name entry whose name matches the enum, and the IAT
   // slot `importIatRva` publishes holds that same entry RVA before binding.
   // The list is derived from `PeImport`, so adding an import extends the check
-  // instead of leaving a hard-coded count behind.
+  // instead of leaving a hard-coded count behind. `dll` names the library each
+  // entry must be resolved from, which is what the descriptor grouping has to
+  // agree with.
   const char* expected[] = {"WriteFile",
                             "GetStdHandle",
                             "ExitProcess",
@@ -209,26 +199,65 @@ int main() {
                             "QueryPerformanceFrequency",
                             "GetFileType",
                             "WaitForMultipleObjects",
-                            "Sleep"};
+                            "Sleep",
+                            "__getmainargs"};
+  const char* dll[] = {"kernel32.dll", "kernel32.dll", "kernel32.dll", "kernel32.dll",
+                       "kernel32.dll", "kernel32.dll", "kernel32.dll", "kernel32.dll",
+                       "kernel32.dll", "kernel32.dll", "kernel32.dll", "kernel32.dll",
+                       "kernel32.dll", "kernel32.dll", "kernel32.dll", "kernel32.dll",
+                       "kernel32.dll", "kernel32.dll", "kernel32.dll", "kernel32.dll",
+                       "kernel32.dll", "kernel32.dll", "kernel32.dll", "kernel32.dll",
+                       "kernel32.dll", "msvcrt.dll"};
   static_assert(sizeof(expected) / sizeof(expected[0]) ==
                     static_cast<std::size_t>(PeImport::Count),
                 "every PeImport needs its name here");
-  const int importCount = static_cast<int>(PeImport::Count);
-  for (int i = 0; i < importCount; ++i) {
-    const std::uint32_t entryRva = read32(pe, idataPtr + (iltRva - idataVa) + i * 8);
-    const std::size_t entryOffset = idataPtr + (entryRva - idataVa);
-    check(std::memcmp(pe.data() + entryOffset + 2, expected[i],
-                      std::strlen(expected[i])) == 0,
-          expected[i]);
-    const std::uint32_t slotRva = importIatRva(static_cast<PeImport>(i));
-    const std::uint32_t slotValue = read32(pe, idataPtr + (slotRva - idataVa));
-    check(slotValue == entryRva, "IAT slot points at its hint/name entry");
-  }
+  static_assert(sizeof(dll) / sizeof(dll[0]) == static_cast<std::size_t>(PeImport::Count),
+                "every PeImport needs its DLL here");
 
-  // The import list is terminated by a zero descriptor. There is exactly one
-  // real descriptor (kernel32.dll), so the terminator is at index 1.
-  check(read32(pe, idataPtr + 1 * 20) == 0 &&
-            read32(pe, idataPtr + 1 * 20 + 4) == 0,
+  // Walk the descriptors: one per DLL, then the zero terminator. Each
+  // descriptor names its own DLL and its own terminated ILT/IAT run.
+  const int importCount = static_cast<int>(PeImport::Count);
+  int descriptor = 0;
+  int nextImport = 0;
+  while (true) {
+    const std::uint32_t descriptorOffset = idataPtr + descriptor * 20;
+    const std::uint32_t nameRva = read32(pe, descriptorOffset + 12);
+    if (nameRva == 0) break;
+    const std::size_t dllNameOffset = idataPtr + (nameRva - idataVa);
+    check(
+        std::memcmp(pe.data() + dllNameOffset, dll[nextImport], std::strlen(dll[nextImport])) == 0,
+        (std::string("descriptor names ") + dll[nextImport]).c_str());
+    const std::uint32_t iltRva = read32(pe, descriptorOffset + 0);
+    const std::uint32_t iatRva = read32(pe, descriptorOffset + 16);
+    check(iltRva >= idataVa, "import lookup table lives in .idata");
+    check(iatRva >= idataVa, "import address table lives in .idata");
+    // Every entry of this run must belong to this descriptor's DLL, and the run
+    // ends at the first zero thunk.
+    int index = 0;
+    while (true) {
+      const std::uint32_t entryRva = read32(pe, idataPtr + (iltRva - idataVa) + index * 8);
+      if (entryRva == 0) break;
+      const int import = nextImport + index;
+      check(import < importCount, "a descriptor imports more names than PeImport holds");
+      check(std::strcmp(dll[import], dll[nextImport]) == 0,
+            (std::string("run entry stays in ") + dll[nextImport]).c_str());
+      const std::size_t entryOffset = idataPtr + (entryRva - idataVa);
+      check(std::memcmp(pe.data() + entryOffset + 2, expected[import],
+                        std::strlen(expected[import])) == 0,
+            expected[import]);
+      const std::uint32_t slotRva = importIatRva(static_cast<PeImport>(import));
+      const std::uint32_t slotValue = read32(pe, idataPtr + (slotRva - idataVa));
+      check(slotValue == entryRva, "IAT slot points at its hint/name entry");
+      ++index;
+    }
+    nextImport += index;
+    ++descriptor;
+    check(descriptor <= 2, "no more descriptors than DLLs");
+  }
+  check(nextImport == importCount, "every PeImport is in some descriptor's run");
+  // The import list is terminated by a zero descriptor.
+  check(read32(pe, idataPtr + descriptor * 20) == 0 &&
+            read32(pe, idataPtr + descriptor * 20 + 4) == 0,
         "import descriptors are zero-terminated");
 
 #if defined(_WIN32)

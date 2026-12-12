@@ -13,6 +13,19 @@ may change between minor versions.
 - NetBeans: a project answers *Rebuild* (`clean` then `build`) and the project
   menu has **Check Project**, which runs `oskelp check` over the whole project
   -- the one project command the platform has no standard action for.
+- **`args()` in the freestanding Windows image.** The image's entry point used
+  to reach the program with no arguments, so `oskel build` rejected `args()` by
+  name there (only the hosted mode and freestanding Linux had a vector). The PE
+  entry point now parses the process command line with `msvcrt.dll`'s
+  `__getmainargs` -- the UCRT does not export it -- and hands `(argc, argv)` to
+  the program in `rdi`/`rsi`, so a compiled Windows program sees the same
+  arguments as the VM, with Windows' own quoting rules (`"two words"` is one
+  element). The static `.idata` now carries one descriptor per DLL, each with
+  its own terminated ILT/IAT run, because the loader resolves `__getmainargs`
+  from `msvcrt.dll` and everything else from `kernel32.dll`. A bare-metal boot
+  still has no command line and still rejects the name, and
+  `oskel.build_examples` builds `full.oskl` on Windows instead of pinning its
+  refusal.
 - NetBeans: *New Project -> Oskel -> Oskel Application* creates a project. The
   wizard writes an `oskel.toml` whose entry is `src/main.oskl` and a program
   that prints a line, and the suite builds a project through the same code,

@@ -1735,13 +1735,33 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
   }
 
   // --- the entry point ---
-  // The loader calls it with no arguments (and rsp 8 mod 16). Reserve the
-  // shadow space the calls below need, run the program entry and exit with its
-  // result. The chunk entry maps the arena itself, so the entry point does not.
+  // The loader calls it with no arguments (and rsp 8 mod 16). `args()` reads
+  // the `(argc, argv)` the chunk was entered with, so the entry point parses
+  // the process command line with `msvcrt.dll`'s `__getmainargs` -- the UCRT
+  // does not export it, and the own linker's hosted `_start` makes the same
+  // call -- and hands the pair to the program entry in rdi/rsi, the internal
+  // convention. A failed parse leaves the two slots zero, so `args()` answers
+  // an empty array instead of a stale value. The frame holds the shadow space
+  // plus the five argument slots; the chunk entry maps the arena itself, so the
+  // entry point does not.
   std::uint64_t startOffset = code.offset();
   code.push(X64Reg::Rbp);
   code.movReg(X64Reg::Rbp, X64Reg::Rsp);
-  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace + 64);
+  code.xorReg(X64Reg::Rax, X64Reg::Rax);
+  for (std::int64_t slot : {40, 48, 56, 64}) {
+    code.movToMem(X64Reg::Rsp, slot, X64Reg::Rax);
+  }
+  // __getmainargs(&argc, &argv, &envp, 0, &startupInfo)
+  code.leaMem(X64Reg::Rcx, X64Reg::Rsp, 40);
+  code.leaMem(X64Reg::Rdx, X64Reg::Rsp, 48);
+  code.leaMem(X64Reg::R8, X64Reg::Rsp, 56);
+  code.xorReg(X64Reg::R9, X64Reg::R9);
+  code.leaMem(X64Reg::Rax, X64Reg::Rsp, 64);
+  code.movToMem(X64Reg::Rsp, 32, X64Reg::Rax);  // 5th argument slot
+  callImport(code, PeImport::GetMainArgs);
+  code.movFromMem(X64Reg::Rdi, X64Reg::Rsp, 40);  // argc
+  code.movFromMem(X64Reg::Rsi, X64Reg::Rsp, 48);  // argv
   code.callLabel(programEntry);
   code.movReg(X64Reg::Rdi, X64Reg::Rax);  // exit code = main's result
   code.callLabel(handles.exit);

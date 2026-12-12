@@ -6,11 +6,12 @@
 // the values are compared by content rather than by shape -- including one
 // argument with a space in it, which a naive tokeniser would split in two.
 //
-// Only the targets whose entry receives an argument vector can back this
-// builtin: every hosted target (the Windows `main` wrapper moves the CRT's
-// rcx/rdx, and the own linker's `_start` reads `__getmainargs`) and freestanding
-// Linux. A freestanding Windows image and bare metal reject it by name, which
-// is what `tests/native_build_args_error.oskl` pins.
+// Every prelude but bare metal's provides an argument vector: freestanding
+// Linux reads the initial stack, the freestanding Windows entry point parses
+// the command line with `msvcrt.dll`'s `__getmainargs` (so the Windows quoting
+// rules are compared with the VM's), and a hosted image takes the C runtime's
+// `main` arguments. A bare-metal boot has no command line and rejects the name,
+// which is what `tests/native_build_args_error.oskl` pins.
 
 var rest = args();
 print("args type", type(rest));

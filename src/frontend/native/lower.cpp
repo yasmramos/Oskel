@@ -5048,15 +5048,16 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   //     `entry.open`/`readFd`/`writeFd`/`close`, which every prelude with a file
   //     system binds. A bare-metal image has none, so there the three are
   //     rejected by name below rather than emitted against an unbound label.
-  //   * `args()` reads the `(argc, argv)` the prelude hands `main`. The hosted
-  //     runtime passes one (the Windows `main` wrapper moves the CRT's rcx/rdx
-  //     to the chunk's rdi/rsi, and the own linker's `_start` obtains it with
-  //     `__getmainargs`); freestanding Linux passes one. The freestanding
-  //     Windows image and bare metal have no command line, so `args` stays
-  //     unseeded there.
+  //   * `args()` reads the `(argc, argv)` the prelude hands `main`. Every
+  //     prelude but bare metal's passes one: the Linux `_start` reads the
+  //     initial stack, the Windows entry point parses the command line with
+  //     `__getmainargs`, and a hosted image takes the C runtime's `main`
+  //     arguments. Bare metal has no command line, so `args` stays unseeded
+  //     there.
   const bool hasFiles = target.os != Os::Freestanding || mode == LinkMode::Hosted;
   const bool hasArgv =
-      mode == LinkMode::Hosted || (target.os == Os::Linux && target.arch == Arch::X86_64);
+      mode == LinkMode::Hosted ||
+      (target.arch == Arch::X86_64 && (target.os == Os::Linux || target.os == Os::Windows));
   if (hasFiles) {
     builtins.emplace("readFile", rt.readFileBuiltin);
     builtins.emplace("writeFile", rt.writeFileBuiltin);
@@ -5189,12 +5190,11 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
         "(x86_64-freestanding-sysv); it reads the multiboot memory map");
   }
   // `args()` needs the `(argc, argv)` the process entry hands `main`, which a
-  // freestanding Windows image and a bare-metal boot do not provide.
+  // bare-metal boot does not provide.
   if (!hasArgv && unassignedRead("args")) {
     throw LoweringError(
         "lowering: args() needs a process argument vector, which this target "
-        "does not provide (the freestanding Windows image has no command line "
-        "and bare metal has none)");
+        "does not provide (a bare-metal boot has no command line)");
   }
   // The file and directory builtins need the prelude's file-system handles,
   // which a bare-metal image has no file system for.

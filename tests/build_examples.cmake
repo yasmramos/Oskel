@@ -14,27 +14,14 @@ cmake_minimum_required(VERSION 3.20)
 #   -DOSKEL_EXE=<path to the oskel executable>
 #   -DOSKEL_EXAMPLES=<semicolon-separated list of .oskl files>
 #   -DOSKEL_BUILD_MODE=<optional `--mode` value; the default is freestanding>
-#   -DOSKEL_ARGV_EXAMPLES=<optional names, without `.oskl`, that call `args()`>
-#   -DOSKEL_EXPECT_NO_ARGV=<optional ON when this target has no argument vector>
-#   -DOSKEL_NO_ARGV_MESSAGE=<the documented refusal, required with the above>
 #
 # It asserts, for each file, that `oskel build` exits 0 and writes the binary.
 # It does not run the images: several examples are interactive and
 # `full.oskl` prints a wall clock, so the reference output is the VM's, which
 # `examples.<name>` already pins.
-#
-# The argument vector is the one builtin a target can genuinely lack: the
-# freestanding Windows image has no command line (PHASE 10.3b), so `args()` is
-# refused there by name. On such a target the guard *pins* the refusal -- the
-# build must fail with the documented message and write no binary -- instead of
-# skipping the example, and it fails the day the refusal stops happening, so the
-# exception cannot outlive the gap it records.
 
 if(NOT DEFINED OSKEL_EXE OR NOT DEFINED OSKEL_EXAMPLES)
   message(FATAL_ERROR "build_examples.cmake requires OSKEL_EXE and OSKEL_EXAMPLES")
-endif()
-if(OSKEL_EXPECT_NO_ARGV AND NOT DEFINED OSKEL_NO_ARGV_MESSAGE)
-  message(FATAL_ERROR "OSKEL_EXPECT_NO_ARGV needs OSKEL_NO_ARGV_MESSAGE")
 endif()
 
 # The output keeps the host's executable suffix, the same way `build_binary.cmake`
@@ -51,7 +38,6 @@ if(DEFINED OSKEL_BUILD_MODE AND NOT OSKEL_BUILD_MODE STREQUAL "")
 endif()
 
 set(built 0)
-set(pinned 0)
 foreach(script IN LISTS OSKEL_EXAMPLES)
   get_filename_component(name "${script}" NAME_WE)
   set(out "${CMAKE_CURRENT_BINARY_DIR}/example_build_${name}${exe_suffix}")
@@ -62,31 +48,6 @@ foreach(script IN LISTS OSKEL_EXAMPLES)
     OUTPUT_VARIABLE build_stdout
     ERROR_VARIABLE build_stderr
   )
-
-  set(refuses FALSE)
-  if(OSKEL_EXPECT_NO_ARGV AND name IN_LIST OSKEL_ARGV_EXAMPLES)
-    set(refuses TRUE)
-  endif()
-
-  if(refuses)
-    if(NOT build_exit EQUAL 65)
-      message(FATAL_ERROR
-        "'${name}' calls args() and this target has no argument vector, so the "
-        "build must be refused with exit 65; it exited ${build_exit}. If the "
-        "argument vector landed for this target (PHASE 10.3b), drop it from "
-        "OSKEL_ARGV_EXAMPLES.\n--- stderr ---\n${build_stderr}")
-    endif()
-    if(NOT build_stderr MATCHES "${OSKEL_NO_ARGV_MESSAGE}")
-      message(FATAL_ERROR
-        "the refusal for '${name}' does not match '${OSKEL_NO_ARGV_MESSAGE}':"
-        "\n--- stderr ---\n${build_stderr}")
-    endif()
-    if(EXISTS "${out}")
-      message(FATAL_ERROR "oskel build wrote '${out}' despite the refusal")
-    endif()
-    math(EXPR pinned "${pinned} + 1")
-    continue()
-  endif()
 
   if(NOT build_exit EQUAL 0)
     message(FATAL_ERROR
@@ -99,7 +60,7 @@ foreach(script IN LISTS OSKEL_EXAMPLES)
   math(EXPR built "${built} + 1")
 endforeach()
 
-if(built EQUAL 0 AND pinned EQUAL 0)
+if(built EQUAL 0)
   message(FATAL_ERROR "OSKEL_EXAMPLES was empty; the guard would pass on nothing")
 endif()
-message(STATUS "built ${built} example(s) with oskel build; pinned ${pinned} refusal(s)")
+message(STATUS "built ${built} example(s) with oskel build")
