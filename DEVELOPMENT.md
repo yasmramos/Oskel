@@ -2590,6 +2590,16 @@ string's payload as an integer. The loop above now runs in 16 ms, and the
 fixtures are `tests/jit_test.cpp`'s module-global block and
 `vm_test.cpp::testJitGlobalKindChangeFallsBack`.
 
+Slice 8 (done) teaches the body **integer `POW` with a constant, non-negative
+exponent**. The interpreter's `intPow` is exponentiation by squaring over
+unsigned 64-bit arithmetic, so the emitter unrolls the same sequence over the
+exponent's bits (`x ** 2` is two `imul`s, `x ** 5` is four) and the low 64 bits
+wrap identically. A negative exponent answers a double through `std::pow`, and
+a variable exponent needs a loop the leaf body does not have, so both stay
+interpreted, as does a float or double base. Constant propagation folds a power
+whose base is constant too. The fixtures are `tests/jit_test.cpp`'s power block
+and its three rejections.
+
 Later slices widen the subset (strings, then the boxed value runtime, then calls
 and guards), following LuaJIT as the reference. Everything stays 1:1 with the
 bytecode in the sense above; the moment a design needs inline caching or
@@ -3330,7 +3340,7 @@ Phase 11: ✅ completed (11.1 `async fn`/`await`/`Future` surface done; 11.2.1 c
 Phase 9: ✅ completed (the scalar core, arrays/maps, the array/string/map/range methods, pointers, `pcall`, the range and pointer builtins, the full-range double formatter and the portable `std` modules, on the Node and WASI hosts; a target that cannot host a feature refuses it by name -- `std.thread`, `std.os.process`, `std.internal.net`, SQLite, a used `extern "C"` or `asm fn` -- and the shared method table stays per-instance there, BACKLOG §6)
 Phase 12.1/12.2/12.3: ✅ completed (`interface`/`trait` with default bodies, `class ... implements`, imported interfaces, and `extends`/`super`; see the sections above)
 Phase 7: ✅ completed (7a-7g: the register VM lowering, the freestanding ELF and PE images, the embedded runtime with every builtin it can back without the host, bare metal, and FFI in the hosted link mode -- scalars, `cstring`/`ptr`, a struct by value in both ABI classes, a callback with a struct parameter or return, and a C variadic, on Linux, macOS x86-64 and Windows; callback stubs are pooled in shared executable pages (7f.16); a struct in a variadic's fixed prefix is accepted by both engines, and a prefix that spills to the stack is rejected with a dedicated message, pinned by `tests/errors/variadic_prefix_spill.oskl`, BACKLOG §6 item 45)
-Phase 8: 🔶 in progress (JIT for the development VM, slices 1-6 done: integer and float/double leaf protos with constant folding, strength reduction, compare-branch fusion, web-based register allocation with copy coalescing and hot-call tiering)
+Phase 8: 🔶 in progress (JIT for the development VM, slices 1-8 done: integer and float/double leaf protos with constant folding, strength reduction, compare-branch fusion, web-based register allocation with copy coalescing, hot-call tiering, scalar module-global reads and integer `POW` with a constant exponent)
 Phase 10: 🔶 in progress (10.1, 10.2, 10.2b and 10.3a done: `oskelld`, `--linker own`, `--emit-object`, `-L`, `--link-object`, multi-object/`ar`, `-r`, `.data`/`.bss`, the common x86-64 ELF relocations, and the Windows COFF→PE32+ path with UCRT/kernel32 imports. 10.3b `-r` COFF, `.lib`, `args` and the `.pdata`/TLS rejection done, and 10.3d done for x86-64 (`-r`, ad-hoc signature and `LC_FUNCTION_STARTS`; ARM64 has the encoder, the container, the runtime prelude/entry, the scalar lowering with `print`, and functions and captures; collections/float remain); 10.5 closes the library object into a shared library through the host C compiler (`--emit-shared`; the own linker has no `ET_DYN` yet) and writes its C header (`--emit-header`))
 Phase 13: ✅ completed (13.1: `asm fn` declaration, the target-neutral instruction list, the x86-64 mini-assembler, the VM trap, the WebAssembly rejection and the `.oskc` v9 round trip; 13.2 adds the 32-bit sub-registers, 13.3 the 16-bit and low-byte sub-registers, 13.4 the high-byte registers, 13.5 the XMM registers and scalar double arithmetic, 13.6 explicit memory widths, 13.7 floating-point parameters/returns and 13.8 struct/callback parameters plus a C variadic; labels/branches and indexed memory operands landed)
 Phase 14: ✅ completed (14.1 `std.mem` `Buffer`/`Span`/`CString` over the portable pointer builtins; 14.2 `Reader`/`Writer` cursors and the `f32`/`f64` bit-cast accessors; 14.3 borrowed pointers for C writes)
