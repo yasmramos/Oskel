@@ -10,6 +10,15 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **`memSize()` in every native image.** The builtin was bare-metal only, so a
+  freestanding or hosted `oskel build` rejected it with a message naming the
+  target. Every prelude now binds `entry.memSize` from its own source --
+  `sysinfo(2)` (`totalram * mem_unit`) on Linux, `GlobalMemoryStatusEx` on
+  Windows in both modes, `sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGE_SIZE)` in
+  the hosted POSIX mode, the multiboot map on bare metal -- so the image
+  answers the same number the VM's platform layer reports (16 767 217 664 bytes
+  on the development host, identical in all three Linux engines). A failed
+  query answers 0 instead of an invented value.
 - **JIT: a function that reads a module-level scalar global is compiled.** A
   hot loop whose bound lives at module level (`const LIMIT = 20000000;` and
   `while (i < LIMIT)` inside the function) kept the whole function interpreted,

@@ -5179,15 +5179,10 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     builtins.emplace("channelClose", rt.channelCloseBuiltin);
   }
 
-  // `memSize()` is bare metal only: its value comes from the multiboot map, and
-  // no hosted prelude binds the handle.
-  if (target.os == Os::Freestanding) {
-    builtins["memSize"] = rt.memSizeBuiltin;
-  } else if (unassignedRead("memSize")) {
-    throw LoweringError(
-        "lowering: memSize() is only available on the bare-metal target "
-        "(x86_64-freestanding-sysv); it reads the multiboot memory map");
-  }
+  // `memSize()` is the machine's physical memory, which every prelude can ask
+  // its own source for (sysinfo, GlobalMemoryStatusEx, sysconf, the multiboot
+  // map), so the builtin is seeded for every native target.
+  builtins["memSize"] = rt.memSizeBuiltin;
   // `args()` needs the `(argc, argv)` the process entry hands `main`, which a
   // freestanding Windows image and a bare-metal boot do not provide.
   if (!hasArgv && unassignedRead("args")) {

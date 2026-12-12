@@ -3895,10 +3895,10 @@ target.
 `memSize()` reads the machine's RAM, the way `time()` reads its clock. On the
 development VM it comes from the platform (`sysconf` on POSIX, `GlobalMemoryStatusEx`
 on Windows) and is `0` on a platform with no view of the machine. Under
-`oskel build` it is **bare-metal only**: the `x86_64-freestanding-sysv` kernel
-reads the boot loader's multiboot memory map (the available entries summed), so
-a hosted target rejects a call with a message naming the target instead of
-emitting a binary that returns a wrong number.
+`oskel build` every native target answers it from its own source: `sysinfo(2)`
+on Linux, `GlobalMemoryStatusEx` on Windows, `sysconf` in the hosted POSIX mode
+and the boot loader's multiboot memory map (the available entries summed) on
+bare metal. A failed query is `0`, never an invented number.
 
 ### 12.5 Utilities
 

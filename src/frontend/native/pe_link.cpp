@@ -526,6 +526,7 @@ const char* dllForImport(const std::string& name) {
                                                          "FlushInstructionCache",
                                                          "VirtualProtect",
                                                          "Sleep",
+                                                         "GlobalMemoryStatusEx",
                                                          "QueryPerformanceCounter",
                                                          "QueryPerformanceFrequency",
                                                          "GetFileType",

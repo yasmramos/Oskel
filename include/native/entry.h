@@ -47,10 +47,12 @@ struct RuntimeHandles {
   // the other preludes leave the label unbound, and the shared runtime never
   // references it unless `input` was seeded (see `lowerToX64`).
   CodeGen::Label read;
-  // `long oskel_mem_size(void)`: the usable RAM in bytes, or 0 when the boot
-  // loader gave no memory map. Only the bare-metal prelude binds it (from the
-  // multiboot map); the hosted targets leave it unbound and the lowerer rejects
-  // `memSize()` there instead of emitting a call to nil.
+  // `long oskel_mem_size(void)`: the machine's physical memory in bytes, or 0
+  // when the target cannot see it. Every prelude binds it, each from its own
+  // source -- `sysinfo(2)` on Linux, `GlobalMemoryStatusEx` on Windows (both
+  // modes), `sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGE_SIZE)` in the hosted
+  // POSIX mode, the multiboot map on bare metal -- so `memSize()` answers the
+  // same machine property the VM's platform layer reports.
   CodeGen::Label memSize;
   // `long oskel_monotonic(void)`: a monotonically non-decreasing nanosecond
   // counter with an arbitrary origin. `clock()` subtracts the value captured at

@@ -87,6 +87,8 @@ const char* importName(PeImport import) {
       return "WaitForMultipleObjects";
     case PeImport::Sleep:
       return "Sleep";
+    case PeImport::GlobalMemoryStatusEx:
+      return "GlobalMemoryStatusEx";
     case PeImport::Count:
       break;
   }

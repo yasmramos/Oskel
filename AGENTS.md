@@ -3131,9 +3131,9 @@ corpus are clean.
   (BACKLOG §6 item 25 landed the pointer, file, `clock`, `args` and
   `std.fs.dir` builtins). Several names
   are seeded per target rather than everywhere, and each has a lowerer gate with
-  its own message: the streaming file builtins on anything but bare metal,
+  its own message: the streaming file builtins on anything but bare metal and
   `args` where the entry receives an argument vector (Linux freestanding and
-  hosted), and `memSize` which only bare metal backs. The gate matters because
+  hosted). The gate matters because
   the fallback message --
   "global 'X' is read but never assigned" -- is what a *typo* produces, so a
   program that spelled a real builtin correctly must not see it. A `native fn`

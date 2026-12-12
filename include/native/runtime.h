@@ -282,11 +282,11 @@ struct AotRuntimeHandles {
   // kernel an input channel -- so it is seeded as a global for that target
   // only (see `lowerToX64`). The other targets keep the AOT `input` unseeded.
   CodeGen::Label inputBuiltin;     // AotValue oskel_builtin_input(AotValue* args, long argc, AotClosure* self)
-  // `memSize()` (usable RAM, bare metal only): takes no argument and returns the
-  // bytes of available physical memory as an `int`, read from the `entry.memSize`
-  // handle the bare-metal prelude binds (the multiboot map). The hosted targets
-  // have no such handle, so `lower.cpp` seeds this builtin only for
-  // `Os::Freestanding` and rejects `memSize()` elsewhere by name.
+  // `memSize()` (physical memory): takes no argument and returns the machine's
+  // RAM in bytes as an `int`, read from the `entry.memSize` handle each prelude
+  // binds -- `sysinfo(2)` on Linux, `GlobalMemoryStatusEx` on Windows, `sysconf`
+  // in the hosted POSIX mode, the multiboot map on bare metal. Every target
+  // seeds it.
   CodeGen::Label memSizeBuiltin;   // AotValue oskel_builtin_mem_size(AotValue* args, long argc, AotClosure* self)
   // `random()`/`seed()` (PHASE 7c.5b.6): the `mt19937_64` generator the hosted
   // engine uses, emitted in machine code so a native binary draws the same
@@ -815,9 +815,9 @@ struct AotCfnSignature {
 // the unbound `entry.read` label. `lowerToX64` seeds the `input` global under
 // the same condition, so the body and its only caller appear together.
 //
-// `bareMetal` emits the `memSize()` builtin, which reads the `entry.memSize`
-// handle only the bare-metal prelude binds. It is false for every other target,
-// so their runtime is unchanged.
+// `bareMetal` selects the bare-metal-only pieces of the runtime. `memSize()`
+// is not one of them: every prelude binds `entry.memSize`, so its body is
+// emitted for every target.
 //
 // `randomStateSlot` is the hidden `$randomState` global's index, or -1 when the
 // program never touches `random`/`seed`; the generator and both builtins are
