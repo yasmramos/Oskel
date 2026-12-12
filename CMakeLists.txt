@@ -4488,6 +4488,24 @@ if(BUILD_TESTING)
         "-DOSKEL_CHECK_NO_SNIPPET=1"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
 
+    # A parameter's annotation is not a proof: a call through a value
+    # (`let g = f; g("s")`) reaches the body with any type, so a slot seeded
+    # from a declared `int` parameter is not provably an int. The fixture
+    # copies the parameter into a local the loop promotes to a callee-saved
+    # register; the promotion used to read it as an unboxed int and computed a
+    # number instead of reporting the operand error the VM reports.
+    add_test(NAME oskel.build_runtime_error_param_annotation
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_runtime_error_param_annotation"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_param_annotation.oskl"
+        "-DOSKEL_EXPECTED_EXIT=70"
+        "-DOSKEL_EXPECTED_MESSAGE=unsupported operand types for '\\+'"
+        "-DOSKEL_EXPECTED_TRACE=loop"
+        "-DOSKEL_CHECK_NO_POSITIONS=1"
+        "-DOSKEL_CHECK_NO_SNIPPET=1"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/aot_runtime_error.cmake")
+
     # A column above 255 forces the side table's 6-byte encoding (delta u16,
     # line u16, column u16). The report must still name the real column, not
     # the byte-truncated one a 5-byte row would carry.

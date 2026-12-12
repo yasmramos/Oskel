@@ -3011,12 +3011,12 @@ std::vector<std::vector<SlotTy>> slotTypes(const Bytecode& proto) {
   std::vector<std::vector<SlotTy>> state(
       size, std::vector<SlotTy>(static_cast<std::size_t>(total), SlotTy::Unknown));
   if (size == 0) return state;
-  for (int i = 0; i < proto.numParams && i < static_cast<int>(proto.paramTypes.size()); ++i) {
-    if (i >= regs) break;
-    const TypeDesc& declared = proto.paramTypes[static_cast<std::size_t>(i)];
-    const bool plain = !declared.nullable && declared.alternatives.empty();
-    state[0][static_cast<std::size_t>(i)] =
-        plain && declared.name == "int" ? SlotTy::Int : SlotTy::Other;
+  // A parameter's annotation is not a proof. A call through a value
+  // (`let g = f; g("s")`) is checked by neither engine against the declared
+  // type -- the body fails on its first use of the value -- so the slot starts
+  // `Other` and only an operation this analysis models can make it `Int`.
+  for (int i = 0; i < proto.numParams && i < regs; ++i) {
+    state[0][static_cast<std::size_t>(i)] = SlotTy::Other;
   }
 
   auto at = [&](std::vector<SlotTy>& s, int slot) -> SlotTy& {
