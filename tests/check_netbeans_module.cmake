@@ -458,17 +458,25 @@ else()
   set(classes "${CMAKE_CURRENT_BINARY_DIR}/netbeans_classes")
   file(REMOVE_RECURSE "${classes}")
   file(MAKE_DIRECTORY "${classes}")
+  # Every source that imports no NetBeans API is plain Java, so the test can
+  # drive it. Derive the list instead of naming the files: a new plain class
+  # that the list forgets fails as "cannot find symbol" in the test, which says
+  # nothing about the file that is missing.
+  file(GLOB_RECURSE module_sources "${module}/src/org/netbeans/modules/oskel/*.java")
+  set(plain_sources "")
+  foreach(source IN LISTS module_sources)
+    file(READ "${source}" source_text)
+    if(NOT source_text MATCHES "import (org[.]netbeans|org[.]openide)[.]")
+      list(APPEND plain_sources "${source}")
+    endif()
+  endforeach()
+  list(SORT plain_sources)
+  if(plain_sources STREQUAL "")
+    list(APPEND problems "  no source without a NetBeans import, the unit test would check nothing")
+  endif()
   execute_process(
     COMMAND "${OSKEL_JAVAC}" -encoding UTF-8 -d "${classes}"
-            "${module}/src/org/netbeans/modules/oskel/OskelCompiler.java"
-            "${module}/src/org/netbeans/modules/oskel/OskelFormatter.java"
-            "${module}/src/org/netbeans/modules/oskel/OskelRunner.java"
-            "${module}/src/org/netbeans/modules/oskel/OskelLanguageServer.java"
-            "${module}/src/org/netbeans/modules/oskel/OskelDiagnostics.java"
-            "${module}/src/org/netbeans/modules/oskel/OskelPairing.java"
-            "${module}/src/org/netbeans/modules/oskel/OskelIndentation.java"
-            "${module}/src/org/netbeans/modules/oskel/OskelComments.java"
-            "${module}/src/org/netbeans/modules/oskel/OskelFolding.java"
+            ${plain_sources}
             "${module}/test/OskelSelfTest.java"
     RESULT_VARIABLE javac_exit
     OUTPUT_VARIABLE javac_out
