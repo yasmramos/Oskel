@@ -37,7 +37,7 @@ public final class OskelTypedTextInterceptor implements TypedTextInterceptor {
         int selectionStart = component.getSelectionStart();
         int selectionEnd = component.getSelectionEnd();
         if (selectionStart != selectionEnd) {
-            return wrapSelection(document, component, typed, selectionStart, selectionEnd);
+            return OskelEditorEdits.wrapSelection(component, typed);
         }
         int offset = context.getOffset();
         char before = offset > 0 ? document.getText(offset - 1, 1).charAt(0) : 0;
@@ -47,31 +47,6 @@ public final class OskelTypedTextInterceptor implements TypedTextInterceptor {
             return true;
         }
         return false;
-    }
-
-    /**
-     * A pair typed over a selection replaces it instead of the selection: the
-     * text goes between the two characters, or, when the selection already
-     * carries them, the pair is removed.
-     */
-    private static boolean wrapSelection(Document document, JTextComponent component, char typed,
-            int start, int end) throws BadLocationException {
-        String selection = document.getText(start, end - start);
-        String unwrapped = OskelPairing.unwrap(typed, selection);
-        if (unwrapped != null) {
-            document.remove(start, end - start);
-            document.insertString(start, unwrapped, null);
-            component.setCaretPosition(start + unwrapped.length());
-            return true;
-        }
-        String wrapped = OskelPairing.wrap(typed, selection);
-        if (wrapped == null) {
-            return false;
-        }
-        document.remove(start, end - start);
-        document.insertString(start, wrapped, null);
-        component.setCaretPosition(start + 1 + selection.length());
-        return true;
     }
 
     @Override
