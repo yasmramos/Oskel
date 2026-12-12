@@ -52,6 +52,7 @@ public final class OskelSelfTest {
         folding();
         format(compiler);
         run(compiler);
+        projectTemplate(compiler);
         testReport();
         diagnosticsOf(compiler, "plain",
                 "fn main(): void {\n  let x: int = 1;\n  x = \"no\";\n}\n");
@@ -338,6 +339,33 @@ public final class OskelSelfTest {
         OskelTestReport.Summary stopped = OskelTestReport.parse("test a.oskl::x ... ok");
         check(!stopped.isFinished() && stopped.getPassed() == 1,
                 "a run that stopped early still reports what ran");
+    }
+
+    /**
+     * The wizard's files are a project the compiler accepts: the manifest names
+     * the entry, the entry compiles, and a name the manifest could not carry is
+     * refused instead of written.
+     */
+    private static void projectTemplate(File compiler) throws IOException {
+        File dir = new File(Files.createTempDirectory("oskel-new").toFile(), "demo");
+        OskelProjectTemplate.create(dir, "demo");
+        check(new File(dir, OskelRunner.MANIFEST).isFile(), "the wizard writes the manifest");
+        check(new File(dir, OskelProjectTemplate.ENTRY).isFile(), "the wizard writes the entry program");
+        String manifest = new String(
+                Files.readAllBytes(new File(dir, OskelRunner.MANIFEST).toPath()), StandardCharsets.UTF_8);
+        check(manifest.contains("name = \"demo\""), "the manifest names the project");
+        check(manifest.contains("entry = \"src/main.oskl\""), "the manifest names the entry");
+        check(!OskelProjectTemplate.isValidName("two words"),
+                "a project name the manifest cannot carry is rejected");
+        OskelCompiler.Result checked =
+                OskelCompiler.check(compiler, new File(dir, OskelProjectTemplate.ENTRY));
+        check(checked.getExitCode() == 0,
+                "the generated program compiles, got: " + checked.getOutput());
+        OskelRunner.Result run = OskelRunner.run(compiler, new File(dir, OskelProjectTemplate.ENTRY));
+        check(run.started() && run.getExitCode() == 0,
+                "the generated project runs through oskelp, got: " + run.getOutput());
+        check(run.getOutput().contains("Hello, Oskel!"),
+                "the generated project prints its line, got: " + run.getOutput());
     }
 
     /**

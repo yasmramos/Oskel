@@ -34,6 +34,11 @@ and `oskel-lsp` for the language features.
   `.oskel/` belong to `oskelp` -- so the IDE and the terminal produce the same
   build. Open the folder with *File -> Open Project*; `oskelp` is looked up
   beside the configured compiler and then on `PATH`.
+- **New Project -> Oskel -> Oskel Application** creates one: the wizard asks
+  for a name and a folder and writes `oskel.toml` plus `src/main.oskl`, a
+  program that prints a line and runs. There is no build script to generate --
+  the build, the run and the tests are `oskelp`'s -- and the wizard refuses a
+  name the manifest could not carry or a folder that already holds files.
 - **Test summarises the run.** When `oskelp test` ends, the output carries the
   tool's own counts (`3 passed, 1 failed`) and one clickable line per failure --
   `tests/bad.oskl:4  fails: boom 1` -- which opens the test where it raised. The
