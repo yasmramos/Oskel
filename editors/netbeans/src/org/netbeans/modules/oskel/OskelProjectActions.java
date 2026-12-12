@@ -29,7 +29,7 @@ import org.openide.windows.OutputWriter;
 final class OskelProjectActions implements ActionProvider {
 
     private static final String[] COMMANDS = {
-        COMMAND_BUILD, COMMAND_CLEAN, COMMAND_RUN, COMMAND_TEST
+        COMMAND_BUILD, COMMAND_CLEAN, COMMAND_RUN, COMMAND_TEST, COMMAND_REBUILD
     };
 
     private final OskelProject project;
@@ -45,6 +45,11 @@ final class OskelProjectActions implements ActionProvider {
 
     @Override
     public boolean isActionEnabled(String command, Lookup context) {
+        return supports(command);
+    }
+
+    /** Whether {@code command} is one of the actions this provider answers. */
+    static boolean supports(String command) {
         for (String supported : COMMANDS) {
             if (supported.equals(command)) {
                 return true;
@@ -59,16 +64,31 @@ final class OskelProjectActions implements ActionProvider {
         if (root == null) {
             return;
         }
-        String tool = toolFor(command);
+        if (COMMAND_REBUILD.equals(command)) {
+            // Two processes: a clean that fails must not skip the build, so the
+            // second step runs whatever the first answered.
+            start(root, "clean", () -> start(root, "build", null));
+            return;
+        }
+        start(root, toolFor(command), null);
+    }
+
+    /**
+     * Runs one {@code oskelp} subcommand in the project directory, then
+     * {@code next} when it ends (or immediately when it cannot start).
+     */
+    private static void start(File root, String tool, Runnable next) {
         File compiler = OskelOptions.compilerFor(root);
         InputOutput io = IOProvider.getDefault().getIO(
                 "Oskel " + root.getName() + " (" + tool + ")", false);
         io.select();
         OutputWriter out = io.getOut();
-        try {
-            out.reset();
-        } catch (IOException ex) {
-            // A tab that cannot be cleared still shows the command.
+        if (next == null) {
+            try {
+                out.reset();
+            } catch (IOException ex) {
+                // A tab that cannot be cleared still shows the command.
+            }
         }
         out.println("oskelp " + tool + " in " + root);
         // A test run is read back once it ends: the tool's own summary and a
@@ -87,6 +107,9 @@ final class OskelProjectActions implements ActionProvider {
         } catch (IOException ex) {
             out.println("oskel: cannot run 'oskelp " + tool + "': " + ex.getMessage());
             out.flush();
+            if (next != null) {
+                next.run();
+            }
             return;
         }
         out.flush();
@@ -109,9 +132,12 @@ final class OskelProjectActions implements ActionProvider {
                         }
                     }
                 }
-                out.println("oskel: exit " + exit);
+                out.println("oskel: " + tool + " exit " + exit);
                 out.flush();
             });
+            if (next != null) {
+                next.run();
+            }
         }, "oskel-project-" + tool);
         watcher.setDaemon(true);
         watcher.start();
@@ -155,6 +181,15 @@ final class OskelProjectActions implements ActionProvider {
         } catch (DataObjectNotFoundException ex) {
             // The file the tool named is gone; the output line still says where.
         }
+    }
+
+    /**
+    /**
+     * Runs a subcommand the project node has no standard action for -- Check is
+     * its own menu item -- in the same tab the standard ones use.
+     */
+    static void invoke(File root, String tool) {
+        start(root, tool, null);
     }
 
     /** The {@code oskelp} subcommand a standard project action runs. */
