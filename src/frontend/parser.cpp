@@ -438,6 +438,7 @@ void Parser::prescanImportedEnums() {
         if (!path.empty()) {
           noteProbedModule(path);
           seedImportedEnums(path, names, "", false);
+          seedImportedStructs(path, names, "", false);
           seedImportedInterfaces(path, names, "", false);
           seedImportedClasses(path, names, "", false);
           seedImportedAnnotations(path, names, "", false);
@@ -461,6 +462,7 @@ void Parser::prescanImportedEnums() {
         tokens_[j + 1].type == Tok::Star) {
       noteProbedModule(path);
       seedImportedEnums(path, {}, "", true);
+      seedImportedStructs(path, {}, "", true);
       seedImportedInterfaces(path, {}, "", true);
       seedImportedClasses(path, {}, "", true);
       seedImportedAnnotations(path, {}, "", true);
@@ -476,11 +478,13 @@ void Parser::prescanImportedEnums() {
     }
     if (!alias.empty()) {
       seedImportedEnums(path, {}, alias, false);
+      seedImportedStructs(path, {}, alias, false);
       seedImportedInterfaces(path, {}, alias, false);
       seedImportedClasses(path, {}, alias, false);
       seedImportedAnnotations(path, {}, alias, false);
     } else {
       seedImportedEnums(path, {}, path, false);
+      seedImportedStructs(path, {}, path, false);
       seedImportedInterfaces(path, {}, path, false);
       seedImportedClasses(path, {}, path, false);
       seedImportedAnnotations(path, {}, path, false);
@@ -491,6 +495,7 @@ void Parser::prescanImportedEnums() {
         const std::string shortName = path.substr(dot + 1);
         if (shortName != path.substr(0, path.find('.'))) {
           seedImportedEnums(path, {}, shortName, false);
+          seedImportedStructs(path, {}, shortName, false);
           seedImportedInterfaces(path, {}, shortName, false);
           seedImportedClasses(path, {}, shortName, false);
           seedImportedAnnotations(path, {}, shortName, false);
@@ -526,6 +531,45 @@ void Parser::seedImportedEnums(const std::string& module,
     for (const auto& entry : enums) {
       if (entry.first.empty() || entry.first[0] == '_') continue;
       seedEnum(alias + "." + entry.first, entry.second, false);
+    }
+  }
+}
+
+void Parser::seedImportedStructs(const std::string& module,
+                                 const std::vector<std::string>& selected, const std::string& alias,
+                                 bool wildcard) {
+  if (!structScanner_) return;
+  const auto structs = structScanner_(module);
+  if (structs.empty()) return;
+  // A private (`_`-prefixed) struct is module-internal, so it never becomes a
+  // visible name. The check is on the declaration's own name: a qualified
+  // binding prefixes the module path, whose first character says nothing.
+  auto seedOne = [&](const std::string& visible, const StructInfo& info) {
+    if (visible.empty()) return;
+    structNames_.insert(visible);
+    if (!info.typeParams.empty()) {
+      genericStructArities_[visible] = info.typeParams.size();
+    }
+  };
+  if (!selected.empty()) {
+    for (const std::string& name : selected) {
+      if (name.empty() || name[0] == '_') continue;
+      auto found = structs.find(name);
+      if (found != structs.end()) seedOne(name, found->second);
+    }
+    return;
+  }
+  if (wildcard) {
+    for (const auto& entry : structs) {
+      if (entry.first.empty() || entry.first[0] == '_') continue;
+      seedOne(entry.first, entry.second);
+    }
+    return;
+  }
+  if (!alias.empty()) {
+    for (const auto& entry : structs) {
+      if (entry.first.empty() || entry.first[0] == '_') continue;
+      seedOne(alias + "." + entry.first, entry.second);
     }
   }
 }
@@ -2308,6 +2352,7 @@ StmtPtr Parser::parseStructDecl(std::vector<AnnotationUse> annotations) {
   decl.doc = std::move(structDoc);
   structNames_.insert(decl.name);
   declaredStructs_.insert(decl.name);
+  structFieldDefs_[decl.name] = StructInfo{decl.fields, decl.typeParams};
   if (!decl.typeParams.empty()) {
     genericStructArities_[decl.name] = decl.typeParams.size();
   } else {
@@ -4609,30 +4654,43 @@ ExprPtr Parser::parsePrimary() {
                              ".MEMBER'",
                          token.line, token.col};
     }
-    // `Point { x: 1, y: 2 }` (PHASE 6.5): an identifier that names a declared
-    // struct, immediately followed by `{`, is a struct literal. Gating on the
-    // declared name keeps `for x in name { ... }` unambiguous: `name` is not a
-    // struct, so it stays a plain variable and the `{` opens the loop body.
-    if (structNames_.count(token.lexeme) != 0 && check(Tok::LBrace)) {
-      return parseStructLiteralBody(token.lexeme, {}, token.line, token.col);
-    }
-    // `Box<int> { ... }` (PHASE 15): a generic struct literal. A generic struct
-    // name followed by `<` is always an instantiation, so a malformed list is a
-    // real error rather than a comparison.
-    if (genericStructArities_.count(token.lexeme) != 0 && check(Tok::Lt)) {
-      auto typeArgs = parseTypeArgumentList("struct literal '" + token.lexeme + "'");
-      auto arity = genericStructArities_.find(token.lexeme);
-      if (typeArgs.size() != arity->second) {
-        throw CompileError{"struct '" + token.lexeme + "' expects " +
-                               std::to_string(arity->second) + " type argument" +
-                               (arity->second == 1 ? "" : "s") + ", got " +
-                               std::to_string(typeArgs.size()),
-                           token.line, token.col};
+    // `Point { x: 1, y: 2 }` (PHASE 6.5), `Box<int> { ... }` (PHASE 15) and a
+    // qualified `std.datetime.Date { ... }`: a name that a declaration or an
+    // import bound, optionally applied to type arguments, followed by `{`, is a
+    // struct literal. Gating on the known name keeps `for x in name { ... }`
+    // unambiguous and leaves `p.x` member access: the whole dotted chain must be
+    // a struct for the literal form to win.
+    {
+      std::string structName = token.lexeme;
+      // The name is already consumed, so `ahead` counts the tokens after it.
+      std::size_t ahead = 0;
+      while (peek(ahead).is(Tok::Dot) && peek(ahead + 1).is(Tok::Ident)) {
+        structName += ".";
+        structName += peek(ahead + 1).lexeme;
+        ahead += 2;
       }
-      if (!check(Tok::LBrace)) {
-        error(peek(), "expected '{' after the struct type arguments");
+      auto generic = genericStructArities_.find(structName);
+      const bool instantiation = generic != genericStructArities_.end() && peek(ahead).is(Tok::Lt);
+      if (structNames_.count(structName) != 0 && (instantiation || peek(ahead).is(Tok::LBrace))) {
+        for (std::size_t k = 0; k < ahead; ++k) advance();
+        std::vector<TypeRef> typeArgs;
+        // A generic struct name followed by `<` is always an instantiation, so a
+        // malformed list is a real error rather than a comparison.
+        if (instantiation) {
+          typeArgs = parseTypeArgumentList("struct literal '" + structName + "'");
+          if (typeArgs.size() != generic->second) {
+            throw CompileError{"struct '" + structName + "' expects " +
+                                   std::to_string(generic->second) + " type argument" +
+                                   (generic->second == 1 ? "" : "s") + ", got " +
+                                   std::to_string(typeArgs.size()),
+                               token.line, token.col};
+          }
+          if (!check(Tok::LBrace)) {
+            error(peek(), "expected '{' after the struct type arguments");
+          }
+        }
+        return parseStructLiteralBody(structName, std::move(typeArgs), token.line, token.col);
       }
-      return parseStructLiteralBody(token.lexeme, std::move(typeArgs), token.line, token.col);
     }
     return makeExpr(VariableExpr{token.lexeme}, token.line, token.col);
   }

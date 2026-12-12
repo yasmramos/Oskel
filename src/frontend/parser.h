@@ -167,6 +167,30 @@ class Parser {
       std::function<std::unordered_map<std::string, ClassInfo>(const std::string& modulePath)>;
   void setClassScanner(ClassScanner scanner) { classScanner_ = std::move(scanner); }
 
+  // The shape of one `struct` declaration, as a module hands it to an importer.
+  // A struct is compile-time metadata: the fields validate a literal and give
+  // the FFI its C layout, and the type-parameter count keeps `Box<int>` a
+  // generic application in the importing module.
+  struct StructInfo {
+    std::vector<StructField> fields;
+    std::vector<std::string> typeParams;
+  };
+
+  // Supplies the `struct` declarations a module owns without making the parser
+  // depend on the filesystem. The CLI wires it to a resolver-backed scanner, so
+  // an annotation (`d: Date`) or a literal (`Date { ... }`) written against an
+  // imported struct is recognised before the compiler loads the module. The map
+  // is keyed by the module's own struct names.
+  using StructScanner =
+      std::function<std::unordered_map<std::string, StructInfo>(const std::string& modulePath)>;
+  void setStructScanner(StructScanner scanner) { structScanner_ = std::move(scanner); }
+
+  // The struct shapes this parse declares, keyed by name, so the module scanner
+  // can hand them to an importing module.
+  std::unordered_map<std::string, StructInfo> declaredStructFields() const {
+    return structFieldDefs_;
+  }
+
   // Supplies the `@interface` declarations a module owns without making the
   // parser depend on the filesystem. The CLI wires it to a resolver-backed
   // scanner, so `@Route` is recognized when `Route` comes from an import, and
@@ -279,6 +303,9 @@ class Parser {
   // redeclaration in the same file is caught while a name merely made visible
   // by the pre-scan is not mistaken for one.
   std::unordered_set<std::string> declaredStructs_;
+  // Fields of every struct this parse declares. The parser itself only needs the
+  // names; the shapes are what a module scanner returns to an importer.
+  std::unordered_map<std::string, StructInfo> structFieldDefs_;
   // Names of the `class` types declared during this parse, for the same reason
   // as `declaredStructs_`. A class name is a valid type annotation, so it is
   // kept in `classNames_` (not `structNames_`); a class and a struct may still
@@ -293,6 +320,7 @@ class Parser {
   // defaults. Filled by `parseProgram` and read by the module scanner.
   std::unordered_map<std::string, ClassInfo> effectiveClasses_;
   ClassScanner classScanner_;
+  StructScanner structScanner_;
   std::unordered_map<std::string, InterfaceInfo> interfaces_;
   // Names of the interfaces declared during this parse, so the module scanner
   // can return them without re-exporting the interfaces this module imported.
@@ -414,6 +442,11 @@ class Parser {
   // path (`geom`, `g`, `pkg.geom`), empty for selective/wildcard. A bare enum
   // is visible by its own name; a qualified one by `alias.Enum`. `wildcard`
   // makes every exported enum visible by its own name.
+  // Mirrors `seedImportedEnums`: selective and wildcard imports expose the
+  // module's struct names bare, a qualified or aliased import exposes them as
+  // `<binding>.<Name>`.
+  void seedImportedStructs(const std::string& module, const std::vector<std::string>& selected,
+                           const std::string& alias, bool wildcard);
   void seedImportedEnums(const std::string& module,
                          const std::vector<std::string>& selected,
                          const std::string& alias, bool wildcard);

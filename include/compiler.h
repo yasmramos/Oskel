@@ -198,6 +198,13 @@ class Compiler {
   // scanner returns a module's own enum declarations, keyed by enum name.
   void setEnumScanner(Parser::EnumScanner scanner) { enumScanner_ = std::move(scanner); }
 
+  // The same cached scanner for a module's `struct` declarations, so
+  // `registerImportedStructs` can give an imported struct its fields (a literal
+  // is validated against them and the FFI reads its C layout from them) without
+  // loading the module ahead of its import.
+  using StructScanner = Parser::StructScanner;
+  void setStructScanner(StructScanner scanner) { structScanner_ = std::move(scanner); }
+
   // The warnings collected by the last compilation (PHASE 6.7.5). Warnings are
   // non-fatal: the program still runs. The CLI prints them to stderr; tests
   // inspect them. Cleared at the start of every compilation.
@@ -506,6 +513,7 @@ class Compiler {
   // The cached module-enum scanner the parser uses, so an imported enum is
   // parsed once per session and not again when `registerImportedEnums` runs.
   Parser::EnumScanner enumScanner_;
+  StructScanner structScanner_;
   // Top-level binding names (`let`/`var`/`const`/`fn`/import alias) of the
   // chunk being compiled, collected before anything is emitted. A declared
   // binding shadows a bare enum member, whatever the declaration order, so the
@@ -1042,6 +1050,10 @@ class Compiler {
   // the `import` statement is reached; the module body is still materialized
   // at its import statement.
   void registerImportedEnums(const BlockStmt& block);
+  // Registers the `struct` shapes an import binds, so a literal of an imported
+  // struct is validated and an `extern "C"` signature that names one gets its C
+  // layout. Runs beside `registerImportedEnums`, before anything is compiled.
+  void registerImportedStructs(const BlockStmt& block);
   // Collects the top-level binding names of `block` before anything is emitted,
   // so a bare enum member never shadows a global declared later in the file.
   void registerDeclaredGlobals(const BlockStmt& block);

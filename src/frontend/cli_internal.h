@@ -52,6 +52,7 @@ struct ModuleScanners {
   Parser::InterfaceScanner interfaces;
   Parser::ClassScanner classes;
   Parser::AnnotationScanner annotations;
+  Parser::StructScanner structs;
   // "<path>:<line>: <error>" for every module a probe could not parse, in the
   // order the probes hit them. A probe swallows the error because the compiler
   // reports it when it loads the module; the parser names the first one when an
@@ -60,9 +61,10 @@ struct ModuleScanners {
   std::shared_ptr<std::vector<std::string>> failures;
 };
 
-// Builds the four module probes over one shared resolver. They are wired to
-// each other, so a probe parsing a module that mixes enums, interfaces, class
-// inheritance and annotations still sees every imported declaration.
+// Builds the five module probes over one shared resolver. They are wired to
+// each other, so a probe parsing a module that mixes enums, structs,
+// interfaces, class inheritance and annotations still sees every imported
+// declaration.
 ModuleScanners makeModuleScanners(ModuleResolver resolver);
 
 // Installs the probes and their failure log on a parser, so a type annotation
