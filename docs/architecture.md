@@ -10,6 +10,7 @@ module ABI and the portability strategy. It is written for someone who has to
 | the rules, the phases and the conventions | [`../DEVELOPMENT.md`](../DEVELOPMENT.md) |
 | the traps that cost a debugging session each | [`../AGENTS.md`](../AGENTS.md) |
 | the open work | [`BACKLOG.md`](BACKLOG.md) |
+| how source becomes bytecode | §2 (the front end) |
 | how a change travels | §8 (where the code lives) and §10 (how to change the engine) |
 | one subsystem in depth | [`linker.md`](linker.md), [`bindgen.md`](bindgen.md), [`oskelp.md`](oskelp.md), [`ui.md`](ui.md), [`aot-diagnostics.md`](aot-diagnostics.md), … |
 
@@ -94,24 +95,73 @@ front-end library. Only the lowering and the containers are exclusive to
 
 ## 2. The compilation pipeline
 
-**Lexer** (`src/frontend/lexer.cpp`) produces tokens; it also decides which
-comment documents which declaration (`Token::doc`, see `docs/oskeldoc.md`).
+The front end is a pipeline of small stages, each a separate file and a
+separate test surface. `oskel` and `oskelc` share all of them; only what
+happens *after* the image differs (§1).
 
-**Parser** (`src/frontend/parser.cpp`) produces the AST in
-`src/frontend/ast.h`. It is hand-written and recursive-descent, with no
-operator-precedence table.
+### 2.1 Lexing
 
-**Compiler** (`src/frontend/compiler.cpp`) walks the AST and emits `Bytecode`:
+`lex()` (`src/frontend/lexer.cpp`) turns source bytes into `Token`s. A token
+carries its `line`/`col` in **UTF-8 bytes** (the editor converts to UTF-16 at
+its boundary), its byte `offset`/`length` for the formatter, and the
+documentation comment that immediately precedes it (`Token::doc`). The lexer,
+not the parser, decides what documents what: only a comment that starts its
+line attaches, and an ordinary comment in between clears it. `lexWithTrivia`
+is the formatter's entry point; `lex()` leaves trivia out so the parser is
+unaffected.
 
-- Registers are a flat, per-proto array; the compiler allocates and frees them
-  in a stack discipline, so a call's argument window is contiguous.
-- A **local** is a *cell* (`DECLLOCAL` allocates one), not a slot, because a
-  closure captures the binding, not the value.
-- A **proto** is one function body: code, constants, children (nested protos),
-  upvalue descriptors, `extern` declarations, `native fn` names and the
-  `TypeDesc` of every parameter and of the return.
-- Globals are resolved by name (`GETGLOBAL`/`SETGLOBAL` with a string constant),
-  which is what lets a module be loaded after a function that uses it.
+### 2.2 Parsing and desugaring
+
+`Parser::parseProgram()` (`src/frontend/parser.cpp`) is hand-written recursive
+descent with explicit precedence, and produces the AST in
+`src/frontend/ast.h`. It moves `Token::doc` onto the declaration that follows
+(`Parser::takeDoc`); the text is compile-time metadata and never reaches the
+bytecode.
+
+Two rewrites keep the rest of the pipeline small:
+
+- a `class` becomes an ordinary constructor function: a map of fields, one
+  closure per method capturing `self`, an `init` call and a return. It adds one
+  token and no AST node, opcode or engine code.
+- a `match` stays a `MatchStmt`/`MatchExpr` and is lowered by the compiler to
+  existing comparisons, type tests and branches; it adds no opcode.
+
+The same rule covers `defer`, which is kept as a statement and compiled into
+the scope's exit paths, and `async fn`, which is kept as a function and split by
+the compiler into a factory and a resumable step (`DEVELOPMENT.md` PHASE
+11.2.3).
+
+The parser also **probes imported modules** for the declarations a type
+annotation or an annotation name needs before the `import` statement is
+compiled: five scanners (enums, interfaces, classes, annotations, structs) over
+the same `ModuleResolver`, cross-wired so a module that mixes them still sees
+every declaration (`ModuleScanners` in `src/frontend/cli_internal.h`).
+
+### 2.3 Scopes, slots and bytecode
+
+`Compiler::compile()` (`src/frontend/compiler.cpp`) walks the AST and emits
+`Bytecode`. It is a register machine with a stack discipline:
+
+- `allocReg()` bumps `nextReg_`, `freeReg()` lowers it, and `maxReg_` becomes
+  the frame's `numRegisters`. Registers are temporaries, not variables.
+- A local is compiled to a slot (`nextLocal_`/`maxLocal_`, reserved by
+  `DECLLOCAL`); at run time the VM gives it a cell, because a closure captures
+  the binding, not the value. A block pushes a `Scope` with a `baseSlot`, and a
+  shadowing `let` gets a distinct slot, which is what makes flow-sensitive
+  narrowing safe.
+- A name the current function does not declare is an **upvalue**: the compiler
+  records it on the proto's capture list and `CLOSURE` closes over the
+  enclosing frame's cell. `FuncState` keeps the enclosing chain, so a nested
+  lambda can capture through several levels.
+- Top-level functions and `extern "C"` blocks are **hoisted** before the rest
+  of the block, so a call may precede its declaration. Everything else is
+  compiled in source order.
+
+A **proto** is one function body: code, constants, children (nested protos),
+upvalue descriptors, `extern` declarations, `native fn` names and the
+`TypeDesc` of every parameter and of the return. Globals are resolved by name
+(`GETGLOBAL`/`SETGLOBAL` with a string constant), which is what lets a module be
+loaded after a function that uses it.
 
 **Bytecode** (`include/bytecode.h`) is 41 opcodes, deliberately low-level: each
 one lowers to one or two x86-64 instructions or to one call to a named runtime
@@ -143,8 +193,52 @@ nothing, the VM copies the window into the callee's frame (a plain register
 copy), and the native backend reads it straight out of the caller's register
 file (§4.1).
 
-**The image** (`.oskc`) is the bytecode on disk, versioned, little-endian and
-validated on load — see §5.4.
+The compiler also owns the compile-time checks the VM does not repeat: arity
+and argument types for direct user calls and native calls, `@MustUse`,
+`@Deprecated`, class field and method shapes, and the strict signature rule
+(§7). The declared types travel on the proto as `TypeDesc`; the VM ignores them
+and the JIT/AOT read them only as hints.
+
+`clearSession()` resets the cross-entry state; `compileLoaded()` is the same
+walk with a session already populated (REPL and module bodies).
+`SessionSnapshot` is the explicit list of what a nested module or REPL entry
+saves and restores.
+
+### 2.4 Imports and the module graph
+
+An `import` is resolved at **compile time**. `ModuleResolver` (§5.1) maps the
+dotted path to a file, and `loadModule()` compiles that file once per path: the
+cache is `loadedModules_`, and a path already on `loadingStack_` is a cycle
+reported with the chain (`a -> b -> a`), never a stack overflow.
+
+A module body is compiled like a function, not like the root chunk: its
+top-level `let`s are locals of its own frame and it returns a table of its
+public names, so a module's internals cannot leak into the importer.
+`materializeModule()` emits the body once per compilation and stores the table
+in the hidden global `$module$<path>`; `$` cannot appear in an identifier, so
+user code cannot collide with it. The import then binds that table (or the
+single class of a class module) under the requested name.
+
+Two ordering rules matter. Top-level functions and `extern "C"` blocks are
+hoisted, so an import may be compiled after a function that reads its names;
+`predeclareModuleImports()` records the names a module's imports will bind
+before the body is compiled for exactly that reason. And a parent module
+imported after one of its children **merges** into the existing namespace table
+instead of replacing it (§5.2), so `std.io` and `std.io.text` work in either
+order.
+
+### 2.5 The image
+
+`bytecode_io.cpp` serialises the root chunk and its children. The image is the
+**contract** between the front end and the three engines: the VM loads it, the
+JIT reads the same `Bytecode`, and the AOT/WASM backends lower it. The layout,
+the version (`kOskcVersion` 10) and the validation rules are in §5.4; the rule
+for a front-end change is that anything serialised — a field, an opcode, an
+`AsmFunction` — updates `writeChunk`/`readChunk` and the layout comment in
+`include/bytecode_io.h` in the same commit.
+
+The pipeline is deterministic: the same source and the same modules produce
+the same image, byte for byte.
 
 ---
 
