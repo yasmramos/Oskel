@@ -1,0 +1,11 @@
+struct Point { x: int };
+
+// A declaration ends at its closing brace too, so the same rule covers
+// `struct`, `class`, `enum`, `interface`, `@interface`, `asm fn` and `fn`.
+//
+// RUN: %oskel -c %s
+// EXIT: 65
+// CHECK: {{.*}}:1:24: error: ';' is not allowed after '}'; a declaration or a block ends at its closing brace
+// CHECK-NEXT:   |
+// CHECK-NEXT: 1 | struct Point { x: int };
+// CHECK-NEXT:   |                        ^

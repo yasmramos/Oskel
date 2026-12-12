@@ -560,9 +560,11 @@ else()
   # `clean` first: ant packs every class under `build/classes`, so a source
   # deleted from the tree would still reach the jar and the layer would describe
   # an action whose class is gone.
+  # `nbm` as well as `netbeans`: the installable package is what a user
+  # downloads, and a module can build yet pack a package the IDE refuses.
   execute_process(
     COMMAND "${CMAKE_COMMAND}" -E env "JAVA_HOME=${java_home}" "NETBEANS_HOME=${netbeans_home}"
-            "${OSKEL_ANT}" -f "${module}/build.xml" clean netbeans
+            "${OSKEL_ANT}" -f "${module}/build.xml" clean netbeans nbm
     WORKING_DIRECTORY "${module}"
     RESULT_VARIABLE ant_exit
     OUTPUT_VARIABLE ant_out
@@ -648,7 +650,69 @@ else()
       endif()
     endif()
     file(REMOVE_RECURSE "${unpacked}")
+    # The package the release ships. Its `Info/info.xml` is what the installer
+    # reads, so a module whose dependencies changed but whose package was never
+    # repacked is caught here rather than by a user's failed install.
+    set(nbm "${module}/build/org-netbeans-modules-oskel.nbm")
+    if(NOT EXISTS "${nbm}")
+      list(APPEND problems
+        "  `ant nbm` produced no ${nbm}, so there is nothing to install")
+    else()
+      set(nbm_dir "${module}/build/nbm-check")
+      file(REMOVE_RECURSE "${nbm_dir}")
+      file(MAKE_DIRECTORY "${nbm_dir}")
+      execute_process(
+        COMMAND "${CMAKE_COMMAND}" -E tar xf "${nbm}"
+        WORKING_DIRECTORY "${nbm_dir}"
+        RESULT_VARIABLE nbm_untar
+        OUTPUT_QUIET ERROR_QUIET)
+      if(NOT EXISTS "${nbm_dir}/Info/info.xml"
+          OR NOT EXISTS "${nbm_dir}/netbeans/modules/org-netbeans-modules-oskel.jar")
+        list(APPEND problems
+          "  the package carries no Info/info.xml or no module jar")
+      else()
+        file(READ "${nbm_dir}/Info/info.xml" nbm_info)
+        if(NOT nbm_info MATCHES "codenamebase=\"org\\.netbeans\\.modules\\.oskel\"")
+          list(APPEND problems
+            "  the package's info.xml does not name org.netbeans.modules.oskel")
+        endif()
+        if(NOT nbm_info MATCHES "org\\.netbeans\\.modules\\.lsp\\.client")
+          list(APPEND problems
+            "  the package does not declare its dependency on the LSP client,"
+            "  so the IDE would load it without the API it compiles against")
+        endif()
+      endif()
+      file(REMOVE_RECURSE "${nbm_dir}")
+    endif()
   endif()
+endif()
+
+# --- 9. The editor's own features do not need the language server -----------
+# Completion, hover, document symbols and go-to-definition come from
+# `oskel-lsp` through the IDE's LSP client; every other feature is local. A
+# source that imports the client would tie the editor to a server the user may
+# not run, so only the provider may name it -- and it must, or this check would
+# pass without testing anything.
+file(GLOB osl_sources RELATIVE "${module}/src"
+     "${module}/src/org/netbeans/modules/oskel/*.java")
+set(provider "org/netbeans/modules/oskel/OskelLanguageServerProvider.java")
+set(provider_imports FALSE)
+foreach(source IN LISTS osl_sources)
+  file(READ "${module}/src/${source}" text)
+  if(text MATCHES "org\\.netbeans\\.modules\\.lsp")
+    if(source STREQUAL provider)
+      set(provider_imports TRUE)
+    else()
+      list(APPEND problems
+        "  ${source} imports the LSP client; the editor's own features must not"
+        "  depend on the language server")
+    endif()
+  endif()
+endforeach()
+if(NOT provider_imports)
+  list(APPEND problems
+    "  ${provider} imports no LSP client, so the server features are dead code"
+    "  and this check proves nothing")
 endif()
 
 if(problems)
