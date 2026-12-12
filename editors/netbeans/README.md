@@ -18,17 +18,25 @@ and `oskel-lsp` for the language features.
   (`oskel.tmLanguage.json`) is *the* grammar the VS Code extension ships, byte
   for byte, so both editors highlight the same words and the colours follow the
   active NetBeans theme.
-- **Editor behaviour**: auto-closing for `()`, `[]`, `{}` and `""`, and typing
-  over a closer that is already there. Enter keeps the current indentation,
-  indents one level after a line that ends with an unclosed `{`, `(` or `[`, and
+- **Editor behaviour**: auto-closing for `()`, `[]`, `{}` and `""`, typing
+  over a closer that is already there, and wrapping a selection when a pair is
+  typed over it (typing it again removes the pair). Enter keeps the current
+  indentation,
+  indents one level after a line that ends with an unclosed `{`, `(` or `[`,
   splits an auto-closed pair onto three lines with the caret on the indented
-  middle one — the rules the VS Code extension declares in
-  `language-configuration.json`, minus the ones that need a language server.
+  middle one, and continues a block comment with a ` * ` under the opener — the
+  rules the VS Code extension declares in `language-configuration.json`, minus
+  the ones that need a language server.
 - **New File -> Oskel -> Oskel File** starts a file from a template that
   compiles: the wizard copies a small program the compiler's own `-c` accepts,
   so a new file is checkable from the first keystroke instead of starting empty.
 - **Check File** is on the file's node in the project view as well as in the
   editor's context menu, so a file can be checked without opening it.
+- **Toggle Block Comment** is in the Source menu and the editor popup: with no
+  selection it wraps the caret's line in `/* */`, with one it wraps the
+  selection, and running it again removes the delimiters — the extension's
+  `comments.blockComment`. Assign a key binding in *Options → Keymap* if you
+  want the `Shift-Alt-A` of VS Code.
 - **Code templates** for the constructs the language has: type the abbreviation
   (`fn`, `class`, `switch`, `forin`, `defer`, ...) and press Tab. The set
   mirrors the VS Code snippets one for one.

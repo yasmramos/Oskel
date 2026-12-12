@@ -13,10 +13,12 @@
 
 #include "native/dtoa.h"
 #include "native/mathlib.h"
+#include "native/messages.h"
 #include "native/methods.h"
 #include "native/parse_float.h"
 #include "unicode_case.h"
 
+namespace messages = native::messages;
 namespace methods = native::methods;
 
 namespace {
@@ -4855,7 +4857,7 @@ void emitArrayReduceMethod(CodeGen& cg, CodeGen::Label label, const CollectionEn
 // item as an integer while they are all integers and switches to a double at
 // the first float/double, so `[1, 2].sum()` is the int 3 and `[1, 2.5].sum()`
 // is the double 3.5, matching the VM's all-int fast path. A non-number is the
-// hosted "sum() expects an array of numbers" error.
+// hosted messages::kSumExpectsAnArrayOfNumbers error.
 void emitArraySumMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
                         const DataBlob& msgArgc, const DataBlob& msgType) {
   // Slots: -48 receiver, -56 length, -64 index, -72 int total, -80 float
@@ -8030,7 +8032,7 @@ void emitStringReversedMethod(CodeGen& cg, CodeGen::Label label, const Collectio
 // the bound `arr.concat(other)`. It takes one array and returns a new array of
 // the receiver's items followed by `other`'s -- the hosted `bindArray` `concat`
 // (`items = self->items; items.insert(end, other...)`). A non-array argument is
-// the hosted "concat() expects an array" error; both operands are read only.
+// the hosted messages::kConcatExpectsAnArray error; both operands are read only.
 void emitArrayConcatMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv& env,
                            const DataBlob& msgArgc, const DataBlob& msgType) {
   CodeGen::Label copyA = cg.newLabel();
@@ -8259,7 +8261,7 @@ void emitArraySliceMethod(CodeGen& cg, CodeGen::Label label, const CollectionEnv
 // as-is; the check lives in the caller (`emitGlobalGetChecked`), which only
 // emits it where a read can actually observe an unset slot.
 //
-// Reports "out of memory" on a null allocation.
+// Reports messages::kOutOfMemory on a null allocation.
 void emitInitGlobals(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
                      CodeGen::Label fail, const DataBlob& msgOom) {
   CodeGen::Label clear = cg.newLabel();
@@ -8436,7 +8438,7 @@ void emitCellNew(CodeGen& cg, CodeGen::Label label, CodeGen::Label allocLabel,
 // If the callee is a function, call its code with the lowering's function
 // convention -- rdi = args, rsi = argc, rdx = the `AotClosure*` -- and return
 // the result (rax:rdx) untouched. A non-function callee is a fatal error, the
-// runtime counterpart of the hosted engine's "cannot call a value of type".
+// runtime counterpart of the hosted engine's messages::kCannotCallAValueOfType.
 void emitCall(CodeGen& cg, CodeGen::Label label, const DataBlob& msgNonFunc) {
   CodeGen::Label bad = cg.newLabel();
 
@@ -9330,7 +9332,7 @@ void emitMapMemberGet(CodeGen& cg, const CollectionEnv& env, CodeGen::Label memb
 }
 
 // The constant-name form `obj.name`. Arrays, maps, strings, ranges and errors
-// each answer their own members; anything else is "type has no member".
+// each answer their own members; anything else is messages::kTypeHasNoMember.
 //
 // `MemberUse::Call` resolves the same names with two differences, neither of
 // them observable: a bound method's body is called with a stack-built `self`
@@ -9461,7 +9463,7 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
   cg.jmp(failMember);
 
   // An error has two members: `message` (the message string) and `code` (the
-  // integer code). Any other name is "type has no member", the fixed prefix of
+  // integer code). Any other name is messages::kTypeHasNoMember, the fixed prefix of
   // the hosted `memberGet`.
   cg.bind(error);
   cg.movFromMem(Rdi, Rbp, -24);
@@ -9681,7 +9683,7 @@ void emitMemberGetBody(CodeGen& cg, CodeGen::Label label, const CollectionEnv& e
 
   // A string method: the twenty bound names, tried in selector order. Each
   // comparison goes through `strEq`; a match binds the closure and the call
-  // site invokes it. An unknown name still reports "type has no member".
+  // site invokes it. An unknown name still reports messages::kTypeHasNoMember.
   cg.bind(strMethods);
   for (std::size_t i = 0; i < kStringMethodConsts.size(); ++i) {
     cg.movFromMem(Rdi, Rbp, -24);
@@ -12766,18 +12768,18 @@ void emitIntTextParser(CodeGen& cg, CodeGen::Label label) {
 // quotes the operand is `prefix + <operand> + midQuote + <target>` plus an
 // optional suffix; the rest are whole strings the hosted side also emits.
 struct ConvertMessages {
-  DataBlob prefix;        // "cannot convert '"
+  DataBlob prefix;        // messages::kCannotConvert
   DataBlob midQuote;      // "' to "
   DataBlob targetInt;     // "int"
   DataBlob targetFloat;   // "float"
   DataBlob targetDouble;  // "double"
   DataBlob outOfRange;    // " (out of range)"
-  DataBlob useInf;        // " (use inf, -inf or nan)"
-  DataBlob emptyInt;      // "cannot convert an empty string to int"
+  DataBlob useInf;        // messages::kUseInfInfOrNanFragment
+  DataBlob emptyInt;      // messages::kCannotConvertAnEmptyStringToInt
   DataBlob emptyFloat;    // "cannot convert an empty string to float"
   DataBlob emptyDouble;   // "cannot convert an empty string to double"
-  DataBlob nonFiniteInt;  // "cannot convert a non-finite float to int"
-  DataBlob rangeInt;      // "float is out of the integer range"
+  DataBlob nonFiniteInt;  // messages::kCannotConvertANonFiniteFloatToInt
+  DataBlob rangeInt;      // messages::kFloatIsOutOfTheIntegerRange
   DataBlob argcInt;       // "int() expects 1 argument"
   DataBlob argcFloat;     // "float() expects 1 argument"
   DataBlob argcDouble;    // "double() expects 1 argument"
@@ -13240,7 +13242,7 @@ void emitTypeQuoteFail(CodeGen& cg, const DataBlob& prefix, X64Reg tagReg,
 
 // `type '<t>' has no member '<name>'`: the one message that quotes both the
 // receiver's type and the member name (`name` is an `AotString*`). The hosted
-// `memberGet` words both, so a bare "type has no member" is a divergence.
+// `memberGet` words both, so a bare messages::kTypeHasNoMember is a divergence.
 void emitNoMemberFail(CodeGen& cg, X64Reg tagReg, X64Reg payloadReg,
                       X64Reg nameReg) {
   constexpr std::int32_t kBuilder = -24;
@@ -15617,7 +15619,7 @@ void emitAssertEqBuiltin(CodeGen& cg, CodeGen::Label label, CodeGen::Label compa
   cg.jcc(Jcc::Eq, oom);
   cg.movToMem(Rbp, kSb, Rax);
 
-  // The prefix: args[2] when present (argc == 3), else "assertion failed".
+  // The prefix: args[2] when present (argc == 3), else messages::kAssertionFailed.
   // `oskel_sb_append` takes (rdi = builder, rsi = ptr, rdx = len).
   cg.cmpImm32(R12, 3);
   cg.jcc(Jcc::Lt, noMessage);
@@ -23372,9 +23374,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   // invalidate a reference held by an emit helper below.
   DataBlob msgTypes = addText("unsupported operand types");
   DataBlob msgPow = addText("unsupported operand types for '**':");
-  DataBlob msgDivZero = addText("division by zero");
-  DataBlob msgShift = addText("shift count must be between 0 and 63");
-  DataBlob msgBit = addText("unsupported operand types for");
+  DataBlob msgDivZero = addText(messages::kDivisionByZero);
+  DataBlob msgShift = addText(messages::kShiftCountMustBeBetween0And63);
+  DataBlob msgBit = addText(messages::kUnsupportedOperandTypesFor);
   DataBlob msgAnd = addText(" and");
   DataBlob msgArithAdd = addText("unsupported operand types for '+':");
   DataBlob msgArithSub = addText("unsupported operand types for '-':");
@@ -23386,11 +23388,11 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgBitXor = addText("unsupported operand types for '^':");
   DataBlob msgShiftLeft = addText("unsupported operand types for '<<':");
   DataBlob msgShiftRight = addText("unsupported operand types for '>>':");
-  DataBlob msgNeg = addText("unsupported unary operator for type");
-  DataBlob msgBitNot = addText("unsupported unary operator for type");
+  DataBlob msgNeg = addText(messages::kUnsupportedUnaryOperatorForType);
+  DataBlob msgBitNot = addText(messages::kUnsupportedUnaryOperatorForType);
   DataBlob msgCompare = addText("cannot compare");
   DataBlob msgPrint = addText("cannot print this value");
-  DataBlob msgOom = addText("out of memory");
+  DataBlob msgOom = addText(messages::kOutOfMemory);
   DataBlob msgUnusedMethod = addText("method is not available in this image");
   DataBlob msgThreadStartArgc = addText("threadStart() expects 2 arguments");
   DataBlob msgThreadStartFunc = addText("threadStart() expects a function");
@@ -23430,16 +23432,16 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgChannelPrefix = addText("channel ");
   DataBlob msgChannelNotExist = addText(" does not exist");
   DataBlob msgChannelIsClosed = addText(" is closed");
-  DataBlob msgCallNonFunc = addText("cannot call a value of type");
+  DataBlob msgCallNonFunc = addText(messages::kCannotCallAValueOfType);
   DataBlob msgArity = addText("wrong number of arguments");
-  DataBlob msgArrayIndexType = addText("array index must be an integer");
+  DataBlob msgArrayIndexType = addText(messages::kArrayIndexMustBeAnInteger);
   DataBlob msgInsertIndexType = addText("insert() expects an integer index");
   DataBlob msgRemoveAtIndexType = addText("removeAt() expects an integer index");
-  DataBlob msgStringIndexType = addText("string index must be an integer");
-  DataBlob msgMapKeyType = addText("map keys must be strings");
-  DataBlob msgBadIndex = addText("cannot index a value of type");
-  DataBlob msgNoMember = addText("type has no member");
-  DataBlob msgImmutable = addText("strings are immutable");
+  DataBlob msgStringIndexType = addText(messages::kStringIndexMustBeAnInteger);
+  DataBlob msgMapKeyType = addText(messages::kMapKeysMustBeStrings);
+  DataBlob msgBadIndex = addText(messages::kCannotIndexAValueOfType);
+  DataBlob msgNoMember = addText(messages::kTypeHasNoMember);
+  DataBlob msgImmutable = addText(messages::kStringsAreImmutable);
   DataBlob msgPopArgc = addText("pop() expects 0 arguments");
   DataBlob msgShiftArgc = addText("shift() expects 0 arguments");
   DataBlob msgUnshiftArgc = addText("unshift() expects 1 argument");
@@ -23452,7 +23454,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgArraySliceStart = addText("slice() expects an integer start");
   DataBlob msgArraySliceEnd = addText("slice() expects an integer end");
   DataBlob msgConcatArgc = addText("concat() expects 1 argument");
-  DataBlob msgConcatType = addText("concat() expects an array");
+  DataBlob msgConcatType = addText(messages::kConcatExpectsAnArray);
   DataBlob msgReversedArgc = addText("reversed() expects 0 arguments");
   DataBlob msgCloneArgc = addText("clone() expects 0 arguments");
   DataBlob msgMapArgc = addText("map() expects 1 argument");
@@ -23469,14 +23471,13 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgAnyNotFunction = addText("any() must be a function");
   DataBlob msgAllNotFunction = addText("all() must be a function");
   DataBlob msgReduceNotFunction = addText("reduce() must be a function");
-  DataBlob msgReduceEmpty =
-      addText("reduce() of an empty array needs an initial value");
+  DataBlob msgReduceEmpty = addText(messages::kReduceOfAnEmptyArrayNeedsAnInitialValue);
   DataBlob msgSumArgc = addText("sum() expects 0 arguments");
-  DataBlob msgSumType = addText("sum() expects an array of numbers");
+  DataBlob msgSumType = addText(messages::kSumExpectsAnArrayOfNumbers);
   DataBlob msgJoinArgc = addText("join() expects between 0 and 1 arguments");
   DataBlob msgSortArgc = addText("sort() expects between 0 and 1 arguments");
   DataBlob msgSortedArgc = addText("sorted() expects between 0 and 1 arguments");
-  DataBlob msgSortCmp = addText("sort comparator must return a bool");
+  DataBlob msgSortCmp = addText(messages::kSortComparatorMustReturnABool);
   DataBlob msgSortedCmp = addText("sorted comparator must return a bool");
   DataBlob msgUpperArgc = addText("upper() expects 0 arguments");
   DataBlob msgLowerArgc = addText("lower() expects 0 arguments");
@@ -23497,8 +23498,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgStrReversedArgc = addText("reversed() expects 0 arguments");
   DataBlob msgRepeatArgc = addText("repeat() expects 1 argument");
   DataBlob msgRepeatType = addText("repeat() expects an integer count");
-  DataBlob msgRepeatNegative = addText("repeat() count cannot be negative");
-  DataBlob msgRepeatTooLarge = addText("repeat() result is too large");
+  DataBlob msgRepeatNegative = addText(messages::kRepeatCountCannotBeNegative);
+  DataBlob msgRepeatTooLarge = addText(messages::kRepeatResultIsTooLarge);
   DataBlob msgSplitArgc = addText("split() expects between 0 and 1 arguments");
   DataBlob msgSplitType = addText("split() expects a string separator");
   DataBlob msgLinesArgc = addText("lines() expects 0 arguments");
@@ -23506,43 +23507,43 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgReplaceArgc = addText("replace() expects 2 arguments");
   DataBlob msgReplaceSearchType = addText("replace() expects a string search text");
   DataBlob msgReplaceReplType = addText("replace() expects a string replacement text");
-  DataBlob msgReplaceEmpty = addText("replace() search text cannot be empty");
+  DataBlob msgReplaceEmpty = addText(messages::kReplaceSearchTextCannotBeEmpty);
   DataBlob msgReplaceFirstArgc = addText("replaceFirst() expects 2 arguments");
   DataBlob msgReplaceFirstSearchType =
       addText("replaceFirst() expects a string search text");
   DataBlob msgReplaceFirstReplType =
       addText("replaceFirst() expects a string replacement text");
-  DataBlob msgReplaceFirstEmpty = addText("replaceFirst() search text cannot be empty");
+  DataBlob msgReplaceFirstEmpty = addText(messages::kReplaceFirstSearchTextCannotBeEmpty);
   DataBlob msgPadStartArgc = addText("padStart() expects between 1 and 2 arguments");
   DataBlob msgPadStartWidthType = addText("padStart() expects an integer width");
   DataBlob msgPadStartFillType = addText("padStart() expects a string fill");
-  DataBlob msgPadStartEmpty = addText("padStart() fill cannot be empty");
-  DataBlob msgPadStartTooLarge = addText("padStart() result is too large");
+  DataBlob msgPadStartEmpty = addText(messages::kPadStartFillCannotBeEmpty);
+  DataBlob msgPadStartTooLarge = addText(messages::kPadStartResultIsTooLarge);
   DataBlob msgPadEndArgc = addText("padEnd() expects between 1 and 2 arguments");
   DataBlob msgPadEndWidthType = addText("padEnd() expects an integer width");
   DataBlob msgPadEndFillType = addText("padEnd() expects a string fill");
-  DataBlob msgPadEndEmpty = addText("padEnd() fill cannot be empty");
-  DataBlob msgPadEndTooLarge = addText("padEnd() result is too large");
+  DataBlob msgPadEndEmpty = addText(messages::kPadEndFillCannotBeEmpty);
+  DataBlob msgPadEndTooLarge = addText(messages::kPadEndResultIsTooLarge);
   DataBlob msgByteAtArgc = addText("byteAt() expects 1 argument");
-  DataBlob msgByteAtType = addText("byteAt() expects an integer index");
-  DataBlob msgByteAtRange = addText("byteAt() index out of range");
+  DataBlob msgByteAtType = addText(messages::kByteAtExpectsAnIntegerIndex);
+  DataBlob msgByteAtRange = addText(messages::kByteAtIndexOutOfRange);
   DataBlob msgByteIndexOfArgc = addText("byteIndexOf() expects between 1 and 2 arguments");
-  DataBlob msgByteIndexOfType = addText("byteIndexOf() expects an integer byte");
-  DataBlob msgByteIndexOfRange = addText("byteIndexOf() byte must be in 0..255");
-  DataBlob msgByteIndexOfStartType = addText("byteIndexOf() expects an integer start");
+  DataBlob msgByteIndexOfType = addText(messages::kByteIndexOfExpectsAnIntegerByte);
+  DataBlob msgByteIndexOfRange = addText(messages::kByteIndexOfByteMustBeIn0255);
+  DataBlob msgByteIndexOfStartType = addText(messages::kByteIndexOfExpectsAnIntegerStart);
   DataBlob msgByteSliceArgc = addText("byteSlice() expects 2 arguments");
-  DataBlob msgByteSliceStartType = addText("byteSlice() expects an integer start");
-  DataBlob msgByteSliceEndType = addText("byteSlice() expects an integer end");
+  DataBlob msgByteSliceStartType = addText(messages::kByteSliceExpectsAnIntegerStart);
+  DataBlob msgByteSliceEndType = addText(messages::kByteSliceExpectsAnIntegerEnd);
   DataBlob msgParseIntAtArgc = addText("parseIntAt() expects 1 argument");
-  DataBlob msgParseIntAtType = addText("parseIntAt() expects an integer offset");
-  DataBlob msgParseIntAtRange = addText("parseIntAt() offset out of range");
-  DataBlob msgParseIntAtNoDigits = addText("parseIntAt() no digits at offset");
-  DataBlob msgParseIntAtOverflow = addText("cannot convert this string to int");
+  DataBlob msgParseIntAtType = addText(messages::kParseIntAtExpectsAnIntegerOffset);
+  DataBlob msgParseIntAtRange = addText(messages::kParseIntAtOffsetOutOfRange);
+  DataBlob msgParseIntAtNoDigits = addText(messages::kParseIntAtNoDigitsAtOffset);
+  DataBlob msgParseIntAtOverflow = addText(messages::kCannotConvertThisStringToInt);
   DataBlob msgParseDoubleAtArgc = addText("parseDoubleAt() expects 1 argument");
-  DataBlob msgParseDoubleAtType = addText("parseDoubleAt() expects an integer offset");
-  DataBlob msgParseDoubleAtRange = addText("parseDoubleAt() offset out of range");
-  DataBlob msgParseDoubleAtNoNumber = addText("parseDoubleAt() no number at offset");
-  DataBlob msgParseDoubleAtOutOfRange = addText("cannot convert this string to double");
+  DataBlob msgParseDoubleAtType = addText(messages::kParseDoubleAtExpectsAnIntegerOffset);
+  DataBlob msgParseDoubleAtRange = addText(messages::kParseDoubleAtOffsetOutOfRange);
+  DataBlob msgParseDoubleAtNoNumber = addText(messages::kParseDoubleAtNoNumberAtOffset);
+  DataBlob msgParseDoubleAtOutOfRange = addText(messages::kCannotConvertThisStringToDouble);
   // The bound map methods (PHASE 7c.3g). `clear`/`clone` reuse the array
   // messages above, their text being identical.
   DataBlob msgMapKeysArgc = addText("keys() expects 0 arguments");
@@ -23557,19 +23558,19 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgMapDeleteArgc = addText("delete() expects 1 argument");
   DataBlob msgMapDeleteKeyType = addText("delete() expects a string key");
   DataBlob msgMapMergeArgc = addText("merge() expects 1 argument");
-  DataBlob msgMapMergeType = addText("merge() expects a map");
+  DataBlob msgMapMergeType = addText(messages::kMergeExpectsAMap);
   DataBlob msgToArrayArgc = addText("toArray() expects 0 arguments");
-  DataBlob msgToArrayTooLarge = addText("range is too large to convert to an array");
-  DataBlob msgRangeIntType = addText("range membership requires an integer");
+  DataBlob msgToArrayTooLarge = addText(messages::kRangeIsTooLargeToConvertToAnArray);
+  DataBlob msgRangeIntType = addText(messages::kRangeMembershipRequiresAnInteger);
   DataBlob msgBadAssign = addText("cannot assign to an index of a value of type");
-  DataBlob msgBadField = addText("cannot set a field on a value of type");
-  DataBlob msgClassIndex = addText("cannot index a class instance; use .field");
+  DataBlob msgBadField = addText(messages::kCannotSetAFieldOnAValueOfType);
+  DataBlob msgClassIndex = addText(messages::kCannotIndexAClassInstanceUseField);
   DataBlob msgBadIn = addText("operator 'in' is not supported for");
-  DataBlob msgMapMembershipKey = addText("map membership requires a string key");
-  DataBlob msgStringMembershipOperand = addText("string membership requires a string operand");
+  DataBlob msgMapMembershipKey = addText(messages::kMapMembershipRequiresAStringKey);
+  DataBlob msgStringMembershipOperand = addText(messages::kStringMembershipRequiresAStringOperand);
   DataBlob msgMapValue = addText("key/value iteration ('for k, v in ...') requires a map");
-  DataBlob msgNotIterable = addText("cannot iterate over a value of type");
-  DataBlob msgNonNull = addText("unexpected nil (non-null assertion '!!' failed)");
+  DataBlob msgNotIterable = addText(messages::kCannotIterateOverAValueOfType);
+  DataBlob msgNonNull = addText(messages::kUnexpectedNilNonNullAssertionFailed);
   DataBlob msgStrBad = addText("cannot render this value to a string");
   DataBlob textTrue = addText("true");
   DataBlob textFalse = addText("false");
@@ -23589,12 +23590,12 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob textClassClose = addText(" }");
   DataBlob textCloseBrace = addText("}");
   DataBlob textEllipsis = addText("...");
-  DataBlob msgRangeBounds = addText("range bounds must be integers");
-  DataBlob msgSliceStart = addText("slice start must be an integer");
-  DataBlob msgSliceEnd = addText("slice end must be an integer");
-  DataBlob msgSliceStepType = addText("slice step must be an integer");
-  DataBlob msgSliceStep = addText("slice step must not be zero");
-  DataBlob msgSliceType = addText("cannot slice a value of type");
+  DataBlob msgRangeBounds = addText(messages::kRangeBoundsMustBeIntegers);
+  DataBlob msgSliceStart = addText(messages::kSliceStartMustBeAnInteger);
+  DataBlob msgSliceEnd = addText(messages::kSliceEndMustBeAnInteger);
+  DataBlob msgSliceStepType = addText(messages::kSliceStepMustBeAnInteger);
+  DataBlob msgSliceStep = addText(messages::kSliceStepMustNotBeZero);
+  DataBlob msgSliceType = addText(messages::kCannotSliceAValueOfType);
   DataBlob msgSetClassArgc = addText("$setClass() expects 3 arguments");
   DataBlob textQuote = addText("\"");
   DataBlob textEscQuote = addText("\\\"");
@@ -23620,12 +23621,12 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   // same two names the hosted `Value::typeName` returns.
   DataBlob typeNamePtr = addText("ptr");
   DataBlob typeNameCString = addText("cstring");
-  DataBlob msgErrorCodeType = addText("error() expects an integer code");
+  DataBlob msgErrorCodeType = addText(messages::kErrorExpectsAnIntegerCode);
   DataBlob msgErrorArgc = addText("error() expects between 1 and 2 arguments");
   DataBlob textError = addText("error(");
   DataBlob textCloseParen = addText(")");
   DataBlob textOskelPrefix = addText("oskel: ");
-  DataBlob msgLenType = addText("len() is not defined for values of type");
+  DataBlob msgLenType = addText(messages::kLenIsNotDefinedForValuesOfType);
   // The arity guard every fixed-arity builtin now has: without it a call with
   // the wrong count read a window that was never written (or ignored the extra
   // argument) while the VM raised "expects 1 argument". The count is appended by
@@ -23639,27 +23640,27 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgOrdArgc = addText("ord() expects 1 argument");
   DataBlob msgChrArgc = addText("chr() expects 1 argument");
   DataBlob msgOrdType = addText("ord() expects a string argument");
-  DataBlob msgOrdChar = addText("ord() expects a single character");
+  DataBlob msgOrdChar = addText(messages::kOrdExpectsASingleCharacter);
   DataBlob msgChrInt = addText("chr() expects an integer argument");
-  DataBlob msgChrRange = addText("chr() code point out of range");
-  DataBlob msgChrSurrogate = addText("chr() code point is a surrogate");
-  DataBlob msgAssert = addText("assertion failed");
+  DataBlob msgChrRange = addText(messages::kChrCodePointOutOfRange);
+  DataBlob msgChrSurrogate = addText(messages::kChrCodePointIsASurrogate);
+  DataBlob msgAssert = addText(messages::kAssertionFailed);
   DataBlob msgPanic = addText("panic");
   // The numeric conversions quote the operand, its type and the cause, so their
   // messages are assembled at run time from these fragments (PHASE 7c.5b.2c).
   ConvertMessages convMsg;
-  convMsg.prefix = addText("cannot convert '");
+  convMsg.prefix = addText(messages::kCannotConvert);
   convMsg.midQuote = addText("' to ");
   convMsg.targetInt = addText("int");
   convMsg.targetFloat = addText("float");
   convMsg.targetDouble = addText("double");
   convMsg.outOfRange = addText(" (out of range)");
-  convMsg.useInf = addText(" (use inf, -inf or nan)");
-  convMsg.emptyInt = addText("cannot convert an empty string to int");
+  convMsg.useInf = addText(messages::kUseInfInfOrNanFragment);
+  convMsg.emptyInt = addText(messages::kCannotConvertAnEmptyStringToInt);
   convMsg.emptyFloat = addText("cannot convert an empty string to float");
   convMsg.emptyDouble = addText("cannot convert an empty string to double");
-  convMsg.nonFiniteInt = addText("cannot convert a non-finite float to int");
-  convMsg.rangeInt = addText("float is out of the integer range");
+  convMsg.nonFiniteInt = addText(messages::kCannotConvertANonFiniteFloatToInt);
+  convMsg.rangeInt = addText(messages::kFloatIsOutOfTheIntegerRange);
   convMsg.argcInt = addText("int() expects 1 argument");
   convMsg.argcFloat = addText("float() expects 1 argument");
   convMsg.argcDouble = addText("double() expects 1 argument");
@@ -23690,10 +23691,10 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   // builtin's, which the CLI prefixes with `file:line:col: runtime error: `.
   DataBlob msgSqrtArgc = addText("sqrt() expects 1 argument");
   DataBlob msgSqrtType = addText("sqrt() expects a number argument");
-  DataBlob msgSqrtNegative = addText("sqrt() of a negative number");
+  DataBlob msgSqrtNegative = addText(messages::kSqrtOfANegativeNumber);
   DataBlob msgExpType = addText("exp() expects a number argument");
   DataBlob msgLogType = addText("log() expects a number argument");
-  DataBlob msgLogNonPositive = addText("log() of a non-positive number");
+  DataBlob msgLogNonPositive = addText(messages::kLogOfANonPositiveNumber);
   DataBlob msgPowType = addText("pow() expects a number argument");
   DataBlob msgExpArgc = addText("exp() expects 1 argument");
   DataBlob msgLogArgc = addText("log() expects 1 argument");
@@ -23711,78 +23712,78 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgRangeFnStart = addText("range() expects an integer start");
   DataBlob msgRangeFnEnd = addText("range() expects an integer end");
   DataBlob msgAssertEqArgc = addText("assertEq() expects between 2 and 3 arguments");
-  DataBlob msgAssertEqDefault = addText("assertion failed");
+  DataBlob msgAssertEqDefault = addText(messages::kAssertionFailed);
   DataBlob textExpected = addText(": expected ");
   DataBlob textGot = addText(", got ");
   DataBlob msgExitArgc = addText("exit() expects between 0 and 1 arguments");
   DataBlob msgExitType = addText("exit() expects an integer argument");
   DataBlob msgTimeArgc = addText("time() expects 0 arguments");
   DataBlob msgInputArgc = addText("input() expects between 0 and 1 arguments");
-  DataBlob msgMemSizeArgc = addText("memSize() expects 0 arguments");
+  DataBlob msgMemSizeArgc = addText(messages::kMemSizeExpects0Arguments);
   // The explicit arena scope (BACKLOG §6 item 49). `emitTypeTailFail` appends
   // `, got '<type>'`, so the type blob stops at the noun, like every other one.
-  DataBlob msgArenaMarkArgc = addText("arenaMark() expects 0 arguments");
-  DataBlob msgArenaReleaseArgc = addText("arenaRelease() expects 1 argument");
-  DataBlob msgArenaReleaseType = addText("arenaRelease() expects an integer argument");
+  DataBlob msgArenaMarkArgc = addText(messages::kArenaMarkExpects0Arguments);
+  DataBlob msgArenaReleaseArgc = addText(messages::kArenaReleaseExpects1Argument);
+  DataBlob msgArenaReleaseType = addText(messages::kArenaReleaseExpectsAnIntegerArgument);
   // The pointer/file/clock/argument builtins (BACKLOG §6 item 25). A wrong
   // operand type reports `..., got '<type>'` on both engines: the guard appends
   // the quoted type name at run time (`emitFailGotType`), so the blob below is
   // only the constant prefix the hosted helper also has.
-  DataBlob msgCStringArgc = addText("cstring() expects 1 argument");
-  DataBlob msgCStringType = addText("cstring() expects a string argument");
-  DataBlob msgBufferArgc = addText("buffer() expects 1 argument");
-  DataBlob msgBufferType = addText("buffer() expects an integer size");
-  DataBlob msgBufferNegative = addText("buffer() size must not be negative");
-  DataBlob msgBufferPtrAtArgc = addText("bufferPtrAt() expects 2 arguments");
-  DataBlob msgBufferPtrAtType = addText("bufferPtrAt() expects a pointer value");
-  DataBlob msgBufferPtrAtFreed = addText("bufferPtrAt() used a pointer after it was freed");
-  DataBlob msgBufferPtrAtNeeds = addText("bufferPtrAt() needs a buffer");
-  DataBlob msgBufferPtrAtOffsetType = addText("bufferPtrAt() expects an integer offset");
-  DataBlob msgBufferPtrAtRange = addText("bufferPtrAt() offset is out of range");
-  DataBlob msgCstrArgc = addText("cstr() expects 1 argument");
-  DataBlob msgCstrType = addText("cstr() expects a pointer argument");
-  DataBlob msgCstrFreed = addText("cstr() used a pointer after it was freed");
+  DataBlob msgCStringArgc = addText(messages::kCstringExpects1Argument);
+  DataBlob msgCStringType = addText(messages::kCstringExpectsAStringArgument);
+  DataBlob msgBufferArgc = addText(messages::kBufferExpects1Argument);
+  DataBlob msgBufferType = addText(messages::kBufferExpectsAnIntegerSize);
+  DataBlob msgBufferNegative = addText(messages::kBufferSizeMustNotBeNegative);
+  DataBlob msgBufferPtrAtArgc = addText(messages::kBufferPtrAtExpects2Arguments);
+  DataBlob msgBufferPtrAtType = addText(messages::kBufferPtrAtExpectsAPointerValue);
+  DataBlob msgBufferPtrAtFreed = addText(messages::kBufferPtrAtUsedAPointerAfterItWasFreed);
+  DataBlob msgBufferPtrAtNeeds = addText(messages::kBufferPtrAtNeedsABuffer);
+  DataBlob msgBufferPtrAtOffsetType = addText(messages::kBufferPtrAtExpectsAnIntegerOffset);
+  DataBlob msgBufferPtrAtRange = addText(messages::kBufferPtrAtOffsetIsOutOfRange);
+  DataBlob msgCstrArgc = addText(messages::kCstrExpects1Argument);
+  DataBlob msgCstrType = addText(messages::kCstrExpectsAPointerArgument);
+  DataBlob msgCstrFreed = addText(messages::kCstrUsedAPointerAfterItWasFreed);
   DataBlob msgCstrAtArgc = addText("cstrAt() expects 2 arguments");
   DataBlob msgCstrAtType = addText("cstrAt() expects a pointer buffer");
   DataBlob msgCstrAtFreed = addText("cstrAt() used a pointer after it was freed");
-  DataBlob msgCstrAtNeeds = addText("cstrAt() needs a cstring or buffer");
+  DataBlob msgCstrAtNeeds = addText(messages::kCstrAtNeedsACstringOrBuffer);
   DataBlob msgCstrAtOffsetType = addText("cstrAt() expects an integer offset");
   DataBlob msgCstrAtRange = addText("cstrAt() offset is out of range");
-  DataBlob msgByteLenArgc = addText("byteLen() expects 1 argument");
-  DataBlob msgByteLenType = addText("byteLen() expects a pointer argument");
-  DataBlob msgByteLenFreed = addText("byteLen() used a pointer after it was freed");
-  DataBlob msgLoadArgc = addText("loadByte() expects 2 arguments");
-  DataBlob msgLoadType = addText("loadByte() expects a pointer value");
-  DataBlob msgLoadFreed = addText("loadByte() used a pointer after it was freed");
-  DataBlob msgLoadNeeds = addText("loadByte() needs a cstring or buffer");
-  DataBlob msgLoadIndexType = addText("loadByte() expects an integer index");
-  DataBlob msgLoadRangePrefix = addText("loadByte() index ");
-  DataBlob msgLoadRangeSuffix = addText(" is out of range");
-  DataBlob msgStoreArgc = addText("storeByte() expects 3 arguments");
-  DataBlob msgStoreType = addText("storeByte() expects a pointer value");
-  DataBlob msgStoreFreed = addText("storeByte() used a pointer after it was freed");
-  DataBlob msgStoreNeeds = addText("storeByte() needs a buffer (a cstring is read-only)");
-  DataBlob msgStoreIndexType = addText("storeByte() expects an integer index");
-  DataBlob msgStoreByteType = addText("storeByte() expects an integer byte");
-  DataBlob msgStoreRangePrefix = addText("storeByte() index ");
-  DataBlob msgStoreRangeSuffix = addText(" is out of range");
-  DataBlob msgStoreByteRange = addText("storeByte() byte must be in 0..255");
-  DataBlob msgIntToPtrArgc = addText("intToPtr() expects 1 argument");
-  DataBlob msgIntToPtrType = addText("intToPtr() expects an integer token");
-  DataBlob msgPtrToIntArgc = addText("ptrToInt() expects 1 argument");
-  DataBlob msgPtrToIntType = addText("ptrToInt() expects a pointer argument");
-  DataBlob msgPtrToIntFreed = addText("ptrToInt() used a pointer after it was freed");
-  DataBlob msgDoubleBitsArgc = addText("doubleBits() expects 1 argument");
-  DataBlob msgDoubleBitsType = addText("doubleBits() expects a float or double argument");
-  DataBlob msgBitsDoubleArgc = addText("bitsDouble() expects 1 argument");
-  DataBlob msgBitsDoubleType = addText("bitsDouble() expects an integer argument");
-  DataBlob msgFloatBitsArgc = addText("floatBits() expects 1 argument");
-  DataBlob msgFloatBitsType = addText("floatBits() expects a float or double argument");
-  DataBlob msgBitsFloatArgc = addText("bitsFloat() expects 1 argument");
-  DataBlob msgBitsFloatType = addText("bitsFloat() expects an integer argument");
-  DataBlob msgFreeArgc = addText("free() expects 1 argument");
-  DataBlob msgFreeType = addText("free() expects a pointer");
-  DataBlob msgFreeFreed = addText("free() used a pointer after it was freed");
+  DataBlob msgByteLenArgc = addText(messages::kByteLenExpects1Argument);
+  DataBlob msgByteLenType = addText(messages::kByteLenExpectsAPointerArgument);
+  DataBlob msgByteLenFreed = addText(messages::kByteLenUsedAPointerAfterItWasFreed);
+  DataBlob msgLoadArgc = addText(messages::kLoadByteExpects2Arguments);
+  DataBlob msgLoadType = addText(messages::kLoadByteExpectsAPointerValue);
+  DataBlob msgLoadFreed = addText(messages::kLoadByteUsedAPointerAfterItWasFreed);
+  DataBlob msgLoadNeeds = addText(messages::kLoadByteNeedsACstringOrBuffer);
+  DataBlob msgLoadIndexType = addText(messages::kLoadByteExpectsAnIntegerIndex);
+  DataBlob msgLoadRangePrefix = addText(messages::kLoadByteIndexFragment);
+  DataBlob msgLoadRangeSuffix = addText(messages::kIsOutOfRangeFragment);
+  DataBlob msgStoreArgc = addText(messages::kStoreByteExpects3Arguments);
+  DataBlob msgStoreType = addText(messages::kStoreByteExpectsAPointerValue);
+  DataBlob msgStoreFreed = addText(messages::kStoreByteUsedAPointerAfterItWasFreed);
+  DataBlob msgStoreNeeds = addText(messages::kStoreByteNeedsABufferACstringIsReadOnly);
+  DataBlob msgStoreIndexType = addText(messages::kStoreByteExpectsAnIntegerIndex);
+  DataBlob msgStoreByteType = addText(messages::kStoreByteExpectsAnIntegerByte);
+  DataBlob msgStoreRangePrefix = addText(messages::kStoreByteIndexFragment);
+  DataBlob msgStoreRangeSuffix = addText(messages::kIsOutOfRangeFragment);
+  DataBlob msgStoreByteRange = addText(messages::kStoreByteByteMustBeIn0255);
+  DataBlob msgIntToPtrArgc = addText(messages::kIntToPtrExpects1Argument);
+  DataBlob msgIntToPtrType = addText(messages::kIntToPtrExpectsAnIntegerToken);
+  DataBlob msgPtrToIntArgc = addText(messages::kPtrToIntExpects1Argument);
+  DataBlob msgPtrToIntType = addText(messages::kPtrToIntExpectsAPointerArgument);
+  DataBlob msgPtrToIntFreed = addText(messages::kPtrToIntUsedAPointerAfterItWasFreed);
+  DataBlob msgDoubleBitsArgc = addText(messages::kDoubleBitsExpects1Argument);
+  DataBlob msgDoubleBitsType = addText(messages::kDoubleBitsExpectsAFloatOrDoubleArgument);
+  DataBlob msgBitsDoubleArgc = addText(messages::kBitsDoubleExpects1Argument);
+  DataBlob msgBitsDoubleType = addText(messages::kBitsDoubleExpectsAnIntegerArgument);
+  DataBlob msgFloatBitsArgc = addText(messages::kFloatBitsExpects1Argument);
+  DataBlob msgFloatBitsType = addText(messages::kFloatBitsExpectsAFloatOrDoubleArgument);
+  DataBlob msgBitsFloatArgc = addText(messages::kBitsFloatExpects1Argument);
+  DataBlob msgBitsFloatType = addText(messages::kBitsFloatExpectsAnIntegerArgument);
+  DataBlob msgFreeArgc = addText(messages::kFreeExpects1Argument);
+  DataBlob msgFreeType = addText(messages::kFreeExpectsAPointer);
+  DataBlob msgFreeFreed = addText(messages::kFreeUsedAPointerAfterItWasFreed);
   // The tails a message assembled at run time needs: the quoted-type one and
   // the `(length N)` one the collection errors carry.
   DataBlob textGotQuote = addText(", got '");
@@ -23790,24 +23791,24 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob textTypeOpen = addText("type '");
   DataBlob textHasNoMember = addText("' has no member '");
   DataBlob textClassFieldOpen = addText("class '");
-  DataBlob textHasNoField = addText("' has no field '");
+  DataBlob textHasNoField = addText(messages::kHasNoField);
   DataBlob textWith = addText(" with");
   DataBlob textAnd = addText(" and");
   DataBlob textQuoteClose = addText("'");
   DataBlob textLengthOpen = addText(" (length ");
   DataBlob textLengthClose = addText(")");
-  DataBlob msgArrayIndexKind = addText("array index ");
+  DataBlob msgArrayIndexKind = addText(messages::kArrayIndexFragment);
   DataBlob msgStringIndexKind = addText("string index ");
-  DataBlob msgIndexOutOfRange = addText(" out of range (length ");
-  DataBlob msgInsertRangePrefix = addText("insert() index out of range (length ");
-  DataBlob msgRemoveAtRangePrefix = addText("removeAt() index out of range (length ");
+  DataBlob msgIndexOutOfRange = addText(messages::kOutOfRangeLengthFragment);
+  DataBlob msgInsertRangePrefix = addText(messages::kInsertIndexOutOfRangeLengthFragment);
+  DataBlob msgRemoveAtRangePrefix = addText(messages::kRemoveAtIndexOutOfRangeLengthFragment);
   DataBlob msgReadFileArgc = addText("readFile() expects 1 argument");
   DataBlob msgWriteFileArgc = addText("writeFile() expects 2 arguments");
   DataBlob msgFileExistsArgc = addText("fileExists() expects 1 argument");
   DataBlob msgFsOpenArgc = addText("fsOpen() expects 2 arguments");
   DataBlob msgFsOpenPathType = addText("fsOpen() expects a string path");
   DataBlob msgFsOpenModeType = addText("fsOpen() expects a string mode");
-  DataBlob msgFsOpenModeBad = addText("fsOpen() mode must be 'r', 'w' or 'a'");
+  DataBlob msgFsOpenModeBad = addText(messages::kFsOpenModeMustBeRWOrA);
   DataBlob msgFsOpenFailed = addText("cannot open file");
   DataBlob msgFsReadHandleType = addText("fsRead() expects a file handle");
   DataBlob msgFsReadHandleFreed = addText("fsRead() used a closed file handle");
@@ -23825,9 +23826,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgFsSeekArgc = addText("fsSeek() expects 3 arguments");
   DataBlob msgFsSeekOffsetType = addText("fsSeek() expects an integer offset");
   DataBlob msgFsSeekOriginType = addText("fsSeek() expects a string origin");
-  DataBlob msgFsSeekOriginBad =
-      addText("fsSeek() origin must be 's', 'c' or 'e'");
-  DataBlob msgFsSeekFailed = addText("cannot seek in file");
+  DataBlob msgFsSeekOriginBad = addText(messages::kFsSeekOriginMustBeSCOrE);
+  DataBlob msgFsSeekFailed = addText(messages::kCannotSeekInFile);
   DataBlob msgFsCloseArgc = addText("fsClose() expects 1 argument");
   DataBlob msgFsRemoveArgc = addText("fsRemove() expects 1 argument");
   DataBlob msgFsRenameArgc = addText("fsRename() expects 2 arguments");
@@ -23852,7 +23852,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgFsRmdirFailed = addText("cannot remove directory");
   DataBlob msgFsListFailed = addText("cannot list directory");
   DataBlob msgFsStatFailed = addText("cannot stat path");
-  DataBlob msgFsCwdFailed = addText("cannot read the current directory");
+  DataBlob msgFsCwdFailed = addText(messages::kCannotReadTheCurrentDirectory);
   DataBlob msgFsChdirFailed = addText("cannot change directory");
   DataBlob msgFsNul = addText("path must not contain a NUL byte");
   DataBlob msgClockArgc = addText("clock() expects 0 arguments");
@@ -23864,8 +23864,8 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgWriteFileType = addText("writeFile() expects a string contents");
   DataBlob msgFileExistsType = addText("fileExists() expects a string path");
   DataBlob msgFileExistsNul = addText("fileExists() path must not contain a NUL byte");
-  DataBlob textReadPrefix = addText("cannot read file '");
-  DataBlob textWritePrefix = addText("cannot write file '");
+  DataBlob textReadPrefix = addText(messages::kCannotReadFile);
+  DataBlob textWritePrefix = addText(messages::kCannotWriteFile);
   DataBlob textApostrophe = addText("'");
   // The `random`/`seed` messages are added only when the program draws, so a
   // program that never calls them keeps a byte-for-byte identical image.
@@ -23879,16 +23879,15 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgSeedArgc;
   DataBlob msgSeedType;
   if (randomStateSlot >= 0) {
-    msgRandomHigh = addText("random() bound must be positive");
+    msgRandomHigh = addText(messages::kRandomBoundMustBePositive);
     msgRandomArgc = addText("random() expects between 0 and 2 arguments");
-    msgRandomType = addText("random() expects an integer argument");
-    msgRandomBounds =
-        addText("random() needs an upper bound greater than the lower bound");
+    msgRandomType = addText(messages::kRandomExpectsAnIntegerArgument);
+    msgRandomBounds = addText(messages::kRandomNeedsAnUpperBoundGreaterThanTheLowerBound);
     msgSeedArgc = addText("seed() expects 1 argument");
-    msgSeedType = addText("seed() expects an integer argument");
+    msgSeedType = addText(messages::kSeedExpectsAnIntegerArgument);
   }
   if (pcallHandlerSlot >= 0 || pcallKeySlot >= 0) {
-    msgPcallNotFunc = addText("pcall() expects a function as its first argument");
+    msgPcallNotFunc = addText(messages::kPcallExpectsAFunctionAsItsFirstArgument);
   }
   // The scalar `extern "C"` thunks (PHASE 7f.5). A direct call is arity- and
   // type-checked at compile time, so these only fire through a first-class
@@ -24921,7 +24920,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     const DataBlob msgDlsymArgc = addText("dlsym() expects 2 arguments");
     const DataBlob msgDlsymHandleType = addText("dlsym() expects a pointer handle");
     const DataBlob msgDlsymNameType = addText("dlsym() expects a string symbol");
-    const DataBlob msgDlsymResolve = addText("dlsym() cannot resolve '");
+    const DataBlob msgDlsymResolve = addText(messages::kDlsymCannotResolve);
     const bool winAbi = extras.abi == Abi::Win64;
     // Only a Win64 image widens the `dlsym` search; the blob labels would be
     // emitted as dead data on the other targets.
@@ -25154,9 +25153,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   emitTimeBuiltin(cg, handles.timeBuiltin, entry.now, msgTimeArgc);
   {
     DataBlob msgWaitArgc = addText("$wait() expects 2 arguments");
-    DataBlob msgWaitFds = addText("$wait() expects an array of file handles or descriptors");
-    DataBlob msgWaitMany = addText("wait() cannot wait on more than 64 descriptors");
-    DataBlob msgWaitTimeout = addText("$wait() expects an integer timeout");
+    DataBlob msgWaitFds = addText(messages::kWaitExpectsAnArrayOfFileHandlesOrDescriptors);
+    DataBlob msgWaitMany = addText(messages::kWaitCannotWaitOnMoreThan64Descriptors);
+    DataBlob msgWaitTimeout = addText(messages::kWaitExpectsAnIntegerTimeout);
     DataBlob msgWaitHandle = addText("$wait() expects open file handles or integer descriptors");
     DataBlob msgWaitUnsupported =
         addText("waiting on file descriptors is not supported on this target");

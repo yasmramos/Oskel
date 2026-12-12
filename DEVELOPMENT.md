@@ -2423,7 +2423,11 @@ reassignment and a class whose method is read as a value (not shared).
   command reports an unsupported target rather than emitting bytes for an ABI
   the backend cannot produce, and the emitted binary embeds only the runtime,
   never the compiler (DEVELOPMENT.md §3, the GraalVM pitfall).
-  **The method vocabulary has one owner too.** `include/native/methods.h` lists
+  **The runtime's text follows the same rule.** `include/native/messages.h`
+  owns the 143 sentences and fragments a runtime error is worded with, because
+  the three engines must word the same failure identically (a `pcall` handler
+  compares what it catches); `message_parity` fails when a quoted copy comes
+  back into an engine. **The method vocabulary has one owner too.** `include/native/methods.h` lists
   the 60 `(name, owner, selector)` pairs an array, a map, a string and a range
   answer. The x86-64 backend derives its family gates and its `repr` display
   names from it, WebAssembly pins its own selector-numbered table to it with a

@@ -88,6 +88,8 @@ class Encoder {
   void fcmpZero(int rn);
   void fmovToFp(int rd, int rn);      // fmov d<rd>, x<rn>
   void fmovFromFp(int rd, int rn);    // fmov x<rd>, d<rn>
+  void fmovToFp32(int rd, int rn);    // fmov s<rd>, w<rn>
+  void fmovFromFp32(int rd, int rn);  // fmov w<rd>, s<rn>
   void scvtf(int rd, int rn);         // scvtf d<rd>, x<rn>
   void fcvtToDouble(int rd, int rn);  // fcvt d<rd>, s<rn>
   void fcvtToSingle(int rd, int rn);  // fcvt s<rd>, d<rn>

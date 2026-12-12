@@ -123,6 +123,18 @@ public final class OskelSelfTest {
         check(OskelPairing.decide('"', '\\', '\0') == OskelPairing.Action.NONE, "an escaped quote does not pair");
         check(OskelPairing.closerFor('{') == '}', "a brace closes with a brace");
         check(OskelPairing.closerFor('x') == 0, "an ordinary character has no partner");
+        check(OskelPairing.decide('(', '\0', ':') == OskelPairing.Action.INSERT_PAIR,
+                "a colon is in autoCloseBefore");
+        check(OskelPairing.decide('[', '\0', '>') == OskelPairing.Action.INSERT_PAIR,
+                "a greater-than sign is in autoCloseBefore");
+        check("(foo)".equals(OskelPairing.wrap('(', "foo")), "a pair wraps the selection");
+        check("\"foo\"".equals(OskelPairing.wrap('"', "foo")), "a quote wraps the selection");
+        check(OskelPairing.wrap('x', "foo") == null, "an ordinary character does not wrap");
+        check(OskelPairing.wrap('(', "") == null, "an empty selection is not wrapped");
+        check(OskelPairing.wrap('"', "a\"b") == null, "a quote does not wrap text that has one");
+        check("foo".equals(OskelPairing.unwrap('(', "(foo)")), "a wrapped selection is unwrapped");
+        check(OskelPairing.unwrap('(', "foo") == null, "a selection without the pair stays");
+        check(OskelPairing.unwrap('(', "(foo") == null, "half a pair is not unwrapped");
     }
 
     private static void columns() {
@@ -149,6 +161,13 @@ public final class OskelSelfTest {
         checkIndent(OskelIndentation.onEnter("", "", unit), "\n", "an empty line stays empty");
         checkIndent(OskelIndentation.onEnter("\tfoo(", "", "\t"), "\n\t\t", "a tab-indented file indents with a tab");
         checkIndent(OskelIndentation.onEnter("    \"a\"", "", unit), "\n    ", "a string does not indent");
+        checkIndent(OskelIndentation.onEnter("/* note", "", unit), "\n * ", "a block comment continues with a star");
+        checkIndent(OskelIndentation.onEnter("    /* note", "", unit), "\n     * ", "the star aligns under an indented opener");
+        checkIndent(OskelIndentation.onEnter("    /*", "*/", unit), "\n     * ", "the closing line keeps its star");
+        checkIndent(OskelIndentation.onEnter("/*", "", "", unit), "\n * ", "the line after an opener starts with a star");
+        checkIndent(OskelIndentation.onEnter("    /* note */", "", unit), "\n    ", "a closed comment does not continue");
+        checkIndent(OskelIndentation.onEnter("x /* a */ y", "", unit), "\n", "a comment in the middle of a line does not continue");
+        checkIndent(OskelIndentation.onEnter("     * note", "", unit), "\n     ", "a star line keeps its alignment");
         check(OskelIndentation.unitFor("\tx") == "\t", "the unit follows a tab-indented line");
         check(OskelIndentation.unitFor("    x") == "    ", "the unit follows a space-indented line");
         OskelIndentation.Indent split = OskelIndentation.onEnter("    foo() {", "}", unit);
@@ -177,6 +196,19 @@ public final class OskelSelfTest {
         String once = apply("    let x = 1;\n", OskelComments.toggle("    let x = 1;\n", 0, 0));
         check("    let x = 1;\n".equals(apply(once, OskelComments.toggle(once, 0, 0))),
                 "toggling twice restores the original text");
+
+        check("    /* let x = 1; */\n".equals(apply("    let x = 1;\n",
+                OskelComments.toggleBlock("    let x = 1;\n", 8, 8))),
+                "a caret wraps the line without its indentation");
+        String block = apply("foo", OskelComments.toggleBlock("foo", 0, 3));
+        check("/* foo */".equals(block), "a selection is wrapped in a block comment");
+        check("foo".equals(apply(block, OskelComments.toggleBlock(block, 0, block.length()))),
+                "a wrapped selection is unwrapped");
+        check(OskelComments.toggleBlock("\n", 0, 0) == null, "a blank line has nothing to wrap");
+        check(OskelComments.toggleBlock("  \n", 0, 2) == null,
+                "a whitespace-only line has nothing to wrap");
+        check("a b c".equals(apply("a /* b */ c", OskelComments.toggleBlock("a /* b */ c", 0, 11))),
+                "a selection that already carries a block loses it");
     }
 
     /**

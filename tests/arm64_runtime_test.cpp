@@ -316,19 +316,25 @@ static void testProgram() {
   check(!helloImage.text.empty(), "the hello program lowers to code");
   check(helloImage.exports.size() == 1 && helloImage.exports[0].name == "main",
         "the hello program exports main");
-  check(helloImage.externals.size() == 5, "the hello program imports five libSystem symbols");
+  check(helloImage.externals.size() == 8, "the hello program imports eight libSystem symbols");
   bool hasWrite = false;
   bool hasExit = false;
   bool hasMalloc = false;
   bool hasFmod = false;
+  bool hasSnprintf = false;
+  bool hasStrtod = false;
+  bool hasStrtof = false;
   for (const ExternalRef& ref : helloImage.externals) {
     if (ref.symbol == "write") hasWrite = true;
     if (ref.symbol == "exit") hasExit = true;
     if (ref.symbol == "malloc") hasMalloc = true;
     if (ref.symbol == "fmod") hasFmod = true;
+    if (ref.symbol == "snprintf") hasSnprintf = true;
+    if (ref.symbol == "strtod") hasStrtod = true;
+    if (ref.symbol == "strtof") hasStrtof = true;
   }
-  check(hasWrite && hasExit && hasMalloc && hasFmod,
-        "the hello program imports write, exit, malloc and fmod");
+  check(hasWrite && hasExit && hasMalloc && hasFmod && hasSnprintf && hasStrtod && hasStrtof,
+        "the hello program imports write, exit, malloc, fmod, snprintf, strtod and strtof");
   const std::vector<std::uint8_t> helloExecutable = linkProgram(helloImage);
   check(read32(helloExecutable, 4) == 0x0100000Cu, "the hello image is arm64");
   check(read32(helloExecutable, 12) == 2u, "the hello image is MH_EXECUTE");
@@ -458,6 +464,31 @@ static void testProgram() {
   const arm64::Arm64Image numericImage = arm64::lowerArm64Program(numeric);
   const std::vector<std::uint8_t> numericExecutable = linkProgram(numericImage);
   check(read32(numericExecutable, 12) == 2u, "the numeric image is MH_EXECUTE");
+  // Float/double printing: the shortest round-trip text, the fixed/scientific
+  // choice of `std::to_chars`, and the inf/nan/zero special cases.
+  const Bytecode floatPrint = compileSource(
+      "print(1.5);\n"
+      "print(0.1);\n"
+      "print(0.1f);\n"
+      "print(100.0);\n"
+      "print(1e20);\n"
+      "print(1e-7);\n"
+      "print(-2.5);\n"
+      "print(1.0 / 3.0);\n"
+      "print(1.0f / 3.0f);\n"
+      "print(0.0);\n"
+      "print(-0.0);\n"
+      "print(1e308 * 10);\n"
+      "print(-1e308 * 10);\n"
+      "print(1e308 * 10 - 1e308 * 10);\n"
+      "print(123456789012345680.0);\n"
+      "print(0.000123);\n"
+      "print(2.5e-10);\n"
+      "print(-0.5f);\n"
+      "print(1.25e300);\n");
+  const arm64::Arm64Image floatPrintImage = arm64::lowerArm64Program(floatPrint);
+  const std::vector<std::uint8_t> floatPrintExecutable = linkProgram(floatPrintImage);
+  check(read32(floatPrintExecutable, 12) == 2u, "the float print image is MH_EXECUTE");
 
   // A wrong arity is a run-time error the callee raises: `f` is a value, so the
   // compile-time call check cannot see it and the prologue's guard must.
@@ -484,6 +515,11 @@ static void testProgram() {
            "true\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n"
            "true\ntrue\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\n",
            "float/double arithmetic matches the VM");
+  runImage(floatPrintExecutable,
+           "1.5\n0.1\n0.1\n100\n1e+20\n1e-07\n-2.5\n0.3333333333333333\n"
+           "0.33333334\n0\n-0\ninf\n-inf\nnan\n123456789012345680\n0.000123\n"
+           "2.5e-10\n-0.5\n1.25e+300\n",
+           "float/double printing matches the VM");
   runImageFailure(arityExecutable, 70, "add() expects 2 arguments, got 1",
                   "a wrong arity exits 70 with the function's message");
 #endif

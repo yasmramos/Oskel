@@ -81,6 +81,10 @@ static void testInstructions() {
   expectWord("fcmp d1, #0.0", 0x1E602028u, [](arm64::Encoder& e) { e.fcmpZero(1); });
   expectWord("fmov d0, x1", 0x9E670020u, [](arm64::Encoder& e) { e.fmovToFp(0, 1); });
   expectWord("fmov x1, d0", 0x9E660001u, [](arm64::Encoder& e) { e.fmovFromFp(1, 0); });
+  expectWord("fmov s0, w0", 0x1E270000u, [](arm64::Encoder& e) { e.fmovToFp32(0, 0); });
+  expectWord("fmov w0, s0", 0x1E260000u, [](arm64::Encoder& e) { e.fmovFromFp32(0, 0); });
+  expectWord("fmov s3, w5", 0x1E2700A3u, [](arm64::Encoder& e) { e.fmovToFp32(3, 5); });
+  expectWord("fmov w5, s3", 0x1E260065u, [](arm64::Encoder& e) { e.fmovFromFp32(5, 3); });
   expectWord("scvtf d0, x1", 0x9E620020u, [](arm64::Encoder& e) { e.scvtf(0, 1); });
   expectWord("fcvt d0, s0", 0x1E22C000u, [](arm64::Encoder& e) { e.fcvtToDouble(0, 0); });
   expectWord("fcvt s0, d0", 0x1E624000u, [](arm64::Encoder& e) { e.fcvtToSingle(0, 0); });
