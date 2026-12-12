@@ -31,6 +31,7 @@ constexpr std::uint64_t kTagInt = static_cast<std::uint64_t>(AotTag::Int);
 constexpr std::uint64_t kTagFloat = static_cast<std::uint64_t>(AotTag::Float);
 constexpr std::uint64_t kTagDouble = static_cast<std::uint64_t>(AotTag::Double);
 constexpr std::uint64_t kTagStr = static_cast<std::uint64_t>(AotTag::Str);
+constexpr std::uint64_t kTagArray = static_cast<std::uint64_t>(AotTag::Array);
 constexpr std::uint64_t kTagFunc = static_cast<std::uint64_t>(AotTag::Func);
 constexpr std::uint64_t kTagUnset = static_cast<std::uint64_t>(AotTag::Unset);
 
@@ -96,11 +97,16 @@ struct Runtime {
   Encoder::Label bnot;
   Encoder::Label printBody;
   Encoder::Label formatDouble;
+  Encoder::Label packRest;
   Message notCallable;
   Message badArith;
   Message divZero;
   Message undefinedVar;
   Message printBad;
+  Message indexFail;
+  Message memberFail;
+  Message boundsFail;
+  Message lenMember;
 };
 
 struct Plan {
@@ -1330,6 +1336,53 @@ FormatCalls emitFormatDouble(Encoder& e, Encoder::Label label, const Message& fm
   return calls;
 }
 
+// AotValue oskel_pack_rest(AotValue* first, long count): a fixed array whose
+// items are the extra arguments, copied out of the caller's window. The arm64
+// register file grows up, so the first extra is `first` and item i sits at
+// `first + 16*i`.
+// Returns the value in x0/x1 (tag, payload).
+std::size_t emitPackRest(Encoder& e, Encoder::Label label) {
+  Encoder::Label copyLoop = e.newLabel();
+  Encoder::Label copyDone = e.newLabel();
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.movReg(19, 0);  // first extra
+  e.movReg(20, 1);  // count
+  e.lslImm(0, 20, 4);
+  e.addImm(0, 0, static_cast<std::uint32_t>(kAotArrayHeaderSize));
+  const std::size_t mallocCall = e.blExternal();
+  e.movReg(21, 0);  // header
+  e.strUoff(20, 21, static_cast<std::uint32_t>(kAotArrayLengthOffset));
+  e.strUoff(20, 21, static_cast<std::uint32_t>(kAotArrayCapacityOffset));
+  e.addImm(9, 21, static_cast<std::uint32_t>(kAotArrayHeaderSize));
+  e.strUoff(9, 21, static_cast<std::uint32_t>(kAotArrayItemsOffset));
+  e.movz(22, 0);
+  e.bind(copyLoop);
+  e.cmpReg(22, 20);
+  e.bCond(Encoder::Ge, copyDone);
+  e.lslImm(9, 22, 4);
+  e.addReg(10, 19, 9);  // src = first + 16*i (the arm64 register file grows up)
+  e.addImm(11, 21, static_cast<std::uint32_t>(kAotArrayHeaderSize));
+  e.addReg(11, 11, 9);  // dst = items + 16*i
+  e.ldrUoff(12, 10, 0);
+  e.strUoff(12, 11, 0);
+  e.ldrUoff(12, 10, 8);
+  e.strUoff(12, 11, 8);
+  e.addImm(22, 22, 1);
+  e.b(copyLoop);
+  e.bind(copyDone);
+  e.movz(0, static_cast<std::uint16_t>(kTagArray));
+  e.movReg(1, 21);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  return mallocCall;
+}
+
 std::size_t emitWrite(Encoder& e, Encoder::Label label) {
   e.bind(label);
   e.stpPre(29, 30, 31, -2);
@@ -1459,15 +1512,31 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
       throw LoweringError("arm64: a function needs an arity message");
     }
     Encoder::Label arityOk = e.newLabel();
-    e.cmpImm(1, static_cast<std::uint32_t>(proto.numParams));
-    e.bCond(Encoder::Eq, arityOk);
+    const int fixedParams = proto.numParams - (proto.variadic ? 1 : 0);
+    if (proto.variadic) {
+      e.cmpImm(1, static_cast<std::uint32_t>(fixedParams));
+      e.bCond(Encoder::Ge, arityOk);
+    } else {
+      e.cmpImm(1, static_cast<std::uint32_t>(proto.numParams));
+      e.bCond(Encoder::Eq, arityOk);
+    }
     emitArityFailCall(e, rt.arityFail, *frame.arity);
     e.bind(arityOk);
-    for (int i = 0; i < proto.numParams; ++i) {
+    for (int i = 0; i < fixedParams; ++i) {
       e.ldrUoff(9, 0, static_cast<std::uint32_t>(kSlotSize * i));
       e.ldrUoff(10, 0, static_cast<std::uint32_t>(kSlotSize * i + kSlotPayload));
       e.strUoff(9, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * i));
       e.strUoff(10, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * i + kSlotPayload));
+    }
+    if (proto.variadic) {
+      // Pack the extras into a fixed array bound to the last slot; the window
+      // grows up, so the first extra sits above the fixed arguments.
+      e.addImm(0, 0, static_cast<std::uint32_t>(kSlotSize * fixedParams));
+      e.subImm(1, 1, static_cast<std::uint32_t>(fixedParams));
+      e.bl(rt.packRest);
+      e.strUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * fixedParams));
+      e.strUoff(1, kRegFileBase,
+                static_cast<std::uint32_t>(kSlotSize * fixedParams + kSlotPayload));
     }
   }
 
@@ -1810,6 +1879,78 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         emitEpilogue();
         if (i + 1 == proto.code.size()) return;
         break;
+      case OpCode::GETTABLE: {
+        // The variadic slice's half of the collection surface: an array
+        // indexed by an int and the `length` member (a constant member name,
+        // encoded as `-c - 1`). Anything else is a clean failure, never a
+        // mis-compiled read.
+        const Runtime& rt = requireRuntime();
+        const std::uint32_t dest = static_cast<std::uint32_t>(kSlotSize * ins.a);
+        e.ldrUoff(9, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.b));
+        e.ldrUoff(10, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.b + kSlotPayload));
+        Encoder::Label failIndex = e.newLabel();
+        Encoder::Label indexDone = e.newLabel();
+        e.cmpImm(9, static_cast<std::uint32_t>(kTagArray));
+        e.bCond(Encoder::Ne, failIndex);
+        if (ins.c < 0) {
+          const std::string& name = proto.constants[static_cast<std::size_t>(-ins.c - 1)].asStr();
+          if (name != "length") {
+            throw LoweringError("arm64: member '" + name + "' is not lowered yet");
+          }
+          e.ldrUoff(13, 10, static_cast<std::uint32_t>(kAotArrayLengthOffset));
+          e.movz(16, static_cast<std::uint16_t>(kTagInt));
+          e.strUoff(16, kRegFileBase, dest);
+          e.strUoff(13, kRegFileBase, dest + kSlotPayload);
+          e.b(indexDone);
+        } else {
+          Encoder::Label memberPath = e.newLabel();
+          Encoder::Label failMember = e.newLabel();
+          Encoder::Label failBounds = e.newLabel();
+          e.ldrUoff(11, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.c));
+          e.ldrUoff(12, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.c + kSlotPayload));
+          e.cmpImm(11, static_cast<std::uint32_t>(kTagInt));
+          e.bCond(Encoder::Ne, memberPath);
+          e.ldrUoff(13, 10, static_cast<std::uint32_t>(kAotArrayLengthOffset));
+          e.cmpImm(12, 0);
+          e.bCond(Encoder::Lt, failBounds);
+          e.cmpReg(12, 13);
+          e.bCond(Encoder::Ge, failBounds);
+          e.ldrUoff(14, 10, static_cast<std::uint32_t>(kAotArrayItemsOffset));
+          e.lslImm(15, 12, 4);
+          e.addReg(14, 14, 15);
+          e.ldrUoff(16, 14, 0);
+          e.ldrUoff(17, 14, 8);
+          e.strUoff(16, kRegFileBase, dest);
+          e.strUoff(17, kRegFileBase, dest + kSlotPayload);
+          e.b(indexDone);
+          e.bind(memberPath);
+          e.cmpImm(11, static_cast<std::uint32_t>(kTagStr));
+          e.bCond(Encoder::Ne, failIndex);
+          e.ldrUoff(13, 12, 0);
+          e.cmpImm(13, 6);
+          e.bCond(Encoder::Ne, failMember);
+          e.adr(15, rt.lenMember.label);
+          for (int i = 0; i < 6; ++i) {
+            e.ldrb(16, 12, static_cast<std::uint32_t>(8 + i));
+            e.ldrb(17, 15, static_cast<std::uint32_t>(i));
+            e.cmpReg(16, 17);
+            e.bCond(Encoder::Ne, failMember);
+          }
+          e.ldrUoff(13, 10, static_cast<std::uint32_t>(kAotArrayLengthOffset));
+          e.movz(16, static_cast<std::uint16_t>(kTagInt));
+          e.strUoff(16, kRegFileBase, dest);
+          e.strUoff(13, kRegFileBase, dest + kSlotPayload);
+          e.b(indexDone);
+          e.bind(failMember);
+          emitFailCall(e, rt.fail, rt.memberFail);
+          e.bind(failBounds);
+          emitFailCall(e, rt.fail, rt.boundsFail);
+        }
+        e.bind(failIndex);
+        emitFailCall(e, rt.fail, rt.indexFail);
+        e.bind(indexDone);
+        break;
+      }
       default:
         throw LoweringError("arm64: opcode " +
                             std::to_string(static_cast<int>(ins.op)) +
@@ -1988,11 +2129,10 @@ void lowerProto(Encoder& e, const Bytecode& proto, const Plan& plan, bool isRoot
   lowerBody(e, proto, localPlan, frame);
   for (std::size_t i = 0; i < proto.children.size(); ++i) {
     const Bytecode& child = *proto.children[i];
-    if (child.variadic) {
-      throw LoweringError("arm64: variadic functions are not lowered yet");
-    }
-    const std::string expected =
-        std::to_string(child.numParams) + (child.numParams == 1 ? " argument" : " arguments");
+    const int childFixed = child.numParams - (child.variadic ? 1 : 0);
+    const std::string expected = std::to_string(childFixed) +
+                                 (childFixed == 1 ? " argument" : " arguments") +
+                                 (child.variadic ? " or more" : "");
     const Message childArity = addMessage(e, *plan.blobs, child.name + "() expects " + expected);
     e.bind(childLabels[i]);
     lowerProto(e, child, plan, false, &childArity);
@@ -2102,7 +2242,12 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   rt.divZero = addMessage(e, blobs, "arm64: division by zero");
   rt.undefinedVar = addMessage(e, blobs, "arm64: undefined variable");
   rt.printBad = addMessage(e, blobs, "arm64: print cannot render this value yet");
+  rt.indexFail = addMessage(e, blobs, "arm64: cannot index this value yet");
+  rt.memberFail = addMessage(e, blobs, "arm64: this member is not lowered yet");
+  rt.boundsFail = addMessage(e, blobs, "arm64: an array index is out of range");
+  rt.lenMember = addMessage(e, blobs, "length");
   rt.formatDouble = e.newLabel();
+  rt.packRest = e.newLabel();
   const Message space = addMessage(e, blobs, " ");
   const Message newline = addMessage(e, blobs, "\n");
   const Message trueText = addMessage(e, blobs, "true");
@@ -2135,6 +2280,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   emitPrint(e, rt, space, newline, trueText, falseText, nilText, fnText);
   const std::size_t closureMalloc = emitClosure(e, rt.closure);
   const std::size_t cellMalloc = emitCellNew(e, rt.cellNew);
+  const std::size_t packMalloc = emitPackRest(e, rt.packRest);
 
   const Encoder::Label program = e.newLabel();
   e.bind(program);
@@ -2163,6 +2309,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
       ExternalRef{fmtCalls.snprintfCall, "snprintf", true, RelocKind::Branch26},
       ExternalRef{fmtCalls.strtodCall, "strtod", true, RelocKind::Branch26},
       ExternalRef{fmtCalls.strtofCall, "strtof", true, RelocKind::Branch26},
+      ExternalRef{packMalloc, "malloc", true, RelocKind::Branch26},
   };
   return image;
 }

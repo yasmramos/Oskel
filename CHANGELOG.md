@@ -10,6 +10,15 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **arm64: variadic functions and the first half of the collection surface.**
+  A trailing `rest...` parameter is packed into a fixed `AotArray` (a 24-byte
+  header plus 16-byte items) by a runtime helper, and the body reads
+  `rest.length` and indexes `rest[i]` through the array `GETTABLE`. A fixed
+  parameter before the rest stays in the register window, which grows up like
+  the rest of the arm64 register file, and the arity guard accepts `fixed` or
+  more (`head() expects 1 argument or more, got 0`). `arm64_runtime_test`
+  runs a `sum(rest...)` and a `head(first, rest...)` fixture on an arm64 macOS
+  host.
 - NetBeans: a directory with an `oskel.toml` is a project. The module declares
   the project type in its layer and registers a `ProjectFactory`, so *Open
   Project* gives a project node whose Build, Run, Clean and Test are `oskelp`'s
