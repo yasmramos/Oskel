@@ -24,6 +24,11 @@ and `oskel-lsp` for the language features.
   splits an auto-closed pair onto three lines with the caret on the indented
   middle one — the rules the VS Code extension declares in
   `language-configuration.json`, minus the ones that need a language server.
+- **New File -> Oskel -> Oskel File** starts a file from a template that
+  compiles: the wizard copies a small program the compiler's own `-c` accepts,
+  so a new file is checkable from the first keystroke instead of starting empty.
+- **Check File** is on the file's node in the project view as well as in the
+  editor's context menu, so a file can be checked without opening it.
 - **Code templates** for the constructs the language has: type the abbreviation
   (`fn`, `class`, `switch`, `forin`, `defer`, ...) and press Tab. The set
   mirrors the VS Code snippets one for one.
