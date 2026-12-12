@@ -22,7 +22,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | # | Area | P0 | P1 | P2 | P3 | Done | Open |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 0 | 0 | 17 | 0 |
-| 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 0 | 2 | 12 | 2 |
+| 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 0 | 1 | 14 | 1 |
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 3 | 0 | 9 | 4 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 11 | 4 |
 | 20 | Tooling and project | 0 | 0 | 9 | 3 | 19 | 12 |
-| | **Total** | **0** | **10** | **40** | **22** | **192** | **72** |
+| | **Total** | **0** | **10** | **40** | **21** | **194** | **71** |
 
 <!-- backlog-dashboard:end -->
 
@@ -51,10 +51,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 ---
 
 ## 2. Parser (`src/frontend/parser.cpp`)
-
-10. **[P3]** `parseTypeAnnotation` does not validate that a struct name is
-    known at annotation time when the struct is declared later; the pre-scan
-    covers structs only, not new FFI type names.
 
 11. **[P3]** `parseFullExpression` accepts an optional `;` then requires `Eof`;
     in the REPL this can mask errors.

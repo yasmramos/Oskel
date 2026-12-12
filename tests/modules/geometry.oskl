@@ -1,0 +1,25 @@
+// Fixture for `tests/151_imported_struct.oskl`: a module's `struct`
+// declarations are compile-time metadata, so an importer sees them as type
+// names and literal forms only if the parser and the compiler both read them
+// across the module boundary. `_Hidden` is private and stays invisible.
+
+struct Point {
+  x: int;
+  y: int;
+}
+
+struct Box<T> {
+  value: T;
+}
+
+struct _Hidden {
+  secret: int;
+}
+
+fn origin(): Point {
+  return Point { x: 0, y: 0 };
+}
+
+fn sum(p: Point): int {
+  return p.x + p.y;
+}

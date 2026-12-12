@@ -581,6 +581,22 @@ what is not true rather than reporting it as a caveat:
   leaf in `namespaces_` and `ensureNamespace` reads the existing table; do not
   put back a bare `SETTABLE` for the leaf, because that drops the child paths
   (and a class path such as `std.io.StringReader` that was bound first).
+- A `struct` is compile-time metadata, so an importer cannot read it from the
+  module table: the shape travels through a probe. `Parser::StructScanner` (the
+  same cached per-module scan the enum, interface, class and annotation
+  scanners use) feeds `seedImportedStructs`, which makes the name a type name
+  and a literal form in the importing module, and
+  `Compiler::registerImportedStructs` records the fields so
+  `compileStructLiteral` validates an imported literal against the other file's
+  declaration. **Both the root chunk and every block need the call**: the root
+  has its own registration list in `compileTopLevelBody`, and a call only in
+  `registerBlockMetadata` leaves every top-level import unregistered, because
+  imports are top-level only. A selective import may name a struct even though
+  it binds nothing, like an interface or an annotation. Two traps when adding
+  another metadata kind: the dotted-name lookahead starts at offset **0** after
+  `match(Tok::Ident)` (the name is already consumed), and the compiler's
+  selective-import validation needs the new kind or the import is reported as
+  "has no export named".
 - `sort`/`sorted` are the only collection methods whose comparator is arbitrary
   program code, so their AOT body calls back through `oskel_call` from inside a
   bottom-up stable merge sort (a recursive one would deepen the program's stack

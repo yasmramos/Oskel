@@ -7119,6 +7119,8 @@ An explicit binding of the same name wins over the convenience short name: a dec
 
 A `struct` name is compile-time metadata, not a value binding, so it is not covered by the "a local binding wins" rule below: an explicit import that binds the same name is a conflict and is reported. Otherwise `Name { ... }` would stay a struct literal (that form always wins) and hide the import, so `Name.member` would fail only at run time. The implicit short name is the exception: a struct that owns it only suppresses the short binding, while the full path (`a.b.Name`) keeps working.
 
+The declaration's fields travel with the name, so an imported struct is usable exactly like a local one: as an annotation (`let d: Date = ...`), as a literal (`Date { year: 2026, month: 12, day: 11 }`, validated against the other module's field list) and, for a generic struct, as an instantiation (`Box<int> { value: 1 }`). A selective import may name a struct even though it binds nothing, the same way it may name an interface or an annotation: `import { Date, now } from std.datetime;` binds `now` and makes `Date` a type.
+
 Two cases are *not* conflicts:
 
 - Importing the same module twice (the same binding, whatever the form).
