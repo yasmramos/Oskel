@@ -18,6 +18,22 @@
                 <attr name="position" intvalue="100"/>
             </file>
         </folder>
+        <!-- File -> New Project -> Oskel -> Oskel Application. A project
+             template is not a file the wizard copies: `instantiatingIterator`
+             names the code that creates the folder, so the wizard writes the
+             manifest and the entry program itself. -->
+        <folder name="Project">
+            <folder name="Oskel">
+                <attr name="displayName" bundlevalue="org.netbeans.modules.oskel.Bundle#LBL_Oskel_CATEGORY"/>
+                <attr name="position" intvalue="900"/>
+                <file name="OskelApplication">
+                    <attr name="displayName" bundlevalue="org.netbeans.modules.oskel.Bundle#LBL_OskelProject"/>
+                    <attr name="position" intvalue="100"/>
+                    <attr name="template" boolvalue="true"/>
+                    <attr name="instantiatingIterator" methodvalue="org.netbeans.modules.oskel.OskelProjectWizard.iterator"/>
+                </file>
+            </folder>
+        </folder>
     </folder>
 
     <!-- A directory with an `oskel.toml` is a project: opening the folder gives
