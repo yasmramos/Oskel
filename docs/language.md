@@ -182,14 +182,16 @@ A Oskel program is a UTF-8 text file (extension `.oskl`). The pipeline is:
 
 The AST is never executed: the `oskel` executable compiles source to bytecode and runs it on the register-based VM. The compiler and the VM implement the whole language surface this reference documents — functions, closures and control flow, collections, the type system with nullability, `struct` and `class` (PHASE 6.5/6.8), FFI with C (PHASE 6.6) and error values with `pcall`, `try`/`catch`, unions and `@MustUse` (PHASE 6.7). The AOT backend (PHASE 7) compiles the same source to a native binary through `oskelc` (also reachable as `oskel build`); §16 lists the host- and target-specific limits.
 
-The program runs from top to bottom in the global scope. Simple statements end with `;`. Statements with a block (`if`, `while`, `for`, `fn`) close with `}` and optionally accept a `;` after it.
+The program runs from top to bottom in the global scope. Simple statements end with `;`. A declaration or a statement with a block (`if`, `while`, `for`, `fn`, `struct`, `class`, `enum`, `interface`, `switch`, `match`) ends at its closing `}`: the brace already terminated it, so a `;` after it is an error.
 
 ```oskel
 let a = 1;
 if (a == 1) {
   print("one");
-}; // the ';' is optional after the block
+}
 ```
+
+An expression that happens to end in `}` is an ordinary statement and keeps its `;`: `let p = Point { x: 1 };` and `let f = () => { 0 };` are correct.
 
 A file may start with a `#!...` line (shebang); the lexer ignores it.
 

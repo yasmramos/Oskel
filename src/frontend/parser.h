@@ -556,6 +556,11 @@ class Parser {
   [[noreturn]] void error(const Token& token, const std::string& message) const;
   static std::string describe(const Token& token);
 
+  // Consumes a lone `;` (an empty statement) and rejects the one shape that is
+  // never an empty statement: a `;` right after a `}`, where the brace already
+  // ended the declaration or the block. Answers whether it consumed anything.
+  bool skipEmptyStatement();
+
   StmtPtr parseStatement();
   StmtPtr parseVarDecl();
   // `@MustUse fn f() ...` (PHASE 6.7.5): `mustUse` is true when an attribute
