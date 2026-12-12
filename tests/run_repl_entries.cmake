@@ -22,8 +22,11 @@ if(NOT actual_exit EQUAL 0)
   message(FATAL_ERROR "REPL exited with ${actual_exit}\n${repl_stdout}\n${repl_stderr}")
 endif()
 
-# `x + 1`, `f()` and `y * 3` each print their value; the declarations do not.
-foreach(expected "2\n" "5\n" "6\n")
+# `x + 1`, `f()`, `y * 3` and `2 * 21;` each print their value; the
+# declarations do not. The last one carries its terminator on purpose: a `;`
+# typed at the REPL must not turn the entry into a statement that prints
+# nothing.
+foreach(expected "2\n" "5\n" "6\n" "42\n")
   string(FIND "${repl_stdout}" "${expected}" found)
   if(found EQUAL -1)
     message(FATAL_ERROR "REPL output is missing '${expected}'\n--- stdout ---\n${repl_stdout}\n--- stderr ---\n${repl_stderr}")

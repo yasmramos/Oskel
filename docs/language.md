@@ -310,6 +310,10 @@ To write a literal `${`, escape the dollar sign:
 print("\${not evaluated}"); // ${not evaluated}
 ```
 
+The braces hold an **expression**, never a statement: `${1;}` is an error
+(`expected end of input, found ';'`), because a `;` there would terminate
+nothing.
+
 Strings are UTF-8 and **immutable**. Length and index operations work on code points, not bytes.
 
 ---

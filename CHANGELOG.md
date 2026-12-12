@@ -812,6 +812,16 @@ may change between minor versions.
 
 ### Fixed
 
+- **A `;` inside a string interpolation is rejected.** A `${...}` holds an
+  expression, not a statement, but `parseFullExpression` consumed an optional
+  `;` for every caller, so `"${1;}"` compiled and printed `1`. The terminator
+  is now the caller's decision (`parseFullExpression(bool allowTerminator)`):
+  the REPL asks for it, so an entry typed with its `;` (`x + 1;`) still prints
+  its value instead of running as a statement that prints nothing, and
+  interpolation leaves it off, which makes the `;` an error at its own position.
+  `tests/filecheck/interp_semicolon.oskl` and `tests/repl/entries.in` pin both
+  halves.
+
 - **Three UI examples fit their content.** `sparkline.oskl` grows to 480
   pixels so the P95 panel is no longer cut at the window edge,
   `widgets_batch2.oskl` grows to 840 so the line-numbered editor and the

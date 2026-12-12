@@ -58,9 +58,12 @@ class Parser {
     bool previous_;
   };
 
-  // Parses a single expression (optionally followed by ';') and requires the
-  // end of input. Used by the REPL and by string interpolation.
-  ExprPtr parseFullExpression();
+  // Parses one complete expression and requires the end of input. The
+  // terminator is the caller's decision, never a tolerance of the expression:
+  // string interpolation holds an expression (`"${a + 1}"`) and rejects a `;`,
+  // while the REPL accepts one (`x + 1;`) because a typed terminator must not
+  // turn the entry into a statement that prints nothing.
+  ExprPtr parseFullExpression(bool allowTerminator = false);
 
   // Makes the `struct` names declared by earlier REPL entries visible to this
   // parser, so a literal (`Point { ... }`) or an annotation written in a later
