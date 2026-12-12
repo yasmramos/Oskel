@@ -10,6 +10,15 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **arm64: map literals, keyed access, `for` key/value and growth.** `NEWTABLE`
+  allocates an `AotMap` (a 56-byte header plus in-line 24-byte entries), a
+  string key is compared byte for byte, `SETTABLE` updates a matching entry or
+  appends one (growing the block by doubling), `GETTABLE` reads a string key
+  or `length` (dynamic `m[k]` or constant `m.field`), and `ITER` walks a map
+  yielding the key and the paired value. `arm64_runtime_test` runs a map
+  fixture on an arm64 macOS host; the growth path and the non-string-key
+  failure were checked against the VM under Unicorn. The string surface
+  remains.
 - **arm64: array literals, indexing, appends and `for-in`.** `NEWTABLE`
   allocates an `AotArray` with an in-line items block, `SETTABLE` normalizes a
   negative index and appends at `index == length` (growing the block by

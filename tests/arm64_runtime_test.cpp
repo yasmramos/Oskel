@@ -316,7 +316,7 @@ static void testProgram() {
   check(!helloImage.text.empty(), "the hello program lowers to code");
   check(helloImage.exports.size() == 1 && helloImage.exports[0].name == "main",
         "the hello program exports main");
-  check(helloImage.externals.size() == 11, "the hello program imports eleven libSystem symbols");
+  check(helloImage.externals.size() == 13, "the hello program imports thirteen libSystem symbols");
   bool hasWrite = false;
   bool hasExit = false;
   bool hasMalloc = false;
@@ -549,6 +549,42 @@ static void testProgram() {
   const std::vector<std::uint8_t> arraysExecutable = linkProgram(arraysImage);
   check(read32(arraysExecutable, 12) == 2u, "the array image is MH_EXECUTE");
 
+  const Bytecode maps = compileSource(
+      "let m = {\"a\": 1, \"b\": 2};\n"
+      "print(m[\"a\"]);\n"
+      "print(m[\"b\"]);\n"
+      "print(m[\"z\"]);\n"
+      "print(m.length);\n"
+      "m[\"a\"] = 10;\n"
+      "print(m[\"a\"]);\n"
+      "m[\"c\"] = 3;\n"
+      "print(m.length);\n"
+      "var total = 0;\n"
+      "for k, v in m { total = total + v; }\n"
+      "print(total);\n"
+      "print(m.a);\n"
+      "m.d = 4;\n"
+      "print(m.d);\n"
+      "let g = {};\n"
+      "g[\"k0\"] = 0;\n"
+      "g[\"k1\"] = 2;\n"
+      "g[\"k2\"] = 4;\n"
+      "g[\"k3\"] = 6;\n"
+      "g[\"k4\"] = 8;\n"
+      "g[\"k5\"] = 10;\n"
+      "g[\"k6\"] = 12;\n"
+      "g[\"k7\"] = 14;\n"
+      "g[\"k8\"] = 16;\n"
+      "g[\"k9\"] = 18;\n"
+      "print(g.length);\n"
+      "var gs = 0;\n"
+      "for k, v in g { gs = gs + v; }\n"
+      "print(gs);\n"
+      "print(g[\"k9\"]);\n");
+  const arm64::Arm64Image mapsImage = arm64::lowerArm64Program(maps);
+  const std::vector<std::uint8_t> mapsExecutable = linkProgram(mapsImage);
+  check(read32(mapsExecutable, 12) == 2u, "the map image is MH_EXECUTE");
+
 #if defined(__APPLE__) && defined(__aarch64__)
   runImage(helloExecutable, "hello from arm64\n", "the hello program prints its string");
   runImage(arithmeticExecutable, "7\n", "the arithmetic program prints 7");
@@ -576,6 +612,8 @@ static void testProgram() {
                   "a variadic arity guard names the minimum and the count");
   runImage(arraysExecutable, "10\n30\n30\n3\n99\n4\n179\n",
            "array literals, indexing, appends and for-in match the VM");
+  runImage(mapsExecutable, "1\n2\nnil\n2\n10\n3\n15\n10\n4\n10\n90\n18\n",
+           "map literals, keyed access, for key/value and growth match the VM");
 #endif
 }
 
