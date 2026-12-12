@@ -549,6 +549,48 @@ branch (a loop repays the compilation immediately), or after `kHotThreshold`
 (4) calls for a leaf, and the VM keeps interpreting anything outside the
 contract.
 
+The path a call takes:
+
+```text
+VM::jitFor(proto, args)
+  ├─ not hot yet ──────────────► interpreter (call counter)
+  └─ hot
+       ├─ Jit::getHot
+       │    ├─ cached miss ────► interpreter
+       │    └─ jitCompile
+       │         ├─ collectGlobalKinds(chunk)
+       │         ├─ analyze(proto, kinds)
+       │         │    ├─ type transfer over the bytecode
+       │         │    └─ constant propagation
+       │         ├─ outside the subset ► nullptr (cache miss, interpret)
+       │         └─ CodeGen ──► JitCode (RW, then RX)
+       └─ JitFunction::call(args, argc, out, globals)
+            ├─ every argument has the compiled tag
+            ├─ every global still has the compiled tag
+            └─ native body ──► *out
+```
+
+A miss is cached, so a proto outside the subset is analysed once and never
+recompiled. The compiled mapping is never writable and executable at the same
+time: it is filled read/write and re-protected read/execute before the first
+call.
+
+The body may touch only values that carry no reference count:
+
+| Allowed | Why it is safe |
+| --- | --- |
+| `nil`, `bool`, `int`, `float`, `double` | a tag and a payload; no heap, no refcount, no collector |
+| registers, locals and the frame | private to the call |
+| a read of a scalar module-level global | staged on entry; the VM re-checks the live tag on every call |
+| constant folding, strength reduction, compare-branch fusion | rewrites *how* an opcode is emitted; the bytecode still runs the same opcodes |
+
+| Refused | Why |
+| --- | --- |
+| `CALL`, `CLOSURE` | a call clobbers the caller-saved registers the allocator uses; a closure captures a cell |
+| `SETGLOBAL` | the body receives a `const Value*` window, not the VM's writable global table |
+| strings, arrays, maps | refcounted; the body would have to touch the heap and the collector |
+| a variable divisor in `DIV`/`MOD` | the interpreter raises on zero (and `INT64_MIN % -1` traps); the leaf body has no error path |
+
 The contract is deliberately narrow:
 
 - a **leaf** proto (no `CALL`) over `nil`, `bool`, `int`, `float` and `double`.
@@ -562,12 +604,37 @@ The contract is deliberately narrow:
   `jitHostSupported()` is false, the CLI says why, and `--no-jit` changes
   nothing.
 
+A worked example:
+
+```oskel
+fn squareSum(n: int): int {
+  var i = 0;
+  var acc = 0;
+  while (i < n) {
+    acc = acc + i * i;
+    i = i + 1;
+  }
+  return acc;
+}
+```
+
+`analyze` proves every slot is `int` and the body is a leaf. The allocator
+keeps `n`, `i` and `acc` in physical registers and uses `r10`/`r11` as scratch;
+the emitter turns `i * i` into one `imul`, `acc + ...` into one `add`, folds
+the `1` of `i + 1` into an immediate, and fuses the comparison with the branch
+into `cmp; jcc`. The loop makes no call, allocates nothing and never consults
+the collector. The VM still checks the argument tags on entry, so a call with a
+`float` where the proto expects an `int` falls back to the interpreter instead
+of reinterpreting the bits.
+
 A supported proto keeps its slots in a `Value` frame, but the allocator places
 the hot ones in the seven caller-saved registers `rax`, `rcx`, `rdx`, `rsi`,
 `rdi`, `r8`, `r9` (the liveness pass marks them in `regResident`); `r10`/`r11`
 are scratch and `rbp` is the frame pointer. Because the proto is a leaf, no
 call can clobber them.
 
+Each PHASE 8 slice adds one shape to the subset; `DEVELOPMENT.md` PHASE 8 is
+the authoritative list, and the contract above is what every slice must keep.
 The JIT is a set of **parallel opcode tables**, and every table must name the
 same opcodes: `analyze`'s transfer function, the verifier, the constant
 propagation (reads and transfer), `defConst`, `instrReads`/`instrWrites`, the
@@ -872,6 +939,7 @@ that tells you whether you changed the right thing.
 | If you are... | Read first | Open | The test that pins it |
 | --- | --- | --- | --- |
 | fixing a VM bug | §3.2, §4.1, §4.4 | `src/runtime/vm.cpp` | `vm_test` |
+| working on the JIT | §4.6, §3.1, §9 | `src/runtime/jit/jit.cpp` | `jit_test` |
 | adding a builtin | §4.3, §5.2 | `src/runtime/builtins.cpp` | `check_builtin_parity`, `tests/native_build_*` |
 | adding an opcode | §2.3, §4.6 | `include/bytecode.h` | `compiler_test`, `jit_test`, a parity fixture |
 | adding a language feature | §2, §3, §4, §5 | `src/frontend/compiler.cpp` | a VM/AOT/WASM fixture |
@@ -893,6 +961,8 @@ homes.
 | Term | Meaning |
 | --- | --- |
 | **proto** | one function body: code, constants, children, upvalues, types |
+| **leaf proto** | a proto with no `CALL` or `CLOSURE`; the shape the JIT can compile |
+| **JIT** | the development engine's x86-64 compiler for hot leaf protos; never linked into `oskelc` |
 | **chunk** | a proto as stored in an image; the root chunk is `<main>` |
 | **prelude** | the emitted runtime a native image starts with (entry, allocator, I/O) |
 | **thunk** | generated code that adapts an Oskel call to a C signature |
