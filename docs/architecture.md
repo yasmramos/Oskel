@@ -961,6 +961,8 @@ homes.
 | Term | Meaning |
 | --- | --- |
 | **proto** | one function body: code, constants, children, upvalues, types |
+| **leaf proto** | a proto with no `CALL` or `CLOSURE`; the shape the JIT can compile |
+| **JIT** | the development engine's x86-64 compiler for hot leaf protos; never linked into `oskelc` |
 | **chunk** | a proto as stored in an image; the root chunk is `<main>` |
 | **prelude** | the emitted runtime a native image starts with (entry, allocator, I/O) |
 | **thunk** | generated code that adapts an Oskel call to a C signature |
