@@ -10,6 +10,10 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- NetBeans: the editor's own features are pinned as server-free. Only
+  `OskelLanguageServerProvider` may import the IDE's LSP client; the check fails
+  when any other source starts to, so completion, hover and go-to-definition
+  stay the only things that need `oskel-lsp`.
 - **NetBeans: New File and Check on the node.** `File -> New File -> Oskel ->
   Oskel File` starts a file from a template the compiler's own `-c` accepts, so
   a new file is checkable from the first keystroke. `Check File` is on the
