@@ -2063,29 +2063,14 @@ if(BUILD_TESTING)
     # reads the terminal through `extern "C"`, so it is a hosted-only program and
     # its VM test is the only portable coverage.
     #
-    # `full.oskl` calls `args()`, which the freestanding Windows image cannot back
-    # -- it has no command line (PHASE 10.3b) -- so there the guard pins the
-    # documented refusal instead of building it, and fails once the argument
-    # vector lands so the exception cannot outlive the gap.
     file(GLOB oskel_aot_examples CONFIGURE_DEPENDS
       "${CMAKE_CURRENT_SOURCE_DIR}/examples/*.oskl")
     list(FILTER oskel_aot_examples EXCLUDE REGEX "tui_editor[.]oskl$")
-    if(WIN32)
-      add_test(NAME oskel.build_examples
-        COMMAND ${CMAKE_COMMAND}
-          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-          "-DOSKEL_EXAMPLES=${oskel_aot_examples}"
-          "-DOSKEL_ARGV_EXAMPLES=full"
-          "-DOSKEL_EXPECT_NO_ARGV=ON"
-          "-DOSKEL_NO_ARGV_MESSAGE=args[(][)] needs a process argument vector"
-          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_examples.cmake")
-    else()
-      add_test(NAME oskel.build_examples
-        COMMAND ${CMAKE_COMMAND}
-          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-          "-DOSKEL_EXAMPLES=${oskel_aot_examples}"
-          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_examples.cmake")
-    endif()
+    add_test(NAME oskel.build_examples
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_EXAMPLES=${oskel_aot_examples}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_examples.cmake")
 
     # `std.test` is ordinary Oskel, so the framework itself must compile and
     # agree with the VM. The fixture covers suites, hooks, `pcall`-based
@@ -4080,27 +4065,29 @@ if(BUILD_TESTING)
         "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_os_sys.oskl"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
 
-    # `args()` reads the array the entry point builds from `(argc, argv)`, so it
-    # is seeded only where the entry receives one: Linux freestanding and hosted.
-    # Windows calls the entry with no arguments and bare metal has no command
-    # line, and there the build must reject it by name instead.
-    if(NOT WIN32)
-      add_test(NAME oskel.build_binary_args
-        COMMAND ${CMAKE_COMMAND}
-          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-          "-DOSKEL_TEST_NAME=oskel.build_binary_args"
-          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_args.oskl"
-          "-DOSKEL_ARGS=alpha;beta;two words"
-          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
-    else()
-      add_test(NAME oskel.build_args_error
-        COMMAND ${CMAKE_COMMAND}
-          "-DOSKEL_TEST_NAME=oskel.build_args_error"
-          "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
-          "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_args_error.oskl"
-          "-DEXPECTED_MESSAGE=args\\(\\) needs a process argument vector"
-          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
-    endif()
+    # `args()` reads the array the entry point builds from `(argc, argv)`, and
+    # every prelude but bare metal's provides one: the Linux `_start` reads the
+    # initial stack and the Windows entry point parses the command line with
+    # `__getmainargs`. The same fixture runs on both, so the Windows quoting
+    # rules (an argument with a space) are compared with the VM's.
+    add_test(NAME oskel.build_binary_args
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_TEST_NAME=oskel.build_binary_args"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_args.oskl"
+        "-DOSKEL_ARGS=alpha;beta;two words"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+    # A bare-metal boot has no command line, so the build must reject `args()`
+    # by name instead of leaving it as the "read but never assigned" a typo
+    # produces.
+    add_test(NAME oskel.build_args_error
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_args_error"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_args_error.oskl"
+        "-DOSKEL_TARGET=x86_64-freestanding-sysv"
+        "-DEXPECTED_MESSAGE=args\\(\\) needs a process argument vector"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_error.cmake")
 
     # Dynamic FFI needs a host loader at run time (BACKLOG §20 item 10), and a
     # native image has none: its C symbols are link-time relocations, which is

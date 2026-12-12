@@ -22,15 +22,18 @@
 // IMAGE_FILE_RELOCS_STRIPPED and the loader maps the image at its preferred
 // base. The import table is the only dynamic dependency: the prelude reaches
 // the Windows API (WriteFile, GetStdHandle, ExitProcess, VirtualAlloc) through
-// kernel32.dll.
+// kernel32.dll, and parses the process command line for `args()` through
+// msvcrt.dll's `__getmainargs`.
 //
 // The set of imported functions is fixed and known to the prelude, so the
 // import table is built from a static list here and the prelude's call sites
 // only need each slot's RVA, which `importIatRva` returns.
 
-// The kernel32 functions the Windows prelude imports, in a fixed order. The
-// order defines the IAT layout, so `importIatRva` and the prelude agree on
-// which slot holds which function.
+// The functions the Windows prelude imports, in a fixed order. The order
+// defines the IAT layout, so `importIatRva` and the prelude agree on which slot
+// holds which function. Every name comes from kernel32.dll except
+// `GetMainArgs`: the UCRT does not export `__getmainargs`, so it is resolved
+// from msvcrt.dll, the same compatibility DLL the hosted own linker names.
 enum class PeImport : int {
   WriteFile = 0,
   GetStdHandle,
@@ -57,6 +60,7 @@ enum class PeImport : int {
   GetFileType,
   WaitForMultipleObjects,
   Sleep,
+  GetMainArgs,
   Count,
 };
 
