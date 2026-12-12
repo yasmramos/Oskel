@@ -10,6 +10,14 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **arm64: array literals, indexing, appends and `for-in`.** `NEWTABLE`
+  allocates an `AotArray` with an in-line items block, `SETTABLE` normalizes a
+  negative index and appends at `index == length` (growing the block by
+  doubling), `GETTABLE` reads an index or `length`, and `ITER` walks an array
+  with a `nil`-seeded cursor. `arm64_runtime_test` runs an array fixture (a
+  literal, a negative index, an in-place store, an append and a `for`-in sum)
+  on an arm64 macOS host; the growth path and the bounds/type failures were
+  checked against the VM under Unicorn. Maps and the string surface remain.
 - **arm64: variadic functions and the first half of the collection surface.**
   A trailing `rest...` parameter is packed into a fixed `AotArray` (a 24-byte
   header plus 16-byte items) by a runtime helper, and the body reads

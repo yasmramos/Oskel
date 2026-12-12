@@ -362,7 +362,11 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     the arity guard accepts `fixed` or more with the matching message
     (`head() expects 1 argument or more, got 0`). The argument window grows up
     with the arm64 register file, so the rest starts above the fixed
-    parameters. Still open: collections (maps, strings as tables), so the
+    parameters. Arrays lower: `NEWTABLE` allocates an `AotArray` with an
+    in-line items block, `SETTABLE` normalizes a negative index and appends at
+    `index == length` (growing by doubling), `GETTABLE` reads an index or
+    `length`, and `ITER` walks an array. Still open: maps and the string
+    surface (string indexing, iteration and methods), so the
     `aarch64-macos-aapcs64` target is still not exposed on the CLI and fails
     with a dedicated message (exit 65, no output).
 

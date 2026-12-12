@@ -316,7 +316,7 @@ static void testProgram() {
   check(!helloImage.text.empty(), "the hello program lowers to code");
   check(helloImage.exports.size() == 1 && helloImage.exports[0].name == "main",
         "the hello program exports main");
-  check(helloImage.externals.size() == 9, "the hello program imports nine libSystem symbols");
+  check(helloImage.externals.size() == 11, "the hello program imports eleven libSystem symbols");
   bool hasWrite = false;
   bool hasExit = false;
   bool hasMalloc = false;
@@ -532,6 +532,23 @@ static void testProgram() {
   const std::vector<std::uint8_t> variadicArityExecutable = linkProgram(variadicArityImage);
   check(read32(variadicArityExecutable, 12) == 2u, "the variadic arity image is MH_EXECUTE");
 
+  const Bytecode arrays = compileSource(
+      "let a = [10, 20, 30];\n"
+      "print(a[0]);\n"
+      "print(a[2]);\n"
+      "print(a[-1]);\n"
+      "print(a.length);\n"
+      "a[1] = 99;\n"
+      "print(a[1]);\n"
+      "a[3] = 40;\n"
+      "print(a.length);\n"
+      "var total = 0;\n"
+      "for x in a { total = total + x; }\n"
+      "print(total);\n");
+  const arm64::Arm64Image arraysImage = arm64::lowerArm64Program(arrays);
+  const std::vector<std::uint8_t> arraysExecutable = linkProgram(arraysImage);
+  check(read32(arraysExecutable, 12) == 2u, "the array image is MH_EXECUTE");
+
 #if defined(__APPLE__) && defined(__aarch64__)
   runImage(helloExecutable, "hello from arm64\n", "the hello program prints its string");
   runImage(arithmeticExecutable, "7\n", "the arithmetic program prints 7");
@@ -557,6 +574,8 @@ static void testProgram() {
   runImage(variadicExecutable, "0\n1\n6\n100\n12\n5\n", "variadic packing matches the VM");
   runImageFailure(variadicArityExecutable, 70, "head() expects 1 argument or more, got 0",
                   "a variadic arity guard names the minimum and the count");
+  runImage(arraysExecutable, "10\n30\n30\n3\n99\n4\n179\n",
+           "array literals, indexing, appends and for-in match the VM");
 #endif
 }
 

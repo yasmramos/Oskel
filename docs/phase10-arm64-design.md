@@ -48,9 +48,11 @@ model and standard library are unchanged.
   and runs a hello, an arithmetic, a loop, a bool/nil/branch, a functions, a
   captures, a float/double arithmetic, a float/double print and a variadic
   fixture on an arm64 macOS host. Closures/user functions, float/double
-  arithmetic and printing, string equality and variadic functions (a `rest...`
-  parameter packed into a fixed `AotArray`, read with `length` and indexing)
-  are done; collections (maps, strings as tables) remain.
+  arithmetic and printing, string equality, variadic functions (a `rest...`
+  parameter packed into a fixed `AotArray`) and arrays (`NEWTABLE` literal,
+  indexing with negative counts, append/grow through `SETTABLE`, `for-in`
+  through `ITER` and `length`) are done; maps and the string surface (string
+  indexing, iteration and methods) remain.
 - The executable half is done structurally: `linkMachOExecutable` accepts
   `aarch64-macos-aapcs64`, writes `CPU_TYPE_ARM64`, a 12-byte
   `adrp`/`ldr`/`br` stub per import, and applies `BRANCH26`/`UNSIGNED`
