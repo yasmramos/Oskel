@@ -149,6 +149,13 @@ public final class OskelSelfTest {
         checkIndent(OskelIndentation.onEnter("", "", unit), "\n", "an empty line stays empty");
         checkIndent(OskelIndentation.onEnter("\tfoo(", "", "\t"), "\n\t\t", "a tab-indented file indents with a tab");
         checkIndent(OskelIndentation.onEnter("    \"a\"", "", unit), "\n    ", "a string does not indent");
+        checkIndent(OskelIndentation.onEnter("/* note", "", unit), "\n * ", "a block comment continues with a star");
+        checkIndent(OskelIndentation.onEnter("    /* note", "", unit), "\n     * ", "the star aligns under an indented opener");
+        checkIndent(OskelIndentation.onEnter("    /*", "*/", unit), "\n     * ", "the closing line keeps its star");
+        checkIndent(OskelIndentation.onEnter("/*", "", "", unit), "\n * ", "the line after an opener starts with a star");
+        checkIndent(OskelIndentation.onEnter("    /* note */", "", unit), "\n    ", "a closed comment does not continue");
+        checkIndent(OskelIndentation.onEnter("x /* a */ y", "", unit), "\n", "a comment in the middle of a line does not continue");
+        checkIndent(OskelIndentation.onEnter("     * note", "", unit), "\n     ", "a star line keeps its alignment");
         check(OskelIndentation.unitFor("\tx") == "\t", "the unit follows a tab-indented line");
         check(OskelIndentation.unitFor("    x") == "    ", "the unit follows a space-indented line");
         OskelIndentation.Indent split = OskelIndentation.onEnter("    foo() {", "}", unit);

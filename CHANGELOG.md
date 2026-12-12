@@ -18,6 +18,10 @@ may change between minor versions.
 - **NetBeans: Toggle Block Comment.** The Source menu and the editor popup
   wrap the selection (or the caret's line) in `/* */` and remove the delimiters
   when they are already there, the extension's `comments.blockComment`.
+- **NetBeans: Enter continues a block comment.** Pressing Enter inside
+  `/* ... */` starts the next line with ` * `, aligned under the opener, the
+  way the extension's `onEnterRules` do, so a long comment no longer needs its
+  stars typed by hand.
 - **NetBeans: Run and Stop.** The module runs the focused program from the
   editor and streams what it prints into the Output window, one tab per file.
   The buffer is saved first, because the compiler reads the file, and a file
