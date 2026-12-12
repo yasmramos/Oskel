@@ -1,3 +1,8 @@
+      if(NOT generated_layer MATCHES "org-netbeans-modules-oskel-CheckProject")
+        list(APPEND problems
+          "  the built module registers no Check Project action on the project"
+          "  node, so the project menu has no way to run oskelp check")
+      endif()
 # Keeps the NetBeans module in step with the language and with the VS Code
 # extension.
 #
@@ -693,6 +698,17 @@ else()
       file(REMOVE_RECURSE "${nbm_dir}")
     endif()
   endif()
+endif()
+
+# --- 8b. The project answers Rebuild ----------------------------------------
+# The IDE enables its Rebuild item only when the ActionProvider names the
+# command, so a provider that stops answering it leaves the item greyed out
+# with nothing in the log.
+file(READ "${module}/src/org/netbeans/modules/oskel/OskelProjectActions.java" actions)
+if(NOT actions MATCHES "COMMAND_REBUILD")
+  list(APPEND problems
+    "  the project actions do not answer Rebuild, so the IDE's Rebuild item"
+    "  stays disabled")
 endif()
 
 # --- 9. The editor's own features do not need the language server -----------

@@ -53,6 +53,7 @@ public final class OskelSelfTest {
         format(compiler);
         run(compiler);
         projectTemplate(compiler);
+        projectCheck(compiler);
         diagnosticsOf(compiler, "plain",
                 "fn main(): void {\n  let x: int = 1;\n  x = \"no\";\n}\n");
         diagnosticsOf(compiler, "multibyte",
@@ -295,6 +296,25 @@ public final class OskelSelfTest {
         check(astral.getStart() == 1 && astral.getRemoved() == 2,
                 "a change inside a surrogate pair replaces the whole pair");
         check(after.equals(applyEdit(before, astral)), "the edit reproduces the new text");
+    }
+
+    /**
+     * Check Project runs {@code oskelp check} over a real project: the command
+     * has no standard action, so nothing else would notice it pointing at a
+     * subcommand the tool does not have.
+     */
+    private static void projectCheck(File compiler) throws IOException {
+        File dir = Files.createTempDirectory("oskel-check").toFile();
+        String manifest = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n"
+                + "entry = \"src/main.oskl\"\n";
+        Files.write(new File(dir, OskelRunner.MANIFEST).toPath(),
+                manifest.getBytes(StandardCharsets.UTF_8));
+        File src = new File(dir, "src");
+        src.mkdirs();
+        Files.write(new File(src, "main.oskl").toPath(),
+                "print(\"ok\");\n".getBytes(StandardCharsets.UTF_8));
+        OskelRunner.Handle handle = OskelRunner.start(compiler, dir, "check", line -> { });
+        check(handle.waitFor() == 0, "Check Project runs oskelp check in the project");
     }
 
     /**
