@@ -421,6 +421,17 @@ static void testProgram() {
   const arm64::Arm64Image capturesImage = arm64::lowerArm64Program(captures);
   const std::vector<std::uint8_t> capturesExecutable = linkProgram(capturesImage);
   check(read32(capturesExecutable, 12) == 2u, "the captures image is MH_EXECUTE");
+  // A function value prints the display the closure carries, like the VM's
+  // `<fn name>`.
+  const Bytecode functionDisplay = compileSource(
+      "fn add(a, b) { return a + b; }\n"
+      "print(add);\n"
+      "let f = add;\n"
+      "print(f);\n");
+  const arm64::Arm64Image functionDisplayImage = arm64::lowerArm64Program(functionDisplay);
+  const std::vector<std::uint8_t> functionDisplayExecutable = linkProgram(functionDisplayImage);
+  check(read32(functionDisplayExecutable, 12) == 2u, "the function display image is MH_EXECUTE");
+
   // Float/double arithmetic: the int fast path stays, a Float/Double operand
   // promotes to binary64, a Float result rounds back to binary32, and the
   // comparisons follow the VM's `lessThan` rules.
@@ -468,6 +479,7 @@ static void testProgram() {
            "the functions program calls, recurses and returns");
   runImage(capturesExecutable, "11\n12\n101\n2\n42\n",
            "the captures program shares cells and keeps a closure alive");
+  runImage(functionDisplayExecutable, "<fn add>\n<fn add>\n", "a function value prints <fn name>");
   runImage(numericExecutable,
            "true\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n"
            "true\ntrue\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\n",

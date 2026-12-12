@@ -124,11 +124,13 @@ struct Frame {
   std::unordered_set<int> capturedSlots;
   const std::vector<Encoder::Label>* childLabels = nullptr;
   const std::vector<const Bytecode*>* children = nullptr;
+  const std::vector<Encoder::Label>* displayLabels = nullptr;
   const Message* arity = nullptr;
 };
 
 Frame frameFor(const Bytecode& proto, bool isRoot, const std::vector<Encoder::Label>* childLabels,
-               const std::vector<const Bytecode*>* children, const Message* arity) {
+               const std::vector<const Bytecode*>* children,
+               const std::vector<Encoder::Label>* displayLabels, const Message* arity) {
   Frame frame;
   frame.isRoot = isRoot;
   frame.registers = proto.frameRegisters();
@@ -163,6 +165,7 @@ Frame frameFor(const Bytecode& proto, bool isRoot, const std::vector<Encoder::La
                        (isRoot ? 0u : static_cast<std::uint32_t>(kSlotSize));
   frame.childLabels = childLabels;
   frame.children = children;
+  frame.displayLabels = displayLabels;
   frame.arity = arity;
   return frame;
 }
@@ -668,7 +671,8 @@ void emitCall(Encoder& e, const Runtime& rt) {
 // and `nil`. Arguments are separated by a space and the line ends with `\n`,
 // exactly like the VM's builtin.
 void emitPrint(Encoder& e, const Runtime& rt, const Message& space, const Message& newline,
-               const Message& trueText, const Message& falseText, const Message& nilText) {
+               const Message& trueText, const Message& falseText, const Message& nilText,
+               const Message& fnText) {
   Encoder::Label loop = e.newLabel();
   Encoder::Label done = e.newLabel();
   Encoder::Label noSpace = e.newLabel();
@@ -676,6 +680,8 @@ void emitPrint(Encoder& e, const Runtime& rt, const Message& space, const Messag
   Encoder::Label printInt = e.newLabel();
   Encoder::Label printBool = e.newLabel();
   Encoder::Label printNil = e.newLabel();
+  Encoder::Label printFunc = e.newLabel();
+  Encoder::Label printFuncPlain = e.newLabel();
   Encoder::Label printFalse = e.newLabel();
   Encoder::Label printLiteral = e.newLabel();
   Encoder::Label printBad = e.newLabel();
@@ -716,6 +722,8 @@ void emitPrint(Encoder& e, const Runtime& rt, const Message& space, const Messag
   e.bCond(Encoder::Eq, printBool);
   e.cmpImm(0, static_cast<std::uint32_t>(kTagNil));
   e.bCond(Encoder::Eq, printNil);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagFunc));
+  e.bCond(Encoder::Eq, printFunc);
   e.b(printBad);
   e.bind(next);
   e.addImm(21, 21, 1);
@@ -790,6 +798,24 @@ void emitPrint(Encoder& e, const Runtime& rt, const Message& space, const Messag
   e.bind(printNil);
   e.adr(1, nilText.label);
   e.movImm64(2, nilText.text.size());
+  e.movz(0, 1);
+  e.bl(rt.write);
+  e.b(next);
+
+  // A function renders the `AotString` display the closure carries (`<fn name>`);
+  // a closure built without one (the seeded `print`) falls back to `<fn>`.
+  e.bind(printFunc);
+  e.ldrUoff(9, 1, 24);
+  e.cbz(9, printFuncPlain);
+  e.ldrUoff(2, 9, 0);
+  e.addImm(1, 9, 8);
+  e.movz(0, 1);
+  e.bl(rt.write);
+  e.b(next);
+
+  e.bind(printFuncPlain);
+  e.adr(1, fnText.label);
+  e.movImm64(2, fnText.text.size());
   e.movz(0, 1);
   e.bl(rt.write);
   e.b(next);
@@ -1212,10 +1238,14 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
           throw LoweringError("arm64: CLOSURE child index " + std::to_string(ins.b) +
                               " is out of range");
         }
+        if (frame.displayLabels == nullptr) {
+          throw LoweringError("arm64: CLOSURE has no display labels");
+        }
         const Bytecode& child = *(*frame.children)[static_cast<std::size_t>(ins.b)];
         e.adr(0, (*frame.childLabels)[static_cast<std::size_t>(ins.b)]);
         e.movImm64(1, static_cast<std::uint64_t>(child.numParams));
         e.movImm64(2, static_cast<std::uint64_t>(child.upvalues.size()));
+        e.adr(3, (*frame.displayLabels)[static_cast<std::size_t>(ins.b)]);
         e.bl(rt.closure);
         e.movReg(11, 0);  // the closure object; it survives the cell loads
         for (std::size_t u = 0; u < child.upvalues.size(); ++u) {
@@ -1295,9 +1325,11 @@ std::size_t emitClosure(Encoder& e, Encoder::Label label) {
   e.addImm(29, 31, 0);
   e.stpPre(19, 20, 31, -2);
   e.stpPre(21, 22, 31, -2);
+  e.stpPre(23, 24, 31, -2);
   e.movReg(19, 0);  // code
   e.movReg(20, 1);  // arity
   e.movReg(21, 2);  // upvalueCount
+  e.movReg(23, 3);  // display
   e.lslImm(0, 2, 3);
   e.addImm(0, 0, 32);
   const std::size_t mallocCall = e.blExternal();
@@ -1305,7 +1337,7 @@ std::size_t emitClosure(Encoder& e, Encoder::Label label) {
   e.strUoff(19, 22, 0);
   e.strUoff(20, 22, 8);
   e.strUoff(21, 22, 16);
-  e.strUoff(31, 22, 24);
+  e.strUoff(23, 22, 24);
   e.movz(9, 32);
   e.movz(10, 0);
   Encoder::Label loop = e.newLabel();
@@ -1320,6 +1352,7 @@ std::size_t emitClosure(Encoder& e, Encoder::Label label) {
   e.b(loop);
   e.bind(done);
   e.movReg(0, 22);
+  e.ldpPost(23, 24, 31, 2);
   e.ldpPost(21, 22, 31, 2);
   e.ldpPost(19, 20, 31, 2);
   e.ldpPost(29, 30, 31, 2);
@@ -1438,7 +1471,11 @@ void lowerProto(Encoder& e, const Bytecode& proto, const Plan& plan, bool isRoot
     childLabels[i] = e.newLabel();
     children.push_back(proto.children[i].get());
   }
-  const Frame frame = frameFor(proto, isRoot, &childLabels, &children, arity);
+  std::vector<Encoder::Label> displayLabels(proto.children.size());
+  for (std::size_t i = 0; i < proto.children.size(); ++i) {
+    displayLabels[i] = addString(e, *plan.blobs, "<fn " + proto.children[i]->name + ">");
+  }
+  const Frame frame = frameFor(proto, isRoot, &childLabels, &children, &displayLabels, arity);
   std::vector<Encoder::Label> stringLabels(proto.constants.size());
   Plan localPlan = plan;
   localPlan.stringLabels = &stringLabels;
@@ -1465,7 +1502,7 @@ std::vector<std::uint8_t> lowerArm64Chunk(const Bytecode& proto) {
   Plan plan;
   plan.stringLabels = &stringLabels;
   plan.blobs = &blobs;
-  const Frame frame = frameFor(proto, true, nullptr, nullptr, nullptr);
+  const Frame frame = frameFor(proto, true, nullptr, nullptr, nullptr, nullptr);
   lowerBody(e, proto, plan, frame);
   emitBlobs(e, blobs);
   e.finalize();
@@ -1564,6 +1601,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   const Message trueText = addMessage(e, blobs, "true");
   const Message falseText = addMessage(e, blobs, "false");
   const Message nilText = addMessage(e, blobs, "nil");
+  const Message fnText = addMessage(e, blobs, "<fn>");
 
   const std::size_t writeCall = emitWrite(e, rt.write);
   const std::size_t exitCall = emitExit(e, rt.exit);
@@ -1585,7 +1623,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   emitNot(e, rt);
   emitBnot(e, rt);
   emitCall(e, rt);
-  emitPrint(e, rt, space, newline, trueText, falseText, nilText);
+  emitPrint(e, rt, space, newline, trueText, falseText, nilText, fnText);
   const std::size_t closureMalloc = emitClosure(e, rt.closure);
   const std::size_t cellMalloc = emitCellNew(e, rt.cellNew);
 
