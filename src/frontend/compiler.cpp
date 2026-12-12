@@ -2575,6 +2575,9 @@ Bytecode Compiler::compileTopLevelBody(const StmtPtr& program) {
     // Imported enums are metadata as well, and a hoisted function may use one
     // before the `import` statement is compiled (PHASE 6.9 across modules).
     registerImportedEnums(*block);
+    // Imported struct shapes are the same kind of metadata: a literal of an
+    // imported struct must be validated before the `import` is compiled.
+    registerImportedStructs(*block);
     registerDeclaredGlobals(*block);
     // Register native signatures too: a hoisted function may call one and must
     // be checked against its signature.
@@ -2851,6 +2854,7 @@ void Compiler::registerBlockMetadata(const BlockStmt& block) {
   registerClassDecls(block);
   registerEnumDecls(block);
   registerImportedEnums(block);
+  registerImportedStructs(block);
   registerNativeDecls(block);
   registerMustUseDecls(block);
   // Register the module binding paths before hoisting, so a hoisted function
@@ -3578,19 +3582,29 @@ void Compiler::compileImport(const ImportStmt& import, int line, int col) {
         annotations.insert(entry.first);
       }
     }
+    // A struct is a compile-time export as well: the parser made its name a type
+    // and `registerImportedStructs` gave it its shape, so importing it binds
+    // nothing. Only the public names count, as everywhere else.
+    std::unordered_set<std::string> structs;
+    if (structScanner_) {
+      for (const auto& entry : structScanner_(import.module)) {
+        if (!entry.first.empty() && entry.first[0] != '_') structs.insert(entry.first);
+      }
+    }
     for (const std::string& name : names) {
       const bool isValue = std::find(module.symbols.begin(), module.symbols.end(), name) !=
                            module.symbols.end();
       if (!isValue && module.enums.find(name) == module.enums.end() &&
           interfaces.find(name) == interfaces.end() &&
-          annotations.find(name) == annotations.end()) {
+          annotations.find(name) == annotations.end() && structs.find(name) == structs.end()) {
         fail("module '" + import.module + "' has no export named '" + name + "'", line, col);
       }
     }
     names.erase(std::remove_if(names.begin(), names.end(),
                                [&](const std::string& name) {
                                  return interfaces.find(name) != interfaces.end() ||
-                                        annotations.find(name) != annotations.end();
+                                        annotations.find(name) != annotations.end() ||
+                                        structs.find(name) != structs.end();
                                }),
                 names.end());
   }
@@ -4392,6 +4406,73 @@ void Compiler::registerImportedEnums(const BlockStmt& block) {
         if (shortName != import->module.substr(0, import->module.find('.'))) {
           for (const auto& entry : enums) {
             registerOne(shortName + "." + entry.first, entry.second, false);
+          }
+        }
+      }
+    }
+  }
+}
+
+// Registers the `struct` shapes the block's imports bind. A struct is
+// compile-time metadata, so an imported one is invisible to `structDefs_` until
+// this runs: a literal of it would be rejected as an unknown struct and an
+// `extern "C"` signature naming it would be marshalled as a scalar. The rules
+// match `registerImportedEnums`: a selective or wildcard import exposes the
+// names bare, a qualified or aliased one as `<binding>.<Name>`, and a local
+// declaration of the same name wins.
+void Compiler::registerImportedStructs(const BlockStmt& block) {
+  if (!structScanner_) return;
+  auto registerOne = [&](const std::string& visible, const Parser::StructInfo& info) {
+    if (visible.empty()) return;
+    if (structDefs_.count(visible) != 0 || classNames_.count(visible) != 0 ||
+        enumNames_.count(visible) != 0) {
+      return;
+    }
+    structDefs_[visible] = info.fields;
+    if (!info.typeParams.empty()) {
+      structTypeParams_[visible] = info.typeParams;
+    } else {
+      structTypeParams_.erase(visible);
+    }
+  };
+  for (const auto& child : block.stmts) {
+    if (!child) continue;
+    const auto* import = std::get_if<ImportStmt>(&child->node);
+    if (!import) continue;
+    // Read the shapes through the cached scanner the parser already uses. Loading
+    // the module here would run its body's imports before the import statement
+    // does (see `registerImportedEnums`).
+    const auto structs = structScanner_(import->module);
+    if (structs.empty()) continue;
+    if (import->mode == ImportStmt::Mode::Selective) {
+      for (const std::string& name : import->names) {
+        if (name.empty() || name[0] == '_') continue;
+        auto found = structs.find(name);
+        if (found != structs.end()) registerOne(name, found->second);
+      }
+      continue;
+    }
+    if (import->mode == ImportStmt::Mode::Wildcard) {
+      for (const auto& entry : structs) {
+        if (entry.first.empty() || entry.first[0] == '_') continue;
+        registerOne(entry.first, entry.second);
+      }
+      continue;
+    }
+    // Qualified (optionally aliased): `geom.Point`, `g.Point`, `pkg.geom.Point`.
+    const std::string bindingPath = import->alias.empty() ? import->module : import->alias;
+    for (const auto& entry : structs) {
+      if (entry.first.empty() || entry.first[0] == '_') continue;
+      registerOne(bindingPath + "." + entry.first, entry.second);
+    }
+    if (import->alias.empty()) {
+      const std::size_t dot = import->module.rfind('.');
+      if (dot != std::string::npos) {
+        const std::string shortName = import->module.substr(dot + 1);
+        if (shortName != import->module.substr(0, import->module.find('.'))) {
+          for (const auto& entry : structs) {
+            if (entry.first.empty() || entry.first[0] == '_') continue;
+            registerOne(shortName + "." + entry.first, entry.second);
           }
         }
       }

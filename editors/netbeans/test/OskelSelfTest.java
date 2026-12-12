@@ -1,6 +1,7 @@
 package org.netbeans.modules.oskel;
 
 import java.io.File;
+import javax.swing.JTextPane;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -43,6 +44,7 @@ public final class OskelSelfTest {
         resolve();
         server();
         pairing();
+        editorEdits();
         columns();
         clampPositions();
         indentation();
@@ -135,6 +137,38 @@ public final class OskelSelfTest {
         check("foo".equals(OskelPairing.unwrap('(', "(foo)")), "a wrapped selection is unwrapped");
         check(OskelPairing.unwrap('(', "foo") == null, "a selection without the pair stays");
         check(OskelPairing.unwrap('(', "(foo") == null, "half a pair is not unwrapped");
+    }
+
+    /** The document edits behind the hooks, against a plain Swing document. */
+    private static void editorEdits() throws Exception {
+        JTextPane pane = new JTextPane();
+        pane.setText("foo");
+        pane.setSelectionStart(0);
+        pane.setSelectionEnd(3);
+        check(OskelEditorEdits.wrapSelection(pane, '('), "a pair wraps the selection");
+        check("(foo)".equals(pane.getText()), "the document holds the wrapped text");
+        check(pane.getCaretPosition() == 4, "the caret sits before the closer");
+        pane.setSelectionStart(0);
+        pane.setSelectionEnd(5);
+        check(OskelEditorEdits.wrapSelection(pane, '('), "a second pair removes it");
+        check("foo".equals(pane.getText()), "the document holds the original text");
+        check(pane.getCaretPosition() == 3, "the caret sits after the unwrapped text");
+        pane.setText("foo");
+        pane.setSelectionStart(1);
+        pane.setSelectionEnd(1);
+        check(!OskelEditorEdits.wrapSelection(pane, '('), "a caret wraps nothing");
+
+        pane.setText("    let x = 1;\n");
+        pane.setCaretPosition(8);
+        check(OskelEditorEdits.toggleBlock(pane), "a caret wraps its line");
+        check("    /* let x = 1; */\n".equals(pane.getText()), "the line is commented");
+        pane.setSelectionStart(0);
+        pane.setSelectionEnd(pane.getText().length());
+        check(OskelEditorEdits.toggleBlock(pane), "the wrapped line is unwrapped");
+        check("    let x = 1;\n".equals(pane.getText()), "the original line is back");
+        pane.setText("\n");
+        pane.setCaretPosition(0);
+        check(!OskelEditorEdits.toggleBlock(pane), "a blank line has nothing to wrap");
     }
 
     private static void columns() {

@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -128,6 +129,31 @@ static void differential(const std::string& source, const std::string& fnName,
     argList += std::to_string(args[i].asInt());
   }
   differentialCall(source, fnName, argList, args, what);
+}
+
+// Compiles `name` with `source`'s whole program as the chunk -- the chunk's
+// writes decide what kind a module-level global holds -- and runs it with the
+// globals staged the way the VM stages them.
+static bool runOnJitWithGlobals(const std::string& source, const std::string& name,
+                                const std::vector<Value>& args,
+                                const std::map<std::string, Value>& globals, Value& out) {
+  Bytecode bc = compileSource(source);
+  std::shared_ptr<const Bytecode> proto = findProto(bc, name);
+  if (!proto) return false;
+  std::unique_ptr<JitFunction> fn = jitCompile(*proto, &bc);
+  if (!fn) return false;
+  std::vector<Value> staged;
+  for (const std::string& globalName : fn->globalNames()) {
+    const auto it = globals.find(globalName);
+    if (it == globals.end()) return false;
+    staged.push_back(it->second);
+  }
+  try {
+    out = fn->call(args, staged.empty() ? nullptr : staged.data());
+  } catch (const std::logic_error&) {
+    return false;
+  }
+  return true;
 }
 
 // A proto the JIT must reject: it returns nullptr so the VM keeps interpreting.
@@ -950,6 +976,77 @@ int main() {
                 .equals(Value(static_cast<int64_t>(5))),
             "call with the exact argument count still returns the result");
     }
+  }
+
+  // --- Module-level globals --------------------------------------------------
+  {
+    // A hot loop whose bound lives at module level used to keep the whole
+    // function interpreted; the chunk's writes prove the kind, so it compiles.
+    const std::string limitSource =
+        "const LIMIT = 10;\n"
+        "fn sum(): int {\n"
+        "  var i = 0;\n"
+        "  var s = 0;\n"
+        "  while (i < LIMIT) { s = s + i; i = i + 1; }\n"
+        "  return s;\n"
+        "}\n";
+    const Value expected = runOnVm(limitSource + "var r = sum();\n");
+    Value actual;
+    const bool compiled = runOnJitWithGlobals(
+        limitSource, "sum", {}, {{"LIMIT", Value(static_cast<std::int64_t>(10))}}, actual);
+    check(compiled && sameValue(expected, actual),
+          "a loop bounded by a module-level int compiles and matches the VM");
+    if (compiled && !sameValue(expected, actual)) {
+      std::printf("      expected=%s actual=%s\n", expected.toString().c_str(),
+                  actual.toString().c_str());
+    }
+    // The staged value is the live one, not a copy taken when the body was
+    // compiled.
+    Value rebound;
+    const bool recompiled = runOnJitWithGlobals(
+        limitSource, "sum", {}, {{"LIMIT", Value(static_cast<std::int64_t>(4))}}, rebound);
+    check(recompiled && rebound.equals(Value(static_cast<std::int64_t>(6))),
+          "a staged global carries the value of this call, not the compiled one");
+
+    const std::string flagSource =
+        "const FLAG = true;\n"
+        "fn pick(): int { if (FLAG) { return 1; } return 0; }\n";
+    const Value flagExpected = runOnVm(flagSource + "var r = pick();\n");
+    Value flagActual;
+    const bool flagCompiled = runOnJitWithGlobals(
+        flagSource, "pick", {}, {{"FLAG", Value(true)}}, flagActual);
+    check(flagCompiled && sameValue(flagExpected, flagActual),
+          "a module-level bool compiles and matches the VM");
+
+    const std::string scaleSource =
+        "const SCALE = 2.5;\n"
+        "fn scale(x: double): double { return x * SCALE; }\n";
+    const Value scaleExpected = runOnVm(scaleSource + "var r = scale(2.0);\n");
+    Value scaleActual;
+    const bool scaleCompiled =
+        runOnJitWithGlobals(scaleSource, "scale", {Value(2.0)},
+                            {{"SCALE", Value(2.5)}}, scaleActual);
+    check(scaleCompiled && sameValue(scaleExpected, scaleActual),
+          "a module-level double compiles and matches the VM");
+
+    // A global the chunk writes with anything but a scalar constant is not
+    // staged, so the proto keeps running on the interpreter.
+    const std::string counterSource =
+        "var counter = 0;\n"
+        "fn bump(): int { counter = counter + 1; return counter; }\n";
+    Bytecode counterChunk = compileSource(counterSource);
+    std::shared_ptr<const Bytecode> bump = findProto(counterChunk, "bump");
+    check(bump != nullptr && jitCompile(*bump, &counterChunk) == nullptr,
+          "a global assigned a computed value keeps the proto interpreted");
+
+    // Same for a global that holds a string.
+    const std::string nameSource =
+        "const NAME = \"x\";\n"
+        "fn same(): bool { return NAME == \"x\"; }\n";
+    Bytecode nameChunk = compileSource(nameSource);
+    std::shared_ptr<const Bytecode> same = findProto(nameChunk, "same");
+    check(same != nullptr && jitCompile(*same, &nameChunk) == nullptr,
+          "a module-level string keeps the proto interpreted");
   }
 
   // --- Differential fuzz over random integer and float leaf functions --------

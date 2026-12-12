@@ -1,0 +1,47 @@
+// §2 #10: an imported `struct` is a type name and a literal in the importing
+// module, exactly like an imported enum or class. The shape travels through the
+// module probe (parser) and `registerImportedStructs` (compiler), so a literal
+// is validated against the declaration that lives in another file.
+
+// A top-level `fn` is hoisted, so its body is compiled before the `import`
+// statement that makes the name visible: the shape has to be registered up
+// front, not when the import is reached.
+fn boxedPoint(): Point {
+  return Point { x: 9, y: 10 };
+}
+
+import modules.geometry;
+import modules.geometry as geo;
+import modules.geometry.*;
+import { Date } from std.datetime;
+
+// Qualified: `modules.geometry.Point`, and the short name `geometry.Point`.
+let a: modules.geometry.Point = modules.geometry.Point { x: 1, y: 2 };
+assertEq(a.x + a.y, 3);
+let b: geometry.Point = geometry.Point { x: 3, y: 4 };
+assertEq(geometry.sum(b), 7);
+
+// Aliased: `geo.Point`.
+let c: geo.Point = geo.Point { x: 5, y: 6 };
+assertEq(geo.sum(c), 11);
+
+// Wildcard: the bare name, a generic instantiation and the module's functions.
+let d: Point = Point { x: 7, y: 8 };
+assertEq(sum(d), 15);
+assertEq(origin().x, 0);
+let boxed: Box<int> = Box<int> { value: 42 };
+assertEq(boxed.value, 42);
+
+// Selective: the form `std/datetime.oskl` documents in its own header.
+let when: Date = Date { year: 2026, month: 12, day: 11 };
+assertEq(when.year, 2026);
+assertEq(when.month, 12);
+
+// A struct is a plain map at run time, so an imported one nests, compares and
+// prints like a local one.
+let list = [a, c];
+assertEq(list[1].x, 5);
+assertEq(d, Point { x: 7, y: 8 });
+assertEq(len(d), 2);
+assertEq(boxedPoint().y, 10);
+print("imported struct ok");

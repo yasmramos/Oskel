@@ -34,6 +34,7 @@ CompileCheck checkProgram(const std::string& source, const std::string& name,
   Compiler compiler;
   compiler.setStrictTypes(strictForSource(source, typeRule));
   compiler.setEnumScanner(scanners.enums);
+  compiler.setStructScanner(scanners.structs);
   compiler.setInterfaceScanner(scanners.interfaces);
   compiler.setAnnotationScanner(scanners.annotations);
   try {

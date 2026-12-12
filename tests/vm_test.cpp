@@ -467,6 +467,43 @@ void testModuloByZero() {
   assert(runtimeError("let x = 1 % 0;\n") == "division by zero");
 }
 
+// The JIT stages a module-level global it reads and assumes the kind the
+// chunk's writes prove. A later chunk can replace the value with another kind
+// (the REPL path), so the VM re-checks the tag on every call: the compiled body
+// must not read a string as an int. Without the check the body would add the
+// string's payload as an integer instead of raising.
+void testJitGlobalKindChangeFallsBack() {
+  TEST_SCOPE();
+  VM vm;
+  vm.setJitEnabled(true);
+  registerBuiltins(vm);
+  runOrFail(vm, compileSource("var limit = 3;\n"
+                              "fn run(): int {\n"
+                              "  var i = 0;\n"
+                              "  var s = 0;\n"
+                              "  while (i < 3) { s = s + i; i = i + 1; }\n"
+                              "  return s + limit;\n"
+                              "}\n"
+                              "let first = run();\n"));
+  assert(requireGlobal(vm, "first").asInt() == 6);
+
+  // The compiled body is still valid for another int: the staged value is the
+  // one this call sees, not the one the body was compiled with.
+  runOrFail(vm, compileSource("limit = 5;\nlet second = run();\n"));
+  assert(requireGlobal(vm, "second").asInt() == 8);
+
+  // Now the same name holds a string: the addition must raise the VM's
+  // message instead of treating the payload as an integer.
+  runOrFail(vm, compileSource("limit = \"nope\";\n"));
+  bool raised = false;
+  try {
+    vm.run(compileSource("let third = run();\n"));
+  } catch (const RuntimeError& error) {
+    raised = error.message.find("unsupported operand types for '+'") != std::string::npos;
+  }
+  assert(raised);
+}
+
 void testUndefinedGlobal() {
   TEST_SCOPE();
   assert(runtimeError("let y = missing + 1;\n").find("undefined variable") !=
@@ -2950,6 +2987,7 @@ int main() {
   testDivisionByZero();
   testModuloByZero();
   testUndefinedGlobal();
+  testJitGlobalKindChangeFallsBack();
   testUndefinedGlobalSuggestsNamespace();
   testNamespaceHintIsCachedAndInvalidated();
   testInvalidComparison();
