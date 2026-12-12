@@ -621,6 +621,30 @@ else()
           list(APPEND problems
             "  the layer inside the built module names no Oskel.oskl")
         endif()
+        # A project type reaches the IDE through the layer, not through the
+        # annotation: without this folder Open Project treats an `oskel.toml`
+        # directory as a plain folder and Build/Run never appear.
+        if(NOT jar_layer MATCHES "folder name=\"Projects\"")
+          list(APPEND problems
+            "  the layer inside the built module declares no project type, so an"
+            "  oskel.toml directory opens as a plain folder")
+        elseif(NOT jar_layer MATCHES "projectType\" stringvalue=\"org\\.netbeans\\.modules\\.oskel\\.OskelProject\"")
+          list(APPEND problems
+            "  the project type in the layer does not name OskelProject")
+        endif()
+      endif()
+      # `ProjectFactory` is discovered through `META-INF/services`, the one
+      # registry the platform reads for it; a module without the file is never
+      # asked whether a directory is a project.
+      execute_process(
+        COMMAND "${CMAKE_COMMAND}" -E tar xf "${jar}" META-INF/services/org.netbeans.spi.project.ProjectFactory
+        WORKING_DIRECTORY "${unpacked}"
+        RESULT_VARIABLE factory_untar
+        OUTPUT_QUIET ERROR_QUIET)
+      if(NOT EXISTS "${unpacked}/META-INF/services/org.netbeans.spi.project.ProjectFactory")
+        list(APPEND problems
+          "  the built module registers no ProjectFactory, so no directory is"
+          "  ever loaded as an Oskel project")
       endif()
     endif()
     file(REMOVE_RECURSE "${unpacked}")

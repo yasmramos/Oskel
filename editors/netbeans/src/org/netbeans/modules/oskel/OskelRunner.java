@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -73,12 +74,17 @@ public final class OskelRunner {
     public static File projectRoot(File source) {
         File dir = source == null ? null : source.getAbsoluteFile().getParentFile();
         while (dir != null) {
-            if (new File(dir, MANIFEST).isFile()) {
+            if (isProjectDirectory(dir)) {
                 return dir;
             }
             dir = dir.getParentFile();
         }
         return null;
+    }
+
+    /** Whether {@code directory} is the root of a project: it holds the manifest. */
+    public static boolean isProjectDirectory(File directory) {
+        return directory != null && new File(directory, MANIFEST).isFile();
     }
 
     /** The command that runs {@code source}: the project tool, or the interpreter. */
@@ -148,6 +154,33 @@ public final class OskelRunner {
         Process process = builder(compiler, source).start();
         Handle handle = new Handle(process, command(compiler, source), workingDirectory(source));
         Thread pump = new Thread(() -> pumpLines(process.getInputStream(), sink), "oskel-run-output");
+        pump.setDaemon(true);
+        pump.start();
+        return handle;
+    }
+
+    /**
+     * The command that runs one of the project manager's subcommands in
+     * {@code root}, so Build, Clean, Run and Test are {@code oskelp}'s own.
+     */
+    public static List<String> projectCommand(File compiler, File root, String subcommand) {
+        File executable = OskelCompiler.executable(compiler, root);
+        return Arrays.asList(tool(executable, PROJECT_TOOL).getPath(), subcommand);
+    }
+
+    /**
+     * Starts a project subcommand in {@code root} and hands each line it prints
+     * to {@code sink} as it arrives.
+     */
+    public static Handle start(File compiler, File root, String subcommand, Consumer<String> sink)
+            throws IOException {
+        List<String> command = projectCommand(compiler, root, subcommand);
+        ProcessBuilder builder = new ProcessBuilder(command);
+        builder.directory(root);
+        builder.redirectErrorStream(true);
+        Process process = builder.start();
+        Handle handle = new Handle(process, command, root);
+        Thread pump = new Thread(() -> pumpLines(process.getInputStream(), sink), "oskel-project-output");
         pump.setDaemon(true);
         pump.start();
         return handle;

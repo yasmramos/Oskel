@@ -14,6 +14,10 @@ may change between minor versions.
   `OskelLanguageServerProvider` may import the IDE's LSP client; the check fails
   when any other source starts to, so completion, hover and go-to-definition
   stay the only things that need `oskel-lsp`.
+- NetBeans: a directory with an `oskel.toml` is a project. The module declares
+  the project type in its layer and registers a `ProjectFactory`, so *Open
+  Project* gives a project node whose Build, Run, Clean and Test are `oskelp`'s
+  own commands; nothing is written into the tree.
 - **JIT: a function that reads a module-level scalar global is compiled.** A
   hot loop whose bound lives at module level (`const LIMIT = 20000000;` and
   `while (i < LIMIT)` inside the function) kept the whole function interpreted,
