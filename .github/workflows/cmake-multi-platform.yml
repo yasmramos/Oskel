@@ -109,7 +109,7 @@ jobs:
           # Prefer the formula the image already has: a transient Homebrew
           # download must not turn the job red before the tests run.
           PG_FORMULA="$(brew list --formula 2>/dev/null \
-            | grep -E '^postgresql(@[0-9]+)?$' | tail -1)"
+            | grep -E '^postgresql(@[0-9]+)?$' | tail -1 || true)"
           if [ -z "$PG_FORMULA" ]; then
             brew install postgresql@17
             PG_FORMULA=postgresql@17
@@ -300,3 +300,42 @@ jobs:
     - name: Test
       working-directory: build-gc-stress
       run: ctest --parallel --output-on-failure -LE gc-stress-slow
+
+  netbeans:
+    # `netbeans_module` reads the grammar, the templates and the Java that
+    # imports nothing from NetBeans on every platform, but the module build --
+    # `ant netbeans` plus the layer the annotations generate -- only runs where
+    # `NETBEANS_HOME` points at a real platform. Without this job a source that
+    # stopped compiling, or an annotation that stopped reaching the layer, was
+    # green on all eight runners. The Java is portable, so one job covers the
+    # three platforms; the module is compiled and validated, not started.
+    name: NetBeans module (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up JDK
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '21'
+
+    - name: Install NetBeans
+      uses: ./.github/actions/install-netbeans
+
+    - name: Install ant
+      # The module build is an `ant netbeans`; the JDK above supplies javac and
+      # `actions/setup-java` exports JAVA_HOME, which ant reads.
+      run: sudo apt-get update && sudo apt-get install -y ant
+
+    - name: Build the compiler
+      # `oskel -c` is what every code template and the self test are checked
+      # against, so the engine is built before the module.
+      run: |
+        cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        cmake --build build --parallel --target oskel
+
+    - name: Build the module and run its checks
+      # An absolute path: the self test runs the compiler from a temporary
+      # directory, where a relative one would not resolve.
+      run: cmake -DROOT=. -DOSKEL="$PWD/build/oskel" -P tests/check_netbeans_module.cmake

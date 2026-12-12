@@ -32,12 +32,17 @@ public final class OskelTypedTextInterceptor implements TypedTextInterceptor {
             return false;
         }
         Document document = context.getDocument();
-        int offset = context.getOffset();
+        JTextComponent component = context.getComponent();
         char typed = text.charAt(0);
+        int selectionStart = component.getSelectionStart();
+        int selectionEnd = component.getSelectionEnd();
+        if (selectionStart != selectionEnd) {
+            return OskelEditorEdits.wrapSelection(component, typed);
+        }
+        int offset = context.getOffset();
         char before = offset > 0 ? document.getText(offset - 1, 1).charAt(0) : 0;
         char after = offset < document.getLength() ? document.getText(offset, 1).charAt(0) : 0;
         if (OskelPairing.decide(typed, before, after) == OskelPairing.Action.SKIP_CLOSER) {
-            JTextComponent component = context.getComponent();
             component.setCaretPosition(Math.min(offset + 1, document.getLength()));
             return true;
         }

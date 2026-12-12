@@ -1,6 +1,54 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE filesystem PUBLIC "-//NetBeans//DTD Filesystem 1.2//EN" "http://www.netbeans.org/dtds/filesystem-1_2.dtd">
 <filesystem>
+    <!-- File -> New File -> Oskel -> Oskel File. A file template is a resource
+         the wizard copies; `template=true` is what makes it a template instead
+         of a data file, and the MIME's own DataObject gives the new file its
+         icon and editor. The content is an ordinary program, so `oskel -c`
+         accepts it unchanged. -->
+    <folder name="Templates">
+        <folder name="Oskel">
+            <!-- The category needs its own display name: the wizard lists the
+                 folders of Templates that carry one. -->
+            <attr name="displayName" bundlevalue="org.netbeans.modules.oskel.Bundle#LBL_Oskel_CATEGORY"/>
+            <attr name="position" intvalue="900"/>
+            <file name="Oskel.oskl" url="oskel.oskl">
+                <attr name="template" boolvalue="true"/>
+                <attr name="displayName" bundlevalue="org.netbeans.modules.oskel.Bundle#CTL_OskelTemplate"/>
+                <attr name="position" intvalue="100"/>
+            </file>
+        </folder>
+        <!-- File -> New Project -> Oskel -> Oskel Application. A project
+             template is not a file the wizard copies: `instantiatingIterator`
+             names the code that creates the folder, so the wizard writes the
+             manifest and the entry program itself. -->
+        <folder name="Project">
+            <folder name="Oskel">
+                <attr name="displayName" bundlevalue="org.netbeans.modules.oskel.Bundle#LBL_Oskel_CATEGORY"/>
+                <attr name="position" intvalue="900"/>
+                <file name="OskelApplication">
+                    <attr name="displayName" bundlevalue="org.netbeans.modules.oskel.Bundle#LBL_OskelProject"/>
+                    <attr name="position" intvalue="100"/>
+                    <attr name="template" boolvalue="true"/>
+                    <attr name="instantiatingIterator" methodvalue="org.netbeans.modules.oskel.OskelProjectWizard.iterator"/>
+                </file>
+            </folder>
+        </folder>
+    </folder>
+
+    <!-- A directory with an `oskel.toml` is a project: opening the folder gives
+         a node whose Build, Run, Clean and Test are `oskelp`'s own commands.
+         The folder under Projects is how a project type is declared to the IDE;
+         `projectType` names the Project implementation the factory loads. -->
+    <folder name="Projects">
+        <folder name="org-netbeans-modules-oskel">
+            <attr name="projectType" stringvalue="org.netbeans.modules.oskel.OskelProject"/>
+            <attr name="displayName" bundlevalue="org.netbeans.modules.oskel.Bundle#LBL_OskelProject"/>
+            <attr name="icon" stringvalue="org/netbeans/modules/oskel/oskel.png"/>
+            <attr name="position" intvalue="1000"/>
+        </folder>
+    </folder>
+
     <folder name="Editors">
         <folder name="text">
             <folder name="x-oskel">

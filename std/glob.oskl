@@ -1,13 +1,13 @@
 /**
  * Standard library: glob patterns.
  *
- * Imported as `import std.glob;` (qualified: `std.glob.match`),
- * `import std.glob.*;` (unqualified: `match`), `import std.glob as g;` or
- * `import { match, filter } from std.glob;`.
+ * Imported as `import std.glob;` (qualified: `std.glob.matches`),
+ * `import std.glob.*;` (unqualified: `matches`), `import std.glob as g;` or
+ * `import { matches, filter } from std.glob;`.
  *
  * A pattern is compiled to an ordinary map, so the engine needs no runtime
  * type, opcode or builtin and the VM, `oskel build` and WebAssembly agree by
- * construction. `compile` builds it once; `match`, `filter` and `hasMatch`
+ * construction. `compile` builds it once; `matches`, `filter` and `hasMatch`
  * accept either a compiled glob or a pattern string, so a loop that tests many
  * paths compiles once. `tryCompile` and `isValid` report a malformed pattern as
  * a value instead of aborting.
@@ -484,7 +484,7 @@ fn _glob(value: any): map {
 // string are accepted.
 /** True when `path` matches `pattern`. */
 @MustUse
-fn match(pattern: any, path: any): bool {
+fn matches(pattern: any, path: any): bool {
   if (type(path) != "string") {
     panic("std.glob: expected a string, got '" + type(path) + "'");
   }

@@ -105,6 +105,16 @@
 }</code>
         <description>A switch over literals and ranges. There is no fallthrough.</description>
     </codetemplate>
+    <codetemplate abbreviation="match" xml:space="preserve">
+        <code>match (${SUBJECT default="subject"}) {
+    case ${PATTERN default="int"}: {
+        ${cursor}
+    }
+    default: {
+    }
+}</code>
+        <description>A match over types, ranges and destructured shapes. It must be exhaustive.</description>
+    </codetemplate>
     <codetemplate abbreviation="import" xml:space="preserve">
         <code>import ${MODULE default="std.math"};</code>
         <description>A Java-style import. Qualified access is std.math.pow.</description>

@@ -76,6 +76,24 @@ class Encoder {
   void lsrImm(int rd, int rn, int shift);
   void asrImm(int rd, int rn, int shift);
 
+  // Scalar double arithmetic (AAPCS64 d0..d7). The Oskel Float payload is a
+  // binary32 widened to binary64, so every numeric helper works in double and
+  // rounds a Float result back through `fcvtToSingle`/`fcvtToDouble`.
+  void fadd(int rd, int rn, int rm);
+  void fsub(int rd, int rn, int rm);
+  void fmul(int rd, int rn, int rm);
+  void fdiv(int rd, int rn, int rm);
+  void fneg(int rd, int rn);
+  void fcmp(int rn, int rm);
+  void fcmpZero(int rn);
+  void fmovToFp(int rd, int rn);      // fmov d<rd>, x<rn>
+  void fmovFromFp(int rd, int rn);    // fmov x<rd>, d<rn>
+  void fmovToFp32(int rd, int rn);    // fmov s<rd>, w<rn>
+  void fmovFromFp32(int rd, int rn);  // fmov w<rd>, s<rn>
+  void scvtf(int rd, int rn);         // scvtf d<rd>, x<rn>
+  void fcvtToDouble(int rd, int rn);  // fcvt d<rd>, s<rn>
+  void fcvtToSingle(int rd, int rn);  // fcvt s<rd>, d<rn>
+
   // Loads and stores, 64-bit.
   void ldrUoff(int rt, int rn, std::uint32_t off);
   void strUoff(int rt, int rn, std::uint32_t off);

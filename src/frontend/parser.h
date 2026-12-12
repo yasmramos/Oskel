@@ -19,7 +19,7 @@
 struct AttributeSet {
   bool mustUse = false;
   bool test = false;
-  bool deprecated = false;
+  Deprecation deprecation;
   // `@Public`: a top-level `_`-prefixed name is exported by its own module.
   bool isPublic = false;
   std::vector<AnnotationUse> annotations;
@@ -167,6 +167,30 @@ class Parser {
       std::function<std::unordered_map<std::string, ClassInfo>(const std::string& modulePath)>;
   void setClassScanner(ClassScanner scanner) { classScanner_ = std::move(scanner); }
 
+  // The shape of one `struct` declaration, as a module hands it to an importer.
+  // A struct is compile-time metadata: the fields validate a literal and give
+  // the FFI its C layout, and the type-parameter count keeps `Box<int>` a
+  // generic application in the importing module.
+  struct StructInfo {
+    std::vector<StructField> fields;
+    std::vector<std::string> typeParams;
+  };
+
+  // Supplies the `struct` declarations a module owns without making the parser
+  // depend on the filesystem. The CLI wires it to a resolver-backed scanner, so
+  // an annotation (`d: Date`) or a literal (`Date { ... }`) written against an
+  // imported struct is recognised before the compiler loads the module. The map
+  // is keyed by the module's own struct names.
+  using StructScanner =
+      std::function<std::unordered_map<std::string, StructInfo>(const std::string& modulePath)>;
+  void setStructScanner(StructScanner scanner) { structScanner_ = std::move(scanner); }
+
+  // The struct shapes this parse declares, keyed by name, so the module scanner
+  // can hand them to an importing module.
+  std::unordered_map<std::string, StructInfo> declaredStructFields() const {
+    return structFieldDefs_;
+  }
+
   // Supplies the `@interface` declarations a module owns without making the
   // parser depend on the filesystem. The CLI wires it to a resolver-backed
   // scanner, so `@Route` is recognized when `Route` comes from an import, and
@@ -279,6 +303,9 @@ class Parser {
   // redeclaration in the same file is caught while a name merely made visible
   // by the pre-scan is not mistaken for one.
   std::unordered_set<std::string> declaredStructs_;
+  // Fields of every struct this parse declares. The parser itself only needs the
+  // names; the shapes are what a module scanner returns to an importer.
+  std::unordered_map<std::string, StructInfo> structFieldDefs_;
   // Names of the `class` types declared during this parse, for the same reason
   // as `declaredStructs_`. A class name is a valid type annotation, so it is
   // kept in `classNames_` (not `structNames_`); a class and a struct may still
@@ -293,6 +320,7 @@ class Parser {
   // defaults. Filled by `parseProgram` and read by the module scanner.
   std::unordered_map<std::string, ClassInfo> effectiveClasses_;
   ClassScanner classScanner_;
+  StructScanner structScanner_;
   std::unordered_map<std::string, InterfaceInfo> interfaces_;
   // Names of the interfaces declared during this parse, so the module scanner
   // can return them without re-exporting the interfaces this module imported.
@@ -414,6 +442,11 @@ class Parser {
   // path (`geom`, `g`, `pkg.geom`), empty for selective/wildcard. A bare enum
   // is visible by its own name; a qualified one by `alias.Enum`. `wildcard`
   // makes every exported enum visible by its own name.
+  // Mirrors `seedImportedEnums`: selective and wildcard imports expose the
+  // module's struct names bare, a qualified or aliased import exposes them as
+  // `<binding>.<Name>`.
+  void seedImportedStructs(const std::string& module, const std::vector<std::string>& selected,
+                           const std::string& alias, bool wildcard);
   void seedImportedEnums(const std::string& module,
                          const std::vector<std::string>& selected,
                          const std::string& alias, bool wildcard);
@@ -523,6 +556,11 @@ class Parser {
   [[noreturn]] void error(const Token& token, const std::string& message) const;
   static std::string describe(const Token& token);
 
+  // Consumes a lone `;` (an empty statement) and rejects the one shape that is
+  // never an empty statement: a `;` right after a `}`, where the brace already
+  // ended the declaration or the block. Answers whether it consumed anything.
+  bool skipEmptyStatement();
+
   StmtPtr parseStatement();
   StmtPtr parseVarDecl();
   // `@MustUse fn f() ...` (PHASE 6.7.5): `mustUse` is true when an attribute
@@ -583,6 +621,24 @@ class Parser {
   StmtPtr parseDefer();
   StmtPtr parseImport();
   StmtPtr parseSwitch();
+  StmtPtr parseMatch();
+  // The same construct in expression position (`return match (...) { ... }`).
+  ExprPtr parseMatchExpr();
+  // The parts both forms share: `(subject) {` and `case PATTERN [| ...] [if
+  // GUARD]:`. `parseMatchArmHead` leaves the body to the caller, which decides
+  // between a block and an expression.
+  ExprPtr parseMatchHead();
+  void parseMatchArmHead(MatchArm& arm);
+  // A `{` where a value is expected starts a map literal, unless it holds a
+  // statement: a map entry has its `:` before the first `;`. Used to report the
+  // statement form when a block was written in an expression arm.
+  bool looksLikeBlock() const;
+  // A `match` pattern (PHASE 6.10.1). `shorthand` is set inside a destructuring
+  // pattern, where a bare name binds the value instead of naming a constant.
+  PatternPtr parsePattern(bool shorthand = false);
+  PatternPtr parseStructPattern(const Token& name);
+  PatternPtr parseArrayPattern();
+  ExprPtr parsePatternValue();
   std::string parseImportPath();
   StmtPtr parseBlock();
   StmtPtr parseExpressionStatement();
@@ -613,8 +669,15 @@ class Parser {
   ExprPtr parseStructLiteralBody(const std::string& typeName, std::vector<TypeRef> typeArgs,
                                  int line, int col);
   // True when the upcoming tokens start a lambda: `x =>` or `(a, b) =>`.
-  bool atLambda(std::size_t offset = 0) const;
-  bool skipLambdaAnnotation(std::size_t& index) const;
+  // The probe runs the real parameter grammar and restores the stream, so a
+  // parameter type the annotation accepts (a union, a callback signature, a
+  // generic) is recognised without a second copy of that grammar to drift.
+  bool atLambda(std::size_t offset = 0);
+  // True when a top-level `=>` follows the token at `index` before anything
+  // that would close the enclosing expression. Used only after a lambda head
+  // failed to parse, to report the head's own error instead of reading it as a
+  // parenthesized expression.
+  bool arrowAfterHead(std::size_t index) const;
   ExprPtr parseLambda(bool isAsync = false);
 
   ExprPtr buildString(const Token& token);

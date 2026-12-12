@@ -105,7 +105,7 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
   imports them like any other (`docs/oskelp.md`).
   A top-level binding whose name starts with `_` is private to its
   module; `@Public` exports it.
-- `@Deprecated` functions: every call or reference warns at its position, and the flag follows the export across modules.
+- `@Deprecated` functions: every call or reference warns at its position, the flag follows the export across modules, and `@Deprecated(forRemoval = true)` says the function will be removed.
 - Modules with Java-style `import`, and C interop via `extern "C"` / `native fn`.
 - Built-in standard library: strings, arrays, maps, math, files, network address text, hosted POSIX TCP sockets (`std.internal.net`) and asynchronous socket reads (`std.internal.net_async`), the hosted C error surface (`std.clib`) and utilities.
 - **Descriptive statistics (`std.stats`)**: `mean`, `median`, `mode`/`modes`,
@@ -138,7 +138,7 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
   number the parameters and rewrite `:name`/`@name`/`$name`/`?N` to positional
   `?N` with the matching array. A statement is built from a fluent chain that
   reads as the SQL it writes --
-  `table("people").select(["id"]).where("active").eq(true).build()` -- with
+  `table("people").select("id").where("active").eq(true).build()` -- with
   `insert`/`insertFrom`/`insertMany`/`upsert`/`update`/`delete` (with
   `doNothing` for `ON CONFLICT DO NOTHING`), the joins
   (`innerJoin`/`leftJoin`/`rightJoin`/`fullJoin`/`crossJoin` with `on`), the
@@ -200,6 +200,11 @@ inferred (`let x = 5`) or annotated (`let x: int = 5`).
 ## Status
 
 Version **0.7.0**. The language is functional and covered by a test suite, but it is not yet considered stable or complete. See the [limitations](#limitations-and-roadmap) section and the [changelog](CHANGELOG.md) for what each release contains.
+
+If you are here to change the engine rather than use it, start with
+[docs/architecture.md](docs/architecture.md): the value model, the runtime
+contract, the module ABI and the portability strategy in one place, plus a map
+of which file owns which decision.
 
 ## Requirements
 
@@ -961,7 +966,9 @@ Ideas for future versions:
 Editor support: a VS Code extension lives in [`editors/vscode`](editors/vscode)
 and a NetBeans module in [`editors/netbeans`](editors/netbeans). Both use the
 same TextMate grammar, so the two editors highlight the language identically,
-and both run `oskel-lsp` for completion, live diagnostics and navigation.
+both run `oskel-lsp` for completion, live diagnostics and navigation, both
+format with the engine's own `oskel fmt` rather than with a formatter of their
+own, and both run the focused program in the editor and show what it prints.
 
 ## Releases
 
@@ -974,6 +981,7 @@ and both run `oskel-lsp` for completion, live diagnostics and navigation.
 | Windows | `oskel-windows-x64.zip`, `oskel-windows-x64-setup.exe` |
 | macOS | `oskel-macos-arm64.tar.gz`, `.pkg`, `.dmg` |
 | Editor | `oskel-vscode.vsix` |
+| Editor (NetBeans) | `org-netbeans-modules-oskel.nbm` |
 
 The Windows setup defaults to a machine-wide install under Program Files and
 offers a per-user install that needs no elevation. It can add Oskel to the

@@ -20,6 +20,9 @@
 #                                 that install into `/usr/local`.
 #   5. oskel-vscode-extension    - the packaged VS Code extension (`.vsix`),
 #                                 platform-independent, built once.
+#   6. oskel-netbeans-module     - the packaged NetBeans module (`.nbm`), the
+#                                 same mark as the `.vsix`: both editors ship
+#                                 from one release.
 #
 # This is separate from `cmake-multi-platform.yml`, which builds and tests on
 # three toolchains and is the gate for a pull request: this one's job is to
@@ -276,6 +279,42 @@ jobs:
         with:
           name: oskel-vscode-extension
           path: editors/vscode/oskel-vscode.vsix
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Set up JDK for the NetBeans module
+        # The module targets Java 17 and is compiled here with the same JDK the
+        # `netbeans` CI job uses, so a source that compiles there packages here.
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install NetBeans
+        # `ant nbm` needs the platform's harness, which is what this action
+        # unpacks and exports as NETBEANS_HOME.
+        if: matrix.os == 'ubuntu-latest'
+        uses: ./.github/actions/install-netbeans
+
+      - name: Install ant
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update && sudo apt-get install -y ant
+
+      - name: Package the NetBeans module
+        # `nbm` is the plugin-manager format: Tools -> Plugins -> Downloaded ->
+        # Add Plugins in the IDE. The file is unsigned, which NetBeans reports
+        # as a warning and not an error, so a release needs no signing key.
+        if: matrix.os == 'ubuntu-latest'
+        working-directory: editors/netbeans
+        run: ant nbm
+
+      - name: Upload the NetBeans module
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: oskel-netbeans-module
+          path: editors/netbeans/build/org-netbeans-modules-oskel.nbm
           if-no-files-found: error
           retention-days: 30
 

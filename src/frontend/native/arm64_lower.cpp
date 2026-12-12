@@ -4,6 +4,7 @@
 #include <cstring>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -16,7 +17,13 @@ namespace {
 
 constexpr int kRegFileBase = 19;  // x19 holds the register-file base
 constexpr int kGlobalsBase = 22;  // x22 holds the globals-table base
-constexpr int kMaxFileRegisters = 2047;  // 16 * (n - 1) + 8 fits a scaled uoff
+constexpr int kMaxFileRegisters = 2047;  // kSlotSize * (n - 1) + kSlotPayload fits a scaled uoff
+
+// The boxed value layout (see `native/value.h`): a slot is a tag word then a
+// payload word, and every stride and payload offset below names these instead
+// of repeating the number.
+constexpr std::int64_t kSlotSize = static_cast<std::int64_t>(kAotValueSize);
+constexpr std::int64_t kSlotPayload = static_cast<std::int64_t>(kAotValuePayloadOffset);
 
 constexpr std::uint64_t kTagNil = static_cast<std::uint64_t>(AotTag::Nil);
 constexpr std::uint64_t kTagBool = static_cast<std::uint64_t>(AotTag::Bool);
@@ -69,7 +76,10 @@ struct Runtime {
   Encoder::Label write;
   Encoder::Label exit;
   Encoder::Label fail;
+  Encoder::Label arityFail;
   Encoder::Label call;
+  Encoder::Label closure;  // AotClosure* oskel_closure(void* code, long arity, long upvalueCount)
+  Encoder::Label cellNew;  // AotValue* oskel_cell_new(AotValue v)
   Encoder::Label add;
   Encoder::Label sub;
   Encoder::Label mul;
@@ -85,6 +95,7 @@ struct Runtime {
   Encoder::Label notOp;
   Encoder::Label bnot;
   Encoder::Label printBody;
+  Encoder::Label formatDouble;
   Message notCallable;
   Message badArith;
   Message divZero;
@@ -100,28 +111,27 @@ struct Plan {
 };
 
 // The stack frame a proto runs in: the register file at x19, the locals at x20
-// and, for the root chunk only, a closure area after the locals. A closure is
-// the 32-byte `AotClosure` header with no captured cells, so every `CLOSURE` in
-// the root owns a fixed slot and the area is reserved once.
+// and, for a function, the `AotClosure*` it was entered with (the `self` slot)
+// after the locals. A local a direct child captures holds a cell pointer
+// instead of an inline `AotValue`, shared with every closure that captured it.
 struct Frame {
   bool isRoot = true;
   int registers = 0;
   int localCount = 0;
   std::uint32_t fileBytes = 0;
   std::uint32_t localsBytes = 0;
-  std::uint32_t closureBytes = 0;
+  std::uint32_t selfOffset = 0;
   std::uint32_t frameBytes = 0;
-  std::uint32_t closureAreaOffset = 0;
+  std::unordered_set<int> capturedSlots;
   const std::vector<Encoder::Label>* childLabels = nullptr;
   const std::vector<const Bytecode*>* children = nullptr;
-  const std::unordered_map<std::size_t, int>* closureSlots = nullptr;
+  const std::vector<Encoder::Label>* displayLabels = nullptr;
   const Message* arity = nullptr;
 };
 
 Frame frameFor(const Bytecode& proto, bool isRoot, const std::vector<Encoder::Label>* childLabels,
                const std::vector<const Bytecode*>* children,
-               const std::unordered_map<std::size_t, int>* closureSlots, std::size_t closureCount,
-               const Message* arity) {
+               const std::vector<Encoder::Label>* displayLabels, const Message* arity) {
   Frame frame;
   frame.isRoot = isRoot;
   frame.registers = proto.frameRegisters();
@@ -139,14 +149,24 @@ Frame frameFor(const Bytecode& proto, bool isRoot, const std::vector<Encoder::La
   if (frame.localCount > kMaxFileRegisters + 1) {
     throw LoweringError("arm64: too many locals for the frame");
   }
-  frame.fileBytes = static_cast<std::uint32_t>(16 * frame.registers);
-  frame.localsBytes = static_cast<std::uint32_t>(16 * frame.localCount);
-  frame.closureBytes = static_cast<std::uint32_t>(32 * closureCount);
-  frame.frameBytes = frame.fileBytes + frame.localsBytes + frame.closureBytes;
-  frame.closureAreaOffset = frame.fileBytes + frame.localsBytes;
+  if (children != nullptr) {
+    for (const Bytecode* child : *children) {
+      for (const UpvalDesc& up : child->upvalues) {
+        if (up.boxed) {
+          throw LoweringError("arm64: boxed upvalues are not lowered yet");
+        }
+        if (up.inParentLocal) frame.capturedSlots.insert(up.index);
+      }
+    }
+  }
+  frame.fileBytes = static_cast<std::uint32_t>(kSlotSize * frame.registers);
+  frame.localsBytes = static_cast<std::uint32_t>(kSlotSize * frame.localCount);
+  frame.selfOffset = frame.fileBytes + frame.localsBytes;
+  frame.frameBytes = frame.fileBytes + frame.localsBytes +
+                       (isRoot ? 0u : static_cast<std::uint32_t>(kSlotSize));
   frame.childLabels = childLabels;
   frame.children = children;
-  frame.closureSlots = closureSlots;
+  frame.displayLabels = displayLabels;
   frame.arity = arity;
   return frame;
 }
@@ -195,8 +215,8 @@ void emitBlobs(Encoder& e, const std::vector<Blob>& blobs) {
 }
 
 void emitStore(Encoder& e, int reg, int tagReg, int payloadReg) {
-  e.strUoff(tagReg, kRegFileBase, static_cast<std::uint32_t>(16 * reg));
-  e.strUoff(payloadReg, kRegFileBase, static_cast<std::uint32_t>(16 * reg + 8));
+  e.strUoff(tagReg, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * reg));
+  e.strUoff(payloadReg, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * reg + kSlotPayload));
 }
 
 // `adr x0, message; mov x1, len; b fail` -- a tail call, so the helper never
@@ -207,20 +227,82 @@ void emitFailCall(Encoder& e, Encoder::Label fail, const Message& message) {
   e.b(fail);
 }
 
+// The arity guard keeps the caller's count in x1; move it out of the way before
+// the message pointer and length take x0/x1, then tail-call the helper that
+// appends `, got N`.
+void emitArityFailCall(Encoder& e, Encoder::Label arityFail, const Message& message) {
+  e.movReg(2, 1);
+  e.adr(0, message.label);
+  e.movImm64(1, message.text.size());
+  e.b(arityFail);
+}
+
 void addOp(Encoder& e) { e.addReg(1, 1, 3); }
 void subOp(Encoder& e) { e.subReg(1, 1, 3); }
 void mulOp(Encoder& e) { e.mul(1, 1, 3); }
 
-void emitIntBinary(Encoder& e, Encoder::Label label, const Runtime& rt, const Message& message,
-                   void (*op)(Encoder&)) {
+// Converts a validated numeric value in (tagReg, payloadReg) to d<fp>. An Int
+// widens with `scvtf`; a Float/Double already carries the binary64 payload.
+void emitNumberToDouble(Encoder& e, int fp, int tagReg, int payloadReg) {
+  Encoder::Label asInt = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.cmpImm(tagReg, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Eq, asInt);
+  e.fmovToFp(fp, payloadReg);
+  e.b(done);
+  e.bind(asInt);
+  e.scvtf(fp, payloadReg);
+  e.bind(done);
+}
+
+// Branches to `bad` unless `tagReg` holds Int, Float or Double.
+void emitRequireNumber(Encoder& e, int tagReg, Encoder::Label bad) {
+  Encoder::Label ok = e.newLabel();
+  e.cmpImm(tagReg, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Eq, ok);
+  e.cmpImm(tagReg, static_cast<std::uint32_t>(kTagFloat));
+  e.bCond(Encoder::Eq, ok);
+  e.cmpImm(tagReg, static_cast<std::uint32_t>(kTagDouble));
+  e.bCond(Encoder::Eq, ok);
+  e.b(bad);
+  e.bind(ok);
+}
+
+// ADD/SUB/MUL: the int/int fast path keeps the wrapping integer arithmetic;
+// any Float/Double operand promotes to binary64, and a result that stays in
+// binary32 is rounded back (`fcvtToSingle`/`fcvtToDouble`), matching the VM's
+// `makeNumeric`.
+void emitNumericBinary(Encoder& e, Encoder::Label label, const Runtime& rt, const Message& message,
+                       void (*intOp)(Encoder&), void (*fpOp)(Encoder&)) {
   Encoder::Label bad = e.newLabel();
+  Encoder::Label numeric = e.newLabel();
+  Encoder::Label doubleResult = e.newLabel();
   e.bind(label);
   e.cmpImm(0, static_cast<std::uint32_t>(kTagInt));
-  e.bCond(Encoder::Ne, bad);
+  e.bCond(Encoder::Ne, numeric);
   e.cmpImm(2, static_cast<std::uint32_t>(kTagInt));
-  e.bCond(Encoder::Ne, bad);
-  op(e);
+  e.bCond(Encoder::Ne, numeric);
+  intOp(e);
   e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.ret();
+  e.bind(numeric);
+  emitRequireNumber(e, 0, bad);
+  emitRequireNumber(e, 2, bad);
+  emitNumberToDouble(e, 0, 0, 1);
+  emitNumberToDouble(e, 1, 2, 3);
+  fpOp(e);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagDouble));
+  e.bCond(Encoder::Eq, doubleResult);
+  e.cmpImm(2, static_cast<std::uint32_t>(kTagDouble));
+  e.bCond(Encoder::Eq, doubleResult);
+  e.fcvtToSingle(0, 0);
+  e.fcvtToDouble(0, 0);
+  e.fmovFromFp(1, 0);
+  e.movz(0, static_cast<std::uint16_t>(kTagFloat));
+  e.ret();
+  e.bind(doubleResult);
+  e.fmovFromFp(1, 0);
+  e.movz(0, static_cast<std::uint16_t>(kTagDouble));
   e.ret();
   e.bind(bad);
   emitFailCall(e, rt.fail, message);
@@ -228,34 +310,38 @@ void emitIntBinary(Encoder& e, Encoder::Label label, const Runtime& rt, const Me
 
 void emitDiv(Encoder& e, const Runtime& rt) {
   Encoder::Label bad = e.newLabel();
+  Encoder::Label numeric = e.newLabel();
   Encoder::Label zero = e.newLabel();
+  Encoder::Label doubleResult = e.newLabel();
   e.bind(rt.div);
   e.cmpImm(0, static_cast<std::uint32_t>(kTagInt));
-  e.bCond(Encoder::Ne, bad);
+  e.bCond(Encoder::Ne, numeric);
   e.cmpImm(2, static_cast<std::uint32_t>(kTagInt));
-  e.bCond(Encoder::Ne, bad);
+  e.bCond(Encoder::Ne, numeric);
   e.cbz(3, zero);
   e.sdiv(1, 1, 3);
   e.movz(0, static_cast<std::uint16_t>(kTagInt));
   e.ret();
-  e.bind(bad);
-  emitFailCall(e, rt.fail, rt.badArith);
-  e.bind(zero);
-  emitFailCall(e, rt.fail, rt.divZero);
-}
-
-void emitMod(Encoder& e, const Runtime& rt) {
-  Encoder::Label bad = e.newLabel();
-  Encoder::Label zero = e.newLabel();
-  e.bind(rt.mod);
-  e.cmpImm(0, static_cast<std::uint32_t>(kTagInt));
-  e.bCond(Encoder::Ne, bad);
-  e.cmpImm(2, static_cast<std::uint32_t>(kTagInt));
-  e.bCond(Encoder::Ne, bad);
-  e.cbz(3, zero);
-  e.sdiv(4, 1, 3);
-  e.msub(1, 4, 3, 1);
-  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.bind(numeric);
+  emitRequireNumber(e, 0, bad);
+  emitRequireNumber(e, 2, bad);
+  emitNumberToDouble(e, 0, 0, 1);
+  emitNumberToDouble(e, 1, 2, 3);
+  e.fcmpZero(1);
+  e.bCond(Encoder::Eq, zero);
+  e.fdiv(0, 0, 1);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagDouble));
+  e.bCond(Encoder::Eq, doubleResult);
+  e.cmpImm(2, static_cast<std::uint32_t>(kTagDouble));
+  e.bCond(Encoder::Eq, doubleResult);
+  e.fcvtToSingle(0, 0);
+  e.fcvtToDouble(0, 0);
+  e.fmovFromFp(1, 0);
+  e.movz(0, static_cast<std::uint16_t>(kTagFloat));
+  e.ret();
+  e.bind(doubleResult);
+  e.fmovFromFp(1, 0);
+  e.movz(0, static_cast<std::uint16_t>(kTagDouble));
   e.ret();
   e.bind(bad);
   emitFailCall(e, rt.fail, rt.badArith);
@@ -263,16 +349,102 @@ void emitMod(Encoder& e, const Runtime& rt) {
   emitFailCall(e, rt.fail, rt.divZero);
 }
 
+// `%` on a float/double calls libSystem's `fmod`, which is `std::fmod` (the
+// truncated remainder, sign of the dividend). The rank has to survive the call,
+// so it is parked in x19 and the helper keeps a frame.
+std::size_t emitMod(Encoder& e, const Runtime& rt) {
+  Encoder::Label bad = e.newLabel();
+  Encoder::Label numeric = e.newLabel();
+  Encoder::Label zero = e.newLabel();
+  Encoder::Label doubleResult = e.newLabel();
+  Encoder::Label callFmod = e.newLabel();
+  Encoder::Label setDouble = e.newLabel();
+  e.bind(rt.mod);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, numeric);
+  e.cmpImm(2, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Ne, numeric);
+  e.cbz(3, zero);
+  e.sdiv(4, 1, 3);
+  e.msub(1, 4, 3, 1);
+  e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  e.bind(numeric);
+  emitRequireNumber(e, 0, bad);
+  emitRequireNumber(e, 2, bad);
+  emitNumberToDouble(e, 0, 0, 1);
+  emitNumberToDouble(e, 1, 2, 3);
+  e.fcmpZero(1);
+  e.bCond(Encoder::Eq, zero);
+  e.movz(19, 0);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagDouble));
+  e.bCond(Encoder::Eq, setDouble);
+  e.cmpImm(2, static_cast<std::uint32_t>(kTagDouble));
+  e.bCond(Encoder::Ne, callFmod);
+  e.bind(setDouble);
+  e.movz(19, 1);
+  e.bind(callFmod);
+  const std::size_t fmodCall = e.blExternal();
+  e.cbnz(19, doubleResult);
+  e.fcvtToSingle(0, 0);
+  e.fcvtToDouble(0, 0);
+  e.fmovFromFp(1, 0);
+  e.movz(0, static_cast<std::uint16_t>(kTagFloat));
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  e.bind(doubleResult);
+  e.fmovFromFp(1, 0);
+  e.movz(0, static_cast<std::uint16_t>(kTagDouble));
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  e.bind(bad);
+  emitFailCall(e, rt.fail, rt.badArith);
+  e.bind(zero);
+  emitFailCall(e, rt.fail, rt.divZero);
+  return fmodCall;
+}
+
+// The VM lowers `<=` to `!lessThan(b, a)` and `>=` to `!lessThan(a, b)`, so an
+// unordered pair answers true for those two (the same quirk the x86-64 backend
+// reproduces with `setae`). `MI` is the ordered less-than and `PL` its negation.
 void emitCompare(Encoder& e, Encoder::Label label, const Runtime& rt, const Message& message,
                  Encoder::Cond cond) {
   Encoder::Label bad = e.newLabel();
+  Encoder::Label numeric = e.newLabel();
   e.bind(label);
   e.cmpImm(0, static_cast<std::uint32_t>(kTagInt));
-  e.bCond(Encoder::Ne, bad);
+  e.bCond(Encoder::Ne, numeric);
   e.cmpImm(2, static_cast<std::uint32_t>(kTagInt));
-  e.bCond(Encoder::Ne, bad);
+  e.bCond(Encoder::Ne, numeric);
   e.cmpReg(1, 3);
   e.cset(1, cond);
+  e.movz(0, static_cast<std::uint16_t>(kTagBool));
+  e.ret();
+  e.bind(numeric);
+  emitRequireNumber(e, 0, bad);
+  emitRequireNumber(e, 2, bad);
+  emitNumberToDouble(e, 0, 0, 1);
+  emitNumberToDouble(e, 1, 2, 3);
+  if (cond == Encoder::Lt) {
+    e.fcmp(0, 1);
+    e.cset(1, Encoder::Mi);
+  } else if (cond == Encoder::Gt) {
+    e.fcmp(1, 0);
+    e.cset(1, Encoder::Mi);
+  } else if (cond == Encoder::Le) {
+    e.fcmp(1, 0);
+    e.cset(1, Encoder::Pl);
+  } else {
+    e.fcmp(0, 1);
+    e.cset(1, Encoder::Pl);
+  }
   e.movz(0, static_cast<std::uint16_t>(kTagBool));
   e.ret();
   e.bind(bad);
@@ -294,6 +466,8 @@ void emitEquality(Encoder& e, Encoder::Label label, const Runtime& rt, Encoder::
   Encoder::Label byteLoop = e.newLabel();
   Encoder::Label strEqual = e.newLabel();
   Encoder::Label notEqual = e.newLabel();
+  Encoder::Label numericCase = e.newLabel();
+  Encoder::Label leftNumber = e.newLabel();
   Encoder::Label unsupported = e.newLabel();
   e.bind(label);
   e.cmpReg(0, 2);
@@ -308,6 +482,10 @@ void emitEquality(Encoder& e, Encoder::Label label, const Runtime& rt, Encoder::
   e.bCond(Encoder::Eq, nilCase);
   e.cmpImm(0, static_cast<std::uint32_t>(kTagStr));
   e.bCond(Encoder::Eq, strCase);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagFloat));
+  e.bCond(Encoder::Eq, numericCase);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagDouble));
+  e.bCond(Encoder::Eq, numericCase);
   e.b(unsupported);
 
   e.bind(valueCase);
@@ -350,11 +528,16 @@ void emitEquality(Encoder& e, Encoder::Label label, const Runtime& rt, Encoder::
   e.movz(0, static_cast<std::uint16_t>(kTagBool));
   e.ret();
 
-  // Different tags: two scalars are never equal (`==` false, `!=` true); a
-  // float, a double or a container is not comparable yet.
+  // Different tags: a number compares numerically with another number, while a
+  // Float/Double against a non-number is simply unequal (the VM's `equals`
+  // answers false for two different types). Containers stay unsupported.
   e.bind(different);
   e.cmpImm(0, static_cast<std::uint32_t>(kTagInt));
-  e.bCond(Encoder::Eq, scalarPair);
+  e.bCond(Encoder::Eq, leftNumber);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagFloat));
+  e.bCond(Encoder::Eq, leftNumber);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagDouble));
+  e.bCond(Encoder::Eq, leftNumber);
   e.cmpImm(0, static_cast<std::uint32_t>(kTagBool));
   e.bCond(Encoder::Eq, scalarPair);
   e.cmpImm(0, static_cast<std::uint32_t>(kTagFunc));
@@ -364,6 +547,14 @@ void emitEquality(Encoder& e, Encoder::Label label, const Runtime& rt, Encoder::
   e.cmpImm(0, static_cast<std::uint32_t>(kTagStr));
   e.bCond(Encoder::Eq, scalarPair);
   e.b(unsupported);
+  e.bind(leftNumber);
+  e.cmpImm(2, static_cast<std::uint32_t>(kTagInt));
+  e.bCond(Encoder::Eq, numericCase);
+  e.cmpImm(2, static_cast<std::uint32_t>(kTagFloat));
+  e.bCond(Encoder::Eq, numericCase);
+  e.cmpImm(2, static_cast<std::uint32_t>(kTagDouble));
+  e.bCond(Encoder::Eq, numericCase);
+  e.b(scalarPair);
   e.bind(scalarPair);
   e.cmpImm(2, static_cast<std::uint32_t>(kTagInt));
   e.bCond(Encoder::Eq, notEqual);
@@ -375,7 +566,21 @@ void emitEquality(Encoder& e, Encoder::Label label, const Runtime& rt, Encoder::
   e.bCond(Encoder::Eq, notEqual);
   e.cmpImm(2, static_cast<std::uint32_t>(kTagStr));
   e.bCond(Encoder::Eq, notEqual);
+  e.cmpImm(2, static_cast<std::uint32_t>(kTagFloat));
+  e.bCond(Encoder::Eq, notEqual);
+  e.cmpImm(2, static_cast<std::uint32_t>(kTagDouble));
+  e.bCond(Encoder::Eq, notEqual);
   e.b(unsupported);
+
+  e.bind(numericCase);
+  emitRequireNumber(e, 0, unsupported);
+  emitRequireNumber(e, 2, unsupported);
+  emitNumberToDouble(e, 0, 0, 1);
+  emitNumberToDouble(e, 1, 2, 3);
+  e.fcmp(0, 1);
+  e.cset(1, cond);
+  e.movz(0, static_cast<std::uint16_t>(kTagBool));
+  e.ret();
 
   e.bind(unsupported);
   emitFailCall(e, rt.fail, rt.badArith);
@@ -383,11 +588,24 @@ void emitEquality(Encoder& e, Encoder::Label label, const Runtime& rt, Encoder::
 
 void emitNeg(Encoder& e, const Runtime& rt) {
   Encoder::Label bad = e.newLabel();
+  Encoder::Label numeric = e.newLabel();
+  Encoder::Label fp = e.newLabel();
   e.bind(rt.neg);
   e.cmpImm(0, static_cast<std::uint32_t>(kTagInt));
-  e.bCond(Encoder::Ne, bad);
+  e.bCond(Encoder::Ne, numeric);
   e.neg(1, 1);
   e.movz(0, static_cast<std::uint16_t>(kTagInt));
+  e.ret();
+  e.bind(numeric);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagFloat));
+  e.bCond(Encoder::Eq, fp);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagDouble));
+  e.bCond(Encoder::Eq, fp);
+  e.b(bad);
+  e.bind(fp);
+  e.fmovToFp(0, 1);
+  e.fneg(0, 0);
+  e.fmovFromFp(1, 0);
   e.ret();
   e.bind(bad);
   emitFailCall(e, rt.fail, rt.badArith);
@@ -454,7 +672,8 @@ void emitCall(Encoder& e, const Runtime& rt) {
 // and `nil`. Arguments are separated by a space and the line ends with `\n`,
 // exactly like the VM's builtin.
 void emitPrint(Encoder& e, const Runtime& rt, const Message& space, const Message& newline,
-               const Message& trueText, const Message& falseText, const Message& nilText) {
+               const Message& trueText, const Message& falseText, const Message& nilText,
+               const Message& fnText) {
   Encoder::Label loop = e.newLabel();
   Encoder::Label done = e.newLabel();
   Encoder::Label noSpace = e.newLabel();
@@ -462,6 +681,9 @@ void emitPrint(Encoder& e, const Runtime& rt, const Message& space, const Messag
   Encoder::Label printInt = e.newLabel();
   Encoder::Label printBool = e.newLabel();
   Encoder::Label printNil = e.newLabel();
+  Encoder::Label printFunc = e.newLabel();
+  Encoder::Label printFuncPlain = e.newLabel();
+  Encoder::Label printNumber = e.newLabel();
   Encoder::Label printFalse = e.newLabel();
   Encoder::Label printLiteral = e.newLabel();
   Encoder::Label printBad = e.newLabel();
@@ -502,6 +724,12 @@ void emitPrint(Encoder& e, const Runtime& rt, const Message& space, const Messag
   e.bCond(Encoder::Eq, printBool);
   e.cmpImm(0, static_cast<std::uint32_t>(kTagNil));
   e.bCond(Encoder::Eq, printNil);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagFunc));
+  e.bCond(Encoder::Eq, printFunc);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagFloat));
+  e.bCond(Encoder::Eq, printNumber);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagDouble));
+  e.bCond(Encoder::Eq, printNumber);
   e.b(printBad);
   e.bind(next);
   e.addImm(21, 21, 1);
@@ -580,8 +808,526 @@ void emitPrint(Encoder& e, const Runtime& rt, const Message& space, const Messag
   e.bl(rt.write);
   e.b(next);
 
+  // A function renders the `AotString` display the closure carries (`<fn name>`);
+  // a closure built without one (the seeded `print`) falls back to `<fn>`.
+  e.bind(printFunc);
+  e.ldrUoff(9, 1, 24);
+  e.cbz(9, printFuncPlain);
+  e.ldrUoff(2, 9, 0);
+  e.addImm(1, 9, 8);
+  e.movz(0, 1);
+  e.bl(rt.write);
+  e.b(next);
+
+  e.bind(printFuncPlain);
+  e.adr(1, fnText.label);
+  e.movImm64(2, fnText.text.size());
+  e.movz(0, 1);
+  e.bl(rt.write);
+  e.b(next);
+
+  // A Float/Double renders through the shortest round-trip formatter into the
+  // frame's 64-byte scratch buffer.
+  e.bind(printNumber);
+  e.addImm(2, 31, 0);
+  e.bl(rt.formatDouble);
+  e.movReg(2, 0);
+  e.addImm(1, 31, 0);
+  e.movz(0, 1);
+  e.bl(rt.write);
+  e.b(next);
+
   e.bind(printBad);
   emitFailCall(e, rt.fail, rt.printBad);
+}
+
+struct FormatCalls {
+  std::size_t snprintfCall = 0;
+  std::size_t strtodCall = 0;
+  std::size_t strtofCall = 0;
+};
+
+// long oskel_format_double(long tag, long payload, char* out)
+//
+// Writes the shortest round-trip text for a Float/Double and returns its length.
+// The significant digits come from libSystem's correctly rounded `%.*g`, tried
+// at increasing precision until the text parses back to the same bits (`strtof`
+// for a Float, `strtod` for a Double); the fixed and scientific forms are then
+// rebuilt here so the presentation follows `std::to_chars` (the shorter of the
+// two, fixed on a tie) instead of `%g`'s rule.
+FormatCalls emitFormatDouble(Encoder& e, Encoder::Label label, const Message& fmt) {
+  FormatCalls calls;
+  Encoder::Label special = e.newLabel();
+  Encoder::Label finite = e.newLabel();
+  Encoder::Label zero = e.newLabel();
+  Encoder::Label zeroBody = e.newLabel();
+  Encoder::Label infBody = e.newLabel();
+  Encoder::Label nanPath = e.newLabel();
+  Encoder::Label limitSet = e.newLabel();
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label parseDouble = e.newLabel();
+  Encoder::Label nextP = e.newLabel();
+  Encoder::Label found = e.newLabel();
+  Encoder::Label parseLoop = e.newLabel();
+  Encoder::Label parseDone = e.newLabel();
+  Encoder::Label expStart = e.newLabel();
+  Encoder::Label expPlus = e.newLabel();
+  Encoder::Label expLoop = e.newLabel();
+  Encoder::Label dot = e.newLabel();
+  Encoder::Label noFrac = e.newLabel();
+  Encoder::Label stripLead = e.newLabel();
+  Encoder::Label leadDone = e.newLabel();
+  Encoder::Label shiftLoop = e.newLabel();
+  Encoder::Label shiftDone = e.newLabel();
+  Encoder::Label stripTrail = e.newLabel();
+  Encoder::Label trailDone = e.newLabel();
+  Encoder::Label fixedKGe = e.newLabel();
+  Encoder::Label fixedKPos = e.newLabel();
+  Encoder::Label fixedKNeg = e.newLabel();
+  Encoder::Label fixDigitsLoop = e.newLabel();
+  Encoder::Label fixDigitsDone = e.newLabel();
+  Encoder::Label fixZeroLoop = e.newLabel();
+  Encoder::Label fixIntLoop = e.newLabel();
+  Encoder::Label fixDot = e.newLabel();
+  Encoder::Label fixFracLoop = e.newLabel();
+  Encoder::Label fixNegZeros = e.newLabel();
+  Encoder::Label fixNegDigits = e.newLabel();
+  Encoder::Label fixNegLoop = e.newLabel();
+  Encoder::Label fixedEnd = e.newLabel();
+  Encoder::Label sciEnd = e.newLabel();
+  Encoder::Label sciFrac = e.newLabel();
+  Encoder::Label sciExp = e.newLabel();
+  Encoder::Label sciPos = e.newLabel();
+  Encoder::Label sciAbs = e.newLabel();
+  Encoder::Label sciWidth = e.newLabel();
+  Encoder::Label sciPow = e.newLabel();
+  Encoder::Label sciPowDone = e.newLabel();
+  Encoder::Label sciEmit = e.newLabel();
+  Encoder::Label useSci = e.newLabel();
+  Encoder::Label copy = e.newLabel();
+  Encoder::Label copyBody = e.newLabel();
+  Encoder::Label copyLoop = e.newLabel();
+  Encoder::Label finish = e.newLabel();
+
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.stpPre(23, 24, 31, -2);
+  e.stpPre(25, 26, 31, -2);
+  e.stpPre(27, 28, 31, -2);
+  e.subImm(31, 31, 928);
+  e.movReg(19, 2);  // out
+  e.movReg(20, 1);  // bits
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagFloat));
+  e.cset(21, Encoder::Eq);  // isFloat
+  e.lsrImm(28, 20, 63);     // sign
+  e.addImm(22, 31, 0);      // snprintf buffer (sp)
+  e.addImm(23, 31, 64);     // digits
+  e.addImm(24, 31, 128);    // fixed text
+  e.addImm(25, 31, 528);    // scientific text
+
+  // Exponent and fraction of the binary64 payload.
+  e.lsrImm(9, 20, 52);
+  e.movz(10, 0x7FF);
+  e.andReg(9, 9, 10);
+  e.lslImm(10, 20, 12);
+  e.lsrImm(10, 10, 12);
+  e.cmpImm(9, 0x7FF);
+  e.bCond(Encoder::Eq, special);
+  e.cbnz(9, finite);
+  e.cbnz(10, finite);
+  e.b(zero);
+
+  e.bind(finite);
+  // The binary32 bits a Float payload widens from, for the strtof round trip.
+  e.fmovToFp(0, 20);
+  e.fcvtToSingle(0, 0);
+  e.fmovFromFp32(27, 0);
+
+  e.movz(26, 1);  // precision
+  e.bind(loop);
+  e.movReg(0, 22);
+  e.movz(1, 64);
+  e.adr(2, fmt.label);
+  e.movReg(3, 26);
+  e.fmovToFp(0, 20);
+  calls.snprintfCall = e.blExternal();
+  e.movReg(0, 22);
+  e.movz(1, 0);
+  e.cbz(21, parseDouble);
+  calls.strtofCall = e.blExternal();
+  e.fmovFromFp32(9, 0);
+  e.cmpReg(9, 27);
+  e.bCond(Encoder::Eq, found);
+  e.b(nextP);
+  e.bind(parseDouble);
+  calls.strtodCall = e.blExternal();
+  e.fmovFromFp(9, 0);
+  e.cmpReg(9, 20);
+  e.bCond(Encoder::Eq, found);
+  e.bind(nextP);
+  e.addImm(26, 26, 1);
+  e.movz(12, 9);
+  e.cbnz(21, limitSet);
+  e.movz(12, 17);
+  e.bind(limitSet);
+  e.cmpReg(26, 12);
+  e.bCond(Encoder::Le, loop);
+  e.b(found);
+
+  // Parse the `%g` text into raw digits, their count and the decimal exponent
+  // k (value = 0.d0d1... * 10^k). The sign is taken from the bits, not the text.
+  e.bind(found);
+  e.movz(8, 0);   // cursor
+  e.movz(10, 0);  // digit count
+  e.movz(11, 0);  // fraction digits
+  e.movz(12, 0);  // exponent
+  e.movz(13, 1);  // exponent sign
+  e.movz(14, 0);  // seen dot
+  e.addReg(16, 22, 8);
+  e.ldrb(9, 16, 0);
+  e.cmpImm(9, '-');
+  e.bCond(Encoder::Ne, parseLoop);
+  e.movz(8, 1);
+  e.bind(parseLoop);
+  e.addReg(16, 22, 8);
+  e.ldrb(9, 16, 0);
+  e.cbz(9, parseDone);
+  e.cmpImm(9, 'e');
+  e.bCond(Encoder::Eq, expStart);
+  e.cmpImm(9, 'E');
+  e.bCond(Encoder::Eq, expStart);
+  e.cmpImm(9, '.');
+  e.bCond(Encoder::Eq, dot);
+  e.subImm(9, 9, '0');
+  e.addReg(16, 23, 10);
+  e.strb(9, 16, 0);
+  e.addImm(10, 10, 1);
+  e.cbz(14, noFrac);
+  e.addImm(11, 11, 1);
+  e.bind(noFrac);
+  e.addImm(8, 8, 1);
+  e.b(parseLoop);
+  e.bind(dot);
+  e.movz(14, 1);
+  e.addImm(8, 8, 1);
+  e.b(parseLoop);
+  e.bind(expStart);
+  e.addImm(8, 8, 1);
+  e.addReg(16, 22, 8);
+  e.ldrb(9, 16, 0);
+  e.cmpImm(9, '-');
+  e.bCond(Encoder::Ne, expPlus);
+  e.movn(13, 0);
+  e.addImm(8, 8, 1);
+  e.b(expLoop);
+  e.bind(expPlus);
+  e.cmpImm(9, '+');
+  e.bCond(Encoder::Ne, expLoop);
+  e.addImm(8, 8, 1);
+  e.bind(expLoop);
+  e.addReg(16, 22, 8);
+  e.ldrb(9, 16, 0);
+  e.cbz(9, parseDone);
+  e.subImm(9, 9, '0');
+  e.movz(16, 10);
+  e.mul(12, 12, 16);
+  e.addReg(12, 12, 9);
+  e.addImm(8, 8, 1);
+  e.b(expLoop);
+
+  e.bind(parseDone);
+  // Strip leading zeros, then move the significant digits to digits[0..].
+  e.movz(8, 0);
+  e.bind(stripLead);
+  e.subImm(16, 10, 1);
+  e.cmpReg(8, 16);
+  e.bCond(Encoder::Ge, leadDone);
+  e.addReg(16, 23, 8);
+  e.ldrb(9, 16, 0);
+  e.cbnz(9, leadDone);
+  e.addImm(8, 8, 1);
+  e.b(stripLead);
+  e.bind(leadDone);
+  e.movz(16, 0);
+  e.bind(shiftLoop);
+  e.cmpReg(16, 10);
+  e.bCond(Encoder::Ge, shiftDone);
+  e.addReg(17, 8, 16);
+  e.addReg(17, 23, 17);
+  e.ldrb(9, 17, 0);
+  e.addReg(17, 23, 16);
+  e.strb(9, 17, 0);
+  e.addImm(16, 16, 1);
+  e.b(shiftLoop);
+  e.bind(shiftDone);
+  e.subReg(10, 10, 8);
+  e.bind(stripTrail);
+  e.cmpImm(10, 1);
+  e.bCond(Encoder::Le, trailDone);
+  e.subImm(16, 10, 1);
+  e.addReg(16, 23, 16);
+  e.ldrb(9, 16, 0);
+  e.cbnz(9, trailDone);
+  e.subImm(10, 10, 1);
+  e.b(stripTrail);
+  e.bind(trailDone);
+  e.mul(12, 12, 13);
+  e.addReg(9, 10, 12);
+  e.subReg(9, 9, 11);  // k
+
+  // Fixed form into text.
+  e.movz(12, 0);
+  e.cmpReg(9, 10);
+  e.bCond(Encoder::Ge, fixedKGe);
+  e.cmpImm(9, 0);
+  e.bCond(Encoder::Le, fixedKNeg);
+  e.b(fixedKPos);
+
+  e.bind(fixedKGe);
+  e.movz(16, 0);
+  e.bind(fixDigitsLoop);
+  e.cmpReg(16, 10);
+  e.bCond(Encoder::Ge, fixDigitsDone);
+  e.addReg(17, 23, 16);
+  e.ldrb(13, 17, 0);
+  e.addImm(13, 13, '0');
+  e.addReg(17, 24, 12);
+  e.strb(13, 17, 0);
+  e.addImm(12, 12, 1);
+  e.addImm(16, 16, 1);
+  e.b(fixDigitsLoop);
+  e.bind(fixDigitsDone);
+  e.subReg(16, 9, 10);
+  e.bind(fixZeroLoop);
+  e.cbz(16, fixedEnd);
+  e.movz(13, '0');
+  e.addReg(17, 24, 12);
+  e.strb(13, 17, 0);
+  e.addImm(12, 12, 1);
+  e.subImm(16, 16, 1);
+  e.b(fixZeroLoop);
+
+  e.bind(fixedKPos);
+  e.movz(16, 0);
+  e.bind(fixIntLoop);
+  e.cmpReg(16, 9);
+  e.bCond(Encoder::Ge, fixDot);
+  e.addReg(17, 23, 16);
+  e.ldrb(13, 17, 0);
+  e.addImm(13, 13, '0');
+  e.addReg(17, 24, 12);
+  e.strb(13, 17, 0);
+  e.addImm(12, 12, 1);
+  e.addImm(16, 16, 1);
+  e.b(fixIntLoop);
+  e.bind(fixDot);
+  e.movz(13, '.');
+  e.addReg(17, 24, 12);
+  e.strb(13, 17, 0);
+  e.addImm(12, 12, 1);
+  e.bind(fixFracLoop);
+  e.cmpReg(16, 10);
+  e.bCond(Encoder::Ge, fixedEnd);
+  e.addReg(17, 23, 16);
+  e.ldrb(13, 17, 0);
+  e.addImm(13, 13, '0');
+  e.addReg(17, 24, 12);
+  e.strb(13, 17, 0);
+  e.addImm(12, 12, 1);
+  e.addImm(16, 16, 1);
+  e.b(fixFracLoop);
+
+  e.bind(fixedKNeg);
+  e.movz(13, '0');
+  e.addReg(17, 24, 12);
+  e.strb(13, 17, 0);
+  e.addImm(12, 12, 1);
+  e.movz(13, '.');
+  e.addReg(17, 24, 12);
+  e.strb(13, 17, 0);
+  e.addImm(12, 12, 1);
+  e.neg(16, 9);
+  e.bind(fixNegZeros);
+  e.cbz(16, fixNegDigits);
+  e.movz(13, '0');
+  e.addReg(17, 24, 12);
+  e.strb(13, 17, 0);
+  e.addImm(12, 12, 1);
+  e.subImm(16, 16, 1);
+  e.b(fixNegZeros);
+  e.bind(fixNegDigits);
+  e.movz(16, 0);
+  e.bind(fixNegLoop);
+  e.cmpReg(16, 10);
+  e.bCond(Encoder::Ge, fixedEnd);
+  e.addReg(17, 23, 16);
+  e.ldrb(13, 17, 0);
+  e.addImm(13, 13, '0');
+  e.addReg(17, 24, 12);
+  e.strb(13, 17, 0);
+  e.addImm(12, 12, 1);
+  e.addImm(16, 16, 1);
+  e.b(fixNegLoop);
+
+  // Scientific form into text2.
+  e.bind(fixedEnd);
+  e.movz(13, 0);
+  e.ldrb(14, 23, 0);
+  e.addImm(14, 14, '0');
+  e.addReg(17, 25, 13);
+  e.strb(14, 17, 0);
+  e.addImm(13, 13, 1);
+  e.cmpImm(10, 1);
+  e.bCond(Encoder::Le, sciExp);
+  e.movz(14, '.');
+  e.addReg(17, 25, 13);
+  e.strb(14, 17, 0);
+  e.addImm(13, 13, 1);
+  e.movz(16, 1);
+  e.bind(sciFrac);
+  e.cmpReg(16, 10);
+  e.bCond(Encoder::Ge, sciExp);
+  e.addReg(17, 23, 16);
+  e.ldrb(14, 17, 0);
+  e.addImm(14, 14, '0');
+  e.addReg(17, 25, 13);
+  e.strb(14, 17, 0);
+  e.addImm(13, 13, 1);
+  e.addImm(16, 16, 1);
+  e.b(sciFrac);
+  e.bind(sciExp);
+  e.movz(14, 'e');
+  e.addReg(17, 25, 13);
+  e.strb(14, 17, 0);
+  e.addImm(13, 13, 1);
+  e.subImm(9, 9, 1);
+  e.cmpImm(9, 0);
+  e.bCond(Encoder::Ge, sciPos);
+  e.movz(14, '-');
+  e.addReg(17, 25, 13);
+  e.strb(14, 17, 0);
+  e.addImm(13, 13, 1);
+  e.neg(9, 9);
+  e.b(sciAbs);
+  e.bind(sciPos);
+  e.movz(14, '+');
+  e.addReg(17, 25, 13);
+  e.strb(14, 17, 0);
+  e.addImm(13, 13, 1);
+  e.bind(sciAbs);
+  e.movz(15, 2);
+  e.cmpImm(9, 100);
+  e.bCond(Encoder::Lt, sciWidth);
+  e.movz(15, 3);
+  e.bind(sciWidth);
+  e.movz(16, 1);
+  e.movz(17, 10);
+  e.subImm(18, 15, 1);
+  e.bind(sciPow);
+  e.cbz(18, sciPowDone);
+  e.mul(16, 16, 17);
+  e.subImm(18, 18, 1);
+  e.b(sciPow);
+  e.bind(sciPowDone);
+  e.bind(sciEmit);
+  e.cbz(15, sciEnd);
+  e.udiv(0, 9, 16);
+  e.msub(9, 0, 16, 9);
+  e.addImm(0, 0, '0');
+  e.addReg(1, 25, 13);
+  e.strb(0, 1, 0);
+  e.addImm(13, 13, 1);
+  e.udiv(16, 16, 17);
+  e.subImm(15, 15, 1);
+  e.b(sciEmit);
+
+  e.bind(sciEnd);
+  e.cmpReg(12, 13);
+  e.bCond(Encoder::Gt, useSci);
+  e.movReg(1, 24);
+  e.movReg(2, 12);
+  e.b(copy);
+  e.bind(useSci);
+  e.movReg(1, 25);
+  e.movReg(2, 13);
+  e.bind(copy);
+  e.movReg(0, 19);
+  e.movz(3, 0);
+  e.cbz(28, copyBody);
+  e.movz(4, '-');
+  e.strb(4, 0, 0);
+  e.addImm(3, 3, 1);
+  e.bind(copyBody);
+  e.movz(4, 0);
+  e.bind(copyLoop);
+  e.cmpReg(4, 2);
+  e.bCond(Encoder::Ge, finish);
+  e.addReg(5, 1, 4);
+  e.ldrb(6, 5, 0);
+  e.addReg(5, 0, 3);
+  e.strb(6, 5, 0);
+  e.addImm(4, 4, 1);
+  e.addImm(3, 3, 1);
+  e.b(copyLoop);
+
+  e.bind(special);
+  e.cbnz(10, nanPath);
+  e.movReg(0, 19);
+  e.movz(3, 0);
+  e.cbz(28, infBody);
+  e.movz(4, '-');
+  e.strb(4, 0, 0);
+  e.addImm(3, 3, 1);
+  e.bind(infBody);
+  e.addReg(5, 0, 3);
+  e.movz(4, 'i');
+  e.strb(4, 5, 0);
+  e.movz(4, 'n');
+  e.strb(4, 5, 1);
+  e.movz(4, 'f');
+  e.strb(4, 5, 2);
+  e.addImm(3, 3, 3);
+  e.b(finish);
+  e.bind(nanPath);
+  e.movReg(0, 19);
+  e.movz(3, 0);
+  e.addReg(5, 0, 3);
+  e.movz(4, 'n');
+  e.strb(4, 5, 0);
+  e.movz(4, 'a');
+  e.strb(4, 5, 1);
+  e.movz(4, 'n');
+  e.strb(4, 5, 2);
+  e.movz(3, 3);
+  e.b(finish);
+
+  e.bind(zero);
+  e.movReg(0, 19);
+  e.movz(3, 0);
+  e.cbz(28, zeroBody);
+  e.movz(4, '-');
+  e.strb(4, 0, 0);
+  e.addImm(3, 3, 1);
+  e.bind(zeroBody);
+  e.movz(4, '0');
+  e.addReg(5, 0, 3);
+  e.strb(4, 5, 0);
+  e.addImm(3, 3, 1);
+
+  e.bind(finish);
+  e.movReg(0, 3);
+  e.addImm(31, 31, 928);
+  e.ldpPost(27, 28, 31, 2);
+  e.ldpPost(25, 26, 31, 2);
+  e.ldpPost(23, 24, 31, 2);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  return calls;
 }
 
 std::size_t emitWrite(Encoder& e, Encoder::Label label) {
@@ -617,6 +1363,60 @@ void emitFail(Encoder& e, const Runtime& rt) {
   e.ret();
 }
 
+// `void oskel_arity_fail(const char* msg, long len, long argc)`: writes the
+// fixed prefix, then `, got ` and the count in decimal, and exits 70 -- the
+// wording the x86-64 backend and the VM share.
+void emitArityFail(Encoder& e, const Runtime& rt, const Message& got) {
+  e.bind(rt.arityFail);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.subImm(31, 31, 32);  // the decimal buffer
+  e.movReg(19, 0);       // msg
+  e.movReg(20, 1);       // len
+  e.movReg(21, 2);       // argc
+  e.movz(0, 2);
+  e.movReg(1, 19);
+  e.movReg(2, 20);
+  e.bl(rt.write);
+  e.movz(0, 2);
+  e.adr(1, got.label);
+  e.movImm64(2, got.text.size());
+  e.bl(rt.write);
+  // The count, right to left, into [sp, sp + 16).
+  e.addImm(9, 31, 0);
+  e.addImm(10, 9, 16);
+  e.movReg(11, 10);
+  e.movReg(12, 21);
+  Encoder::Label digits = e.newLabel();
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.cbnz(12, digits);
+  e.subImm(11, 11, 1);
+  e.movz(13, '0');
+  e.strb(13, 11, 0);
+  e.b(done);
+  e.bind(digits);
+  e.movz(14, 10);
+  e.bind(loop);
+  e.udiv(15, 12, 14);
+  e.msub(16, 15, 14, 12);
+  e.addImm(16, 16, '0');
+  e.subImm(11, 11, 1);
+  e.strb(16, 11, 0);
+  e.movReg(12, 15);
+  e.cbnz(12, loop);
+  e.bind(done);
+  e.subReg(2, 10, 11);
+  e.movz(0, 2);
+  e.movReg(1, 11);
+  e.bl(rt.write);
+  e.movz(0, 70);
+  e.bl(rt.exit);
+  e.ret();
+}
+
 void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame& frame) {
   const std::uint32_t frameBytes = frame.frameBytes;
   const bool needsFrame = frameBytes > 0;
@@ -637,10 +1437,15 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
       addConstant(e, 20, kRegFileBase, frame.fileBytes);  // x20 = x19 + fileBytes
       for (int i = 0; i < frame.localCount; ++i) {
         e.movImm64(10, kTagUnset);
-        e.strUoff(10, 20, static_cast<std::uint32_t>(16 * i));
+        e.strUoff(10, 20, static_cast<std::uint32_t>(kSlotSize * i));
         e.movz(10, 0);
-        e.strUoff(10, 20, static_cast<std::uint32_t>(16 * i + 8));
+        e.strUoff(10, 20, static_cast<std::uint32_t>(kSlotSize * i + kSlotPayload));
       }
+    }
+    if (!frame.isRoot) {
+      // The callee was entered with its `AotClosure*` in x2; `GETUPVAL`,
+      // `SETUPVAL` and a nested `CLOSURE` read the captured cells through it.
+      e.strUoff(2, kRegFileBase, frame.selfOffset);
     }
   }
 
@@ -656,13 +1461,13 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
     Encoder::Label arityOk = e.newLabel();
     e.cmpImm(1, static_cast<std::uint32_t>(proto.numParams));
     e.bCond(Encoder::Eq, arityOk);
-    emitFailCall(e, rt.fail, *frame.arity);
+    emitArityFailCall(e, rt.arityFail, *frame.arity);
     e.bind(arityOk);
     for (int i = 0; i < proto.numParams; ++i) {
-      e.ldrUoff(9, 0, static_cast<std::uint32_t>(16 * i));
-      e.ldrUoff(10, 0, static_cast<std::uint32_t>(16 * i + 8));
-      e.strUoff(9, kRegFileBase, static_cast<std::uint32_t>(16 * i));
-      e.strUoff(10, kRegFileBase, static_cast<std::uint32_t>(16 * i + 8));
+      e.ldrUoff(9, 0, static_cast<std::uint32_t>(kSlotSize * i));
+      e.ldrUoff(10, 0, static_cast<std::uint32_t>(kSlotSize * i + kSlotPayload));
+      e.strUoff(9, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * i));
+      e.strUoff(10, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * i + kSlotPayload));
     }
   }
 
@@ -733,10 +1538,10 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         break;
       }
       case OpCode::MOVE:
-        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b));
-        e.strUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
-        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b + 8));
-        e.strUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.b));
+        e.strUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a));
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.b + kSlotPayload));
+        e.strUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a + kSlotPayload));
         break;
       case OpCode::ADD:
       case OpCode::SUB:
@@ -786,18 +1591,18 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             helper = rt.gte;
             break;
         }
-        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b));
-        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b + 8));
-        e.ldrUoff(2, kRegFileBase, static_cast<std::uint32_t>(16 * ins.c));
-        e.ldrUoff(3, kRegFileBase, static_cast<std::uint32_t>(16 * ins.c + 8));
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.b));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.b + kSlotPayload));
+        e.ldrUoff(2, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.c));
+        e.ldrUoff(3, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.c + kSlotPayload));
         e.bl(helper);
         emitStore(e, ins.a, 0, 1);
         break;
       }
       case OpCode::UNOP: {
         const Runtime& rt = requireRuntime();
-        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b));
-        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.b + 8));
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.b));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.b + kSlotPayload));
         switch (static_cast<UnaryOp>(ins.c)) {
           case UnaryOp::Negate:
             e.bl(rt.neg);
@@ -819,8 +1624,8 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         break;
       case OpCode::JMP_IF_FALSE:
       case OpCode::JMP_IF_TRUE: {
-        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
-        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a + kSlotPayload));
         Encoder::Label notBool = e.newLabel();
         Encoder::Label after = e.newLabel();
         const Encoder::Label target = targetOf(ins.jump);
@@ -849,13 +1654,13 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
           throw LoweringError("arm64: undefined variable '" + name + "'");
         }
         const int slot = it->second;
-        e.ldrUoff(0, kGlobalsBase, static_cast<std::uint32_t>(16 * slot));
+        e.ldrUoff(0, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * slot));
         Encoder::Label ok = e.newLabel();
         e.cmpImm(0, static_cast<std::uint32_t>(kTagUnset));
         e.bCond(Encoder::Ne, ok);
         emitFailCall(e, rt.fail, rt.undefinedVar);
         e.bind(ok);
-        e.ldrUoff(1, kGlobalsBase, static_cast<std::uint32_t>(16 * slot + 8));
+        e.ldrUoff(1, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * slot + kSlotPayload));
         emitStore(e, ins.a, 0, 1);
         break;
       }
@@ -870,30 +1675,54 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
           throw LoweringError("arm64: undefined variable '" + name + "'");
         }
         const int slot = it->second;
-        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
-        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
-        e.strUoff(0, kGlobalsBase, static_cast<std::uint32_t>(16 * slot));
-        e.strUoff(1, kGlobalsBase, static_cast<std::uint32_t>(16 * slot + 8));
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a + kSlotPayload));
+        e.strUoff(0, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * slot));
+        e.strUoff(1, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * slot + kSlotPayload));
         break;
       }
       case OpCode::DECLLOCAL:
-      case OpCode::SETLOCAL:
-        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
-        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
-        e.strUoff(0, 20, static_cast<std::uint32_t>(16 * ins.b));
-        e.strUoff(1, 20, static_cast<std::uint32_t>(16 * ins.b + 8));
+      case OpCode::SETLOCAL: {
+        const bool captured = frame.capturedSlots.count(ins.b) != 0;
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a + kSlotPayload));
+        if (captured) {
+          if (ins.op == OpCode::DECLLOCAL) {
+            // A captured local lives in a 16-byte cell shared with its
+            // closures; the slot holds the cell pointer.
+            const Runtime& rt = requireRuntime();
+            e.bl(rt.cellNew);
+            e.strUoff(0, 20, static_cast<std::uint32_t>(kSlotSize * ins.b));
+          } else {
+            e.ldrUoff(9, 20, static_cast<std::uint32_t>(kSlotSize * ins.b));
+            e.strUoff(0, 9, 0);
+            e.strUoff(1, 9, 8);
+          }
+        } else {
+          e.strUoff(0, 20, static_cast<std::uint32_t>(kSlotSize * ins.b));
+          e.strUoff(1, 20, static_cast<std::uint32_t>(kSlotSize * ins.b + kSlotPayload));
+        }
         break;
-      case OpCode::GETLOCAL:
-        e.ldrUoff(0, 20, static_cast<std::uint32_t>(16 * ins.b));
-        e.ldrUoff(1, 20, static_cast<std::uint32_t>(16 * ins.b + 8));
+      }
+      case OpCode::GETLOCAL: {
+        const bool captured = frame.capturedSlots.count(ins.b) != 0;
+        if (captured) {
+          e.ldrUoff(9, 20, static_cast<std::uint32_t>(kSlotSize * ins.b));
+          e.ldrUoff(0, 9, 0);
+          e.ldrUoff(1, 9, 8);
+        } else {
+          e.ldrUoff(0, 20, static_cast<std::uint32_t>(kSlotSize * ins.b));
+          e.ldrUoff(1, 20, static_cast<std::uint32_t>(kSlotSize * ins.b + kSlotPayload));
+        }
         emitStore(e, ins.a, 0, 1);
         break;
+      }
       case OpCode::CALL: {
         const Runtime& rt = requireRuntime();
-        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
-        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a + kSlotPayload));
         e.movImm64(2, static_cast<std::uint64_t>(ins.b));
-        e.movImm64(3, static_cast<std::uint64_t>(16 * (ins.a + 1)));
+        e.movImm64(3, static_cast<std::uint64_t>(kSlotSize * (ins.a + 1)));
         e.addReg(3, kRegFileBase, 3);
         e.bl(rt.call);
         emitStore(e, ins.a, 0, 1);
@@ -907,45 +1736,67 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
       case OpCode::ARENA_RELEASE:
         break;
       case OpCode::CLOSURE: {
-        if (!frame.isRoot || frame.childLabels == nullptr || frame.children == nullptr ||
-            frame.closureSlots == nullptr) {
-          throw LoweringError("arm64: nested functions are not lowered yet");
+        const Runtime& rt = requireRuntime();
+        if (frame.childLabels == nullptr || frame.children == nullptr) {
+          throw LoweringError("arm64: CLOSURE has no child labels");
         }
         if (ins.b < 0 || static_cast<std::size_t>(ins.b) >= frame.childLabels->size()) {
           throw LoweringError("arm64: CLOSURE child index " + std::to_string(ins.b) +
                               " is out of range");
         }
+        if (frame.displayLabels == nullptr) {
+          throw LoweringError("arm64: CLOSURE has no display labels");
+        }
         const Bytecode& child = *(*frame.children)[static_cast<std::size_t>(ins.b)];
-        if (!child.upvalues.empty()) {
-          throw LoweringError("arm64: closures over captured locals are not lowered yet");
+        e.adr(0, (*frame.childLabels)[static_cast<std::size_t>(ins.b)]);
+        e.movImm64(1, static_cast<std::uint64_t>(child.numParams));
+        e.movImm64(2, static_cast<std::uint64_t>(child.upvalues.size()));
+        e.adr(3, (*frame.displayLabels)[static_cast<std::size_t>(ins.b)]);
+        e.bl(rt.closure);
+        e.movReg(11, 0);  // the closure object; it survives the cell loads
+        for (std::size_t u = 0; u < child.upvalues.size(); ++u) {
+          const UpvalDesc& up = child.upvalues[u];
+          if (up.inParentLocal) {
+            e.ldrUoff(9, 20, static_cast<std::uint32_t>(kSlotSize * up.index));
+          } else {
+            if (frame.isRoot) {
+              throw LoweringError("arm64: the root chunk cannot re-export an upvalue");
+            }
+            e.ldrUoff(9, kRegFileBase, frame.selfOffset);
+            e.ldrUoff(9, 9, static_cast<std::uint32_t>(32 + 8 * up.index));
+          }
+          e.strUoff(9, 11, static_cast<std::uint32_t>(32 + 8 * u));
         }
-        const auto slotIt = frame.closureSlots->find(i);
-        if (slotIt == frame.closureSlots->end()) {
-          throw LoweringError("arm64: CLOSURE has no closure-area slot");
-        }
-        const std::uint32_t offset =
-            frame.closureAreaOffset + static_cast<std::uint32_t>(32 * slotIt->second);
-        addConstant(e, 9, kRegFileBase, offset);
-        e.adr(10, (*frame.childLabels)[static_cast<std::size_t>(ins.b)]);
-        e.strUoff(10, 9, 0);
-        e.movz(10, static_cast<std::uint16_t>(child.numParams));
-        e.strUoff(10, 9, 8);
-        e.movz(10, 0);
-        e.strUoff(10, 9, 16);
-        e.strUoff(10, 9, 24);
-        e.movz(10, static_cast<std::uint16_t>(kTagFunc));
-        emitStore(e, ins.a, 10, 9);
+        e.movz(1, static_cast<std::uint16_t>(kTagFunc));
+        e.movReg(0, 11);
+        emitStore(e, ins.a, 1, 0);
         break;
       }
-      case OpCode::GETUPVAL:
-      case OpCode::SETUPVAL:
-        throw LoweringError("arm64: closures over captured locals are not lowered yet");
+      case OpCode::GETUPVAL: {
+        if (frame.isRoot) throw LoweringError("arm64: the root chunk has no upvalues");
+        e.ldrUoff(9, kRegFileBase, frame.selfOffset);
+        e.ldrUoff(9, 9, static_cast<std::uint32_t>(32 + 8 * ins.b));
+        e.ldrUoff(0, 9, 0);
+        e.ldrUoff(1, 9, 8);
+        emitStore(e, ins.a, 0, 1);
+        break;
+      }
+      case OpCode::SETUPVAL: {
+        if (frame.isRoot) throw LoweringError("arm64: the root chunk has no upvalues");
+        e.ldrUoff(9, kRegFileBase, frame.selfOffset);
+        e.ldrUoff(9, 9, static_cast<std::uint32_t>(32 + 8 * ins.b));
+        e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a));
+        e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a + kSlotPayload));
+        e.strUoff(0, 9, 0);
+        e.strUoff(1, 9, 8);
+        break;
+      }
       case OpCode::RETURN:
         if (frame.isRoot) {
           e.movz(0, 0);
         } else {
-          e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a));
-          e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(16 * ins.a + 8));
+          e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a));
+          e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a + kSlotPayload));
         }
         emitEpilogue();
         // An early `return` ends this path, not the body: the compiler puts the
@@ -968,6 +1819,70 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
   e.movz(0, 0);
   if (!frame.isRoot) e.movz(1, 0);
   emitEpilogue();
+}
+
+// `AotClosure* oskel_closure(void* code, long arity, long upvalueCount)`: the
+// header and the capture slots live in the host heap (`malloc`), because a
+// closure may outlive the frame that built it. `display` stays nil until
+// `str`/`repr` of a function lands.
+std::size_t emitClosure(Encoder& e, Encoder::Label label) {
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.stpPre(23, 24, 31, -2);
+  e.movReg(19, 0);  // code
+  e.movReg(20, 1);  // arity
+  e.movReg(21, 2);  // upvalueCount
+  e.movReg(23, 3);  // display
+  e.lslImm(0, 2, 3);
+  e.addImm(0, 0, 32);
+  const std::size_t mallocCall = e.blExternal();
+  e.movReg(22, 0);
+  e.strUoff(19, 22, 0);
+  e.strUoff(20, 22, 8);
+  e.strUoff(21, 22, 16);
+  e.strUoff(23, 22, 24);
+  e.movz(9, 32);
+  e.movz(10, 0);
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(loop);
+  e.cmpReg(10, 21);
+  e.bCond(Encoder::Ge, done);
+  e.addReg(11, 22, 9);
+  e.strUoff(31, 11, 0);
+  e.addImm(9, 9, 8);
+  e.addImm(10, 10, 1);
+  e.b(loop);
+  e.bind(done);
+  e.movReg(0, 22);
+  e.ldpPost(23, 24, 31, 2);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  return mallocCall;
+}
+
+// `AotValue* oskel_cell_new(AotValue v)`: a 16-byte heap cell for a captured
+// local, shared with every closure that captures it.
+std::size_t emitCellNew(Encoder& e, Encoder::Label label) {
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.movReg(19, 0);
+  e.movReg(20, 1);
+  e.movz(0, 16);
+  const std::size_t mallocCall = e.blExternal();
+  e.strUoff(19, 0, 0);
+  e.strUoff(20, 0, 8);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  return mallocCall;
 }
 
 void collectGlobalsWalk(const Bytecode& proto, GlobalPlan& plan) {
@@ -1018,15 +1933,15 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
   e.stpPre(22, 23, 31, -2);
   std::uint32_t globalsFrame = 0;
   if (globals.count > 0) {
-    const std::uint32_t globalsBytes = static_cast<std::uint32_t>(16 * globals.count);
+    const std::uint32_t globalsBytes = static_cast<std::uint32_t>(kSlotSize * globals.count);
     globalsFrame = globalsBytes + 32;
     adjustStack(e, globalsFrame, false);  // the table and the `print` closure
     e.addImm(kGlobalsBase, 31, 0);        // mov x22, sp
     for (int i = 0; i < globals.count; ++i) {
       e.movImm64(10, kTagUnset);
-      e.strUoff(10, kGlobalsBase, static_cast<std::uint32_t>(16 * i));
+      e.strUoff(10, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * i));
       e.movz(10, 0);
-      e.strUoff(10, kGlobalsBase, static_cast<std::uint32_t>(16 * i + 8));
+      e.strUoff(10, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * i + kSlotPayload));
     }
     if (globals.printSlot >= 0) {
       addConstant(e, 9, kGlobalsBase, globalsBytes);  // the closure
@@ -1037,8 +1952,8 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
       e.strUoff(10, 9, 16);
       e.strUoff(10, 9, 24);
       e.movz(10, static_cast<std::uint16_t>(kTagFunc));
-      e.strUoff(10, kGlobalsBase, static_cast<std::uint32_t>(16 * globals.printSlot));
-      e.strUoff(9, kGlobalsBase, static_cast<std::uint32_t>(16 * globals.printSlot + 8));
+      e.strUoff(10, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * globals.printSlot));
+      e.strUoff(9, kGlobalsBase, static_cast<std::uint32_t>(kSlotSize * globals.printSlot + kSlotPayload));
     }
   }
   e.bl(program);
@@ -1047,6 +1962,41 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
   e.ldpPost(22, 23, 31, 2);
   e.ldpPost(29, 30, 31, 2);
   e.ret();
+}
+
+// Lowers a proto and, recursively, every function nested in it. A child's
+// label is created before the parent body is lowered so a forward `CLOSURE`
+// resolves; the child is emitted after the parent, which keeps the root body
+// at the `program` label.
+void lowerProto(Encoder& e, const Bytecode& proto, const Plan& plan, bool isRoot,
+                const Message* arity) {
+  std::vector<Encoder::Label> childLabels(proto.children.size());
+  std::vector<const Bytecode*> children;
+  children.reserve(proto.children.size());
+  for (std::size_t i = 0; i < proto.children.size(); ++i) {
+    childLabels[i] = e.newLabel();
+    children.push_back(proto.children[i].get());
+  }
+  std::vector<Encoder::Label> displayLabels(proto.children.size());
+  for (std::size_t i = 0; i < proto.children.size(); ++i) {
+    displayLabels[i] = addString(e, *plan.blobs, "<fn " + proto.children[i]->name + ">");
+  }
+  const Frame frame = frameFor(proto, isRoot, &childLabels, &children, &displayLabels, arity);
+  std::vector<Encoder::Label> stringLabels(proto.constants.size());
+  Plan localPlan = plan;
+  localPlan.stringLabels = &stringLabels;
+  lowerBody(e, proto, localPlan, frame);
+  for (std::size_t i = 0; i < proto.children.size(); ++i) {
+    const Bytecode& child = *proto.children[i];
+    if (child.variadic) {
+      throw LoweringError("arm64: variadic functions are not lowered yet");
+    }
+    const std::string expected =
+        std::to_string(child.numParams) + (child.numParams == 1 ? " argument" : " arguments");
+    const Message childArity = addMessage(e, *plan.blobs, child.name + "() expects " + expected);
+    e.bind(childLabels[i]);
+    lowerProto(e, child, plan, false, &childArity);
+  }
 }
 
 }  // namespace
@@ -1058,7 +2008,7 @@ std::vector<std::uint8_t> lowerArm64Chunk(const Bytecode& proto) {
   Plan plan;
   plan.stringLabels = &stringLabels;
   plan.blobs = &blobs;
-  const Frame frame = frameFor(proto, true, nullptr, nullptr, nullptr, 0, nullptr);
+  const Frame frame = frameFor(proto, true, nullptr, nullptr, nullptr, nullptr);
   lowerBody(e, proto, plan, frame);
   emitBlobs(e, blobs);
   e.finalize();
@@ -1126,7 +2076,10 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   rt.write = e.newLabel();
   rt.exit = e.newLabel();
   rt.fail = e.newLabel();
+  rt.arityFail = e.newLabel();
   rt.call = e.newLabel();
+  rt.closure = e.newLabel();
+  rt.cellNew = e.newLabel();
   rt.add = e.newLabel();
   rt.sub = e.newLabel();
   rt.mul = e.newLabel();
@@ -1149,20 +2102,24 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   rt.divZero = addMessage(e, blobs, "arm64: division by zero");
   rt.undefinedVar = addMessage(e, blobs, "arm64: undefined variable");
   rt.printBad = addMessage(e, blobs, "arm64: print cannot render this value yet");
+  rt.formatDouble = e.newLabel();
   const Message space = addMessage(e, blobs, " ");
   const Message newline = addMessage(e, blobs, "\n");
   const Message trueText = addMessage(e, blobs, "true");
   const Message falseText = addMessage(e, blobs, "false");
   const Message nilText = addMessage(e, blobs, "nil");
+  const Message fnText = addMessage(e, blobs, "<fn>");
 
   const std::size_t writeCall = emitWrite(e, rt.write);
   const std::size_t exitCall = emitExit(e, rt.exit);
   emitFail(e, rt);
-  emitIntBinary(e, rt.add, rt, rt.badArith, addOp);
-  emitIntBinary(e, rt.sub, rt, rt.badArith, subOp);
-  emitIntBinary(e, rt.mul, rt, rt.badArith, mulOp);
+  const Message got = addMessage(e, blobs, ", got ");
+  emitArityFail(e, rt, got);
+  emitNumericBinary(e, rt.add, rt, rt.badArith, addOp, [](Encoder& e) { e.fadd(0, 0, 1); });
+  emitNumericBinary(e, rt.sub, rt, rt.badArith, subOp, [](Encoder& e) { e.fsub(0, 0, 1); });
+  emitNumericBinary(e, rt.mul, rt, rt.badArith, mulOp, [](Encoder& e) { e.fmul(0, 0, 1); });
   emitDiv(e, rt);
-  emitMod(e, rt);
+  const std::size_t fmodCall = emitMod(e, rt);
   emitEquality(e, rt.eq, rt, Encoder::Eq, 1);
   emitEquality(e, rt.neq, rt, Encoder::Ne, 0);
   emitCompare(e, rt.lt, rt, rt.badArith, Encoder::Lt);
@@ -1173,58 +2130,19 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   emitNot(e, rt);
   emitBnot(e, rt);
   emitCall(e, rt);
-  emitPrint(e, rt, space, newline, trueText, falseText, nilText);
-
-  std::vector<Encoder::Label> childLabels(proto.children.size());
-  std::vector<const Bytecode*> children;
-  children.reserve(proto.children.size());
-  for (std::size_t i = 0; i < proto.children.size(); ++i) {
-    childLabels[i] = e.newLabel();
-    children.push_back(proto.children[i].get());
-  }
-  std::unordered_map<std::size_t, int> closureSlots;
-  int closureCount = 0;
-  for (std::size_t i = 0; i < proto.code.size(); ++i) {
-    if (proto.code[i].op == OpCode::CLOSURE) closureSlots[i] = closureCount++;
-  }
-  const Frame rootFrame = frameFor(proto, true, &childLabels, &children, &closureSlots,
-                                   static_cast<std::size_t>(closureCount), nullptr);
+  const Message fmtDouble = addMessage(e, blobs, std::string("%.*g\0", 5));
+  const FormatCalls fmtCalls = emitFormatDouble(e, rt.formatDouble, fmtDouble);
+  emitPrint(e, rt, space, newline, trueText, falseText, nilText, fnText);
+  const std::size_t closureMalloc = emitClosure(e, rt.closure);
+  const std::size_t cellMalloc = emitCellNew(e, rt.cellNew);
 
   const Encoder::Label program = e.newLabel();
   e.bind(program);
-  std::vector<Encoder::Label> stringLabels(proto.constants.size());
   Plan plan;
   plan.rt = &rt;
   plan.globals = &globals.slot;
-  plan.stringLabels = &stringLabels;
   plan.blobs = &blobs;
-  lowerBody(e, proto, plan, rootFrame);
-
-  // Every direct child is a top-level function: it captures nothing, so its
-  // closure is a bare 32-byte header and its frame has no closure area. A
-  // nested function or a capture is rejected where it is encountered, so a
-  // program either lowers completely or fails with a dedicated message.
-  for (std::size_t i = 0; i < proto.children.size(); ++i) {
-    const Bytecode& child = *proto.children[i];
-    if (!child.upvalues.empty()) {
-      throw LoweringError("arm64: closures over captured locals are not lowered yet");
-    }
-    if (child.variadic) {
-      throw LoweringError("arm64: variadic functions are not lowered yet");
-    }
-    const std::string expected =
-        std::to_string(child.numParams) + (child.numParams == 1 ? " argument" : " arguments");
-    const Message arity = addMessage(e, blobs, child.name + "() expects " + expected);
-    const Frame childFrame = frameFor(child, false, nullptr, nullptr, nullptr, 0, &arity);
-    std::vector<Encoder::Label> childStrings(child.constants.size());
-    Plan childPlan;
-    childPlan.rt = &rt;
-    childPlan.globals = &globals.slot;
-    childPlan.stringLabels = &childStrings;
-    childPlan.blobs = &blobs;
-    e.bind(childLabels[i]);
-    lowerBody(e, child, childPlan, childFrame);
-  }
+  lowerProto(e, proto, plan, true, nullptr);
 
   const std::size_t mainOffset = e.offset();
   emitMain(e, globals, program, rt);
@@ -1239,6 +2157,12 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   image.externals = {
       ExternalRef{writeCall, "write", true, RelocKind::Branch26},
       ExternalRef{exitCall, "exit", true, RelocKind::Branch26},
+      ExternalRef{closureMalloc, "malloc", true, RelocKind::Branch26},
+      ExternalRef{cellMalloc, "malloc", true, RelocKind::Branch26},
+      ExternalRef{fmodCall, "fmod", true, RelocKind::Branch26},
+      ExternalRef{fmtCalls.snprintfCall, "snprintf", true, RelocKind::Branch26},
+      ExternalRef{fmtCalls.strtodCall, "strtod", true, RelocKind::Branch26},
+      ExternalRef{fmtCalls.strtofCall, "strtof", true, RelocKind::Branch26},
   };
   return image;
 }

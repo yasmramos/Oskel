@@ -4,6 +4,10 @@ Instructions for AI agents working on Oskel. The project conventions (the
 language specification, the architecture rules and the development phases) live
 in `DEVELOPMENT.md`; this file records how to deliver work and how to behave.
 
+The system-level description -- the value model, the runtime contract, the
+module ABI and the portability strategy -- is `docs/architecture.md`.
+Read it before changing the engine; `DEVELOPMENT.md` is the phase plan.
+
 Open backlog items are in `docs/BACKLOG.md`; a finished one moves to
 `docs/BACKLOG_CLOSED.md`, which keeps its full text and an index of every closed
 item. Item numbers are stable and never reused, so a `§N #M` reference that is
@@ -98,6 +102,15 @@ what is not true rather than reporting it as a caveat:
   artifacts. Both cover Linux, Windows and macOS — keep the three in step. A
   platform missing from the `cmake-multi-platform.yml` matrix passes CI while
   never being built, which is how a macOS-only break slips through.
+- `cmake-multi-platform.yml` carries a `netbeans` job beside the matrix: it
+  installs Apache NetBeans 32 (the `netbeans-32-bin.zip` from `dlcdn.apache.org`,
+  verified against Apache's `.sha512` and cached by version), points
+  `NETBEANS_HOME` at the unpacked platform and runs `netbeans_module`, which is
+  the only place `ant netbeans` compiles the module's NetBeans-facing classes
+  and the generated layer is read back. Without it the module build is skipped
+  on every runner and a Java source that stopped compiling ships green. One
+  Linux job covers it because the module's Java is portable; the job compiles
+  and validates the module, it does not start the IDE.
 - `artifacts.yml` does **not** run on a pull request or a branch push: a `v*`
   tag publishes, and a nightly run at 02:00 UTC (plus a manual
   `workflow_dispatch`) keeps the packaging path honest without building
@@ -377,6 +390,45 @@ what is not true rather than reporting it as a caveat:
   label". A new non-label field must trip the `static_assert`, not shift every
   handle by one. `RuntimeHandles` (`include/native/entry.h`, the prelude's
   handles) had the same hand-written list and now uses the same sweep.
+- **The runtime's text has one owner: `include/native/messages.h`.** A runtime
+  error is observable through `pcall`, so the three engines must word the same
+  failure identically -- and the AOT wording must start with the VM's. The
+  sentence used to be typed once per engine (`rt.fail("...")`,
+  `addText("...")`, `pool.addString("...")`), which is how a reworded message
+  landed on one engine while the others stayed right. The header owns 143
+  shared sentences and fragments (a name ending in `Fragment` is a piece an
+  engine concatenates: a prefix a type name follows, or the `, got '` tail);
+  the VM, the x86-64 runtime and the WebAssembly backend reference the
+  constants, and `tests/check_message_parity.cmake` (CTest `message_parity`)
+  fails when a quoted copy of one comes back into an engine. It skips comment
+  lines, so a comment may still describe a message.
+- **The bound method vocabulary has one owner: `include/native/methods.h`.**
+  It lists every `(name, owner, selector)` the four receivers answer -- array
+  24, map 10, string 24, range 2 -- and the *bodies* stay per engine, because a
+  body is emitted code. The x86-64 backend generates its `has*Methods` gates and
+  its `repr` display islands from it (so a bound method's name and its selector
+  cannot disagree), and `wasm.cpp` pins its own selector-numbered table to the
+  vocabulary with a `static_assert` on the (name, owner) set. The VM's four
+  binders are hand-written `if (name == "...")` chains that no compiler can
+  inspect, so `tests/check_method_parity.cmake` (CTest `method_parity`) reads
+  them and compares the per-owner sets: a method added to the vocabulary without
+  a VM binder, or the other way round, fails the suite. Adding a method means an
+  entry here, a body in each engine that must support it, and -- for x86-64 --
+  a `methodLabel(...)` entry in the binder table (the table's order *is* the
+  selector order).
+- **The boxed value layout has one owner: `include/native/value.h`.** It
+  derives every offset and size the emitters address (`offsetof`/`sizeof`) and
+  pins them with `static_assert`s, so a layout change is one edit that either
+  follows through every backend or fails to compile in all of them. The
+  x86-64 lowering and runtime, the arm64 lowering and `wasm.cpp` read
+  `kAotValueSize`/`kAotValuePayloadOffset` and the container offsets from it;
+  `src/core/value.h` does the same for the hosted `Value` (`kValueSize`,
+  `kValuePayloadOffset`), which is the layout the JIT's frame addresses as
+  memory. Never write `+ 8` or `* 16` for a value slot in a backend: five
+  hand-written copies is how the WebAssembly map header drifted to five words
+  (40 bytes, `className` at 24) while x86-64 had seven (56, at 40) and both
+  called themselves "shared with `native/value.h`". WebAssembly now uses the
+  x86-64 header and leaves the lazy-index words zero, because it scans.
 - The AOT arena is not a fixed region: when an allocation no longer fits,
   `oskel_alloc` calls `oskel_arena_grow`, which maps a fresh chunk
   (`mmap` freestanding Linux, `VirtualAlloc` freestanding Windows, `malloc`
@@ -541,6 +593,22 @@ what is not true rather than reporting it as a caveat:
   leaf in `namespaces_` and `ensureNamespace` reads the existing table; do not
   put back a bare `SETTABLE` for the leaf, because that drops the child paths
   (and a class path such as `std.io.StringReader` that was bound first).
+- A `struct` is compile-time metadata, so an importer cannot read it from the
+  module table: the shape travels through a probe. `Parser::StructScanner` (the
+  same cached per-module scan the enum, interface, class and annotation
+  scanners use) feeds `seedImportedStructs`, which makes the name a type name
+  and a literal form in the importing module, and
+  `Compiler::registerImportedStructs` records the fields so
+  `compileStructLiteral` validates an imported literal against the other file's
+  declaration. **Both the root chunk and every block need the call**: the root
+  has its own registration list in `compileTopLevelBody`, and a call only in
+  `registerBlockMetadata` leaves every top-level import unregistered, because
+  imports are top-level only. A selective import may name a struct even though
+  it binds nothing, like an interface or an annotation. Two traps when adding
+  another metadata kind: the dotted-name lookahead starts at offset **0** after
+  `match(Tok::Ident)` (the name is already consumed), and the compiler's
+  selective-import validation needs the new kind or the import is reported as
+  "has no export named".
 - `sort`/`sorted` are the only collection methods whose comparator is arbitrary
   program code, so their AOT body calls back through `oskel_call` from inside a
   bottom-up stable merge sort (a recursive one would deepen the program's stack
@@ -1802,9 +1870,36 @@ corpus are clean.
   `oskel build --target x86_64-windows-win64 --mode hosted --emit-object` gives
   a COFF object with a 48-byte `.data` and one `IMAGE_REL_AMD64_REL32 .data`
   per entry point.
-- Not done yet: a generated header (the inverse of `bindgen`), the arm64 Mach-O
-  ADRP/PAGEOFF12 pair for the block, the Mach-O `-r` rename of `oskel_data`, and
-  the shared library (`--emit-shared`). BACKLOG §6 item 28 tracks them.
+- `--emit-shared` closes the object into a shared library through the host C
+  compiler: `$CC -shared` (plus `-Wl,-soname,<file>` on Linux), `-dynamiclib`
+  on macOS and `cl /LD` on Windows, which is what `linkHostedSharedObject`
+  builds. The object is already PIC (RIP-relative references, `PLT32` calls),
+  so no `-fPIC` pass is involved. The ELF and Mach-O writers export every
+  global symbol; a COFF object marks none, so the Windows link names each
+  `export fn` and `oskel_module_init` (`/EXPORT:`, or `--export-all-symbols`
+  for mingw), and `/IMPLIB:` keeps the import library beside the DLL. The own
+  linker has no `ET_DYN` writer, so `--emit-shared --linker own` is rejected
+  with exit 64; `--emit-object` and `--emit-shared` are mutually exclusive.
+  Tests: `oskel.build_library_shared` (Linux, the execution gate),
+  `oskel.build_library_shared_macos` (links, skips the run on arm64) and
+  `oskel.build_library_shared_windows`.
+- `--emit-header <file>` writes the C header of a library build: one prototype
+  per `export fn` plus `oskel_module_init`, from the chunk's own export list
+  (`renderExportHeader` in `src/frontend/export_header.cpp`), so the header
+  cannot drift from the object. The mapping is the validated export surface
+  (`int`, `double`, `bool`, `cstring` -> `const char*`, `ptr` -> `void*`, none
+  -> `void`); parameters are `arg0`, `arg1`, ... because the export list
+  carries types, not names. The guard is `OSKEL_<FILE>_H` (the extension is
+  stripped) and the file is wrapped in `extern "C"`. It requires
+  `--emit-object` or `--emit-shared` -- a header beside an executable would
+  declare symbols the image lacks -- and a missing value or a missing library
+  flag is exit 64 with its own message (`oskel.build_emit_header_usage`).
+  Tests: `oskel.build_library_header` (Linux), `..._header_windows` and
+  `..._header_macos`, which compile the caller from the generated header
+  (`tests/hosted/export_fn_header_caller.c`), so a wrongly mapped type fails to
+  compile.
+- Not done yet: the arm64 Mach-O ADRP/PAGEOFF12 pair for the block and the
+  Mach-O `-r` rename of `oskel_data`. BACKLOG §6 item 28 tracks them.
 
 ## The WebAssembly backend (PHASE 9)
 
@@ -2981,6 +3076,14 @@ corpus are clean.
   hard-coding the path. `dpkg-deb`/`pkgbuild`/`hdiutil` are on their images;
   `rpmbuild` is installed on demand and the `.rpm` is skipped, not failed, if it
   cannot be.
+- The NetBeans module ships as a `.nbm` beside the `.vsix`: `ant nbm` in
+  `editors/netbeans` produces `org-netbeans-modules-oskel.nbm`, and
+  `artifacts.yml` builds it on the Linux runner with the same
+  `install-netbeans` action the `netbeans` CI job uses, so the platform the
+  module is compiled against and the one it is packaged with cannot drift. The
+  file is unsigned on purpose (a release has no signing key); NetBeans asks for
+  confirmation on install, which is the documented path in
+  `docs/RELEASING.md` and `editors/netbeans/README.md`.
 - `oskelc` (the host compiler) is the second entry point over the same front
   end: `oskel` links the runtime on top of it (VM, JIT, builtins, FFI
   marshalling) and `oskelc` links the front end alone, so the shipped compiler

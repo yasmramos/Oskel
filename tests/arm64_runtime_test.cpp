@@ -316,14 +316,25 @@ static void testProgram() {
   check(!helloImage.text.empty(), "the hello program lowers to code");
   check(helloImage.exports.size() == 1 && helloImage.exports[0].name == "main",
         "the hello program exports main");
-  check(helloImage.externals.size() == 2, "the hello program imports two libSystem symbols");
+  check(helloImage.externals.size() == 8, "the hello program imports eight libSystem symbols");
   bool hasWrite = false;
   bool hasExit = false;
+  bool hasMalloc = false;
+  bool hasFmod = false;
+  bool hasSnprintf = false;
+  bool hasStrtod = false;
+  bool hasStrtof = false;
   for (const ExternalRef& ref : helloImage.externals) {
     if (ref.symbol == "write") hasWrite = true;
     if (ref.symbol == "exit") hasExit = true;
+    if (ref.symbol == "malloc") hasMalloc = true;
+    if (ref.symbol == "fmod") hasFmod = true;
+    if (ref.symbol == "snprintf") hasSnprintf = true;
+    if (ref.symbol == "strtod") hasStrtod = true;
+    if (ref.symbol == "strtof") hasStrtof = true;
   }
-  check(hasWrite && hasExit, "the hello program imports write and exit");
+  check(hasWrite && hasExit && hasMalloc && hasFmod && hasSnprintf && hasStrtod && hasStrtof,
+        "the hello program imports write, exit, malloc, fmod, snprintf, strtod and strtof");
   const std::vector<std::uint8_t> helloExecutable = linkProgram(helloImage);
   check(read32(helloExecutable, 4) == 0x0100000Cu, "the hello image is arm64");
   check(read32(helloExecutable, 12) == 2u, "the hello image is MH_EXECUTE");
@@ -382,6 +393,103 @@ static void testProgram() {
   check(functionsImage.exports.size() == 1 && functionsImage.exports[0].name == "main",
         "the functions image exports main");
 
+  // Captures: a nested function reads and writes a local of its parent through
+  // a shared cell, a closure returned from its frame keeps the cell alive, and
+  // a grandchild re-exports the parent's upvalue.
+  const Bytecode captures = compileSource(
+      "fn counter(start) {\n"
+      "  var n = start;\n"
+      "  fn next() { n = n + 1; return n; }\n"
+      "  return next;\n"
+      "}\n"
+      "fn pair() {\n"
+      "  var v = 0;\n"
+      "  fn inc() { v = v + 1; }\n"
+      "  fn get() { return v; }\n"
+      "  inc(); inc();\n"
+      "  return get();\n"
+      "}\n"
+      "fn outer(x) {\n"
+      "  fn mid() {\n"
+      "    fn inner() { return x + 1; }\n"
+      "    return inner;\n"
+      "  }\n"
+      "  let f = mid();\n"
+      "  return f();\n"
+      "}\n"
+      "let c = counter(10);\n"
+      "print(c());\n"
+      "print(c());\n"
+      "let d = counter(100);\n"
+      "print(d());\n"
+      "print(pair());\n"
+      "print(outer(41));\n");
+  const arm64::Arm64Image capturesImage = arm64::lowerArm64Program(captures);
+  const std::vector<std::uint8_t> capturesExecutable = linkProgram(capturesImage);
+  check(read32(capturesExecutable, 12) == 2u, "the captures image is MH_EXECUTE");
+  // A function value prints the display the closure carries, like the VM's
+  // `<fn name>`.
+  const Bytecode functionDisplay = compileSource(
+      "fn add(a, b) { return a + b; }\n"
+      "print(add);\n"
+      "let f = add;\n"
+      "print(f);\n");
+  const arm64::Arm64Image functionDisplayImage = arm64::lowerArm64Program(functionDisplay);
+  const std::vector<std::uint8_t> functionDisplayExecutable = linkProgram(functionDisplayImage);
+  check(read32(functionDisplayExecutable, 12) == 2u, "the function display image is MH_EXECUTE");
+
+  // Float/double arithmetic: the int fast path stays, a Float/Double operand
+  // promotes to binary64, a Float result rounds back to binary32, and the
+  // comparisons follow the VM's `lessThan` rules.
+  const Bytecode numeric = compileSource(
+      "print(1.5f + 1.5f == 3.0);\n"
+      "print(0.1f + 0.2f == 0.3f);\n"
+      "print(0.1 + 0.2 == 0.3);\n"
+      "print(0.1f == 0.1);\n"
+      "print(1.5f == 1.5);\n"
+      "print(1.5 + 1.5 == 3.0);\n"
+      "print(1 + 1.5f == 2.5);\n"
+      "print(2 * 3 == 6);\n"
+      "print(7 % 2.5 == 2.0);\n"
+      "print(7.5 % 2 == 1.5);\n"
+      "print(1.0 / 4.0 == 0.25);\n"
+      "print(1 < 1.5);\n"
+      "print(2.0 > 1);\n"
+      "print(1.5 <= 1.5);\n"
+      "print(1.5 >= 2.5);\n"
+      "print(2 == 2.0);\n"
+      "print(2 != 2.0);\n"
+      "print(-1.5 == -1.5);\n"
+      "print(-1.5f == -1.5f);\n");
+  const arm64::Arm64Image numericImage = arm64::lowerArm64Program(numeric);
+  const std::vector<std::uint8_t> numericExecutable = linkProgram(numericImage);
+  check(read32(numericExecutable, 12) == 2u, "the numeric image is MH_EXECUTE");
+  // Float/double printing: the shortest round-trip text, the fixed/scientific
+  // choice of `std::to_chars`, and the inf/nan/zero special cases.
+  const Bytecode floatPrint = compileSource(
+      "print(1.5);\n"
+      "print(0.1);\n"
+      "print(0.1f);\n"
+      "print(100.0);\n"
+      "print(1e20);\n"
+      "print(1e-7);\n"
+      "print(-2.5);\n"
+      "print(1.0 / 3.0);\n"
+      "print(1.0f / 3.0f);\n"
+      "print(0.0);\n"
+      "print(-0.0);\n"
+      "print(1e308 * 10);\n"
+      "print(-1e308 * 10);\n"
+      "print(1e308 * 10 - 1e308 * 10);\n"
+      "print(123456789012345680.0);\n"
+      "print(0.000123);\n"
+      "print(2.5e-10);\n"
+      "print(-0.5f);\n"
+      "print(1.25e300);\n");
+  const arm64::Arm64Image floatPrintImage = arm64::lowerArm64Program(floatPrint);
+  const std::vector<std::uint8_t> floatPrintExecutable = linkProgram(floatPrintImage);
+  check(read32(floatPrintExecutable, 12) == 2u, "the float print image is MH_EXECUTE");
+
   // A wrong arity is a run-time error the callee raises: `f` is a value, so the
   // compile-time call check cannot see it and the prologue's guard must.
   const Bytecode arity = compileSource(
@@ -400,7 +508,19 @@ static void testProgram() {
            "the scalar program prints bools, nil, division and a branch");
   runImage(functionsExecutable, "5\n55\n10\ntrue false\nhi\n25\ntrue false\n1 0\nfalse false\n",
            "the functions program calls, recurses and returns");
-  runImageFailure(arityExecutable, 70, "add() expects 2 arguments",
+  runImage(capturesExecutable, "11\n12\n101\n2\n42\n",
+           "the captures program shares cells and keeps a closure alive");
+  runImage(functionDisplayExecutable, "<fn add>\n<fn add>\n", "a function value prints <fn name>");
+  runImage(numericExecutable,
+           "true\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n"
+           "true\ntrue\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\n",
+           "float/double arithmetic matches the VM");
+  runImage(floatPrintExecutable,
+           "1.5\n0.1\n0.1\n100\n1e+20\n1e-07\n-2.5\n0.3333333333333333\n"
+           "0.33333334\n0\n-0\ninf\n-inf\nnan\n123456789012345680\n0.000123\n"
+           "2.5e-10\n-0.5\n1.25e+300\n",
+           "float/double printing matches the VM");
+  runImageFailure(arityExecutable, 70, "add() expects 2 arguments, got 1",
                   "a wrong arity exits 70 with the function's message");
 #endif
 }
@@ -415,10 +535,6 @@ static void testRefusals() {
       check(std::string(error.what()).find(needle) != std::string::npos, what);
     }
   };
-  expectError(
-      "fn outer(x) { fn inner() { return x; } return inner(); }\n"
-      "print(outer(1));\n",
-      "a nested function is refused", "nested functions");
   expectError(
       "fn f(a, rest...) { return a; }\n"
       "print(f(1, 2));\n",

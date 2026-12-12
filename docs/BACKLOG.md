@@ -22,7 +22,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | # | Area | P0 | P1 | P2 | P3 | Done | Open |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 0 | 0 | 17 | 0 |
-| 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 0 | 3 | 11 | 3 |
+| 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 0 | 1 | 14 | 1 |
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 3 | 0 | 9 | 4 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 11 | 4 |
 | 20 | Tooling and project | 0 | 0 | 9 | 3 | 19 | 12 |
-| | **Total** | **0** | **10** | **40** | **23** | **191** | **73** |
+| | **Total** | **0** | **10** | **40** | **21** | **194** | **71** |
 
 <!-- backlog-dashboard:end -->
 
@@ -51,13 +51,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 ---
 
 ## 2. Parser (`src/frontend/parser.cpp`)
-
-9. **[P3]** `atLambda` cannot distinguish `(a, b) => ...` from a parenthesized
-    list followed by `=>` in an ambiguous context; fragile, add lookahead.
-
-10. **[P3]** `parseTypeAnnotation` does not validate that a struct name is
-    known at annotation time when the struct is declared later; the pre-scan
-    covers structs only, not new FFI type names.
 
 11. **[P3]** `parseFullExpression` accepts an optional `;` then requires `Eof`;
     in the REPL this can mask errors.
@@ -115,14 +108,19 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 ## 5. JIT (`src/runtime/jit/jit.cpp`)
 
 1. **[P1]** The JIT compiles only `nil`/`bool`/`int`/`float`/`double`: no
-   strings, containers, `CALL`, `GETGLOBAL`/`SETGLOBAL`. It accelerates very
-   little. Float `DIV` only accepts a non-zero constant divisor (the leaf body
-   has no error path); a variable divisor stays interpreted.
+   strings, containers, `CALL`, `SETGLOBAL`. A `GETGLOBAL` is read now when the
+   chunk writes the name only with scalar constants of one kind (the value is
+   staged into the frame and the VM re-checks its tag on every call, so a REPL
+   chunk that redefines it falls back to the interpreter); a global the program
+   assigns a computed value, or holds a string, still keeps the proto
+   interpreted. It accelerates very little. Float `DIV` only accepts a non-zero
+   constant divisor (the leaf body has no error path); a variable divisor stays
+   interpreted.
 
 7. **[P2]** `emitProto` does not handle `POW`, a float `DIV` or `MOD` with a
-   variable divisor, `CALL`, `GETGLOBAL`/`SETGLOBAL` or
-   `NEWTABLE`/`GETTABLE`/`SETTABLE`; any function using a builtin or a
-   collection is not compiled. The integer `MOD` landed: a power-of-two divisor
+   variable divisor, `CALL`, `SETGLOBAL` or
+   `NEWTABLE`/`GETTABLE`/`SETTABLE`; any function using a builtin, assigning a
+   module-level global or a collection is not compiled. The integer `MOD` landed: a power-of-two divisor
    takes a mask path, any other constant one `idiv`, and a zero divisor or -1
    is refused (the interpreter raises on the first and `idiv` traps on
    `INT64_MIN % -1`, where the interpreter answers 0), so `i % 2` in a loop
@@ -346,15 +344,19 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     the container, the runtime prelude/entry and the scalar lowering are in the
     tree (`arm64::lowerArm64Program` emits the helpers, `oskel_call`, `print`,
     the globals table and `main`; `arm64_runtime_test` runs a hello, an
-    arithmetic, a loop, a bool/nil/branch and a functions fixture on an arm64
-    macOS host). Top-level functions now lower: a `CLOSURE` in the root chunk
-    builds the 32-byte `AotClosure` header in a reserved area of the root
-    frame, the callee checks its arity and binds its parameters from the
-    caller's argument window, and recursion, mutual recursion, function values
-    and early `return`s work. `==`/`!=` are total over int, bool, nil and
-    string. Still open: closures over captured locals (a nested function), the
-    variadic tail, collections, float/double arithmetic and printing, `str`/
-    `repr` of a function, and the `, got N` suffix on the arity message, so the
+    arithmetic, a loop, a bool/nil/branch, a functions and a captures fixture on
+    an arm64 macOS host). Functions now lower: a `CLOSURE` builds the 32-byte
+    `AotClosure` header plus one cell pointer per captured local on the heap,
+    the callee checks its arity and binds its parameters from the caller's
+    argument window, and recursion, mutual recursion, function values, early
+    `return`s and captures (a nested function reading and writing a parent's
+    local through a shared cell) work. `==`/`!=` are total over int, bool, nil,
+    string and function identity, a wrong-arity call appends `, got N` to the
+    function's message, a function value prints `<fn name>`, the arithmetic
+    (`+ - * / %`, comparisons, unary `-`) and `==`/`!=` work on `int`, `float`
+    and `double`, and `print` renders a float/double with the shortest
+    round-trip text (`%.*g` digits plus the `to_chars` fixed/scientific choice).
+    Still open: the variadic tail and collections, so the
     `aarch64-macos-aapcs64` target still fails with a dedicated message
     (exit 65, no output).
 
@@ -759,7 +761,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     process. Closing this needs an ownership distinction on the handle
     (borrowed vs owned) or a `cstrFree` that carries the source address, in the
 
-28. **[P2] The library surface is emitted; a shared library is not.** `oskel
+28. **[P2] The library surface is emitted; the arm64 block is not.** `oskel
     build --mode hosted --emit-object` now turns a module with `export fn` into a
     library object: one C entry point per export, `oskel_module_init`, and no
     `main` (`tests/hosted/export_fn_caller.c` calls every class, driven by
@@ -776,11 +778,18 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     arena handle instead of its own address
     (`tests/errors/export_fn_return_ptr.oskl`). A freestanding build still
     rejects `export fn` with exit 65.
-    What remains: a generated header (the inverse of `bindgen`), the arm64
-    Mach-O writer's ADRP/PAGEOFF12 pair for the state block, the Mach-O `-r`
-    merge renaming each object's `oskel_data`, and the shared library
-    (`--emit-shared` delegating to `$CC -shared`/`cl /LD`/`-dynamiclib` until
-    the own linker grows `ET_DYN`, a `SONAME` and GOT-based PIC). Nothing here
+    `--emit-shared` closes the same object into a shared library through the
+    host C compiler (`$CC -shared`, `-dynamiclib`, `cl /LD`), because the own
+    linker has no `ET_DYN`, `SONAME` or GOT-based PIC yet; the Windows link
+    names each export (a COFF object marks none) and the Linux link writes the
+    soname. `oskel.build_library_shared{,_macos,_windows}` run the C caller
+    against the library. `--emit-header <file>` writes the C header from the
+    chunk's own export list (the inverse of `bindgen`), so a caller does not
+    restate the prototypes; `oskel.build_library_header{,_macos,_windows}`
+    compile the caller from it. What remains: the arm64 Mach-O writer's
+    ADRP/PAGEOFF12 pair for the state block, and the Mach-O `-r` merge renaming
+    each object's `oskel_data`.
+    Nothing here
     is VM-visible: `export fn` is an AOT build directive, and the VM runs such a
     function as an ordinary one.
 

@@ -137,15 +137,18 @@ value, exactly as the parser validated.
 `target.kind` is one of:
 
 - `function` — a `fn` or `async fn`; `modifiers` says which
-  (`async`, `export`, `asm`, `test`, `mustUse`, `deprecated`).
+  (`async`, `export`, `asm`, `test`, `mustUse`, `deprecated`,
+  `deprecatedForRemoval`).
 - `struct`
 - `class` — the class's own name, not the hidden constructor the parser
   generates, and never one of its `$class$` builders.
 - `enum`
 
 `target.modifiers` uses the same names as the documentation model's
-`modifiers`, and a `native fn` reports `["native"]`. A class, struct or enum
-reports an empty list.
+`modifiers`, and a `native fn` reports `["native"]`. A function declared
+`@Deprecated(forRemoval = true)` reports `deprecated` and `deprecatedForRemoval`
+together, so a processor can tell it from a plain deprecation. A class, struct
+or enum reports an empty list.
 
 ## Processing the model
 

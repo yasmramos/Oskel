@@ -1,0 +1,14 @@
+// expect-exit: 65
+// expect-message: unreachable pattern after a catch-all
+// A pattern after a catch-all can never run; the compiler rejects it rather
+// than compile dead code.
+
+fn describe(v: int): string {
+  var out = "";
+  match (v) {
+    case let other: { out = "any"; }
+    case 2: { out = "two"; }
+  }
+  return out;
+}
+print(describe(1));

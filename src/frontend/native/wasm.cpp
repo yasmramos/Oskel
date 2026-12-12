@@ -9,6 +9,7 @@
 #include <iterator>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -16,8 +17,12 @@
 
 #include "core/value.h"
 #include "native/lower.h"
+#include "native/messages.h"
+#include "native/methods.h"
 #include "native/value.h"
 #include "unicode_case.h"
+
+namespace messages = native::messages;
 
 namespace {
 
@@ -76,37 +81,46 @@ constexpr std::uint64_t kArray = static_cast<std::uint64_t>(AotTag::Array);
 constexpr std::uint64_t kMap = static_cast<std::uint64_t>(AotTag::Map);
 constexpr std::uint64_t kPtr = static_cast<std::uint64_t>(AotTag::Ptr);
 
-// On-image layouts, shared with `include/native/value.h`. An array is
-// {length, capacity, items}; a map is {length, capacity, entries}, where an
-// entry is {key AotString*, value tag, value payload} (24 bytes).
-constexpr std::uint32_t kArrayLengthOffset = 0;
-constexpr std::uint32_t kArrayCapacityOffset = 8;
-constexpr std::uint32_t kArrayItemsOffset = 16;
-constexpr std::uint32_t kMapLengthOffset = 0;
-constexpr std::uint32_t kMapCapacityOffset = 8;
-constexpr std::uint32_t kMapEntriesOffset = 16;
+// On-image layouts, derived from `include/native/value.h` -- never written by
+// hand. An array is {length, capacity, items}; a map is {length, capacity,
+// entries, the lazy hash index, class name, methods}, one shape for every
+// backend; an entry is {key AotString*, value tag, value payload}.
+constexpr std::uint32_t kArrayLengthOffset = static_cast<std::uint32_t>(kAotArrayLengthOffset);
+constexpr std::uint32_t kArrayCapacityOffset = static_cast<std::uint32_t>(kAotArrayCapacityOffset);
+constexpr std::uint32_t kArrayItemsOffset = static_cast<std::uint32_t>(kAotArrayItemsOffset);
+constexpr std::uint32_t kMapLengthOffset = static_cast<std::uint32_t>(kAotMapLengthOffset);
+constexpr std::uint32_t kMapCapacityOffset = static_cast<std::uint32_t>(kAotMapCapacityOffset);
+constexpr std::uint32_t kMapEntriesOffset = static_cast<std::uint32_t>(kAotMapEntriesOffset);
+// The lazy hash index. This backend scans its entries and never builds one, so
+// the words stay zero; they exist because the header is shared, not because
+// WebAssembly indexes.
+constexpr std::uint32_t kMapHashCapacityOffset =
+    static_cast<std::uint32_t>(kAotMapHashCapacityOffset);
+constexpr std::uint32_t kMapHashTableOffset = static_cast<std::uint32_t>(kAotMapHashTableOffset);
 // Class identity (PHASE 12): the class-name string address, or 0 for a plain
 // map, and the method-table map address, or 0.
-constexpr std::uint32_t kMapClassNameOffset = 24;
-constexpr std::uint32_t kMapMethodsOffset = 32;
-constexpr std::uint32_t kMapHeaderSize = 40;
-constexpr std::uint32_t kMapEntryKeyOffset = 0;
-constexpr std::uint32_t kMapEntryTagOffset = 8;
-constexpr std::uint32_t kMapEntryPayloadOffset = 16;
-constexpr std::uint32_t kMapEntrySize = 24;
+constexpr std::uint32_t kMapClassNameOffset = static_cast<std::uint32_t>(kAotMapClassNameOffset);
+constexpr std::uint32_t kMapMethodsOffset = static_cast<std::uint32_t>(kAotMapMethodsOffset);
+constexpr std::uint32_t kMapHeaderSize = static_cast<std::uint32_t>(kAotMapHeaderSize);
+constexpr std::uint32_t kMapEntryKeyOffset = static_cast<std::uint32_t>(kAotMapEntryKeyOffset);
+constexpr std::uint32_t kMapEntryTagOffset =
+    static_cast<std::uint32_t>(kAotMapEntryValueOffset + kAotValueTagOffset);
+constexpr std::uint32_t kMapEntryPayloadOffset =
+    static_cast<std::uint32_t>(kAotMapEntryValueOffset + kAotValuePayloadOffset);
+constexpr std::uint32_t kMapEntrySize = static_cast<std::uint32_t>(kAotMapEntrySize);
 
 // A pointer handle is {kind, data, length, released}, the `AotPtr` layout in
 // `include/native/value.h`. `data` owns the bytes for a `cstring`/`buffer` and
 // is the opaque token for a `void *`; `free` only marks the handle released,
 // because the arena never reclaims.
-constexpr std::uint32_t kPtrKindOffset = 0;
-constexpr std::uint32_t kPtrDataOffset = 8;
-constexpr std::uint32_t kPtrLengthOffset = 16;
-constexpr std::uint32_t kPtrReleasedOffset = 24;
-constexpr std::uint32_t kPtrHeaderSize = 32;
-constexpr std::uint64_t kPtrKindVoid = 0;
-constexpr std::uint64_t kPtrKindCString = 1;
-constexpr std::uint64_t kPtrKindBuffer = 2;
+constexpr std::uint32_t kPtrKindOffset = static_cast<std::uint32_t>(kAotPtrKindOffset);
+constexpr std::uint32_t kPtrDataOffset = static_cast<std::uint32_t>(kAotPtrDataOffset);
+constexpr std::uint32_t kPtrLengthOffset = static_cast<std::uint32_t>(kAotPtrLengthOffset);
+constexpr std::uint32_t kPtrReleasedOffset = static_cast<std::uint32_t>(kAotPtrReleasedOffset);
+constexpr std::uint32_t kPtrHeaderSize = static_cast<std::uint32_t>(kAotPtrHeaderSize);
+constexpr std::uint64_t kPtrKindVoid = static_cast<std::uint64_t>(AotPtrKind::Void);
+constexpr std::uint64_t kPtrKindCString = static_cast<std::uint64_t>(AotPtrKind::CString);
+constexpr std::uint64_t kPtrKindBuffer = static_cast<std::uint64_t>(AotPtrKind::Buffer);
 
 // A bound method is a closure whose `flags` word holds one of these selectors;
 // the shared dispatcher reads it and calls the matching helper.
@@ -246,6 +260,40 @@ constexpr MethodNameEntry kMethodEntries[] = {
     {"parseDoubleAt", kMethodStrParseDoubleAt},
 };
 static_assert(std::size(kMethodEntries) == kMethodCount, "every method helper needs a name entry");
+
+// This backend numbers its selectors by the helper pool, not by the
+// vocabulary's per-owner order, so the two tables are checked as *sets*: every
+// entry must name a method `native/methods.h` gives the selector's owner, and
+// the vocabulary must be covered exactly. A method added on one side only
+// fails to compile here instead of silently returning nil at run time.
+constexpr native::methods::Owner ownerOfSelector(std::uint64_t selector) {
+  if (selector <= kMethodArraySorted) return native::methods::Owner::Array;
+  if (selector <= kMethodMapClear) return native::methods::Owner::Map;
+  if (selector == kMethodRangeToArray || selector == kMethodRangeContains) {
+    return native::methods::Owner::Range;
+  }
+  return native::methods::Owner::String;
+}
+
+constexpr bool methodVocabularyMatches() {
+  if (std::size(kMethodEntries) != native::methods::kCount) return false;
+  for (const MethodNameEntry& entry : kMethodEntries) {
+    if (!native::methods::has(ownerOfSelector(entry.selector), entry.name)) return false;
+  }
+  for (const native::methods::Entry& wanted : native::methods::kEntries) {
+    bool found = false;
+    for (const MethodNameEntry& entry : kMethodEntries) {
+      if (std::string_view(entry.name) == wanted.name &&
+          ownerOfSelector(entry.selector) == wanted.owner) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) return false;
+  }
+  return true;
+}
+static_assert(methodVocabularyMatches(), "the wasm method table drifted from native/methods.h");
 
 const char* methodNameForSelector(std::uint64_t selector) {
   for (const MethodNameEntry& entry : kMethodEntries) {
@@ -1069,14 +1117,14 @@ struct Runtime {
     sKeyOk = pool.addString("ok");
     sFieldValue = pool.addString("value");
     sKeyError = pool.addString("error");
-    sPcallFirst = pool.addString("pcall() expects a function as its first argument");
-    sLogNonPositive = pool.addString("log() of a non-positive number");
+    sPcallFirst = pool.addString(messages::kPcallExpectsAFunctionAsItsFirstArgument);
+    sLogNonPositive = pool.addString(messages::kLogOfANonPositiveNumber);
     sNewline = pool.addString("\n");
     sSpace = pool.addString(" ");
     sSpaceCloseBrace = pool.addString(" }");
     sQuote = pool.addString("\"");
     sErrorPrefix = pool.addString("error(");
-    sErrorCodeType = pool.addString("error() expects an integer code");
+    sErrorCodeType = pool.addString(messages::kErrorExpectsAnIntegerCode);
     sTypeNil = pool.addString("nil");
     sTypeBool = pool.addString("bool");
     sTypeInt = pool.addString("int");
@@ -1092,95 +1140,95 @@ struct Runtime {
     sTypeCString = pool.addString("cstring");
     sPtrDisplay = pool.addString("<ptr>");
     sUnknown = pool.addString("unknown");
-    sDivZero = pool.addString("division by zero");
-    sBadShift = pool.addString("shift count must be between 0 and 63");
+    sDivZero = pool.addString(messages::kDivisionByZero);
+    sBadShift = pool.addString(messages::kShiftCountMustBeBetween0And63);
     sNonIntegral = pool.addString(
         "the WebAssembly backend cannot format a non-integral double yet (PHASE 9)");
     sLargeDouble = pool.addString(
         "the WebAssembly backend cannot format an out-of-range double yet (PHASE 9)");
-    sNotIterable = pool.addString("cannot iterate over a value of type");
+    sNotIterable = pool.addString(messages::kCannotIterateOverAValueOfType);
     sNotComparable = pool.addString("cannot compare these values");
-    sUnsupportedOperands = pool.addString("unsupported operand types for");
-    sUnsupportedUnary = pool.addString("unsupported unary operator for type");
+    sUnsupportedOperands = pool.addString(messages::kUnsupportedOperandTypesFor);
+    sUnsupportedUnary = pool.addString(messages::kUnsupportedUnaryOperatorForType);
     sBadPower = pool.addString("pow: unsupported exponent in the WebAssembly backend");
-    sNotCallable = pool.addString("cannot call a value of type");
+    sNotCallable = pool.addString(messages::kCannotCallAValueOfType);
     sFnOpen = pool.addString("<fn ");
     sNativeOpen = pool.addString("<native fn ");
     sAngleClose = pool.addString(">");
     sComma = pool.addString(", ");
     sCloseParen = pool.addString(")");
-    sRangeBounds = pool.addString("range bounds must be integers");
-    sRangeTooLarge = pool.addString("range is too large to convert to an array");
-    sRangeMembership = pool.addString("range membership requires an integer");
-    sCStringArgc = pool.addString("cstring() expects 1 argument");
-    sCStringType = pool.addString("cstring() expects a string argument");
-    sBufferArgc = pool.addString("buffer() expects 1 argument");
-    sBufferType = pool.addString("buffer() expects an integer size");
-    sBufferNegative = pool.addString("buffer() size must not be negative");
-    sBufferPtrAtArgc = pool.addString("bufferPtrAt() expects 2 arguments");
-    sBufferPtrAtType = pool.addString("bufferPtrAt() expects a pointer value");
-    sBufferPtrAtFreed = pool.addString("bufferPtrAt() used a pointer after it was freed");
-    sBufferPtrAtNeeds = pool.addString("bufferPtrAt() needs a buffer");
-    sBufferPtrAtOffsetType = pool.addString("bufferPtrAt() expects an integer offset");
-    sBufferPtrAtRange = pool.addString("bufferPtrAt() offset is out of range");
-    sCstrArgc = pool.addString("cstr() expects 1 argument");
-    sCstrType = pool.addString("cstr() expects a pointer argument");
-    sCstrFreed = pool.addString("cstr() used a pointer after it was freed");
-    sByteLenArgc = pool.addString("byteLen() expects 1 argument");
-    sByteLenType = pool.addString("byteLen() expects a pointer argument");
-    sByteLenFreed = pool.addString("byteLen() used a pointer after it was freed");
-    sLoadArgc = pool.addString("loadByte() expects 2 arguments");
-    sLoadType = pool.addString("loadByte() expects a pointer value");
-    sLoadFreed = pool.addString("loadByte() used a pointer after it was freed");
-    sLoadNeeds = pool.addString("loadByte() needs a cstring or buffer");
-    sLoadIndexType = pool.addString("loadByte() expects an integer index");
-    sLoadRangePrefix = pool.addString("loadByte() index ");
-    sLoadRangeSuffix = pool.addString(" is out of range");
-    sStoreArgc = pool.addString("storeByte() expects 3 arguments");
-    sStoreType = pool.addString("storeByte() expects a pointer value");
-    sStoreFreed = pool.addString("storeByte() used a pointer after it was freed");
-    sStoreNeeds = pool.addString("storeByte() needs a buffer (a cstring is read-only)");
-    sStoreIndexType = pool.addString("storeByte() expects an integer index");
-    sStoreByteType = pool.addString("storeByte() expects an integer byte");
-    sStoreRangePrefix = pool.addString("storeByte() index ");
-    sStoreRangeSuffix = pool.addString(" is out of range");
-    sStoreByteRange = pool.addString("storeByte() byte must be in 0..255");
-    sIntToPtrArgc = pool.addString("intToPtr() expects 1 argument");
-    sIntToPtrType = pool.addString("intToPtr() expects an integer token");
-    sPtrToIntArgc = pool.addString("ptrToInt() expects 1 argument");
-    sPtrToIntType = pool.addString("ptrToInt() expects a pointer argument");
-    sPtrToIntFreed = pool.addString("ptrToInt() used a pointer after it was freed");
-    sDoubleBitsArgc = pool.addString("doubleBits() expects 1 argument");
-    sDoubleBitsType = pool.addString("doubleBits() expects a float or double argument");
-    sBitsDoubleArgc = pool.addString("bitsDouble() expects 1 argument");
-    sBitsDoubleType = pool.addString("bitsDouble() expects an integer argument");
-    sFloatBitsArgc = pool.addString("floatBits() expects 1 argument");
-    sFloatBitsType = pool.addString("floatBits() expects a float or double argument");
-    sBitsFloatArgc = pool.addString("bitsFloat() expects 1 argument");
-    sBitsFloatType = pool.addString("bitsFloat() expects an integer argument");
-    sFreeArgc = pool.addString("free() expects 1 argument");
-    sFreeType = pool.addString("free() expects a pointer");
-    sFreeFreed = pool.addString("free() used a pointer after it was freed");
+    sRangeBounds = pool.addString(messages::kRangeBoundsMustBeIntegers);
+    sRangeTooLarge = pool.addString(messages::kRangeIsTooLargeToConvertToAnArray);
+    sRangeMembership = pool.addString(messages::kRangeMembershipRequiresAnInteger);
+    sCStringArgc = pool.addString(messages::kCstringExpects1Argument);
+    sCStringType = pool.addString(messages::kCstringExpectsAStringArgument);
+    sBufferArgc = pool.addString(messages::kBufferExpects1Argument);
+    sBufferType = pool.addString(messages::kBufferExpectsAnIntegerSize);
+    sBufferNegative = pool.addString(messages::kBufferSizeMustNotBeNegative);
+    sBufferPtrAtArgc = pool.addString(messages::kBufferPtrAtExpects2Arguments);
+    sBufferPtrAtType = pool.addString(messages::kBufferPtrAtExpectsAPointerValue);
+    sBufferPtrAtFreed = pool.addString(messages::kBufferPtrAtUsedAPointerAfterItWasFreed);
+    sBufferPtrAtNeeds = pool.addString(messages::kBufferPtrAtNeedsABuffer);
+    sBufferPtrAtOffsetType = pool.addString(messages::kBufferPtrAtExpectsAnIntegerOffset);
+    sBufferPtrAtRange = pool.addString(messages::kBufferPtrAtOffsetIsOutOfRange);
+    sCstrArgc = pool.addString(messages::kCstrExpects1Argument);
+    sCstrType = pool.addString(messages::kCstrExpectsAPointerArgument);
+    sCstrFreed = pool.addString(messages::kCstrUsedAPointerAfterItWasFreed);
+    sByteLenArgc = pool.addString(messages::kByteLenExpects1Argument);
+    sByteLenType = pool.addString(messages::kByteLenExpectsAPointerArgument);
+    sByteLenFreed = pool.addString(messages::kByteLenUsedAPointerAfterItWasFreed);
+    sLoadArgc = pool.addString(messages::kLoadByteExpects2Arguments);
+    sLoadType = pool.addString(messages::kLoadByteExpectsAPointerValue);
+    sLoadFreed = pool.addString(messages::kLoadByteUsedAPointerAfterItWasFreed);
+    sLoadNeeds = pool.addString(messages::kLoadByteNeedsACstringOrBuffer);
+    sLoadIndexType = pool.addString(messages::kLoadByteExpectsAnIntegerIndex);
+    sLoadRangePrefix = pool.addString(messages::kLoadByteIndexFragment);
+    sLoadRangeSuffix = pool.addString(messages::kIsOutOfRangeFragment);
+    sStoreArgc = pool.addString(messages::kStoreByteExpects3Arguments);
+    sStoreType = pool.addString(messages::kStoreByteExpectsAPointerValue);
+    sStoreFreed = pool.addString(messages::kStoreByteUsedAPointerAfterItWasFreed);
+    sStoreNeeds = pool.addString(messages::kStoreByteNeedsABufferACstringIsReadOnly);
+    sStoreIndexType = pool.addString(messages::kStoreByteExpectsAnIntegerIndex);
+    sStoreByteType = pool.addString(messages::kStoreByteExpectsAnIntegerByte);
+    sStoreRangePrefix = pool.addString(messages::kStoreByteIndexFragment);
+    sStoreRangeSuffix = pool.addString(messages::kIsOutOfRangeFragment);
+    sStoreByteRange = pool.addString(messages::kStoreByteByteMustBeIn0255);
+    sIntToPtrArgc = pool.addString(messages::kIntToPtrExpects1Argument);
+    sIntToPtrType = pool.addString(messages::kIntToPtrExpectsAnIntegerToken);
+    sPtrToIntArgc = pool.addString(messages::kPtrToIntExpects1Argument);
+    sPtrToIntType = pool.addString(messages::kPtrToIntExpectsAPointerArgument);
+    sPtrToIntFreed = pool.addString(messages::kPtrToIntUsedAPointerAfterItWasFreed);
+    sDoubleBitsArgc = pool.addString(messages::kDoubleBitsExpects1Argument);
+    sDoubleBitsType = pool.addString(messages::kDoubleBitsExpectsAFloatOrDoubleArgument);
+    sBitsDoubleArgc = pool.addString(messages::kBitsDoubleExpects1Argument);
+    sBitsDoubleType = pool.addString(messages::kBitsDoubleExpectsAnIntegerArgument);
+    sFloatBitsArgc = pool.addString(messages::kFloatBitsExpects1Argument);
+    sFloatBitsType = pool.addString(messages::kFloatBitsExpectsAFloatOrDoubleArgument);
+    sBitsFloatArgc = pool.addString(messages::kBitsFloatExpects1Argument);
+    sBitsFloatType = pool.addString(messages::kBitsFloatExpectsAnIntegerArgument);
+    sFreeArgc = pool.addString(messages::kFreeExpects1Argument);
+    sFreeType = pool.addString(messages::kFreeExpectsAPointer);
+    sFreeFreed = pool.addString(messages::kFreeUsedAPointerAfterItWasFreed);
     sBufferTooLarge = pool.addString("buffer() size is too large");
-    sOutOfMemory = pool.addString("out of memory");
-    sChrRange = pool.addString("chr() code point out of range");
-    sChrSurrogate = pool.addString("chr() code point is a surrogate");
-    sOrdSingle = pool.addString("ord() expects a single character");
-    sSqrtNegative = pool.addString("sqrt() of a negative number");
-    sIntString = pool.addString("cannot convert this string to int");
-    sIntNonFinite = pool.addString("cannot convert a non-finite float to int");
-    sIntRange = pool.addString("float is out of the integer range");
-    sFloatString = pool.addString("cannot convert this string to double");
-    sAssertFailed = pool.addString("assertion failed");
+    sOutOfMemory = pool.addString(messages::kOutOfMemory);
+    sChrRange = pool.addString(messages::kChrCodePointOutOfRange);
+    sChrSurrogate = pool.addString(messages::kChrCodePointIsASurrogate);
+    sOrdSingle = pool.addString(messages::kOrdExpectsASingleCharacter);
+    sSqrtNegative = pool.addString(messages::kSqrtOfANegativeNumber);
+    sIntString = pool.addString(messages::kCannotConvertThisStringToInt);
+    sIntNonFinite = pool.addString(messages::kCannotConvertANonFiniteFloatToInt);
+    sIntRange = pool.addString(messages::kFloatIsOutOfTheIntegerRange);
+    sFloatString = pool.addString(messages::kCannotConvertThisStringToDouble);
+    sAssertFailed = pool.addString(messages::kAssertionFailed);
     sPanic = pool.addString("panic");
-    sNonNull = pool.addString("unexpected nil (non-null assertion '!!' failed)");
+    sNonNull = pool.addString(messages::kUnexpectedNilNonNullAssertionFailed);
     sWaitFds = pool.addString("waiting on file descriptors is not supported by the wasm target");
     sWaitArray = pool.addString("$wait() expects an array of file handles");
-    sWaitTimeout = pool.addString("$wait() expects an integer timeout");
-    sMemSizeArgc = pool.addString("memSize() expects 0 arguments");
-    sArenaMarkArgc = pool.addString("arenaMark() expects 0 arguments");
-    sArenaReleaseArgc = pool.addString("arenaRelease() expects 1 argument");
-    sArenaReleaseType = pool.addString("arenaRelease() expects an integer argument");
+    sWaitTimeout = pool.addString(messages::kWaitExpectsAnIntegerTimeout);
+    sMemSizeArgc = pool.addString(messages::kMemSizeExpects0Arguments);
+    sArenaMarkArgc = pool.addString(messages::kArenaMarkExpects0Arguments);
+    sArenaReleaseArgc = pool.addString(messages::kArenaReleaseExpects1Argument);
+    sArenaReleaseType = pool.addString(messages::kArenaReleaseExpectsAnIntegerArgument);
     sApostrophe = pool.addString("'");
     sGotQuote = pool.addString(", got '");
     sCommaGot = pool.addString(", got ");
@@ -1194,16 +1242,16 @@ struct Runtime {
     sNumberArgTan = pool.addString("tan() expects a number argument, got '");
     sNumberArgLog = pool.addString("log() expects a number argument, got '");
     sNumberArgExp = pool.addString("exp() expects a number argument, got '");
-    sArrayIndexPrefix = pool.addString("array index ");
-    sArrayRangeMid = pool.addString(" out of range (length ");
+    sArrayIndexPrefix = pool.addString(messages::kArrayIndexFragment);
+    sArrayRangeMid = pool.addString(messages::kOutOfRangeLengthFragment);
     sClassPrefix = pool.addString("class '");
-    sHasNoField = pool.addString("' has no field '");
-    sLenType = pool.addString("len() is not defined for values of type");
+    sHasNoField = pool.addString(messages::kHasNoField);
+    sLenType = pool.addString(messages::kLenIsNotDefinedForValuesOfType);
     sMessage = pool.addString("message");
     sCode = pool.addString("code");
-    sNoMember = pool.addString("type has no member");
-    sCannotIndex = pool.addString("cannot index a value of type");
-    sStringImmutable = pool.addString("strings are immutable");
+    sNoMember = pool.addString(messages::kTypeHasNoMember);
+    sCannotIndex = pool.addString(messages::kCannotIndexAValueOfType);
+    sStringImmutable = pool.addString(messages::kStringsAreImmutable);
     sIndexRange = pool.addString("index out of range");
     sKeyValue = pool.addString(
         "key/value iteration ('for k, v in ...') requires a map");
@@ -1228,7 +1276,7 @@ struct Runtime {
     sConcat = pool.addString("concat");
     sReversed = pool.addString("reversed");
     sClone = pool.addString("clone");
-    sConcatArray = pool.addString("concat() expects an array");
+    sConcatArray = pool.addString(messages::kConcatExpectsAnArray);
     sSum = pool.addString("sum");
     sJoin = pool.addString("join");
     sMap = pool.addString("map");
@@ -1240,9 +1288,9 @@ struct Runtime {
     sReduce = pool.addString("reduce");
     sSort = pool.addString("sort");
     sSorted = pool.addString("sorted");
-    sSumType = pool.addString("sum() expects an array of numbers");
-    sReduceEmpty = pool.addString("reduce() of an empty array needs an initial value");
-    sComparatorBool = pool.addString("sort comparator must return a bool");
+    sSumType = pool.addString(messages::kSumExpectsAnArrayOfNumbers);
+    sReduceEmpty = pool.addString(messages::kReduceOfAnEmptyArrayNeedsAnInitialValue);
+    sComparatorBool = pool.addString(messages::kSortComparatorMustReturnABool);
     sKeys = pool.addString("keys");
     sValues = pool.addString("values");
     sEntries = pool.addString("entries");
@@ -1251,24 +1299,24 @@ struct Runtime {
     sSet = pool.addString("set");
     sDelete = pool.addString("delete");
     sMerge = pool.addString("merge");
-    sMapKey = pool.addString("map keys must be strings");
-    sMergeMap = pool.addString("merge() expects a map");
+    sMapKey = pool.addString(messages::kMapKeysMustBeStrings);
+    sMergeMap = pool.addString(messages::kMergeExpectsAMap);
     sInsertRange = pool.addString("insert() index out of range");
     sRemoveAtRange = pool.addString("removeAt() index out of range");
     sInsertIndex = pool.addString("insert() index must be an integer");
     sRemoveAtIndex = pool.addString("removeAt() index must be an integer");
-    sCannotSetField = pool.addString("cannot set a field on a value of type");
-    sCannotSlice = pool.addString("cannot slice a value of type");
-    sSliceStartInt = pool.addString("slice start must be an integer");
-    sSliceEndInt = pool.addString("slice end must be an integer");
-    sSliceStepInt = pool.addString("slice step must be an integer");
-    sSliceStepZero = pool.addString("slice step must not be zero");
-    sArrayIndexInt = pool.addString("array index must be an integer");
-    sMapKeyString = pool.addString("map keys must be strings");
-    sClassIndex = pool.addString("cannot index a class instance; use .field");
-    sStringIndexInt = pool.addString("string index must be an integer");
-    sMapMembership = pool.addString("map membership requires a string key");
-    sStringMembership = pool.addString("string membership requires a string operand");
+    sCannotSetField = pool.addString(messages::kCannotSetAFieldOnAValueOfType);
+    sCannotSlice = pool.addString(messages::kCannotSliceAValueOfType);
+    sSliceStartInt = pool.addString(messages::kSliceStartMustBeAnInteger);
+    sSliceEndInt = pool.addString(messages::kSliceEndMustBeAnInteger);
+    sSliceStepInt = pool.addString(messages::kSliceStepMustBeAnInteger);
+    sSliceStepZero = pool.addString(messages::kSliceStepMustNotBeZero);
+    sArrayIndexInt = pool.addString(messages::kArrayIndexMustBeAnInteger);
+    sMapKeyString = pool.addString(messages::kMapKeysMustBeStrings);
+    sClassIndex = pool.addString(messages::kCannotIndexAClassInstanceUseField);
+    sStringIndexInt = pool.addString(messages::kStringIndexMustBeAnInteger);
+    sMapMembership = pool.addString(messages::kMapMembershipRequiresAStringKey);
+    sStringMembership = pool.addString(messages::kStringMembershipRequiresAStringOperand);
     sCannotAssignIndex = pool.addString("cannot assign to an index of this value");
     sUpper = pool.addString("upper");
     sLower = pool.addString("lower");
@@ -1288,33 +1336,33 @@ struct Runtime {
     sPadEnd = pool.addString("padEnd");
     sByteAt = pool.addString("byteAt");
     sByteLength = pool.addString("byteLength");
-    sByteAtIndex = pool.addString("byteAt() expects an integer index");
-    sByteAtRange = pool.addString("byteAt() index out of range");
+    sByteAtIndex = pool.addString(messages::kByteAtExpectsAnIntegerIndex);
+    sByteAtRange = pool.addString(messages::kByteAtIndexOutOfRange);
     sByteIndexOf = pool.addString("byteIndexOf");
-    sByteIndexOfType = pool.addString("byteIndexOf() expects an integer byte");
-    sByteIndexOfRange = pool.addString("byteIndexOf() byte must be in 0..255");
-    sByteIndexOfStartType = pool.addString("byteIndexOf() expects an integer start");
+    sByteIndexOfType = pool.addString(messages::kByteIndexOfExpectsAnIntegerByte);
+    sByteIndexOfRange = pool.addString(messages::kByteIndexOfByteMustBeIn0255);
+    sByteIndexOfStartType = pool.addString(messages::kByteIndexOfExpectsAnIntegerStart);
     sByteSlice = pool.addString("byteSlice");
-    sByteSliceStartType = pool.addString("byteSlice() expects an integer start");
-    sByteSliceEndType = pool.addString("byteSlice() expects an integer end");
+    sByteSliceStartType = pool.addString(messages::kByteSliceExpectsAnIntegerStart);
+    sByteSliceEndType = pool.addString(messages::kByteSliceExpectsAnIntegerEnd);
     sParseIntAt = pool.addString("parseIntAt");
-    sParseIntAtType = pool.addString("parseIntAt() expects an integer offset");
-    sParseIntAtRange = pool.addString("parseIntAt() offset out of range");
-    sParseIntAtNoDigits = pool.addString("parseIntAt() no digits at offset");
+    sParseIntAtType = pool.addString(messages::kParseIntAtExpectsAnIntegerOffset);
+    sParseIntAtRange = pool.addString(messages::kParseIntAtOffsetOutOfRange);
+    sParseIntAtNoDigits = pool.addString(messages::kParseIntAtNoDigitsAtOffset);
     sParseDoubleAt = pool.addString("parseDoubleAt");
-    sParseDoubleAtType = pool.addString("parseDoubleAt() expects an integer offset");
-    sParseDoubleAtRange = pool.addString("parseDoubleAt() offset out of range");
-    sParseDoubleAtNoNumber = pool.addString("parseDoubleAt() no number at offset");
+    sParseDoubleAtType = pool.addString(messages::kParseDoubleAtExpectsAnIntegerOffset);
+    sParseDoubleAtRange = pool.addString(messages::kParseDoubleAtOffsetOutOfRange);
+    sParseDoubleAtNoNumber = pool.addString(messages::kParseDoubleAtNoNumberAtOffset);
     sStrArg = pool.addString("expects a string argument");
     sIntArg = pool.addString("expects an integer argument");
-    sRepeatNegative = pool.addString("repeat() count cannot be negative");
-    sRepeatLarge = pool.addString("repeat() result is too large");
-    sReplaceEmpty = pool.addString("replace() search text cannot be empty");
-    sReplaceFirstEmpty = pool.addString("replaceFirst() search text cannot be empty");
-    sPadStartFill = pool.addString("padStart() fill cannot be empty");
-    sPadEndFill = pool.addString("padEnd() fill cannot be empty");
-    sPadStartLarge = pool.addString("padStart() result is too large");
-    sPadEndLarge = pool.addString("padEnd() result is too large");
+    sRepeatNegative = pool.addString(messages::kRepeatCountCannotBeNegative);
+    sRepeatLarge = pool.addString(messages::kRepeatResultIsTooLarge);
+    sReplaceEmpty = pool.addString(messages::kReplaceSearchTextCannotBeEmpty);
+    sReplaceFirstEmpty = pool.addString(messages::kReplaceFirstSearchTextCannotBeEmpty);
+    sPadStartFill = pool.addString(messages::kPadStartFillCannotBeEmpty);
+    sPadEndFill = pool.addString(messages::kPadEndFillCannotBeEmpty);
+    sPadStartLarge = pool.addString(messages::kPadStartResultIsTooLarge);
+    sPadEndLarge = pool.addString(messages::kPadEndResultIsTooLarge);
     // The case tables are 12 bytes per run (16 KB together). A program that
     // never reads `upper`/`lower` does not need either one (PHASE 9.4).
     if (useUpper) {
@@ -1326,11 +1374,10 @@ struct Runtime {
       lowerCount = static_cast<std::uint32_t>(kUnicodeLowerRunCount);
     }
     if (randomStateSlot >= 0) {
-      sRandomHigh = pool.addString("random() bound must be positive");
-      sRandomBounds = pool.addString(
-          "random() needs an upper bound greater than the lower bound");
-      sRandomType = pool.addString("random() expects an integer argument");
-      sSeedType = pool.addString("seed() expects an integer argument");
+      sRandomHigh = pool.addString(messages::kRandomBoundMustBePositive);
+      sRandomBounds = pool.addString(messages::kRandomNeedsAnUpperBoundGreaterThanTheLowerBound);
+      sRandomType = pool.addString(messages::kRandomExpectsAnIntegerArgument);
+      sSeedType = pool.addString(messages::kSeedExpectsAnIntegerArgument);
     }
   }
 
@@ -1390,14 +1437,14 @@ struct Runtime {
   // `<fn>() expects <n> argument(s)[ or more]`, the prefix the VM's `arityError`
   // and `needBetween` build before appending `, got <actual>`.
   std::uint32_t arityPrefix(const std::string& name, int expected, bool orMore = false) {
-    return pool.addString(name + "() expects " + std::to_string(expected) +
-                          (expected == 1 ? " argument" : " arguments") +
+    return pool.addString(name + messages::kExpectsFragment + std::to_string(expected) +
+                          (expected == 1 ? messages::kArgumentFragment : " arguments") +
                           (orMore ? " or more" : ""));
   }
 
   std::uint32_t arityRangePrefix(const std::string& name, int least, int most) {
-    return pool.addString(name + "() expects between " + std::to_string(least) + " and " +
-                          std::to_string(most) + " arguments");
+    return pool.addString(name + messages::kExpectsBetweenFragment + std::to_string(least) +
+                          " and " + std::to_string(most) + " arguments");
   }
 
   // Appends `, got <argc>` to `prefix` and raises. `argcIndex` names an i32
@@ -10983,6 +11030,12 @@ std::uint32_t Runtime::emitNewMap() {
   f.lget(entries);
   f.i64ExtendI32U();
   f.i64Store(kMapEntriesOffset);
+  f.lget(header);
+  f.i64c(0);
+  f.i64Store(kMapHashCapacityOffset);
+  f.lget(header);
+  f.i64c(0);
+  f.i64Store(kMapHashTableOffset);
   f.lget(header);
   f.i64c(0);
   f.i64Store(kMapClassNameOffset);

@@ -1,5 +1,12 @@
 # Oskel — Project Analysis
 
+> **This is a dated snapshot, not the design.** The counts and the phase
+> status below describe the tree as it was on the date in the next line and
+> have drifted since. For how the system works today read
+> [`architecture.md`](architecture.md); for the current state read the tree
+> and `tests/`.
+
+
 Date: 2026-11-24 · Branch: `develop` · Language version: **0.3.0**
 
 This analysis reflects the **actual code in the repository** (about 26,500

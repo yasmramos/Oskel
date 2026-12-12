@@ -188,7 +188,9 @@ reads line by line. `formatVersion` is `1`. A module is:
 `implements`, `fields` and `methods`; a struct and an annotation carry `fields`;
 an enum carries `members` (each with `value`); an interface carries `methods`;
 an `extern` block carries `functions`. Every declaration has `doc`, `line` and
-`col`.
+`col`. A function's `modifiers` names the attributes it carries; a
+`@Deprecated(forRemoval = true)` function reports `deprecated` and
+`deprecatedForRemoval` together.
 
 The same data is available from the compiler directly:
 

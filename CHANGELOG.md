@@ -10,17 +10,131 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- NetBeans: a project answers *Rebuild* (`clean` then `build`) and the project
+  menu has **Check Project**, which runs `oskelp check` over the whole project
+  -- the one project command the platform has no standard action for.
+- NetBeans: *New Project -> Oskel -> Oskel Application* creates a project. The
+  wizard writes an `oskel.toml` whose entry is `src/main.oskl` and a program
+  that prints a line, and the suite builds a project through the same code,
+  compiles the entry and runs it with `oskelp`, so the manifest the IDE writes
+  is one `oskelp` reads.
+- NetBeans: the editor's own features are pinned as server-free. Only
+  `OskelLanguageServerProvider` may import the IDE's LSP client; the check fails
+  when any other source starts to, so completion, hover and go-to-definition
+  stay the only things that need `oskel-lsp`.
+- NetBeans: the installable `.nbm` is verified by the suite. The check builds
+  it, unpacks it and asserts that its `Info/info.xml` names the module and
+  declares the LSP client dependency, so a package that would not install fails
+  before release instead of in a user's IDE.
+- NetBeans: a directory with an `oskel.toml` is a project. The module declares
+  the project type in its layer and registers a `ProjectFactory`, so *Open
+  Project* gives a project node whose Build, Run, Clean and Test are `oskelp`'s
+  own commands; nothing is written into the tree.
+- **JIT: a function that reads a module-level scalar global is compiled.** A
+  hot loop whose bound lives at module level (`const LIMIT = 20000000;` and
+  `while (i < LIMIT)` inside the function) kept the whole function interpreted,
+  which cost two orders of magnitude: the same loop with a local bound ran in
+  10 ms against 2.4 s. The chunk's own writes decide the kind of each global
+  (`LOADK` of a scalar immediately before the `SETGLOBAL`, never a jump target),
+  the value is staged into the frame on entry, and the VM re-checks its tag on
+  every call, so a REPL chunk that redefines the name falls back to the
+  interpreter. A global the program assigns a computed value, or one that holds
+  a string, keeps the proto interpreted. The loop above now runs in 16 ms.
+- **NetBeans: New File and Check on the node.** `File -> New File -> Oskel ->
+  Oskel File` starts a file from a template the compiler's own `-c` accepts, so
+  a new file is checkable from the first keystroke. `Check File` is on the
+  file's node in the project view as well as in the editor's context menu, so a
+  file can be checked without opening it.
+- **NetBeans: Toggle Block Comment.** The Source menu and the editor popup
+  wrap the selection (or the caret's line) in `/* */` and remove the delimiters
+  when they are already there, the extension's `comments.blockComment`.
+- **NetBeans: a pair wraps the selection.** Typing `(`, `[`, `{` or `"` with
+  text selected puts the text between the two characters, and typing the pair
+  again removes it — the extension's `surroundingPairs`. The auto-closing rule
+  also accepts `:` and `>` as the character after the caret, the extension's
+  `autoCloseBefore`.
+- **NetBeans: Enter continues a block comment.** Pressing Enter inside
+  `/* ... */` starts the next line with ` * `, aligned under the opener, the
+  way the extension's `onEnterRules` do, so a long comment no longer needs its
+  stars typed by hand.
+- **NetBeans: Run and Stop.** The module runs the focused program from the
+  editor and streams what it prints into the Output window, one tab per file.
+  The buffer is saved first, because the compiler reads the file, and a file
+  under an `oskel.toml` goes through `oskelp run` so the project's own build and
+  its `target/` binary are what run; a loose script goes through the
+  interpreter. `Stop Program` ends it, and starting a second run stops the
+  first, so the single tab always shows the program that is actually going. The
+  shortcut is `Shift-Alt-F6` (plain `Shift-F6` is the project system's own
+  "Run File"), and the action also sits in the *Run* menu and the editor popup.
+  `netbeans_module` asserts the three registration paths and the shortcut;
+  `OskelSelfTest` pins the runner — the command line, the working directory and
+  the captured output — against the real compiler.
+- **NetBeans: Format Document.** The module registers a `ReformatTask` for
+  `text/x-oskel`, so `Alt-Shift-F` formats the buffer with the compiler's own
+  `oskel fmt` instead of a second formatter written in Java. The text travels
+  through stdin and comes back through stdout — nothing is written beside the
+  user's tree, and the buffer is what gets formatted, so an unsaved edit is
+  formatted as it is — and only the smallest replacement that turns the old text
+  into the new one reaches the document, which keeps the caret, the selection and
+  a single `Ctrl-Z`. The formatter is file-scoped, because the compiler re-emits
+  the whole token stream, so a selection formats its file and the status bar says
+  so. A buffer the compiler cannot read is left untouched and the reason appears
+  in the status bar. `netbeans_module` asserts the `@MimeRegistration`, the
+  `editor.indent` dependency, the stdin form of the command and the built jar's
+  `ReformatTask.Factory` entry; `OskelSelfTest` pins the formatting, the
+  idempotence, the error wording and the diff (including a change inside a
+  surrogate pair).
+- **`match` pattern matching (PHASE 6.10.1).** `match (value) { case ...: }`
+  dispatches on the shape of a value: literals, `const`/enum values, integer
+  ranges, type names, `error(e)`, struct/class destructuring, array
+  destructuring with `...rest`, `let`/`_`, or-patterns and guards. A type
+  pattern narrows the subject inside its arm, so a union becomes usable at a
+  call site. The match is checked for exhaustiveness at compile time, and a
+  pattern after a catch-all is rejected. Where a value is expected (`return`,
+  a `let`, an argument) each arm is an expression instead of a block, so
+  `return match (v) { case int: v + 1; ... };` answers a value. It is sugar over
+  existing opcodes, so the VM, a compiled image and WebAssembly agree by
+  construction.
+  `std.glob.match` and `std.regex.match` are renamed to `matches`, because
+  `match` is now a keyword.
 - **arm64 top-level functions and closures (PHASE 10.3f.3d).**
-  `arm64::lowerArm64Program` lowers a `CLOSURE` in the root chunk: the closure
-  is the 32-byte `AotClosure` header in a reserved area of the root frame, and
-  the callee's prologue checks its arity, binds its parameters from the
-  caller's argument window and returns through `x0`/`x1`. Recursion, mutual
-  recursion, function values, early `return`s and `switch` all run; `==`/`!=`
-  became total over int, bool, nil and string (a mismatched pair is false
-  instead of a runtime error). A nested function, a captured local and a
-  variadic function are rejected with `LoweringError`, never mis-compiled.
+  `arm64::lowerArm64Program` lowers a `CLOSURE`: the closure is the 32-byte
+  `AotClosure` header (allocated on the heap), and the callee's prologue checks
+  its arity, binds its parameters from the caller's argument window and returns
+  through `x0`/`x1`. Recursion, mutual recursion, function values, early
+  `return`s and `switch` all run; `==`/`!=` became total over int, bool, nil
+  and string (a mismatched pair is false instead of a runtime error). A
+  variadic function is rejected with `LoweringError`, never mis-compiled.
   `arm64_runtime_test` adds a functions fixture (parameters, recursion, a loop,
   a string return, string equality and nil) and a wrong-arity fixture.
+- **arm64 closures with captures (PHASE 10.3f.3e).** A captured local lives in
+  a shared 16-byte cell and the closure is a 32-byte `AotClosure` header plus
+  one cell pointer per capture, allocated on the heap (`malloc`) so it can
+  outlive the frame that built it. `GETUPVAL`/`SETUPVAL` read and write the
+  cell through the closure, a nested function is lowered recursively, and a
+  grandchild re-exports the parent's upvalue. `arm64_runtime_test` adds a
+  captures fixture (a counter closure, two closures over one cell, and a
+  closure that survives its frame); a variadic function and a boxed async
+  upvalue are still rejected with `LoweringError`.
+- **arm64 arity message carries the count (PHASE 10.3f.3f).** A wrong-arity
+  call to an arm64 function now reports `name() expects N argument(s), got M`,
+  like the VM and the x86-64 backend: the prologue's guard tail-calls
+  `oskel_arity_fail`, which writes the fixed prefix, `, got ` and the count in
+  decimal (a small stack buffer, no libSystem formatting), and exits 70.
+- **`@Deprecated(forRemoval = true)`.** The built-in attribute takes Java's one
+  field: `forRemoval` is a boolean, so a function that will disappear warns
+  `function 'f' is deprecated and will be removed` instead of the plain
+  wording. `forRemoval = false` and the empty argument list `@Deprecated()` are
+  the bare form spelled out. It is still a warning, never an error, and adds no
+  bytecode (the image is byte for byte the same), and the flag travels with a
+  public export across a module boundary like the bare form. The field is
+  validated: an unknown name, a duplicate field and a non-boolean value are
+  compile errors, so a typo cannot silently drop the annotation. `--docs-json`
+  and `--annotations-json` report `deprecatedForRemoval` beside `deprecated`, so
+  a tool can tell the two apart. `36_deprecated` and `111_deprecated_modules`
+  cover the shapes, four `tests/errors/deprecated_*` fixtures the rejections,
+  and `compiler_test`, `docs_test` and `annotations_test` the wording and the
+  model.
 - **arm64 scalar lowering, globals, calls and `print` (PHASE 10.3f.3c).**
   `arm64::lowerArm64Program` emits a complete image: `oskel_fail`, the integer
   arithmetic and comparison helpers, `oskel_call`, a `print` over
@@ -71,7 +185,7 @@ may change between minor versions.
   `@Deprecated` flag all honour the attribute. It applies to a top-level `fn`,
   `async fn`, `native fn`, `let`, `var` or `const`; `Public` is reserved, so it
   cannot be declared as an `@interface`. `docs/language.md` §7.7.2 documents it
-  and `tests/145_module_public.oskl` is the VM/AOT fixture.
+  and `tests/147_module_public.oskl` is the VM/AOT fixture.
 - **`oskelp` annotation processors.** A package declares
   `[annotations] processors = [...]` (and optionally `output`, default
   `src/generated`) in `oskel.toml`; before every command that compiles
@@ -564,7 +678,11 @@ may change between minor versions.
   `groupBy` takes the same expressions as `orderBy`. Every argument that holds
   a statement -- `with`, `inQuery`/`notInQuery`, `whereExists`/`whereNotExists`,
   `whenExists`/`whenNotExists`, `union`/`unionAll`, `insertFrom` -- takes a
-  builder or a built map, so an inner statement never needs `build()`. The options-map functions stay public as the low-level
+  builder or a built map, so an inner statement never needs `build()`. The
+  column methods are variadic -- `select("id")`, `select("id", "name")` --
+  and an array argument is flattened, so `select(["id", "name"])` still works.
+  `whereExpr`/`andExpr`/`orExpr`/`havingExpr`/`onExpr`/`whenExpr` start a
+  condition on an expression (`lower(name) = ?1`) so the value is still bound. The options-map functions stay public as the low-level
   layer the builder produces, so an existing program is unchanged.
   `tests/104_std_sql_builder.oskl` and `oskel.build_binary_104_std_sql_builder`
   pin it on the VM and in a compiled binary.
@@ -617,8 +735,62 @@ may change between minor versions.
   and the path header no longer claims the AOT backend lacks the collection
   methods.
 
+- **arm64 functions print their display (PHASE 10.3f.3g).** A function value
+  renders `<fn name>` in `print`, like the VM: `oskel_closure` now takes the
+  display string the lowering builds per proto and stores it at `+24`, and the
+  print helper reads it (falling back to `<fn>` for the seeded `print`).
+- **arm64 float/double arithmetic (PHASE 10.3f.4a).** `+ - * / %`, the
+  comparisons and unary `-` accept `float` and `double`: an `int` widens with
+  `scvtf`, a `Float`/`Double` already carries the binary64 payload, a `Float`
+  result rounds back through `fcvt s0, d0`/`fcvt d0, s0`, and `%` calls
+  libSystem's `fmod`. `==`/`!=` compare numerically across `int`/`float`/
+  `double`, and the comparisons follow the VM's `lessThan` rules (`<=`/`>=`
+  answer true for an unordered pair, as the x86-64 backend does). The print
+  helper still cannot render a float/double; that half is the next slice.
+
+- **arm64 float/double printing (PHASE 10.3f.4b).** `print` of a `Float` or a
+  `Double` renders the shortest round-trip text like the VM: libSystem's
+  correctly rounded `%.*g` supplies the significant digits at increasing
+  precision until the text parses back to the same bits (`strtof` for a Float,
+  `strtod` for a Double), and the fixed and scientific forms are rebuilt so the
+  presentation follows `std::to_chars` (the shorter form, fixed on a tie).
+  `inf`/`-inf`/`nan` and the signed zero have their own paths.
+
 ### Changed
 
+- **A `;` after a `}` is a syntax error.** The parser used to accept a
+  terminator after the closing brace of a declaration (`struct`, `class`,
+  `enum`, `interface`, `@interface`, `asm fn`, `fn`) and of a block statement
+  (`if`, `while`, `for`, `switch`, `match`, `defer`), and its statement loops
+  skipped a stray `;` altogether. The brace already ends the statement, so the
+  optional semicolon was a second spelling for the same program: it is gone and
+  `if (c) { };` now fails with `';' is not allowed after '}'; a declaration or a
+  block ends at its closing brace`. An expression that ends in `}` keeps its
+  `;` (`let p = Point { x: 1 };`, `let f = () => { 0 };`), because there the
+  brace closes a value, not the statement. No file in the standard library, the
+  tests, the examples or the tools used the removed form.
+- **One spelling for the runtime's messages.** `include/native/messages.h` owns
+  the 143 sentences and fragments the VM, the x86-64 backend and the WebAssembly
+  backend word for the same failure (`array index must be an integer`,
+  `() expects `, `cannot convert '`, ...). Each engine references the constant,
+  so a reworded message cannot land on one engine only, and the new
+  `message_parity` check fails when a quoted copy comes back. No
+  program-visible change: the text is byte for byte the same.
+- **One method vocabulary for every engine.** `include/native/methods.h` now
+  lists the 60 `(name, owner, selector)` pairs an array, a map, a string and a
+  range answer. The x86-64 backend generates its method gates and `repr` display
+  names from it (the string family used to omit `parseIntAt`/`parseDoubleAt`
+  from its gate while its display table carried them), the WebAssembly table is
+  pinned to it at compile time, and a new `method_parity` check keeps the VM's
+  four binders in step. No program-visible change.
+- **One layout for the boxed value.** The x86-64 lowering and runtime, the
+  arm64 lowering and the WebAssembly backend now derive every field offset and
+  header size from `include/native/value.h` (and the JIT from `src/core/value.h`)
+  instead of repeating the numbers, and the header's `static_assert`s pin the
+  ABI. The WebAssembly map header becomes the x86-64 one (56 bytes, class name
+  at 40, methods at 48); it never builds the lazy hash index, so those two words
+  stay zero. No program observes the change — the three engines still agree
+  byte for byte.
 - **`std.log` renders Logback's default pattern.** `format` prints
   `HH:mm:ss.SSS [thread] LEVEL logger - message` with UTC time (second
   resolution), the level padded to five characters, the logger name

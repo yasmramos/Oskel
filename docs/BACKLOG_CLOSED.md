@@ -232,6 +232,45 @@ the ones that only ever had a one-line record.
    `tests/filecheck/chained_range.oskl` pins the message, the position and the
    caret.
 
+9. **[P3]** `atLambda` answered "is this a lambda head?" with its own scanner,
+   which knew only `: Ident [?]`, so `(x: int | string) => ...`,
+   `(f: fn(int): int) => ...` and `(b: Box<int>) => ...` were read as
+   parenthesized expressions and failed with "expected ')' after the
+   expression, found ':'". The head is now parsed with the real grammar
+   (`parseParams` for the parenthesized form, `parseTypeAnnotation` for the
+   bare one) and the token cursor is restored, so the lookahead cannot drift
+   from what the parser accepts. A head that does not parse but is followed by
+   a top-level `=>` still answers yes, so `(x: Nope) => x` reports the unknown
+   type instead of a stray colon. `tests/09_lambdas.oskl` carries the union,
+   callback and bare-union shapes, and
+   `tests/compiler_test.cpp::testLambdaHeadIsParsedWithTheTypeGrammar` pins the
+   shapes, the plain-parentheses cases and both diagnostics.
+
+10. **[P3]** `parseTypeAnnotation` did not validate that a struct name is known
+    at annotation time when the struct is declared later. The pre-scan already
+    covered a *local* struct declared further down the file; what it could not
+    see was a `struct` declared in another module, because a module's
+    declarations are compile-time metadata and the importer never reads them.
+    So the documented form `import { now, Date } from std.datetime;` bound `now`
+    and failed on `Date` with `unknown type name, found 'Date'`, and the literal
+    (`Date { year: 2026, month: 12, day: 11 }`), the wildcard and the qualified
+    spellings failed with it. The parser now seeds an imported struct's name,
+    type parameters and field names through a `StructScanner` -- the same cached
+    per-module probe the enum, interface, class and annotation scanners use --
+    in `seedImportedStructs`, which covers the selective, wildcard, qualified
+    and aliased import forms. The compiler registers the shapes in
+    `registerImportedStructs` from the root chunk and from every block, so
+    `compileStructLiteral` validates an imported literal's fields against the
+    declaration that lives in the other file, and a selective import accepts a
+    struct name as an export (it binds nothing, exactly like an interface or an
+    annotation). The FFI half of the item needed no work: those names are a
+    fixed vocabulary (`isKnownTypeName`), never a declaration, so there is
+    nothing to pre-scan. `tests/151_imported_struct.oskl` covers the four import
+    forms, a generic instantiation, a nested literal and the run-time map
+    behaviour on the VM and in a native image;
+    `tests/errors/imported_struct_missing_field.oskl` pins the field
+    validation.
+
 ### 3. Compiler (`src/frontend/compiler.cpp`)
 
 16. **[P3]** `compileReplEntry` handles a comment-only entry (empty
@@ -550,6 +589,7 @@ numbers are stable and never reused.
 - #7 — the unary overflow warning read the wrapper's position while the binary case read the operator's; `UnaryExpr` now carries `opLine`/`opCol` like `BinaryExpr`, and a FileCheck case pins both columns. (closed).
 - #8 — `parseRange` already suggested the alternative ("use a variable for a chained range") and the suggested form compiles; the item was stale, and `tests/filecheck/chained_range.oskl` pins the message. (closed).
 - #17 — User-defined annotations landed (`@interface`, docs/language.md §7.8): named fields with an optional type and default, validated against each use (unknown field, duplicate, missing required field, non-constant value, wrong type), compile-time metadata only so the bytecode is identical with and without them. (closed).
+- #10 — An imported `struct` is a type name and a literal in the importing module: the parser seeds its shape through the module probe and the compiler validates the literal's fields against the declaration, so `import { Date } from std.datetime;` plus `Date { year: 2026, month: 12, day: 11 }` works in all four import forms. (closed).
 
 ### 3. Compiler (`src/frontend/compiler.cpp`)
 

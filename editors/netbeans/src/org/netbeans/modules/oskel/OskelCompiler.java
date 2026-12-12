@@ -78,9 +78,25 @@ public final class OskelCompiler {
         return new File(value);
     }
 
+    /**
+     * The binary as an absolute path.
+     *
+     * <p>{@link ProcessBuilder} resolves a relative program name against the
+     * directory the process runs in, not against the directory the setting was
+     * typed in: a relative setting names a file in the source's own directory,
+     * so it is made absolute there before the process starts.
+     */
+    public static File executable(File binary, File dir) {
+        if (binary == null || binary.isAbsolute()) {
+            return binary;
+        }
+        return dir == null ? binary.getAbsoluteFile() : new File(dir, binary.getPath()).getAbsoluteFile();
+    }
+
     public static Result check(File compiler, File source) {
-        ProcessBuilder builder = new ProcessBuilder(compiler.getPath(), "-c", source.getAbsolutePath());
         File dir = source.getAbsoluteFile().getParentFile();
+        File binary = executable(compiler, dir);
+        ProcessBuilder builder = new ProcessBuilder(binary.getPath(), "-c", source.getAbsolutePath());
         if (dir != null) {
             builder.directory(dir);
         }
@@ -95,7 +111,7 @@ public final class OskelCompiler {
             }
             return new Result(process.exitValue(), output);
         } catch (IOException ex) {
-            return new Result(START_FAILED, "cannot run '" + compiler + "': " + ex.getMessage());
+            return new Result(START_FAILED, "cannot run '" + binary + "': " + ex.getMessage());
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             return new Result(START_FAILED, "the check was interrupted");

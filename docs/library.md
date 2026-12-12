@@ -29,7 +29,8 @@ point under the function's own name.
 | `export fn` in the language | parser, compiler, `Bytecode::exportedFns` | parsed and validated |
 | C entry point per `export fn` | `emitCallbackBody`, `AotCallbackSignature::libraryState` | emitted |
 | `oskel_module_init` | `lowerToX64` | emitted |
-| Shared library (`.so`/`.dylib`/`.dll`) | — | planned |
+| Shared library (`.so`/`.dylib`/`.dll`) | `linkHostedSharedObject` (`--emit-shared`) | through the host C compiler |
+| C header for the exports | `renderExportHeader` (`--emit-header`) | `<file>.h` |
 
 A library object **defines no `main`** — a C program supplies its own — and
 exports one symbol per `export fn` plus:
@@ -47,6 +48,83 @@ failure before the first real call.
 binary with no host and no linker, so a build that declares an `export fn` there
 stops with a dedicated message and exit 65. It must not export the internal
 convention, which a C compiler would call wrongly.
+
+## A shared library
+
+`--emit-shared` closes the same object into a shared library (PHASE 10.5):
+
+```sh
+oskel build --mode hosted --emit-shared -o libmylib.so mylib.oskl
+cc -o app main.c -L. -lmylib -Wl,-rpath,'$ORIGIN'
+```
+
+The object the backend writes is already position independent — every
+reference is RIP-relative and every libc call goes through a `PLT32`
+relocation — so the host C compiler closes it:
+
+| Host | Command |
+|------|---------|
+| Linux | `$CC -shared -o libx.so obj.o -Wl,-soname,libx.so -pthread -lm` |
+| macOS | `$CC -dynamiclib -arch x86_64 -o libx.dylib obj.o -pthread -lm` |
+| Windows (MSVC) | `cl /MT /LD obj.o /Fe:x.dll /link /DLL /NOENTRY /IMPLIB:x.lib /EXPORT:<name> ...` |
+| Windows (mingw) | `$CC -shared -o x.dll obj.o -Wl,--export-all-symbols -lws2_32` |
+
+The ELF and Mach-O writers export every global symbol, so the exported names
+are the object's own. A **COFF object does not mark its exports**, so the
+Windows link names each `export fn` and `oskel_module_init` on the command
+line (MSVC `/EXPORT:`, mingw `--export-all-symbols`). The Linux link records
+the file name as the `SONAME`, which is what a consumer puts in `DT_NEEDED`.
+
+`--emit-shared` requires `--mode hosted` and the host linker: the project's
+own linker has no `ET_DYN` writer, no `SONAME` and no GOT-based PIC yet, so
+`--linker own` is rejected with a message rather than a broken image. It is
+mutually exclusive with `--emit-object`. Without `-o` the name follows the
+platform's convention: `lib<stem>.so`, `lib<stem>.dylib` or `<stem>.dll`.
+
+`oskel.build_library_shared` (Linux), `oskel.build_library_shared_macos` and
+`oskel.build_library_shared_windows` build the library, link the C caller
+against it and run it, so the PIC object, the soname, the export table and the
+C ABI are covered end to end.
+
+## The generated header
+
+`--emit-header <file>` writes the C header a caller needs, so nobody retypes
+the prototypes by hand. It needs a library build beside it (`--emit-object` or
+`--emit-shared`), because a header next to an executable would declare symbols
+the image does not have:
+
+```sh
+oskel build --mode hosted --emit-shared -o libmylib.so --emit-header mylib.h mylib.oskl
+```
+
+```c
+#include "mylib.h"
+
+int main(void) {
+  oskel_module_init();
+  return add(2, 3) == 5 ? 0 : 1;
+}
+```
+
+The prototypes come from the chunk's own `export fn` list — the same
+`Bytecode` the object is lowered from — so the header cannot drift from the
+library. The mapping is the compiler's export surface:
+
+| Oskel | C |
+|-------|---|
+| `int` | `int` (a C `int`, 32-bit) |
+| `double` | `double` |
+| `bool` | `bool` (`<stdbool.h>` is included) |
+| `cstring` | `const char*` |
+| `ptr` | `void*` |
+| none | `void` |
+
+Parameters are named `arg0`, `arg1`, … because the export list carries types,
+not names. The file is guarded (`OSKEL_<FILE>_H`) and wrapped in
+`extern "C"` for a C++ consumer, and it declares `oskel_module_init` beside the
+exports. `oskel.build_library_header` (Linux), `..._header_windows` and
+`..._header_macos` build the object with the header and compile the caller
+from it, so a type the generator mapped wrongly fails to compile.
 
 ## Why the object needs writable state
 

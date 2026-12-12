@@ -120,7 +120,10 @@ void testUsesNameTheirTarget() {
       "@Tag\n"
       "native fn c_call(x: int): int;\n"
       "@Tag\n"
-      "async fn orders(): int { return 1; }\n");
+      "async fn orders(): int { return 1; }\n"
+      "@Tag\n"
+      "@Deprecated(forRemoval = true)\n"
+      "fn retiring(): void {}\n");
   assert(has(json, "\"target\": {\"kind\": \"function\",\"name\": \"handler\",\"modifiers\": []"));
   assert(has(json, "\"target\": {\"kind\": \"struct\",\"name\": \"User\""));
   assert(has(json, "\"target\": {\"kind\": \"class\",\"name\": \"Service\""));
@@ -129,6 +132,10 @@ void testUsesNameTheirTarget() {
   // in the documentation model.
   assert(has(json, "\"kind\": \"function\",\"name\": \"c_call\",\"modifiers\": [\"native\"]"));
   assert(has(json, "\"kind\": \"function\",\"name\": \"orders\",\"modifiers\": [\"async\"]"));
+  // A `forRemoval` deprecation is reported as a second modifier, so a tool can
+  // tell it from a plain deprecation.
+  assert(has(json, "\"name\": \"retiring\""));
+  assert(has(json, "\"modifiers\": [\"deprecated\",\"deprecatedForRemoval\"]"));
   // A class expands into hidden builders plus its constructor; the builders are
   // not declarations a user wrote.
   assert(!has(json, "$class$"));

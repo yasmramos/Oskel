@@ -180,6 +180,7 @@ bool handleCommand(VM& vm, Compiler& compiler, const std::string& command, const
                    const Parser::EnumScanner& replScanner,
                    const Parser::InterfaceScanner& replInterfaceScanner,
                    const Parser::AnnotationScanner& replAnnotationScanner,
+                   const Parser::StructScanner& replStructScanner,
                    std::unordered_map<std::string, Parser::InterfaceInfo>& replInterfaces,
                    TypeRule typeRule) {
   if (command == ":quit" || command == ":q" || command == ":exit")
@@ -260,6 +261,12 @@ bool handleCommand(VM& vm, Compiler& compiler, const std::string& command, const
         ~AnnotationScannerGuard() { compiler.setAnnotationScanner(std::move(saved)); }
       } annotationGuard{compiler, replAnnotationScanner};
       compiler.setAnnotationScanner(fileScanners.annotations);
+      struct StructScannerGuard {
+        Compiler& compiler;
+        Parser::StructScanner saved;
+        ~StructScannerGuard() { compiler.setStructScanner(std::move(saved)); }
+      } structGuard{compiler, replStructScanner};
+      compiler.setStructScanner(fileScanners.structs);
       compiler.setStrictTypes(strictForSource(source, typeRule));
       Parser parser(lex(source), path);
       installModuleProbes(parser, fileScanners);
@@ -326,6 +333,7 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
   compiler.setEnumScanner(scanners.enums);
   compiler.setInterfaceScanner(scanners.interfaces);
   compiler.setAnnotationScanner(scanners.annotations);
+  compiler.setStructScanner(scanners.structs);
 
   std::cout << "Oskel " << kVersion
             << " - a small scripting language written in C++\n";
@@ -348,7 +356,7 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
     }
     if (buffer.empty() && !trimmed.empty() && trimmed[0] == ':') {
       if (handleCommand(vm, compiler, trimmed, argv0, scanners.enums, scanners.interfaces,
-                        scanners.annotations, replInterfaces, typeRule))
+                        scanners.annotations, scanners.structs, replInterfaces, typeRule))
         break;
       continue;
     }
@@ -435,9 +443,11 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
             replInterfaces[entry.first] = entry.second;
           }
         } catch (const CompileError &retry) {
-          bool incomplete =
-              retry.message.find("end of input") != std::string::npos ||
-              retry.message.find("unterminated") != std::string::npos;
+          // The appended `;` can land right after a `}`, which the language
+          // rejects; that says the entry is still open, not that it is wrong.
+          bool incomplete = retry.message.find("end of input") != std::string::npos ||
+                            retry.message.find("unterminated") != std::string::npos ||
+                            retry.message.find("is not allowed after '}'") != std::string::npos;
           if (incomplete)
             continue;
           printCompileError("<repl>", buffer, retry, platformPosix());

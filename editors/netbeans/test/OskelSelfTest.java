@@ -1,6 +1,7 @@
 package org.netbeans.modules.oskel;
 
 import java.io.File;
+import javax.swing.JTextPane;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -13,9 +14,10 @@ import java.util.List;
  * {@code nbjunit} module, which a binary distribution does not ship. The classes
  * this drives ({@code OskelCompiler}, {@code OskelLanguageServer},
  * {@code OskelDiagnostics}, {@code OskelPairing}, {@code OskelIndentation},
- * {@code OskelComments} and {@code OskelFolding}) import nothing from NetBeans
- * on purpose, so plain
- * {@code javac} and {@code java} exercise them; {@code tests/check_netbeans_module.cmake}
+ * {@code OskelComments}, {@code OskelFolding}, {@code OskelFormatter} and
+ * {@code OskelRunner}) import nothing from NetBeans on purpose, so plain
+ * {@code javac} and
+ * {@code java} exercise them; {@code tests/check_netbeans_module.cmake}
  * compiles this file against the real compiler and runs it.
  *
  * <p>The diagnostic expectations are <b>not</b> hard-coded columns: the compiler
@@ -42,11 +44,16 @@ public final class OskelSelfTest {
         resolve();
         server();
         pairing();
+        editorEdits();
         columns();
         clampPositions();
         indentation();
         comments();
         folding();
+        format(compiler);
+        run(compiler);
+        projectTemplate(compiler);
+        projectCheck(compiler);
         diagnosticsOf(compiler, "plain",
                 "fn main(): void {\n  let x: int = 1;\n  x = \"no\";\n}\n");
         diagnosticsOf(compiler, "multibyte",
@@ -83,7 +90,8 @@ public final class OskelSelfTest {
         check(new File(dir, "tools/oskel-lsp").equals(OskelLanguageServer.resolve("tools/oskel-lsp", "", dir)),
                 "a relative server path resolves against the source directory");
         File compiler = new File(dir, "oskel").getAbsoluteFile();
-        check(new File(dir, "oskel-lsp").equals(OskelLanguageServer.compilerSibling(compiler.getPath(), dir)),
+        check(new File(dir, OskelLanguageServer.executableName())
+                        .equals(OskelLanguageServer.compilerSibling(compiler.getPath(), dir)),
                 "the server sits beside the configured compiler");
         check(OskelLanguageServer.compilerSibling("oskel", dir) == null,
                 "a bare compiler name has no directory to look beside");
@@ -119,6 +127,50 @@ public final class OskelSelfTest {
         check(OskelPairing.decide('"', '\\', '\0') == OskelPairing.Action.NONE, "an escaped quote does not pair");
         check(OskelPairing.closerFor('{') == '}', "a brace closes with a brace");
         check(OskelPairing.closerFor('x') == 0, "an ordinary character has no partner");
+        check(OskelPairing.decide('(', '\0', ':') == OskelPairing.Action.INSERT_PAIR,
+                "a colon is in autoCloseBefore");
+        check(OskelPairing.decide('[', '\0', '>') == OskelPairing.Action.INSERT_PAIR,
+                "a greater-than sign is in autoCloseBefore");
+        check("(foo)".equals(OskelPairing.wrap('(', "foo")), "a pair wraps the selection");
+        check("\"foo\"".equals(OskelPairing.wrap('"', "foo")), "a quote wraps the selection");
+        check(OskelPairing.wrap('x', "foo") == null, "an ordinary character does not wrap");
+        check(OskelPairing.wrap('(', "") == null, "an empty selection is not wrapped");
+        check(OskelPairing.wrap('"', "a\"b") == null, "a quote does not wrap text that has one");
+        check("foo".equals(OskelPairing.unwrap('(', "(foo)")), "a wrapped selection is unwrapped");
+        check(OskelPairing.unwrap('(', "foo") == null, "a selection without the pair stays");
+        check(OskelPairing.unwrap('(', "(foo") == null, "half a pair is not unwrapped");
+    }
+
+    /** The document edits behind the hooks, against a plain Swing document. */
+    private static void editorEdits() throws Exception {
+        JTextPane pane = new JTextPane();
+        pane.setText("foo");
+        pane.setSelectionStart(0);
+        pane.setSelectionEnd(3);
+        check(OskelEditorEdits.wrapSelection(pane, '('), "a pair wraps the selection");
+        check("(foo)".equals(pane.getText()), "the document holds the wrapped text");
+        check(pane.getCaretPosition() == 4, "the caret sits before the closer");
+        pane.setSelectionStart(0);
+        pane.setSelectionEnd(5);
+        check(OskelEditorEdits.wrapSelection(pane, '('), "a second pair removes it");
+        check("foo".equals(pane.getText()), "the document holds the original text");
+        check(pane.getCaretPosition() == 3, "the caret sits after the unwrapped text");
+        pane.setText("foo");
+        pane.setSelectionStart(1);
+        pane.setSelectionEnd(1);
+        check(!OskelEditorEdits.wrapSelection(pane, '('), "a caret wraps nothing");
+
+        pane.setText("    let x = 1;\n");
+        pane.setCaretPosition(8);
+        check(OskelEditorEdits.toggleBlock(pane), "a caret wraps its line");
+        check("    /* let x = 1; */\n".equals(pane.getText()), "the line is commented");
+        pane.setSelectionStart(0);
+        pane.setSelectionEnd(pane.getText().length());
+        check(OskelEditorEdits.toggleBlock(pane), "the wrapped line is unwrapped");
+        check("    let x = 1;\n".equals(pane.getText()), "the original line is back");
+        pane.setText("\n");
+        pane.setCaretPosition(0);
+        check(!OskelEditorEdits.toggleBlock(pane), "a blank line has nothing to wrap");
     }
 
     private static void columns() {
@@ -145,6 +197,13 @@ public final class OskelSelfTest {
         checkIndent(OskelIndentation.onEnter("", "", unit), "\n", "an empty line stays empty");
         checkIndent(OskelIndentation.onEnter("\tfoo(", "", "\t"), "\n\t\t", "a tab-indented file indents with a tab");
         checkIndent(OskelIndentation.onEnter("    \"a\"", "", unit), "\n    ", "a string does not indent");
+        checkIndent(OskelIndentation.onEnter("/* note", "", unit), "\n * ", "a block comment continues with a star");
+        checkIndent(OskelIndentation.onEnter("    /* note", "", unit), "\n     * ", "the star aligns under an indented opener");
+        checkIndent(OskelIndentation.onEnter("    /*", "*/", unit), "\n     * ", "the closing line keeps its star");
+        checkIndent(OskelIndentation.onEnter("/*", "", "", unit), "\n * ", "the line after an opener starts with a star");
+        checkIndent(OskelIndentation.onEnter("    /* note */", "", unit), "\n    ", "a closed comment does not continue");
+        checkIndent(OskelIndentation.onEnter("x /* a */ y", "", unit), "\n", "a comment in the middle of a line does not continue");
+        checkIndent(OskelIndentation.onEnter("     * note", "", unit), "\n     ", "a star line keeps its alignment");
         check(OskelIndentation.unitFor("\tx") == "\t", "the unit follows a tab-indented line");
         check(OskelIndentation.unitFor("    x") == "    ", "the unit follows a space-indented line");
         OskelIndentation.Indent split = OskelIndentation.onEnter("    foo() {", "}", unit);
@@ -173,6 +232,198 @@ public final class OskelSelfTest {
         String once = apply("    let x = 1;\n", OskelComments.toggle("    let x = 1;\n", 0, 0));
         check("    let x = 1;\n".equals(apply(once, OskelComments.toggle(once, 0, 0))),
                 "toggling twice restores the original text");
+
+        check("    /* let x = 1; */\n".equals(apply("    let x = 1;\n",
+                OskelComments.toggleBlock("    let x = 1;\n", 8, 8))),
+                "a caret wraps the line without its indentation");
+        String block = apply("foo", OskelComments.toggleBlock("foo", 0, 3));
+        check("/* foo */".equals(block), "a selection is wrapped in a block comment");
+        check("foo".equals(apply(block, OskelComments.toggleBlock(block, 0, block.length()))),
+                "a wrapped selection is unwrapped");
+        check(OskelComments.toggleBlock("\n", 0, 0) == null, "a blank line has nothing to wrap");
+        check(OskelComments.toggleBlock("  \n", 0, 2) == null,
+                "a whitespace-only line has nothing to wrap");
+        check("a b c".equals(apply("a /* b */ c", OskelComments.toggleBlock("a /* b */ c", 0, 11))),
+                "a selection that already carries a block loses it");
+    }
+
+    /**
+     * The formatter is the compiler's own, over standard input and output: the
+     * buffer is what gets formatted, and a source that does not lex leaves the
+     * document alone.
+     */
+    private static void format(File compiler) {
+        String messy = "let  x=1;\nfn  f( a : int ) : int {return a+1;}\n";
+        String canonical = "let x = 1;\nfn f(a: int): int {return a + 1;}\n";
+        try {
+            String once = OskelFormatter.format(compiler, null, messy, "x.oskl");
+            check(canonical.equals(once), "the buffer is formatted: got [" + once + "]");
+            check(canonical.equals(OskelFormatter.format(compiler, null, once, "x.oskl")),
+                    "formatting an already canonical buffer changes nothing");
+        } catch (OskelFormatter.FormatException ex) {
+            check(false, "the formatter failed: " + ex.getMessage());
+        }
+        try {
+            OskelFormatter.format(compiler, null, "let s = \"unterminated\n", "broken.oskl");
+            check(false, "a source that does not lex must be reported");
+        } catch (OskelFormatter.FormatException ex) {
+            check(ex.getMessage().startsWith("broken.oskl:"),
+                    "the diagnostic names the buffer, not standard input: " + ex.getMessage());
+        }
+        File missing = new File(System.getProperty("java.io.tmpdir", "/tmp"), "oskel-not-installed");
+        try {
+            OskelFormatter.format(missing, null, "let x = 1\n", "x.oskl");
+            check(false, "a compiler that is not there must be reported");
+        } catch (OskelFormatter.FormatException ex) {
+            check(ex.getMessage().contains("cannot run"),
+                    "a missing compiler is reported: " + ex.getMessage());
+        }
+        edits();
+    }
+
+    private static void edits() {
+        OskelFormatter.Edit edit = OskelFormatter.edit("abc", "axc");
+        check(edit.getStart() == 1 && edit.getRemoved() == 1 && "x".equals(edit.getText()),
+                "the edit keeps the common prefix and suffix");
+        OskelFormatter.Edit none = OskelFormatter.edit("same", "same");
+        check(none.getRemoved() == 0 && none.getText().isEmpty(), "identical texts need no edit");
+        OskelFormatter.Edit grow = OskelFormatter.edit("let x = 1", "let x = 1\n");
+        check(grow.getStart() == 9 && grow.getRemoved() == 0 && "\n".equals(grow.getText()),
+                "a missing trailing newline is one insertion");
+        String before = "a\uD83D\uDE00b";
+        String after = "a\uD83D\uDE01b";
+        OskelFormatter.Edit astral = OskelFormatter.edit(before, after);
+        check(astral.getStart() == 1 && astral.getRemoved() == 2,
+                "a change inside a surrogate pair replaces the whole pair");
+        check(after.equals(applyEdit(before, astral)), "the edit reproduces the new text");
+    }
+
+    /**
+     * Check Project runs {@code oskelp check} over a real project: the command
+     * has no standard action, so nothing else would notice it pointing at a
+     * subcommand the tool does not have.
+     */
+    private static void projectCheck(File compiler) throws IOException {
+        File dir = Files.createTempDirectory("oskel-check").toFile();
+        String manifest = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n"
+                + "entry = \"src/main.oskl\"\n";
+        Files.write(new File(dir, OskelRunner.MANIFEST).toPath(),
+                manifest.getBytes(StandardCharsets.UTF_8));
+        File src = new File(dir, "src");
+        src.mkdirs();
+        Files.write(new File(src, "main.oskl").toPath(),
+                "print(\"ok\");\n".getBytes(StandardCharsets.UTF_8));
+        OskelRunner.Handle handle = OskelRunner.start(compiler, dir, "check", line -> { });
+        check(handle.waitFor() == 0, "Check Project runs oskelp check in the project");
+    }
+
+    /**
+     * The wizard's files are a project the compiler accepts: the manifest names
+     * the entry, the entry compiles, and a name the manifest could not carry is
+     * refused instead of written.
+     */
+    private static void projectTemplate(File compiler) throws IOException {
+        File dir = new File(Files.createTempDirectory("oskel-new").toFile(), "demo");
+        OskelProjectTemplate.create(dir, "demo");
+        check(new File(dir, OskelRunner.MANIFEST).isFile(), "the wizard writes the manifest");
+        check(new File(dir, OskelProjectTemplate.ENTRY).isFile(), "the wizard writes the entry program");
+        String manifest = new String(
+                Files.readAllBytes(new File(dir, OskelRunner.MANIFEST).toPath()), StandardCharsets.UTF_8);
+        check(manifest.contains("name = \"demo\""), "the manifest names the project");
+        check(manifest.contains("entry = \"src/main.oskl\""), "the manifest names the entry");
+        check(!OskelProjectTemplate.isValidName("two words"),
+                "a project name the manifest cannot carry is rejected");
+        OskelCompiler.Result checked =
+                OskelCompiler.check(compiler, new File(dir, OskelProjectTemplate.ENTRY));
+        check(checked.getExitCode() == 0,
+                "the generated program compiles, got: " + checked.getOutput());
+        OskelRunner.Result run = OskelRunner.run(compiler, new File(dir, OskelProjectTemplate.ENTRY));
+        check(run.started() && run.getExitCode() == 0,
+                "the generated project runs through oskelp, got: " + run.getOutput());
+        check(run.getOutput().contains("Hello, Oskel!"),
+                "the generated project prints its line, got: " + run.getOutput());
+    }
+
+    /**
+     * Run File picks the project tool or the interpreter from the manifest above
+     * the file, and the run itself is the program's: its output and its exit
+     * code come back unchanged.
+     */
+    private static void run(File compiler) throws IOException {
+        File project = Files.createTempDirectory("oskel-project").toFile();
+        try {
+            Files.write(new File(project, OskelRunner.MANIFEST).toPath(),
+                    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n".getBytes(StandardCharsets.UTF_8));
+            File inProject = new File(project, "hello.oskl");
+            Files.write(inProject.toPath(), "print(\"hello\");\n".getBytes(StandardCharsets.UTF_8));
+            check(project.getCanonicalFile().equals(canonical(OskelRunner.projectRoot(inProject))),
+                    "the manifest above the file is the project root");
+            check(OskelRunner.isProjectDirectory(project),
+                    "the manifest makes the directory a project");
+            check(!OskelRunner.isProjectDirectory(new File(project, "src")),
+                    "a subdirectory with no manifest is not a project of its own");
+            List<String> build = OskelRunner.projectCommand(compiler, project, "build");
+            check(build.size() == 2 && build.get(0).endsWith("oskelp") && build.get(1).equals("build"),
+                    "Build on a project is `oskelp build`, got " + build);
+            List<String> command = OskelRunner.command(compiler, inProject);
+            check(command.size() == 2 && command.get(0).endsWith("oskelp") && command.get(1).equals("run"),
+                    "a file in a project runs through `oskelp run`, got " + command);
+            check(project.getCanonicalFile().equals(canonical(OskelRunner.workingDirectory(inProject))),
+                    "a project run starts in the project root");
+
+            File loose = File.createTempFile("oskel-loose", ".oskl");
+            try {
+                Files.write(loose.toPath(), "print(\"hello\");\n".getBytes(StandardCharsets.UTF_8));
+                check(OskelRunner.projectRoot(loose) == null, "a file with no manifest has no project");
+                List<String> looseCommand = OskelRunner.command(compiler, loose);
+                // A relative setting names a file beside the source, while the
+                // process runs in the file's directory: `ProcessBuilder` would
+                // resolve it against that directory and miss it, so the runner
+                // makes it absolute first. `-DOSKEL=build/oskel` is this shape.
+                List<String> relative = OskelRunner.command(new File("build/oskel"), loose);
+                String beside = new File(loose.getAbsoluteFile().getParentFile(), "build/oskel").getPath();
+                check(relative.size() == 2 && relative.get(0).equals(beside),
+                        "a relative compiler is resolved beside the file, got " + relative);
+                check(new File(relative.get(0)).isAbsolute(),
+                        "the compiler handed to ProcessBuilder is absolute");
+
+                check(looseCommand.size() == 2 && looseCommand.get(0).equals(compiler.getPath())
+                                && looseCommand.get(1).equals(loose.getAbsolutePath()),
+                        "a loose file runs on the interpreter, got " + looseCommand);
+                OskelRunner.Result hello = OskelRunner.run(compiler, loose);
+                check(hello.started(), "the program started: " + hello.getOutput());
+                check(hello.getExitCode() == 0, "a program that returns exits 0, got " + hello.getExitCode());
+                check(hello.getOutput().equals("hello" + System.lineSeparator())
+                                || hello.getOutput().equals("hello\n"),
+                        "the program's output comes back, got [" + hello.getOutput() + "]");
+
+                Files.write(loose.toPath(), "fn main(): void {\n  let x: int = \"no\";\n}\n"
+                        .getBytes(StandardCharsets.UTF_8));
+                OskelRunner.Result broken = OskelRunner.run(compiler, loose);
+                check(broken.getExitCode() == 65,
+                        "a file that does not compile exits 65, got " + broken.getExitCode());
+                check(!broken.getOutput().isEmpty(), "the compiler's diagnostic is in the output");
+            } finally {
+                loose.delete();
+            }
+        } finally {
+            File[] files = project.listFiles();
+            if (files != null) {
+                for (File file : files) {
+                    file.delete();
+                }
+            }
+            project.delete();
+        }
+    }
+
+    private static File canonical(File file) throws IOException {
+        return file == null ? null : file.getCanonicalFile();
+    }
+
+    private static String applyEdit(String text, OskelFormatter.Edit edit) {
+        return text.substring(0, edit.getStart()) + edit.getText()
+                + text.substring(edit.getStart() + edit.getRemoved());
     }
 
     private static void checkToggle(String text, int selStart, int selEnd, String expected, String what) {

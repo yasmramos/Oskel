@@ -14,6 +14,7 @@ import org.openide.awt.StatusDisplayer;
 @ActionRegistration(displayName = "#CTL_CheckFile")
 @ActionReferences({
     @ActionReference(path = "Menu/Tools", position = 1600),
+    @ActionReference(path = "Loaders/text/x-oskel/Actions", position = 50),
     @ActionReference(path = "Editors/text/x-oskel/Popup", position = 1100),
     @ActionReference(path = "Editors/text/x-oskel/Toolbars/Default", position = 4000)
 })

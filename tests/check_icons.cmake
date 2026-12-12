@@ -6,9 +6,10 @@
 #   * a committed PNG/ICO/ICNS/SVG that no longer matches the generator (the
 #     artwork was edited by hand, or a colour changed without re-running it), so
 #     the Windows installer and the Linux package would ship different marks;
-#   * a packaging script or the editor manifest naming an icon that is not in
-#     the tree, which the installer only notices at build time on its own
-#     platform (Inno Setup fails on Windows, `vsce` on the packaging runner).
+#   * a packaging script, the VS Code manifest or the NetBeans module naming an
+#     icon that is not in the tree (or no longer naming one that is), which the
+#     installer only notices at build time on its own platform (Inno Setup fails
+#     on Windows, `vsce` on the packaging runner).
 #
 # `--check` compares decoded pixels for the PNGs, so a zlib version that
 # compresses differently is not a failure while a stale icon is.
@@ -93,6 +94,17 @@ require_text("packaging/linux/package-linux.sh" "update-mime-database")
 # A CLI has no app bundle, so the `.icns` ships beside the standard library in
 # both payloads.
 require_text("packaging/macos/package-macos.sh" "assets/oskel.icns")
+
+# --------------------------------------------------------------------- NetBeans
+# The module shows the same mark in the project tree, the editor tab and the
+# plugin list. `make-icons.py` renders the file and `--check` above compares it,
+# so this half guards the other direction: a module that stopped naming the icon
+# would leave the PNG in the tree unused, and nothing else would notice.
+require_file("editors/netbeans/src/org/netbeans/modules/oskel/oskel.png")
+require_text("editors/netbeans/src/org/netbeans/modules/oskel/package-info.java"
+             "iconBase = \"org/netbeans/modules/oskel/oskel.png\"")
+require_text("editors/netbeans/src/org/netbeans/modules/oskel/OskelDataObject.java"
+             "iconBase = \"org/netbeans/modules/oskel/oskel.png\"")
 
 # --------------------------------------------------------------------- VS Code
 require_file("editors/vscode/icons/oskel.png")
