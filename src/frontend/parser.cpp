@@ -261,7 +261,7 @@ StmtPtr Parser::parseProgram() {
   int line = peek().line;
   int col = peek().col;
   while (!check(Tok::Eof)) {
-    if (match(Tok::Semicolon)) continue;
+    if (skipEmptyStatement()) continue;
     statements.push_back(parseStatement());
   }
   auto program = makeStmt(BlockStmt{std::move(statements)}, line, col);
@@ -1758,7 +1758,7 @@ StmtPtr Parser::parseAnnotationDecl() {
   std::unordered_set<std::string> seen;
   while (!check(Tok::RBrace)) {
     if (check(Tok::Eof)) error(peek(), "expected '}' to close the annotation body");
-    if (match(Tok::Semicolon)) continue;
+    if (skipEmptyStatement()) continue;
     DocComment fieldDoc = takeDoc();
     const Token& field = consume(Tok::Ident, "expected an annotation field name");
     if (!seen.insert(field.lexeme).second) {
@@ -1779,7 +1779,6 @@ StmtPtr Parser::parseAnnotationDecl() {
     }
   }
   consume(Tok::RBrace, "expected '}' to close the annotation body");
-  match(Tok::Semicolon);
 
   decl.doc = std::move(annotationDoc);
   declaredAnnotations_.insert(decl.name);
@@ -1944,15 +1943,11 @@ StmtPtr Parser::parseFnDecl(AttributeSet attributes, bool isAsync, bool isExport
       const Token& arrow = advance();
       const bool isBlock = check(Tok::LBrace);
       body = parseFunctionBody(arrow);
-      // An expression body is a statement of its own and needs a terminator.
-      if (isBlock) {
-        match(Tok::Semicolon);
-      } else {
-        consume(Tok::Semicolon, "expected ';' after the function body");
-      }
+      // An expression body is a statement of its own and needs a terminator; a
+      // block body ends at its `}`.
+      if (!isBlock) consume(Tok::Semicolon, "expected ';' after the function body");
     } else {
       body = parseBlock();
-      match(Tok::Semicolon);
     }
   }
   FnDeclStmt decl{};
@@ -2048,11 +2043,10 @@ StmtPtr Parser::parseAsmDecl() {
   std::vector<AsmInstruction> body;
   while (!check(Tok::RBrace)) {
     if (check(Tok::Eof)) error(peek(), "expected '}' to close the 'asm fn' body");
-    if (match(Tok::Semicolon)) continue;
+    if (skipEmptyStatement()) continue;
     body.push_back(parseAsmInstruction());
   }
   consume(Tok::RBrace, "expected '}' to close the 'asm fn' body");
-  match(Tok::Semicolon);
   FnDeclStmt decl{};
   decl.name = name.lexeme;
   decl.params = std::move(params);
@@ -2239,7 +2233,7 @@ StmtPtr Parser::parseExternDecl() {
   std::vector<FnDeclStmt> decls;
   while (!check(Tok::RBrace)) {
     if (check(Tok::Eof)) error(peek(), "expected '}' to close the 'extern' block");
-    if (match(Tok::Semicolon)) continue;
+    if (skipEmptyStatement()) continue;
     DocComment itemDoc = takeDoc();
     // Only bodyless `fn` declarations are valid inside an `extern` block.
     if (!match(Tok::Fn)) {
@@ -2326,7 +2320,7 @@ StmtPtr Parser::parseStructDecl(std::vector<AnnotationUse> annotations) {
   std::unordered_set<std::string> seen;
   while (!check(Tok::RBrace)) {
     if (check(Tok::Eof)) error(peek(), "expected '}' to close the struct body");
-    if (match(Tok::Semicolon)) continue;  // stray separators are harmless
+    if (skipEmptyStatement()) continue;
     DocComment fieldDoc = takeDoc();
     const Token& field = consume(Tok::Ident, "expected a field name");
     if (!seen.insert(field.lexeme).second) {
@@ -2346,7 +2340,6 @@ StmtPtr Parser::parseStructDecl(std::vector<AnnotationUse> annotations) {
     }
   }
   consume(Tok::RBrace, "expected '}' to close the struct body");
-  match(Tok::Semicolon);
 
   decl.annotations = std::move(annotations);
   decl.doc = std::move(structDoc);
@@ -2414,7 +2407,7 @@ StmtPtr Parser::parseEnumDecl(std::vector<AnnotationUse> annotations) {
 
   while (!check(Tok::RBrace)) {
     if (check(Tok::Eof)) error(peek(), "expected '}' to close the enum body");
-    if (match(Tok::Semicolon)) continue;  // stray separators are harmless
+    if (skipEmptyStatement()) continue;
     DocComment memberDoc = takeDoc();
     const Token& member = consume(Tok::Ident, "expected an enum member name");
     if (!seen.insert(member.lexeme).second) {
@@ -2470,7 +2463,6 @@ StmtPtr Parser::parseEnumDecl(std::vector<AnnotationUse> annotations) {
     }
   }
   consume(Tok::RBrace, "expected '}' to close the enum body");
-  match(Tok::Semicolon);
   restoreBare();
 
   decl.annotations = std::move(annotations);
@@ -2614,7 +2606,7 @@ StmtPtr Parser::parseInterfaceDecl() {
   info.doc = interfaceDoc;
   while (!check(Tok::RBrace)) {
     if (check(Tok::Eof)) error(peek(), "expected '}' to close the interface body");
-    if (match(Tok::Semicolon)) continue;
+    if (skipEmptyStatement()) continue;
     DocComment methodDoc = takeDoc();
     const bool isAsync = match(Tok::Async);
     if (isAsync)
@@ -2642,7 +2634,6 @@ StmtPtr Parser::parseInterfaceDecl() {
       body = parseBlock();
       currentClassName_ = savedClass;
       currentClassParent_ = savedParent;
-      match(Tok::Semicolon);
     } else {
       error(peek(), "expected ';' or a default method body in an interface");
     }
@@ -2665,7 +2656,6 @@ StmtPtr Parser::parseInterfaceDecl() {
     info.methods[method.name] = std::move(method);
   }
   consume(Tok::RBrace, "expected '}' to close the interface body");
-  match(Tok::Semicolon);
   interfaces_[name.lexeme] = std::move(info);
   declaredInterfaceNames_.insert(name.lexeme);
   // An interface is a valid type annotation, like a class name.
@@ -3224,7 +3214,7 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
 
   while (!check(Tok::RBrace)) {
     if (check(Tok::Eof)) error(peek(), "expected '}' to close the class body");
-    if (match(Tok::Semicolon)) continue;  // stray separators are harmless
+    if (skipEmptyStatement()) continue;
     DocComment memberDoc = takeDoc();
     bool isAsync = match(Tok::Async);
     if (isAsync) consume(Tok::Fn, "expected 'fn' after 'async'");
@@ -3265,14 +3255,9 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
           const Token& arrow = advance();
           const bool isBlock = check(Tok::LBrace);
           method.body = parseFunctionBody(arrow);
-          if (isBlock) {
-            match(Tok::Semicolon);
-          } else {
-            consume(Tok::Semicolon, "expected ';' after the method body");
-          }
+          if (!isBlock) consume(Tok::Semicolon, "expected ';' after the method body");
         } else {
           method.body = parseBlock();
-          match(Tok::Semicolon);
         }
         if (method.name == "init") method.callsSuperInit = currentSuperInitUsed_;
         currentSuperInitUsed_ = savedSuperInit;
@@ -3314,7 +3299,6 @@ StmtPtr Parser::parseClassDecl(std::vector<AnnotationUse> annotations) {
     }
   }
   consume(Tok::RBrace, "expected '}' to close the class body");
-  match(Tok::Semicolon);
 
   // A field and a method cannot share a name: both are keys of the same map, so
   // one would silently overwrite the other.
@@ -3573,7 +3557,6 @@ StmtPtr Parser::parseIf() {
       elseBranch = parseBody();
     }
   }
-  match(Tok::Semicolon);
   return makeStmt(IfStmt{std::move(condition), std::move(thenBranch), std::move(elseBranch)},
                   keyword.line, keyword.col);
 }
@@ -3584,7 +3567,6 @@ StmtPtr Parser::parseWhile() {
   auto condition = parseExpression();
   consume(Tok::RParen, "expected ')' after the condition");
   auto body = parseBody();
-  match(Tok::Semicolon);
   return makeStmt(WhileStmt{std::move(condition), std::move(body), ""}, keyword.line, keyword.col);
 }
 
@@ -3635,7 +3617,6 @@ StmtPtr Parser::parseFor() {
     auto iterable = parseExpression();
     if (parenthesizedForIn) consume(Tok::RParen, "expected ')' after the for-in iterable");
     auto body = parseBody();
-    match(Tok::Semicolon);
     return makeStmt(
         ForInStmt{var.lexeme, std::move(valueVar), std::move(iterable), std::move(body), ""},
         keyword.line, keyword.col);
@@ -3663,7 +3644,6 @@ StmtPtr Parser::parseFor() {
   consume(Tok::RParen, "expected ')' after the for-loop clauses");
 
   auto body = parseBody();
-  match(Tok::Semicolon);
   return makeStmt(
       ForStmt{std::move(init), std::move(condition), std::move(step), std::move(body), ""},
       keyword.line, keyword.col);
@@ -3689,7 +3669,6 @@ StmtPtr Parser::parseDefer() {
     error(peek(), "expected '{' after 'defer'");
   }
   StmtPtr body = parseBlock();
-  match(Tok::Semicolon);
   return makeStmt(DeferStmt{std::move(body)}, keyword.line, keyword.col);
 }
 
@@ -3706,6 +3685,18 @@ StmtPtr Parser::parseBody() {
   return makeStmt(BlockStmt{std::move(statements)}, start.line, start.col);
 }
 
+bool Parser::skipEmptyStatement() {
+  if (!check(Tok::Semicolon)) return false;
+  const Token& token = peek();
+  if (pos_ > 0 && tokens_[pos_ - 1].is(Tok::RBrace)) {
+    throw CompileError{
+        "';' is not allowed after '}'; a declaration or a block ends at its closing brace",
+        token.line, token.col};
+  }
+  advance();
+  return true;
+}
+
 StmtPtr Parser::parseBlock() {
   DepthGuard guard(*this);
   // A block is never the program's top level, even when it is a function body
@@ -3718,7 +3709,7 @@ StmtPtr Parser::parseBlock() {
   std::vector<StmtPtr> statements;
   while (!check(Tok::RBrace)) {
     if (check(Tok::Eof)) error(peek(), "expected '}' to close the block");
-    if (match(Tok::Semicolon)) continue;
+    if (skipEmptyStatement()) continue;
     statements.push_back(parseStatement());
   }
   --nestingDepth_;
@@ -3857,17 +3848,15 @@ StmtPtr Parser::parseSwitch() {
 
   while (!check(Tok::RBrace)) {
     if (check(Tok::Eof)) error(peek(), "expected '}' to close the switch body");
-    // A stray ';' between clauses is harmless, as inside a block. This also
-    // keeps a multi-line REPL entry working: the REPL retries a program by
-    // appending ';', which can land right after a case body.
-    if (match(Tok::Semicolon)) continue;
+    // A stray ';' between clauses is harmless, as inside a block; one that
+    // follows a clause body's `}` is not (see `skipEmptyStatement`).
+    if (skipEmptyStatement()) continue;
 
     if (match(Tok::Default)) {
       if (seenDefault) error(previous(), "duplicate 'default' clause");
       seenDefault = true;
       consume(Tok::Colon, "expected ':' after 'default'");
       stmt.defaultBody = parseBlock();
-      match(Tok::Semicolon);
       continue;
     }
 
@@ -3904,12 +3893,10 @@ StmtPtr Parser::parseSwitch() {
       advance();  // another label for the same body
     }
     entry.body = parseBlock();
-    match(Tok::Semicolon);
     stmt.cases.push_back(std::move(entry));
   }
 
   consume(Tok::RBrace, "expected '}' to close the switch body");
-  match(Tok::Semicolon);
   return makeStmt(std::move(stmt), keyword.line, keyword.col);
 }
 
@@ -3953,14 +3940,13 @@ StmtPtr Parser::parseMatch() {
 
   while (!check(Tok::RBrace)) {
     if (check(Tok::Eof)) error(peek(), "expected '}' to close the match body");
-    if (match(Tok::Semicolon)) continue;
+    if (skipEmptyStatement()) continue;
 
     if (match(Tok::Default)) {
       if (seenDefault) error(previous(), "duplicate 'default' clause");
       seenDefault = true;
       consume(Tok::Colon, "expected ':' after 'default'");
       stmt.defaultBody = parseBlock();
-      match(Tok::Semicolon);
       continue;
     }
 
@@ -3972,11 +3958,9 @@ StmtPtr Parser::parseMatch() {
             "(e.g. 'return match (...)') takes an expression");
     }
     arm.body = parseBlock();
-    match(Tok::Semicolon);
     stmt.arms.push_back(std::move(arm));
   }
   consume(Tok::RBrace, "expected '}' to close the match body");
-  match(Tok::Semicolon);
   return makeStmt(std::move(stmt), keyword.line, keyword.col);
 }
 
@@ -4016,7 +4000,7 @@ ExprPtr Parser::parseMatchExpr() {
 
   while (!check(Tok::RBrace)) {
     if (check(Tok::Eof)) error(peek(), "expected '}' to close the match body");
-    if (match(Tok::Semicolon)) continue;
+    if (skipEmptyStatement()) continue;
 
     if (match(Tok::Default)) {
       if (seenDefault) error(previous(), "duplicate 'default' clause");
