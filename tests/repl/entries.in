@@ -3,4 +3,5 @@ x + 1
 fn f(): int { return 5; }
 f()
 let y = 2; y * 3
+2 * 21;
 :quit

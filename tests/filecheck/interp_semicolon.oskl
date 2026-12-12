@@ -1,0 +1,13 @@
+print("${1;}");
+
+// A `${...}` holds an expression, not a statement: the `;` that would terminate
+// a statement is rejected there. It used to be swallowed by the optional
+// terminator `parseFullExpression` accepted for every caller, so `"${1;}"`
+// compiled; the terminator is now the REPL's decision alone.
+//
+// RUN: %oskel -c %s
+// EXIT: 65
+// CHECK: {{.*}}:1:11: error: in string interpolation: expected end of input, found ';'
+// CHECK-NEXT:   |
+// CHECK-NEXT: 1 | print("${1;}");
+// CHECK-NEXT:   |           ^

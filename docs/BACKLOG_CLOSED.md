@@ -271,6 +271,19 @@ the ones that only ever had a one-line record.
     `tests/errors/imported_struct_missing_field.oskl` pins the field
     validation.
 
+11. **[P3]** `parseFullExpression` consumed an optional `;` before requiring
+    `Eof` for every caller, so the terminator was a tolerance of the expression
+    itself: string interpolation accepted `"${1;}"` (it compiled and printed
+    `1`), where a `${...}` holds an expression and never a statement. The
+    terminator is now the caller's decision
+    (`parseFullExpression(bool allowTerminator)`): the REPL passes `true`,
+    because an entry typed with its `;` (`x + 1;`) must still print its value
+    instead of running as a statement that prints nothing, and interpolation
+    leaves it off, which makes the `;` an error at its own position.
+    `tests/filecheck/interp_semicolon.oskl` pins the message, the column and the
+    caret, and `tests/repl/entries.in` gained `2 * 21;` with `42` as its
+    expected output so the REPL half cannot regress silently.
+
 ### 3. Compiler (`src/frontend/compiler.cpp`)
 
 16. **[P3]** `compileReplEntry` handles a comment-only entry (empty
@@ -590,6 +603,7 @@ numbers are stable and never reused.
 - #8 — `parseRange` already suggested the alternative ("use a variable for a chained range") and the suggested form compiles; the item was stale, and `tests/filecheck/chained_range.oskl` pins the message. (closed).
 - #17 — User-defined annotations landed (`@interface`, docs/language.md §7.8): named fields with an optional type and default, validated against each use (unknown field, duplicate, missing required field, non-constant value, wrong type), compile-time metadata only so the bytecode is identical with and without them. (closed).
 - #10 — An imported `struct` is a type name and a literal in the importing module: the parser seeds its shape through the module probe and the compiler validates the literal's fields against the declaration, so `import { Date } from std.datetime;` plus `Date { year: 2026, month: 12, day: 11 }` works in all four import forms. (closed).
+- #11 — `parseFullExpression` swallowed an optional `;` for every caller, so `"${1;}"` compiled; the terminator is now the caller's choice (the REPL keeps it, interpolation does not), pinned by `tests/filecheck/interp_semicolon.oskl` and `tests/repl/entries.in`. (closed).
 
 ### 3. Compiler (`src/frontend/compiler.cpp`)
 

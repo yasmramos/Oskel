@@ -936,9 +936,9 @@ void Parser::error(const Token& token, const std::string& message) const {
   throw CompileError{message + ", found " + describe(token), token.line, token.col};
 }
 
-ExprPtr Parser::parseFullExpression() {
+ExprPtr Parser::parseFullExpression(bool allowTerminator) {
   auto expr = parseExpression();
-  match(Tok::Semicolon);
+  if (allowTerminator) match(Tok::Semicolon);
   if (!check(Tok::Eof)) error(peek(), "expected end of input");
   return expr;
 }

@@ -392,7 +392,9 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
         expressionParser.seedClassInfos(compiler.classInfos());
         expressionParser.seedEnumNames(compiler.enumNames());
         expressionParser.seedEnumValues(compiler.enumValues(), compiler.enumMemberOwners());
-        auto expr = expressionParser.parseFullExpression();
+        // An entry typed with its terminator (`x + 1;`) is still an expression
+        // here: a statement would run without printing the value.
+        auto expr = expressionParser.parseFullExpression(true);
         Bytecode bytecode = compiler.compileExpression(expr);
         Value value = vm.run(bytecode);
         publishReplValue(vm, value);
