@@ -5812,12 +5812,20 @@ void Compiler::compileWhile(const WhileStmt& s) {
   int exitJump = emitJump(OpCode::JMP_IF_FALSE, condition);
   freeReg();
 
+  // The condition holds on entry to the body, so `while (x != nil) { ... }`
+  // narrows `x` exactly as `if (x != nil) { ... }` does. The saved state is
+  // restored after the loop: a `break` leaves with the condition still true, so
+  // the negation cannot be assumed there.
+  const NarrowingState savedNarrowing = narrowing_;
+  collectNarrowing(*s.condition, true, narrowing_);
+
   // `while` has no scope of its own; the body's scope (pushed by
   // `compileScopedBlock`) is one deeper. A `break`/`continue` unwinds down to
   // it, so a `defer` in the body runs even when the loop is left early.
   LoopScope loopScope(loops_, scopes_.size() + 1, s.label);
   compileScopedBlock(*s.body);
   Loop loop = loopScope.finish();
+  narrowing_ = savedNarrowing;
 
   endArenaScope(mark);  // the iteration's temporaries, unless a `continue` jumped over it
   int backJump = emitJump(OpCode::JMP);
@@ -5844,6 +5852,8 @@ void Compiler::compileDoWhile(const DoWhileStmt& s) {
   Loop loop = loopScope.finish();
 
   // The condition is tested after every iteration; `continue` re-tests it.
+  // Nothing is narrowed here: the first pass runs before the test, so the body
+  // cannot assume the condition holds.
   // The release sits before that target, so a `continue` skips it -- the
   // conservative direction.
   endArenaScope(mark);
@@ -5872,10 +5882,13 @@ void Compiler::compileFor(const ForStmt& s) {
       arenaLoopIsEligible(*s.body, {s.condition.get(), s.step.get()}) ? beginArenaScope() : -1;
   int loopStart = currentOffset();
   int exitJump = -1;
+  const NarrowingState savedNarrowing = narrowing_;
   if (s.condition) {
     int condition = compileExpr(*s.condition);
     exitJump = emitJump(OpCode::JMP_IF_FALSE, condition);
     freeReg();
+    // The condition holds on entry to the body, like `while`'s.
+    collectNarrowing(*s.condition, true, narrowing_);
   }
 
   // Unwind down to the body's scope (one deeper than the `for` scope) so a
@@ -5883,6 +5896,7 @@ void Compiler::compileFor(const ForStmt& s) {
   LoopScope loopScope(loops_, scopes_.size() + 1, s.label);
   compileScopedBlock(*s.body);
   Loop loop = loopScope.finish();
+  narrowing_ = savedNarrowing;
 
   // `continue` jumps to the step, not to the condition, so the release is
   // emitted at the step's own offset: both paths run it.

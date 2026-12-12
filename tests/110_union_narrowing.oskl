@@ -101,4 +101,47 @@ fn closureIsolation(value: int | string): int {
 }
 assertEq(closureIsolation(5), 10);
 
+// A loop condition holds on entry to the body, so `while` and `for` narrow it
+// the way `if` does. `do { ... } while` does not: its first pass runs before
+// the test, and `tests/errors/narrowing_loop_scope.oskl` pins that the
+// narrowing ends with the loop.
+fn sumWhileInt(start: int | string): int {
+  var value: int | string = start;
+  var total = 0;
+  while (type(value) == "int" && total < 10) {
+    let n: int = value;          // narrowed inside the body
+    total += n;
+    value = "stop";              // the assignment replaces the narrowing
+  }
+  return total;
+}
+assertEq(sumWhileInt(4), 4);
+assertEq(sumWhileInt("s"), 0);
+
+fn sumForInt(start: int | string): int {
+  var value: int | string = start;
+  var total = 0;
+  for (var guard = 0; type(value) == "int" && guard < 2; guard += 1) {
+    let n: int = value;
+    total += n;
+  }
+  return total;
+}
+assertEq(sumForInt(3), 6);
+assertEq(sumForInt("s"), 0);
+
+// `while` narrows a nullable local the same way.
+fn loopNonNull(first: string?): string {
+  var text: string? = first;
+  var out = "";
+  while (text != nil && len(out) < 4) {
+    let s: string = text;
+    out += s;
+    text = nil;
+  }
+  return out;
+}
+assertEq(loopNonNull("ab"), "ab");
+assertEq(loopNonNull(nil), "");
+
 print("union narrowing ok");

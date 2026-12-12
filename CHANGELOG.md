@@ -758,6 +758,14 @@ may change between minor versions.
 
 ### Changed
 
+- **A loop condition narrows its body.** `while (type(x) == "int") { ... }` and
+  the same condition in a `for` narrow `x` inside the body exactly as `if`
+  does, so a union (or a nullable) can be used where one type is required
+  without repeating the check. The narrowing ends with the loop — a `break`
+  leaves with the condition still true — and a `do { ... } while` narrows
+  nothing, because its first pass runs before the test. Compile-time only: the
+  bytecode is unchanged, so the VM, a compiled image and a WebAssembly module
+  still agree.
 - **A `;` after a `}` is a syntax error.** The parser used to accept a
   terminator after the closing brace of a declaration (`struct`, `class`,
   `enum`, `interface`, `@interface`, `asm fn`, `fn`) and of a block statement

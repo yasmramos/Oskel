@@ -1,0 +1,12 @@
+// expect-exit: 65
+// A `do { ... } while` body runs before the first test, so the condition
+// narrows nothing inside it.
+fn take(n: int): int { return n; }
+
+fn firstPass(x: int | string): int {
+  do {
+    return take(x);
+  } while (type(x) == "int");
+}
+
+fn main(): void { print(firstPass(1)); }
