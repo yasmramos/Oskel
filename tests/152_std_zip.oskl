@@ -1,0 +1,132 @@
+// std.zip: reading the central directory, extracting, creating, and the
+// dedicated refusals (encrypted, zip64, unsupported method, bad crc/size).
+import std.zip.*;
+import std.bytes.*;
+import std.hash.*;
+
+fn _u16(data: array, at: int): int {
+  return data[at] | (data[at + 1] << 8);
+}
+
+fn _u32(data: array, at: int): int {
+  return data[at] | (data[at + 1] << 8) | (data[at + 2] << 16) | (data[at + 3] << 24);
+}
+
+fn _setU16(data: array, at: int, value: int): void {
+  data[at] = value & 0xFF;
+  data[at + 1] = (value >> 8) & 0xFF;
+}
+
+fn _setU32(data: array, at: int, value: int): void {
+  data[at] = value & 0xFF;
+  data[at + 1] = (value >> 8) & 0xFF;
+  data[at + 2] = (value >> 16) & 0xFF;
+  data[at + 3] = (value >> 24) & 0xFF;
+}
+
+// An archive written by Python's `zipfile`: one deflated text entry and one
+// stored binary entry.
+let reference = [0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x08, 0x00, 0xE7, 0x84,
+  0x8C, 0x5D, 0xE3, 0x51, 0x3D, 0x8D, 0x0A, 0x00, 0x00, 0x00, 0x17, 0x00, 0x00, 0x00,
+  0x0C, 0x00, 0x00, 0x00, 0x67, 0x72, 0x65, 0x65, 0x74, 0x69, 0x6E, 0x67, 0x2E, 0x74,
+  0x78, 0x74, 0xCB, 0x48, 0xCD, 0xC9, 0xC9, 0x57, 0xC8, 0x40, 0x27, 0x01, 0x50, 0x4B,
+  0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0xE7, 0x84, 0x8C, 0x5D, 0x19, 0x78,
+  0xA8, 0x84, 0x08, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00,
+  0x62, 0x79, 0x74, 0x65, 0x73, 0x2E, 0x62, 0x69, 0x6E, 0x00, 0x01, 0x02, 0x03, 0x04,
+  0x05, 0xFA, 0xFB, 0x50, 0x4B, 0x01, 0x02, 0x14, 0x03, 0x14, 0x00, 0x00, 0x00, 0x08,
+  0x00, 0xE7, 0x84, 0x8C, 0x5D, 0xE3, 0x51, 0x3D, 0x8D, 0x0A, 0x00, 0x00, 0x00, 0x17,
+  0x00, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x80, 0x01, 0x00, 0x00, 0x00, 0x00, 0x67, 0x72, 0x65, 0x65, 0x74, 0x69, 0x6E,
+  0x67, 0x2E, 0x74, 0x78, 0x74, 0x50, 0x4B, 0x01, 0x02, 0x14, 0x03, 0x14, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0xE7, 0x84, 0x8C, 0x5D, 0x19, 0x78, 0xA8, 0x84, 0x08, 0x00, 0x00,
+  0x00, 0x08, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x80, 0x01, 0x34, 0x00, 0x00, 0x00, 0x62, 0x79, 0x74, 0x65, 0x73,
+  0x2E, 0x62, 0x69, 0x6E, 0x50, 0x4B, 0x05, 0x06, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00,
+  0x02, 0x00, 0x71, 0x00, 0x00, 0x00, 0x63, 0x00, 0x00, 0x00, 0x00, 0x00];
+
+assertEq(str(names(reference)), str(["greeting.txt", "bytes.bin"]));
+assert(has(reference, "greeting.txt"));
+assert(!has(reference, "nope"));
+assertEq(toString(extract(reference, "greeting.txt")), "hello hello hello hello");
+assertEq(str(extract(reference, "bytes.bin")), str([0, 1, 2, 3, 4, 5, 250, 251]));
+let referenceEntries = entries(reference);
+assertEq(referenceEntries[0].method, 8);
+assertEq(referenceEntries[1].method, 0);
+assertEq(referenceEntries[0].size, 23);
+assertEq(referenceEntries[1].size, 8);
+assertEq(referenceEntries[0].crc, crc32(fromString("hello hello hello hello")) & 0xFFFFFFFF);
+
+// A created archive round-trips, and `method` selects stored or deflated.
+var text = "";
+var i = 0;
+while (i < 40) {
+  text = text + "The quick brown fox jumps over the lazy dog. ";
+  i = i + 1;
+}
+let archive = create([
+  { name: "text.txt", data: fromString(text) },
+  { name: "raw.bin", data: [9, 8, 7, 6, 5], method: 0 },
+  { name: "empty.txt", data: [] }
+]);
+assertEq(str(names(archive)), str(["text.txt", "raw.bin", "empty.txt"]));
+assertEq(toString(extract(archive, "text.txt")), text);
+assertEq(str(extract(archive, "raw.bin")), str([9, 8, 7, 6, 5]));
+assertEq(len(extract(archive, "empty.txt")), 0);
+let made = entries(archive);
+assertEq(made[0].method, 8);
+assertEq(made[1].method, 0);
+assertEq(made[2].method, 0);
+assert(made[0].compressedSize < made[0].size);
+assertEq(made[0].crc, crc32(fromString(text)) & 0xFFFFFFFF);
+assertEq(len(entries(create([]))), 0);
+assertEq(str(names(create([]))), str([]));
+
+// Error paths.
+let missing = pcall(() => extract(archive, "nope"));
+assert(!missing.ok);
+assert(missing.error.message.contains("no entry 'nope'"));
+let notZip = pcall(() => entries([1, 2, 3]));
+assert(!notZip.ok);
+assert(notZip.error.message.contains("not a zip archive"));
+let truncated = pcall(() => entries(archive[0:len(archive) - 30]));
+assert(!truncated.ok);
+assert(truncated.error.message.contains("not a zip archive"));
+
+let end = len(archive) - 22;
+let directory = _u32(archive, end + 16);
+let encrypted = archive.clone();
+_setU16(encrypted, directory + 8, _u16(encrypted, directory + 8) | 1);
+let encryptedResult = pcall(() => entries(encrypted));
+assert(!encryptedResult.ok);
+assert(encryptedResult.error.message.contains("encrypted"));
+
+let zip64 = archive.clone();
+_setU32(zip64, directory + 20, 0xFFFFFFFF);
+let zip64Result = pcall(() => entries(zip64));
+assert(!zip64Result.ok);
+assert(zip64Result.error.message.contains("zip64"));
+
+let method = archive.clone();
+_setU16(method, directory + 10, 99);
+let methodResult = pcall(() => entries(method));
+assert(!methodResult.ok);
+assert(methodResult.error.message.contains("unsupported compression method 99"));
+
+let crc = archive.clone();
+_setU32(crc, directory + 16, 1);
+let crcResult = pcall(() => entries(crc));
+assert(!crcResult.ok);
+assert(crcResult.error.message.contains("crc"));
+
+let size = archive.clone();
+_setU32(size, directory + 24, made[0].size + 1);
+let sizeResult = pcall(() => entries(size));
+assert(!sizeResult.ok);
+assert(sizeResult.error.message.contains("size"));
+
+// A non-ASCII name sets the UTF-8 flag and survives the round trip.
+let utf8 = create([{ name: "dir/ñandú.txt", data: fromString("acentos") }]);
+assertEq(_u16(utf8, 6) & 0x0800, 0x0800);
+assertEq(toString(extract(utf8, "dir/ñandú.txt")), "acentos");
+
+print("std.zip ok");

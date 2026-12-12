@@ -10,6 +10,16 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+
+- **`std.zip`, the ZIP archive layer.** `entries`, `names`, `has` and
+  `extract` read an archive's central directory (stored and deflated entries,
+  CRC-32 and size verified); `create` writes one from `name`/`data` maps.
+  Encrypted entries, ZIP64 archives and other methods are refused by name.
+  `std.compress.deflate` exposes the raw DEFLATE stream the entries use, and
+  `tests/check_zip_interop.py` checks both directions against Python's
+  `zipfile`.
+
+### Added
 - NetBeans: a project answers *Rebuild* (`clean` then `build`) and the project
   menu has **Check Project**, which runs `oskelp check` over the whole project
   -- the one project command the platform has no standard action for.

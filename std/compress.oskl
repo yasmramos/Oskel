@@ -617,6 +617,13 @@ fn _deflate(data: array): array {
   return len(fixed) < len(stored) ? fixed : stored;
 }
 
+// Raw DEFLATE (RFC 1951) of `data`, the payload a ZIP entry stores.
+/** Compresses `data` into a raw DEFLATE stream (no zlib or gzip framing). */
+@MustUse
+fn deflate(data: array): array {
+  return _deflate(data);
+}
+
 // A zlib stream (RFC 1950) of `data`.
 /** Wraps `data` in a zlib stream made of stored DEFLATE blocks. */
 @MustUse

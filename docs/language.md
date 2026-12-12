@@ -149,6 +149,7 @@ The language surface this reference documents is implemented on the development 
    - [12.39 Database API](#1239-database-api)
    - [12.40 Compression](#1240-compression)
    - [12.41 Zstandard](#1241-zstandard)
+   - [12.42 ZIP archives](#1242-zip-archives)
 13. [Errors and diagnostics](#13-errors-and-diagnostics)
    - [13.1 Recovering from an error: `pcall`](#131-recovering-from-an-error-pcall)
    - [13.2 Errors as values](#132-errors-as-values)
@@ -6483,6 +6484,33 @@ import std.zstd.*;
 
 let packed = encode(std.bytes.fromString("hello"));
 print(std.bytes.toString(decode(packed))); // "hello"
+```
+
+### 12.42 ZIP archives
+
+`std.zip` reads and writes ZIP archives (PKWARE APPNOTE 6.3). `entries` walks
+the central directory and answers one map per entry (`name`, `data`, `method`,
+`crc`, `compressedSize`, `size`); `extract`, `has` and `names` look one up;
+`create` writes an archive from maps carrying `name` and `data`, with an
+optional `method` (`0` stored, `8` deflated, the smaller of the two by
+default). Stored and deflated entries are supported; an encrypted entry, a
+ZIP64 archive and any other method are refused by name, and every entry's
+CRC-32 and size are verified on the way out.
+
+| Function | Description |
+| --- | --- |
+| `entries(bytes)` | One map per entry, with the uncompressed `data`. |
+| `names(bytes)` | The entry names, in central-directory order. |
+| `has(bytes, name)` | Whether the archive holds `name`. |
+| `extract(bytes, name)` | The uncompressed contents of `name`. |
+| `create(entries)` | A ZIP archive holding the given `name`/`data` maps. |
+
+```oskl
+import std.zip.*;
+import std.bytes.*;
+
+let archive = create([{ name: "a.txt", data: fromString("hello") }]);
+print(toString(extract(archive, "a.txt"))); // "hello"
 ```
 
 ## 13. Errors and diagnostics

@@ -1,0 +1,29 @@
+// Archives produced by Python's `zipfile`, read from standard input as
+// `name:hex` lines, with every entry printed back as `entry=hex` pairs.
+import std.zip.*;
+import std.bytes.*;
+
+while (true) {
+  let line = input();
+  if (line == nil) {
+    break;
+  }
+  let colon = line.indexOf(":");
+  let name = line[0:colon];
+  let archive = hexDecode(line[colon + 1:len(line)]);
+  let attempt = pcall(() => entries(archive));
+  if (attempt.ok) {
+    var rendered = "";
+    var first = true;
+    for entry in attempt.value {
+      if (!first) {
+        rendered = rendered + ";";
+      }
+      rendered = rendered + entry.name + "=" + hexEncode(entry.data);
+      first = false;
+    }
+    print(name + ":ok:" + rendered);
+  } else {
+    print(name + ":err:" + attempt.error.message);
+  }
+}
