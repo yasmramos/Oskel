@@ -10,6 +10,11 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- NetBeans: *New Project -> Oskel -> Oskel Application* creates a project. The
+  wizard writes an `oskel.toml` whose entry is `src/main.oskl` and a program
+  that prints a line, and the suite builds a project through the same code,
+  compiles the entry and runs it with `oskelp`, so the manifest the IDE writes
+  is one `oskelp` reads.
 - NetBeans: a directory with an `oskel.toml` is a project. The module declares
   the project type in its layer and registers a `ProjectFactory`, so *Open
   Project* gives a project node whose Build, Run, Clean and Test are `oskelp`'s
