@@ -90,9 +90,19 @@ operator-precedence table.
 **Bytecode** (`include/bytecode.h`) is 41 opcodes, deliberately low-level: each
 one lowers to one or two x86-64 instructions or to one call to a named runtime
 primitive. `kOpcodeCount <= 50` is a compile-time ceiling, and adding an opcode
-means retiring one first (`DEVELOPMENT.md` §3.3). The instruction is
-`{op, a, b, c, jump, d, e, line, col}`: a register triple plus a jump target,
-with `d`/`e` used only by `ITER` and the position used only for diagnostics.
+means retiring one first (`DEVELOPMENT.md` §3.3). The instruction is a register
+triple plus a jump target, with `d`/`e` used only by `ITER` and the position
+used only for diagnostics:
+
+```cpp
+struct Instruction {
+  OpCode op;
+  int a, b, c;         // registers or constant index
+  int jump;            // absolute jump target
+  int d, e;            // ITER: paired-value and done registers
+  int line, col;       // diagnostics only
+};
+```
 
 A call is the shape that explains the encoding. `print("hi");` compiles to
 
@@ -149,18 +159,26 @@ a refcounted object.
 
 ```cpp
 // src/core/value.h — the hosted value (16 bytes on a 64-bit host).
+enum class VType : std::uint8_t {
+  Nil, Bool, Int, Float, Double, Str, Error, Array, Map, Func, Range, Ptr,
+};
+
 struct Value {
-  VType tag;                     // Nil, Bool, Int, Float, Double, Str, ...
+  VType tag;
   union Storage {
     bool      boolean;
     int64_t   integer;
     double    number;            // `float` too: stored widened, rounded on read
     StringPtr string;            // Ref<String>, a refcounted handle
+    ErrorPtr  error;
     ArrayPtr  array;
     MapPtr    map;
-    // ErrorPtr, FuncPtr, RangePtr, PtrPtr
+    FuncPtr   function;
+    RangePtr  range;
+    PtrPtr    pointer;
   } data;
 };
+static_assert(sizeof(Value) == 16, "Value must stay a 16-byte tagged union");
 ```
 
 `RefCounted` has an **atomic** reference count — a value can cross a thread
@@ -171,9 +189,9 @@ pending list, so tearing down a deep structure costs constant C++ stack.
 
 ### 3.3 The native `AotValue`
 
-`AotValue` is `{u64 tag, u64 payload}`, asserted to be 16 bytes and trivially
-copyable: it is passed and returned in two registers, and a runtime helper takes
-and returns one without touching memory. The layout is frozen next to the tags
+`AotValue` is two 64-bit words, asserted to be 16 bytes and trivially copyable:
+it is passed and returned in two registers, and a runtime helper takes and
+returns one without touching memory. The layout is frozen next to the tags
 because machine code depends on it.
 
 ```cpp
@@ -184,6 +202,8 @@ struct AotValue {
 };
 static_assert(sizeof(AotValue) == 16,
               "AotValue must be 16 bytes to be passed and returned in two registers");
+static_assert(std::is_trivially_copyable<AotValue>::value,
+              "AotValue crosses the ABI boundary and must stay trivially copyable");
 
 enum class AotTag : std::uint64_t {
   Nil = 0, Bool = 1, Int = 2, Float = 3, Double = 4, Str = 5,
@@ -225,7 +245,7 @@ of duplicating text.
   with at most `Map::kIndexThreshold` (8) entries scans its entries; the ninth
   key builds a hash index, and `erase` rebuilds or drops it. A record, a config
   table and a class instance are small maps, and scanning beat hashing for them.
-- **Range** — `start`, `end`, `step`, closed. `.length` saturates instead of
+- **Range** — `start`, `end` and `inclusive`. `.length` saturates instead of
   wrapping, and `.toArray()` refuses an absurd count with the VM's message.
 
 Equality is structural for arrays, maps and ranges (cycle-safe in the VM and
@@ -257,39 +277,50 @@ is opaque to the VM and real to a native image.
 ### 3.9 Lifetime in the VM: reference counting plus a cycle collector
 
 Reference counting frees acyclic garbage immediately. Cycles are reclaimed by a
-mark/sweep pass in `src/core/gc.cpp`, triggered by
+trial-deletion collector in `src/core/gc.cpp`, triggered by
 `gcThresholdFor(live) = clamp(live, 10 000, 1 048 576)`: the threshold grows with
 the live set so the collector's cost per allocation stays flat, and the **cap**
 bounds peak memory. The collector is **quiescent while a worker thread runs**
 (`runtimeThreadCount() > 0`), because it has no stop-the-world protocol.
 
-### 3.10 Lifetime in a native image: the arena
+### 3.10 Lifetime in a native image: the arena and its collector
 
-A compiled program has no collector by default. It allocates from a **bump
-arena**: a chunk is mapped, `oskel_alloc` advances the cursor (`r13`) up to the
-limit (`r14`), and when a request does not fit, `oskel_arena_grow` maps a fresh
-chunk and repoints the pair. A chunk is
-`max(request + reserve, 1 MiB, 2 × the previous chunk)`, so a growing workload
-converges on a chunk size instead of mapping the same size forever. Each chunk
-carries a 16-byte footer at `[kAotArenaEnd]` (its base and its length).
+A compiled program allocates from a **bump arena**: a chunk is mapped,
+`oskel_alloc` advances the cursor (`r13`) up to the limit (`r14`), and when a
+request does not fit, `oskel_arena_grow` maps a fresh chunk and repoints the
+pair. A chunk is `max(request + reserve, 1 MiB, 2 × the previous chunk)`, so a
+growing workload converges on a chunk size instead of mapping the same size
+forever. Each chunk carries a footer at `[kAotArenaEnd]`: its base and length,
+the block region's high-water, the page table, the previous chunk and the
+collector state.
 
-Memory is reclaimed in three ways, in increasing order of reach:
+Reclamation has two layers:
 
-1. **Per frame** — a proto whose body cannot let an allocation escape rewinds
-   the cursor to its entry mark on return (the returned value is checked by tag
-   before the rewind).
-2. **Per loop iteration** — `ARENA_MARK`/`ARENA_RELEASE` wrap a loop whose
-   iteration provably keeps its allocations to itself (the implicit loop mark),
-   and the release is emitted at the back edge *and* after the loop.
-3. **Explicitly** — `arenaMark()`/`arenaRelease(mark)` and `std.mem.scoped`.
+1. **The cheap rewind scopes.** A proto whose body cannot let an allocation
+   escape rewinds the cursor to its entry mark on return (the returned value is
+   checked by tag before the rewind); `ARENA_MARK`/`ARENA_RELEASE` do the same
+   per loop iteration for a body that provably keeps its allocations to itself;
+   and `arenaMark()`/`arenaRelease(mark)` plus `std.mem.scoped` give the
+   program an explicit scope. A mark is an integer, so passing a forged one is
+   safe: a mark outside the current chunk restarts that chunk from its base. A
+   mark is **not** comparable across engines and must never be printed — the
+   VM's is always `0`.
+2. **An emitted mark/sweep collector** for everything a scope cannot bound.
+   When an allocation does not fit, `oskel_gc_collect` marks from the saved
+   registers, the machine stack from the collector's own frame up to the bound
+   recorded at entry, and the global table, then sweeps the unmarked blocks
+   into per-size-class free lists (plus one list for the large blocks). A block
+   header carries its size and mark bit; a per-chunk page table maps every page
+   a block spans, so an interior pointer resolves without a backward search. A
+   mark-stack overflow (64 K slots) abandons the collection and grows a chunk
+   instead: an incomplete mark never reaches the sweep. A collection that frees
+   nothing also grows. The collector is quiescent while a worker thread is
+   alive, exactly like the VM's.
 
-A mark is an integer, so passing a forged one is safe: a mark outside the
-current chunk restarts that chunk from its base. A mark is **not** comparable
-across engines and must never be printed — the VM's is always `0`.
-
-Anything that reaches a global, a caller's array or another thread outlives the
-frame and is not reclaimed; a native image has no collector for it
-(`BACKLOG` §6 tracks the remaining work).
+The collector is what bounds a value that reaches a global, a caller's array or
+another thread. A few large-block shapes still disagree with the VM and are
+tracked in `BACKLOG.md` §6 item 49; `std.mem.scoped` remains the explicit
+escape hatch for a streaming program whose values do not escape.
 
 ### 3.11 What a program can observe
 
@@ -326,11 +357,17 @@ smoke test whenever two arguments happen to be equal and fails otherwise.
 | `r13` | arena cursor | an allocation advances it; never restore it across a callback |
 | `r14` | arena end | paired with `r13` |
 | `r15` | globals table base | read-only after entry |
-| `rbx`, `r12` | callee-saved scratch | the only registers `oskel_call` preserves |
+| `rbx`, `r12` | scratch across `oskel_call` | a helper that calls back into the program saves them |
 
 - `oskel_alloc` clobbers **only** `rax` and the `r10`/`r11` scratch pair. That
   is not the C ABI, and the emitted helpers are written against it; a helper
   that needs System V across an allocation saves its own state first.
+- A lowered child proto preserves only `rbp`. `r13`/`r14`/`r15` are the
+  *program's* state, not the call's, so a function must never restore them on
+  return — an allocation inside it has to stay advanced. `oskel_call` itself
+  preserves nothing, so a helper that calls back into the program saves
+  `rbx`/`r12` around the call and leaves the cursor/end advanced by whatever
+  the callee allocated.
 - `rsp` is 16-byte aligned at every `call`. On Microsoft x64 the caller also
   owns 32 bytes of shadow space, and caller state must never be parked there.
 - An argument window built for a callback is assembled **upward** in memory
@@ -564,8 +601,10 @@ message and exit 65 rather than emit an incomplete image.
   wrong-arity message; `arm64_runtime_test` runs those fixtures on an Apple
   Silicon host.
 - **Still missing:** the variadic tail, collections, `float`/`double`
-  arithmetic and printing, and `str`/`repr` of a function. A shape the lowering
-  cannot handle throws instead of emitting a wrong image.
+  arithmetic and printing, and `str`/`repr` of a function. The design also
+  keeps the AAPCS64 extern thunk (callbacks and struct-by-value) and the arm64
+  unwind/function-start tables in the slice before the target can be enabled. A
+  shape the lowering cannot handle throws instead of emitting a wrong image.
 
 The plan is [`phase10-arm64-design.md`](phase10-arm64-design.md); the live gap
 list is the end of [`BACKLOG.md`](BACKLOG.md) §6 item 30.
