@@ -15,6 +15,11 @@ may change between minor versions.
   a new file is checkable from the first keystroke. `Check File` is on the
   file's node in the project view as well as in the editor's context menu, so a
   file can be checked without opening it.
+- **NetBeans: a pair wraps the selection.** Typing `(`, `[`, `{` or `"` with
+  text selected puts the text between the two characters, and typing the pair
+  again removes it — the extension's `surroundingPairs`. The auto-closing rule
+  also accepts `:` and `>` as the character after the caret, the extension's
+  `autoCloseBefore`.
 - **NetBeans: Enter continues a block comment.** Pressing Enter inside
   `/* ... */` starts the next line with ` * `, aligned under the opener, the
   way the extension's `onEnterRules` do, so a long comment no longer needs its
