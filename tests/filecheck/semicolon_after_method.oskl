@@ -1,0 +1,16 @@
+class Counter {
+  n: int;
+  fn reset() {
+    self.n = 0;
+  };
+}
+
+// The rule reaches a method body inside a class as well: the method ends at its
+// `}` and the class body reports the `;`.
+//
+// RUN: %oskel -c %s
+// EXIT: 65
+// CHECK: {{.*}}:5:4: error: ';' is not allowed after '}'; a declaration or a block ends at its closing brace
+// CHECK-NEXT:   |
+// CHECK-NEXT: 5 |   };
+// CHECK-NEXT:   |    ^
