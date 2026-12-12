@@ -1,3 +1,8 @@
+      if(NOT generated_layer MATCHES "org-netbeans-modules-oskel-OskelUiPreviewAction")
+        list(APPEND problems
+          "  the built module registers no Preview UI action, so the preview"
+          "  classes are dead code")
+      endif()
 # Keeps the NetBeans module in step with the language and with the VS Code
 # extension.
 #
@@ -490,6 +495,7 @@ else()
   else()
     execute_process(
       COMMAND "${OSKEL_JAVA}" -cp "${classes}" org.netbeans.modules.oskel.OskelSelfTest "${OSKEL}"
+      WORKING_DIRECTORY "${module}"
       RESULT_VARIABLE java_exit
       OUTPUT_VARIABLE java_out
       ERROR_VARIABLE java_err)

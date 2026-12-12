@@ -119,11 +119,24 @@ public final class OskelRunner {
      * caller sees {@link #START_FAILED} rather than a hang.
      */
     public static Result run(File compiler, File source) {
+        return run(compiler, source, Collections.emptyList());
+    }
+
+    /**
+     * Runs {@code source} with extra arguments after the file name -- what a
+     * program reads back from {@code args()}.
+     */
+    public static Result run(File compiler, File source, List<String> arguments) {
+        List<String> command = new ArrayList<>(command(compiler, source));
+        command.addAll(arguments);
+        ProcessBuilder builder = new ProcessBuilder(command);
+        builder.directory(workingDirectory(source));
+        builder.redirectErrorStream(true);
         Process process;
         try {
-            process = builder(compiler, source).start();
+            process = builder.start();
         } catch (IOException ex) {
-            return new Result(START_FAILED, "cannot run '" + command(compiler, source).get(0)
+            return new Result(START_FAILED, "cannot run '" + command.get(0)
                     + "': " + ex.getMessage());
         }
         ByteArrayOutputStream output = new ByteArrayOutputStream();

@@ -1,0 +1,23 @@
+// The fixture the preview test runs: a small tree that lays out without SDL or
+// Skia, so `--dump` works on a bare engine. Every UI example follows the same
+// `--dump` convention.
+import std.json as json;
+import std.ui as ui;
+
+let theme = ui.darkTheme();
+let root = ui.Column(theme.spacingMedium, [
+  ui.Text("Hello, preview", theme.fontHeading),
+  ui.Text("second line", theme.fontBody).withColor(theme.muted),
+  ui.Button("Press", () => { }),
+]);
+ui.layout(root, 320, 200);
+
+let argv = args();
+if (len(argv) > 0 && argv[0] == "--dump") {
+  print(json.stringify({
+    "width": 320,
+    "height": 200,
+    "background": theme.background,
+    "commands": ui.commands(root),
+  }));
+}

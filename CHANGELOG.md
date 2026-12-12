@@ -10,6 +10,10 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- NetBeans: **Preview UI** runs an Oskel file with `--dump` and paints its
+  display list (`std.ui.commands`) in a tab. The dump is the program's own
+  output, so the preview shows what the file lays out without the IDE
+  re-implementing `std.ui`; `--dump` is the convention the UI examples follow.
 - NetBeans: a directory with an `oskel.toml` is a project. The module declares
   the project type in its layer and registers a `ProjectFactory`, so *Open
   Project* gives a project node whose Build, Run, Clean and Test are `oskelp`'s
