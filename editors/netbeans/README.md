@@ -159,8 +159,13 @@ netbeans_extraclusters=$PWD/build/cluster netbeans
 The second command starts the IDE with the module loaded from `build/cluster`,
 so a change is one `ant netbeans` away from being live. A headless check of the
 whole build is `netbeans --nogui` plus the module list in
-`<userdir>/var/log/messages.log`, which is what the repository's CTest job does
-where a NetBeans installation is available.
+`<userdir>/var/log/messages.log`.
+
+CI compiles the module on every pull request: the `netbeans` job in
+`cmake-multi-platform.yml` downloads Apache NetBeans, sets `NETBEANS_HOME` and
+runs `netbeans_module`, so `ant netbeans` and the generated layer are checked
+on each change instead of only on a machine with the IDE installed. Locally the
+same command works with `NETBEANS_HOME` pointing at the unpacked platform.
 
 ## How it is kept in step with the language
 

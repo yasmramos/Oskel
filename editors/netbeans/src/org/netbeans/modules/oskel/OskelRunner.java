@@ -83,13 +83,14 @@ public final class OskelRunner {
 
     /** The command that runs {@code source}: the project tool, or the interpreter. */
     public static List<String> command(File compiler, File source) {
+        File executable = OskelCompiler.executable(compiler, source.getAbsoluteFile().getParentFile());
         List<String> command = new ArrayList<>(3);
         File root = projectRoot(source);
         if (root != null) {
-            command.add(tool(compiler, PROJECT_TOOL).getPath());
+            command.add(tool(executable, PROJECT_TOOL).getPath());
             command.add("run");
         } else {
-            command.add(compiler.getPath());
+            command.add(executable.getPath());
             command.add(source.getAbsolutePath());
         }
         return command;

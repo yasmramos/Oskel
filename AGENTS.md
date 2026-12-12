@@ -102,6 +102,15 @@ what is not true rather than reporting it as a caveat:
   artifacts. Both cover Linux, Windows and macOS — keep the three in step. A
   platform missing from the `cmake-multi-platform.yml` matrix passes CI while
   never being built, which is how a macOS-only break slips through.
+- `cmake-multi-platform.yml` carries a `netbeans` job beside the matrix: it
+  installs Apache NetBeans 32 (the `netbeans-32-bin.zip` from `dlcdn.apache.org`,
+  verified against Apache's `.sha512` and cached by version), points
+  `NETBEANS_HOME` at the unpacked platform and runs `netbeans_module`, which is
+  the only place `ant netbeans` compiles the module's NetBeans-facing classes
+  and the generated layer is read back. Without it the module build is skipped
+  on every runner and a Java source that stopped compiling ships green. One
+  Linux job covers it because the module's Java is portable; the job compiles
+  and validates the module, it does not start the IDE.
 - `artifacts.yml` does **not** run on a pull request or a branch push: a `v*`
   tag publishes, and a nightly run at 02:00 UTC (plus a manual
   `workflow_dispatch`) keeps the packaging path honest without building
