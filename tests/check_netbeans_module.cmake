@@ -425,6 +425,26 @@ else()
   endif()
 endif()
 
+# --- 4e. Toggle Block Comment ----------------------------------------------
+# The extension declares a block comment as well as a line one; the action has
+# to be reachable without a key binding the user would have to invent, so it is
+# registered on the Source menu and the editor popup.
+set(block_action "${module}/src/org/netbeans/modules/oskel/OskelToggleBlockCommentAction.java")
+if(NOT EXISTS "${block_action}")
+  list(APPEND problems "  Toggle Block Comment is missing ${block_action}")
+else()
+  file(READ "${block_action}" block_text)
+  if(NOT block_text MATCHES "Menu/Source")
+    list(APPEND problems "  Toggle Block Comment is not on the Source menu")
+  endif()
+  if(NOT block_text MATCHES "Editors/text/x-oskel/Popup")
+    list(APPEND problems "  Toggle Block Comment is not in the editor popup")
+  endif()
+  if(NOT block_text MATCHES "OskelComments.toggleBlock")
+    list(APPEND problems "  Toggle Block Comment does not use OskelComments.toggleBlock")
+  endif()
+endif()
+
 # --- 5. The module's own logic, against the real compiler -------------------
 find_program(OSKEL_JAVAC NAMES javac)
 find_program(OSKEL_JAVA NAMES java)

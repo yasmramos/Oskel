@@ -177,6 +177,19 @@ public final class OskelSelfTest {
         String once = apply("    let x = 1;\n", OskelComments.toggle("    let x = 1;\n", 0, 0));
         check("    let x = 1;\n".equals(apply(once, OskelComments.toggle(once, 0, 0))),
                 "toggling twice restores the original text");
+
+        check("    /* let x = 1; */\n".equals(apply("    let x = 1;\n",
+                OskelComments.toggleBlock("    let x = 1;\n", 8, 8))),
+                "a caret wraps the line without its indentation");
+        String block = apply("foo", OskelComments.toggleBlock("foo", 0, 3));
+        check("/* foo */".equals(block), "a selection is wrapped in a block comment");
+        check("foo".equals(apply(block, OskelComments.toggleBlock(block, 0, block.length()))),
+                "a wrapped selection is unwrapped");
+        check(OskelComments.toggleBlock("\n", 0, 0) == null, "a blank line has nothing to wrap");
+        check(OskelComments.toggleBlock("  \n", 0, 2) == null,
+                "a whitespace-only line has nothing to wrap");
+        check("a b c".equals(apply("a /* b */ c", OskelComments.toggleBlock("a /* b */ c", 0, 11))),
+                "a selection that already carries a block loses it");
     }
 
     /**

@@ -15,6 +15,9 @@ may change between minor versions.
   a new file is checkable from the first keystroke. `Check File` is on the
   file's node in the project view as well as in the editor's context menu, so a
   file can be checked without opening it.
+- **NetBeans: Toggle Block Comment.** The Source menu and the editor popup
+  wrap the selection (or the caret's line) in `/* */` and remove the delimiters
+  when they are already there, the extension's `comments.blockComment`.
 - **NetBeans: Run and Stop.** The module runs the focused program from the
   editor and streams what it prints into the Output window, one tab per file.
   The buffer is saved first, because the compiler reads the file, and a file
