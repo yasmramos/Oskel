@@ -10,6 +10,9 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- NetBeans: a project answers *Rebuild* (`clean` then `build`) and the project
+  menu has **Check Project**, which runs `oskelp check` over the whole project
+  -- the one project command the platform has no standard action for.
 - NetBeans: the editor's own features are pinned as server-free. Only
   `OskelLanguageServerProvider` may import the IDE's LSP client; the check fails
   when any other source starts to, so completion, hover and go-to-definition
