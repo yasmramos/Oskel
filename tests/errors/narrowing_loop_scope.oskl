@@ -1,0 +1,14 @@
+// expect-exit: 65
+// The narrowing a loop condition proves lasts for the body only. A `break`
+// leaves with the condition still true, so the negation cannot be assumed
+// after the loop and the union keeps both alternatives there.
+fn take(n: int): int { return n; }
+
+fn afterLoop(x: int | string): int {
+  while (type(x) == "int") {
+    return 0;
+  }
+  return take(x);
+}
+
+fn main(): void { print(afterLoop(1)); }
