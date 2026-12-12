@@ -1,0 +1,20 @@
+// Archives produced by `std.zip.create`, printed as hex so Python's `zipfile`
+// can read them.
+import std.zip.*;
+import std.bytes.*;
+
+var text = "";
+var i = 0;
+while (i < 60) {
+  text = text + "The quick brown fox jumps over the lazy dog. ";
+  i = i + 1;
+}
+print("basic:" + hexEncode(create([
+  { name: "text.txt", data: fromString(text) },
+  { name: "raw.bin", data: [0, 1, 2, 250, 251, 252], method: 0 },
+  { name: "empty.txt", data: [] }
+])));
+print("utf8:" + hexEncode(create([
+  { name: "dir/ñandú.txt", data: fromString("acentos") }
+])));
+print("empty:" + hexEncode(create([])));

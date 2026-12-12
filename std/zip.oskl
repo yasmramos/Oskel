@@ -1,0 +1,250 @@
+/**
+ * Standard library: ZIP archives (PKWARE APPNOTE 6.3).
+ *
+ * Imported as `import std.zip;` (qualified: `std.zip.extract`),
+ * `import std.zip.*;` or `import { extract } from std.zip;`.
+ *
+ * `entries` reads the central directory and answers one map per entry
+ * (`name`, `data`, `method`, `crc`, `compressedSize`, `size`), `extract` and
+ * `has` look one up by name, and `names` lists them. `create` writes an
+ * archive from maps carrying `name` and `data` (and an optional `method`,
+ * `0` stored or `8` deflated, which defaults to the smaller of the two).
+ *
+ * Stored (`0`) and deflated (`8`) entries are supported; an encrypted entry,
+ * a ZIP64 archive and any other method are refused by name rather than
+ * mis-decoded. Every entry's CRC-32 and size are verified on the way out.
+ *
+ * The module is pure Oskel over `std.compress` and `std.hash`, so the VM, a
+ * native binary and WebAssembly agree byte for byte.
+ */
+
+import std.bytes;
+import std.compress;
+import std.hash;
+
+const _LOCAL = 0x04034B50;
+const _CENTRAL = 0x02014B50;
+const _END = 0x06054B50;
+const _UTF8_FLAG = 0x0800;
+const _DOS_DATE = 0x0021;
+
+fn _u16(data: array, at: int): int {
+  return data[at] | (data[at + 1] << 8);
+}
+
+fn _u32(data: array, at: int): int {
+  return data[at] | (data[at + 1] << 8) | (data[at + 2] << 16) | (data[at + 3] << 24);
+}
+
+fn _pushU16(out: array, value: int): void {
+  out.push(value & 0xFF);
+  out.push((value >> 8) & 0xFF);
+}
+
+fn _pushU32(out: array, value: int): void {
+  out.push(value & 0xFF);
+  out.push((value >> 8) & 0xFF);
+  out.push((value >> 16) & 0xFF);
+  out.push((value >> 24) & 0xFF);
+}
+
+fn _needsUtf8(name: array): bool {
+  for b in name {
+    if (b >= 0x80) {
+      return true;
+    }
+  }
+  return false;
+}
+
+fn _endRecord(data: array): int {
+  if (len(data) < 22) {
+    panic("std.zip: not a zip archive");
+  }
+  var at = len(data) - 22;
+  var lowest = at - 65535;
+  if (lowest < 0) {
+    lowest = 0;
+  }
+  while (at >= lowest) {
+    if (_u32(data, at) == _END) {
+      return at;
+    }
+    at = at - 1;
+  }
+  panic("std.zip: not a zip archive (no end of central directory)");
+}
+
+fn _entryData(data: array, local: int, compressed: int, size: int, method: int,
+              flags: int, crc: int): array {
+  if ((flags & 1) != 0) {
+    panic("std.zip: encrypted entries are not supported");
+  }
+  if (local + 30 > len(data) || _u32(data, local) != _LOCAL) {
+    panic("std.zip: corrupt local header");
+  }
+  let nameLength = _u16(data, local + 26);
+  let extraLength = _u16(data, local + 28);
+  let start = local + 30 + nameLength + extraLength;
+  if (start + compressed > len(data)) {
+    panic("std.zip: truncated entry data");
+  }
+  let raw = data[start:start + compressed];
+  var payload = [];
+  if (method == 0) {
+    payload = raw;
+  } else if (method == 8) {
+    payload = compress.inflate(raw);
+  } else {
+    panic("std.zip: unsupported compression method " + str(method));
+  }
+  if (len(payload) != size) {
+    panic("std.zip: entry size does not match its header");
+  }
+  if ((hash.crc32(payload) & 0xFFFFFFFF) != crc) {
+    panic("std.zip: entry crc does not match its header");
+  }
+  return payload;
+}
+
+/** Every entry of `data`, as a map per entry. */
+@MustUse
+fn entries(data: array): array {
+  let end = _endRecord(data);
+  let count = _u16(data, end + 10);
+  let offset = _u32(data, end + 16);
+  let out = [];
+  var at = offset;
+  var index = 0;
+  while (index < count) {
+    if (at + 46 > len(data) || _u32(data, at) != _CENTRAL) {
+      panic("std.zip: corrupt central directory");
+    }
+    let flags = _u16(data, at + 8);
+    let method = _u16(data, at + 10);
+    let crc = _u32(data, at + 16);
+    let compressed = _u32(data, at + 20);
+    let size = _u32(data, at + 24);
+    let nameLength = _u16(data, at + 28);
+    let extraLength = _u16(data, at + 30);
+    let commentLength = _u16(data, at + 32);
+    let local = _u32(data, at + 42);
+    if (compressed == 0xFFFFFFFF || size == 0xFFFFFFFF || local == 0xFFFFFFFF) {
+      panic("std.zip: zip64 archives are not supported");
+    }
+    let name = bytes.toString(data[at + 46:at + 46 + nameLength]);
+    let payload = _entryData(data, local, compressed, size, method, flags, crc);
+    out.push({ name: name, data: payload, method: method, crc: crc,
+               compressedSize: compressed, size: size });
+    at = at + 46 + nameLength + extraLength + commentLength;
+    index = index + 1;
+  }
+  return out;
+}
+
+/** The names of every entry of `data`, in central-directory order. */
+@MustUse
+fn names(data: array): array {
+  let out = [];
+  for entry in entries(data) {
+    out.push(entry.name);
+  }
+  return out;
+}
+
+/** Whether `data` holds an entry called `name`. */
+fn has(data: array, name: string): bool {
+  for entry in entries(data) {
+    if (entry.name == name) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The uncompressed contents of the entry called `name`. */
+@MustUse
+fn extract(data: array, name: string): array {
+  for entry in entries(data) {
+    if (entry.name == name) {
+      return entry.data;
+    }
+  }
+  panic("std.zip: no entry '" + name + "'");
+}
+
+/** A ZIP archive holding `entries` (each a map with `name` and `data`). */
+@MustUse
+fn create(entries: array): array {
+  let out = [];
+  let central = [];
+  for entry in entries {
+    let name = bytes.fromString(entry.name);
+    let payload = entry.data;
+    let flags = _needsUtf8(name) ? _UTF8_FLAG : 0;
+    let crc = hash.crc32(payload) & 0xFFFFFFFF;
+    var method = 8;
+    if (entry.method != nil) {
+      method = entry.method;
+    }
+    if (method != 0 && method != 8) {
+      panic("std.zip: unsupported compression method " + str(method));
+    }
+    var body = compress.deflate(payload);
+    if (method == 0 || len(body) >= len(payload)) {
+      method = 0;
+      body = payload;
+    }
+    let offset = len(out);
+    _pushU32(out, _LOCAL);
+    _pushU16(out, 20);
+    _pushU16(out, flags);
+    _pushU16(out, method);
+    _pushU16(out, 0);
+    _pushU16(out, _DOS_DATE);
+    _pushU32(out, crc);
+    _pushU32(out, len(body));
+    _pushU32(out, len(payload));
+    _pushU16(out, len(name));
+    _pushU16(out, 0);
+    for b in name {
+      out.push(b);
+    }
+    for b in body {
+      out.push(b);
+    }
+    _pushU32(central, _CENTRAL);
+    _pushU16(central, 20);
+    _pushU16(central, 20);
+    _pushU16(central, flags);
+    _pushU16(central, method);
+    _pushU16(central, 0);
+    _pushU16(central, _DOS_DATE);
+    _pushU32(central, crc);
+    _pushU32(central, len(body));
+    _pushU32(central, len(payload));
+    _pushU16(central, len(name));
+    _pushU16(central, 0);
+    _pushU16(central, 0);
+    _pushU16(central, 0);
+    _pushU16(central, 0);
+    _pushU32(central, 0);
+    _pushU32(central, offset);
+    for b in name {
+      central.push(b);
+    }
+  }
+  let directory = len(out);
+  for b in central {
+    out.push(b);
+  }
+  _pushU32(out, _END);
+  _pushU16(out, 0);
+  _pushU16(out, 0);
+  _pushU16(out, len(entries));
+  _pushU16(out, len(entries));
+  _pushU32(out, len(central));
+  _pushU32(out, directory);
+  _pushU16(out, 0);
+  return out;
+}
