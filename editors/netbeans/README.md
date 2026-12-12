@@ -259,6 +259,13 @@ NETBEANS_HOME=/path/to/netbeans cmake -DROOT=. -DOSKEL=build/oskel \
   code and follow its behaviour. The server is started lazily — the first time
   the editor asks for one of its features — and the IDE keeps one per project
   (per directory, for a file outside a project).
+- **Nothing here needs the server.** Highlighting, indentation, templates,
+  auto-closing, folding, toggle comment, Format Document and the on-save
+  compiler diagnostics are local code; only completion, hover, document symbols
+  and go-to-definition go through `oskel-lsp`. `OskelLanguageServerProvider` is
+  the single source that imports the IDE's LSP client, and
+  `check_netbeans_module` fails if any other source starts to, so the promise
+  cannot rot silently.
 - **Two diagnostic sources, on purpose.** The live diagnostics come from the
   server and the on-save ones from `oskel -c`. They are the same front end, but
   the check is the module's own: it works with no server installed, it is what

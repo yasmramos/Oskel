@@ -695,6 +695,34 @@ else()
   endif()
 endif()
 
+# --- 9. The editor's own features do not need the language server -----------
+# Completion, hover, document symbols and go-to-definition come from
+# `oskel-lsp` through the IDE's LSP client; every other feature is local. A
+# source that imports the client would tie the editor to a server the user may
+# not run, so only the provider may name it -- and it must, or this check would
+# pass without testing anything.
+file(GLOB osl_sources RELATIVE "${module}/src"
+     "${module}/src/org/netbeans/modules/oskel/*.java")
+set(provider "org/netbeans/modules/oskel/OskelLanguageServerProvider.java")
+set(provider_imports FALSE)
+foreach(source IN LISTS osl_sources)
+  file(READ "${module}/src/${source}" text)
+  if(text MATCHES "org\\.netbeans\\.modules\\.lsp")
+    if(source STREQUAL provider)
+      set(provider_imports TRUE)
+    else()
+      list(APPEND problems
+        "  ${source} imports the LSP client; the editor's own features must not"
+        "  depend on the language server")
+    endif()
+  endif()
+endforeach()
+if(NOT provider_imports)
+  list(APPEND problems
+    "  ${provider} imports no LSP client, so the server features are dead code"
+    "  and this check proves nothing")
+endif()
+
 if(problems)
   string(REPLACE ";" "\n" problems "${problems}")
   message(FATAL_ERROR "the NetBeans module is out of step:\n${problems}")
