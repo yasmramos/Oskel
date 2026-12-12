@@ -15,6 +15,9 @@ may change between minor versions.
   a new file is checkable from the first keystroke. `Check File` is on the
   file's node in the project view as well as in the editor's context menu, so a
   file can be checked without opening it.
+- **NetBeans: Toggle Block Comment.** The Source menu and the editor popup
+  wrap the selection (or the caret's line) in `/* */` and remove the delimiters
+  when they are already there, the extension's `comments.blockComment`.
 - **NetBeans: a pair wraps the selection.** Typing `(`, `[`, `{` or `"` with
   text selected puts the text between the two characters, and typing the pair
   again removes it — the extension's `surroundingPairs`. The auto-closing rule

@@ -32,6 +32,11 @@ and `oskel-lsp` for the language features.
   so a new file is checkable from the first keystroke instead of starting empty.
 - **Check File** is on the file's node in the project view as well as in the
   editor's context menu, so a file can be checked without opening it.
+- **Toggle Block Comment** is in the Source menu and the editor popup: with no
+  selection it wraps the caret's line in `/* */`, with one it wraps the
+  selection, and running it again removes the delimiters — the extension's
+  `comments.blockComment`. Assign a key binding in *Options → Keymap* if you
+  want the `Shift-Alt-A` of VS Code.
 - **Code templates** for the constructs the language has: type the abbreviation
   (`fn`, `class`, `switch`, `forin`, `defer`, ...) and press Tab. The set
   mirrors the VS Code snippets one for one.

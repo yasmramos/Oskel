@@ -24,6 +24,12 @@ public final class OskelComments {
     /** The line comment prefix. */
     public static final String PREFIX = "//";
 
+    /** The block comment delimiters, the extension's {@code comments.blockComment}. */
+    public static final String BLOCK_OPEN = "/*";
+
+    /** The closing delimiter of a block comment. */
+    public static final String BLOCK_CLOSE = "*/";
+
     private OskelComments() {
     }
 
@@ -109,6 +115,48 @@ public final class OskelComments {
             replacement.append(body).append(terminators.get(i));
         }
         return new Edit(start, end, replacement.toString());
+    }
+
+    /**
+     * Toggles a block comment around the selection, or around the content of the
+     * line the caret is on. A selection that already carries the two delimiters
+     * loses them, so pressing the key twice restores the text.
+     *
+     * @return the edit to apply, or {@code null} when there is nothing to wrap
+     */
+    public static Edit toggleBlock(CharSequence text, int selStart, int selEnd) {
+        int from = Math.max(0, Math.min(selStart, text.length()));
+        int to = Math.max(from, Math.min(selEnd, text.length()));
+        if (to > from && (text.charAt(to - 1) == '\n' || text.charAt(to - 1) == '\r')) {
+            to--;
+        }
+        if (from == to) {
+            int start = lineStart(text, from);
+            int end = lineEnd(text, to);
+            while (start < end && (text.charAt(start) == ' ' || text.charAt(start) == '\t')) {
+                start++;
+            }
+            if (start >= end) {
+                return null;
+            }
+            String body = text.subSequence(start, end).toString();
+            return new Edit(start, end, BLOCK_OPEN + " " + body + " " + BLOCK_CLOSE);
+        }
+        String selection = text.subSequence(from, to).toString();
+        if (selection.trim().isEmpty()) {
+            return null;
+        }
+        int openAt = selection.indexOf(BLOCK_OPEN);
+        int closeAt = selection.lastIndexOf(BLOCK_CLOSE);
+        if (openAt >= 0 && closeAt > openAt) {
+            String inner = selection.substring(openAt + BLOCK_OPEN.length(), closeAt);
+            if (inner.length() >= 2 && inner.startsWith(" ") && inner.endsWith(" ")) {
+                inner = inner.substring(1, inner.length() - 1);
+            }
+            return new Edit(from, to, selection.substring(0, openAt) + inner
+                    + selection.substring(closeAt + BLOCK_CLOSE.length()));
+        }
+        return new Edit(from, to, BLOCK_OPEN + " " + selection + " " + BLOCK_CLOSE);
     }
 
     /** The offset of the first character of the line {@code offset} is on. */
