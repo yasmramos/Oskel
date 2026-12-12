@@ -706,6 +706,14 @@ may change between minor versions.
   answer true for an unordered pair, as the x86-64 backend does). The print
   helper still cannot render a float/double; that half is the next slice.
 
+- **arm64 float/double printing (PHASE 10.3f.4b).** `print` of a `Float` or a
+  `Double` renders the shortest round-trip text like the VM: libSystem's
+  correctly rounded `%.*g` supplies the significant digits at increasing
+  precision until the text parses back to the same bits (`strtof` for a Float,
+  `strtod` for a Double), and the fixed and scientific forms are rebuilt so the
+  presentation follows `std::to_chars` (the shorter form, fixed on a tie).
+  `inf`/`-inf`/`nan` and the signed zero have their own paths.
+
 ### Changed
 
 - **One method vocabulary for every engine.** `include/native/methods.h` now
