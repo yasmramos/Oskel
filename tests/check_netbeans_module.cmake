@@ -1,8 +1,3 @@
-      if(NOT generated_layer MATCHES "org-netbeans-modules-oskel-CheckProject")
-        list(APPEND problems
-          "  the built module registers no Check Project action on the project"
-          "  node, so the project menu has no way to run oskelp check")
-      endif()
 # Keeps the NetBeans module in step with the language and with the VS Code
 # extension.
 #
@@ -495,6 +490,7 @@ else()
   else()
     execute_process(
       COMMAND "${OSKEL_JAVA}" -cp "${classes}" org.netbeans.modules.oskel.OskelSelfTest "${OSKEL}"
+      WORKING_DIRECTORY "${module}"
       RESULT_VARIABLE java_exit
       OUTPUT_VARIABLE java_out
       ERROR_VARIABLE java_err)
@@ -606,6 +602,16 @@ else()
         list(APPEND problems
           "  the built module registers no ReformatTask.Factory, so the Format"
           "  action and reformat-on-save never reach the compiler's formatter")
+      endif()
+      if(NOT generated_layer MATCHES "org-netbeans-modules-oskel-CheckProject")
+        list(APPEND problems
+          "  the built module registers no Check Project action on the project"
+          "  node, so the project menu has no way to run oskelp check")
+      endif()
+      if(NOT generated_layer MATCHES "org-netbeans-modules-oskel-OskelUiPreviewAction")
+        list(APPEND problems
+          "  the built module registers no Preview UI action, so the preview"
+          "  classes are dead code")
       endif()
       # The New File template travels as a resource plus the static layer the
       # manifest installs; the jar is what the IDE reads, so it is read back

@@ -2663,4 +2663,22 @@ assertEq(unknownRect[2], 20);
 let emptySource = ui.imageRect(0, 0, 20, 10, 0, 0, "contain");
 assertEq(emptySource[2], 20);
 
+// `describe` answers the widget tree the display list does not name: the kind
+// of every node, its laid-out frame and its children, as plain data a tool can
+// read back. It is pure Oskel, so the VM and a compiled image agree.
+let describedRoot = ui.Panel(0xFFFFFFFF, 0, ui.Column(4, [
+  ui.Text("first", 12),
+  ui.Text("second", 12),
+]));
+ui.layout(describedRoot, 200, 100);
+let described = ui.describe(describedRoot);
+assertEq(described.kind, "Panel");
+assertEq(described.w, 200);
+assertEq(len(described.children), 1);
+assertEq(described.children[0].kind, "Column");
+assertEq(len(described.children[0].children), 2);
+assertEq(described.children[0].children[1].kind, "Text");
+assertEq(described.children[0].children[1].y > described.children[0].children[0].y, true);
+assertEq(ui.describe(ui.Text("leaf", 12)).children, nil);
+
 print("ui ok");

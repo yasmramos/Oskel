@@ -10,6 +10,15 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- NetBeans: **Preview UI** runs an Oskel file with `--dump` and paints its
+  display list (`std.ui.commands`) in a tab, with the widget tree
+  (`std.ui.describe`) beside it. The dump is the program's own output, so the
+  preview shows what the file lays out without the IDE re-implementing
+  `std.ui`; `--dump` is the convention the UI examples follow.
+- `std.ui.describe(root)` answers the laid-out widget tree as plain data --
+  each node's kind, its frame and its children -- so a tool can show the
+  structure the display list does not name. Every UI example now prints it
+  beside its commands in the `--dump` document.
 - NetBeans: a project answers *Rebuild* (`clean` then `build`) and the project
   menu has **Check Project**, which runs `oskelp check` over the whole project
   -- the one project command the platform has no standard action for.

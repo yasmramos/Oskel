@@ -75,6 +75,7 @@ if (len(argv) > 0 && argv[0] == "--dump") {
     "height": HEIGHT,
     "background": root.background,
     "commands": ui.commands(root),
+    "tree": ui.describe(root),
   }));
 } else {
   // maxFrames <= 0 runs until the window closes or Escape is pressed.

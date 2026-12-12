@@ -41,6 +41,12 @@ and `oskel-lsp` for the language features.
   program that prints a line and runs. There is no build script to generate --
   the build, the run and the tests are `oskelp`'s -- and the wizard refuses a
   name the manifest could not carry or a folder that already holds files.
+- **Preview UI** (*Preview UI* in the editor popup) runs the file with
+  `--dump` -- the convention every UI example already follows -- and paints
+  `std.ui.commands(root)` in a tab with Java2D, with the widget tree
+  (`std.ui.describe(root)`) beside it. It is a read-only view: the file stays
+  the only source of truth, and the geometry is the program's own display
+  list, not a layout the IDE guesses.
 - **New File -> Oskel -> Oskel File** starts a file from a template that
   compiles: the wizard copies a small program the compiler's own `-c` accepts,
   so a new file is checkable from the first keystroke instead of starting empty.

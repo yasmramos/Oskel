@@ -1258,6 +1258,41 @@ fn commands(root: any): array {
   return out;
 }
 
+// The widget tree as plain data: each node's kind, its laid-out frame and its
+// children. `commands` says what to paint; this says what the program built, so
+// a tool (a designer, a debugger, a test) can show the structure the display
+// list does not name. A node without a frame answers `nil` for its bounds.
+/** Returns the laid-out tree as nested maps of kind, frame and children. */
+@MustUse
+fn describe(root: any): map {
+  let node = {
+    "kind": type(root),
+    "x": root.x,
+    "y": root.y,
+    "w": root.w,
+    "h": root.h,
+  };
+  let kids = _describeChildren(root);
+  if (len(kids) > 0) {
+    node["children"] = kids;
+  }
+  return node;
+}
+
+fn _describeChildren(root: any): array {
+  let out = [];
+  if (root.children != nil) {
+    for child in root.children {
+      if (child != nil) {
+        out.push(describe(child));
+      }
+    }
+  } else if (root.child != nil) {
+    out.push(describe(root.child));
+  }
+  return out;
+}
+
 // The smallest rectangle that differs between two display lists, or `[]` when
 // they paint the same pixels. A `nil` previous list means a full repaint. The
 // result is clamped to the viewport and padded by one pixel for antialiasing.
