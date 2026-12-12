@@ -10,6 +10,10 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- NetBeans: a directory with an `oskel.toml` is a project. The module declares
+  the project type in its layer and registers a `ProjectFactory`, so *Open
+  Project* gives a project node whose Build, Run, Clean and Test are `oskelp`'s
+  own commands; nothing is written into the tree.
 - **NetBeans: New File and Check on the node.** `File -> New File -> Oskel ->
   Oskel File` starts a file from a template the compiler's own `-c` accepts, so
   a new file is checkable from the first keystroke. `Check File` is on the

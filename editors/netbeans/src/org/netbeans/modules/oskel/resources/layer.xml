@@ -20,6 +20,19 @@
         </folder>
     </folder>
 
+    <!-- A directory with an `oskel.toml` is a project: opening the folder gives
+         a node whose Build, Run, Clean and Test are `oskelp`'s own commands.
+         The folder under Projects is how a project type is declared to the IDE;
+         `projectType` names the Project implementation the factory loads. -->
+    <folder name="Projects">
+        <folder name="org-netbeans-modules-oskel">
+            <attr name="projectType" stringvalue="org.netbeans.modules.oskel.OskelProject"/>
+            <attr name="displayName" bundlevalue="org.netbeans.modules.oskel.Bundle#LBL_OskelProject"/>
+            <attr name="icon" stringvalue="org/netbeans/modules/oskel/oskel.png"/>
+            <attr name="position" intvalue="1000"/>
+        </folder>
+    </folder>
+
     <folder name="Editors">
         <folder name="text">
             <folder name="x-oskel">
