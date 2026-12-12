@@ -9,6 +9,10 @@ import javax.swing.BorderFactory;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JSplitPane;
+import javax.swing.JTree;
+import javax.swing.tree.DefaultMutableTreeNode;
+import javax.swing.tree.DefaultTreeModel;
 import org.openide.windows.TopComponent;
 
 /**
@@ -52,8 +56,41 @@ public final class OskelUiPreviewTopComponent extends TopComponent {
         canvas.setPreferredSize(new Dimension(image.getWidth(), image.getHeight()));
         canvas.revalidate();
         canvas.repaint();
+        java.awt.Component previous = ((BorderLayout) getLayout())
+                .getLayoutComponent(BorderLayout.CENTER);
+        if (previous != null) {
+            remove(previous);
+        }
+        JScrollPane scroll = new JScrollPane(canvas);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        if (preview.getTree() != null) {
+            JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,
+                    new JScrollPane(tree(preview.getTree())), scroll);
+            split.setResizeWeight(0.25);
+            add(split, BorderLayout.CENTER);
+        } else {
+            add(scroll, BorderLayout.CENTER);
+        }
+        revalidate();
+        repaint();
         status.setText(preview.getWidth() + " x " + preview.getHeight() + ", "
                 + preview.getCommands().size() + " commands");
+    }
+
+    /** The widget tree as rows; the display list names no structure on its own. */
+    private static JTree tree(OskelUiPreview.Node root) {
+        JTree tree = new JTree(new DefaultTreeModel(row(root)));
+        tree.setRootVisible(true);
+        tree.setShowsRootHandles(true);
+        return tree;
+    }
+
+    private static DefaultMutableTreeNode row(OskelUiPreview.Node node) {
+        DefaultMutableTreeNode row = new DefaultMutableTreeNode(node);
+        for (OskelUiPreview.Node child : node.getChildren()) {
+            row.add(row(child));
+        }
+        return row;
     }
 
     /** Draws the rendered image centred in the tab. */

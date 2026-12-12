@@ -19,5 +19,6 @@ if (len(argv) > 0 && argv[0] == "--dump") {
     "height": 200,
     "background": theme.background,
     "commands": ui.commands(root),
+    "tree": ui.describe(root),
   }));
 }

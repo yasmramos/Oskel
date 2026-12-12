@@ -100,6 +100,7 @@ fn main(): void {
       "height": HEIGHT,
       "background": root.background,
       "commands": ui.commands(root),
+      "tree": ui.describe(root),
     }));
   } else {
     ui_window.run("Oskel Gallery", root, WIDTH, HEIGHT, 0);

@@ -36,7 +36,7 @@ import org.openide.util.NbBundle;
 })
 @NbBundle.Messages({
     "CTL_PreviewUi=Preview UI",
-    "MSG_PreviewFailed=Oskel: no UI preview: {0}"
+    "MSG_PreviewFailed=Oskel: no UI preview"
 })
 public final class OskelUiPreviewAction implements ActionListener {
 
@@ -58,7 +58,7 @@ public final class OskelUiPreviewAction implements ActionListener {
                 save.save();
             } catch (java.io.IOException ex) {
                 StatusDisplayer.getDefault().setStatusText(
-                        Bundle.MSG_PreviewFailed(ex.getMessage()));
+                        Bundle.MSG_PreviewFailed() + ": " + ex.getMessage());
                 return;
             }
         }
@@ -68,7 +68,7 @@ public final class OskelUiPreviewAction implements ActionListener {
                     Collections.singletonList("--dump"));
             if (result.getExitCode() != 0) {
                 SwingUtilities.invokeLater(() -> StatusDisplayer.getDefault().setStatusText(
-                        Bundle.MSG_PreviewFailed(firstLine(result.getOutput()))));
+                        Bundle.MSG_PreviewFailed() + ": " + firstLine(result.getOutput())));
                 return;
             }
             OskelUiPreview preview;
@@ -76,7 +76,7 @@ public final class OskelUiPreviewAction implements ActionListener {
                 preview = OskelUiPreview.parse(result.getOutput());
             } catch (IllegalArgumentException ex) {
                 SwingUtilities.invokeLater(() -> StatusDisplayer.getDefault().setStatusText(
-                        Bundle.MSG_PreviewFailed(ex.getMessage())));
+                        Bundle.MSG_PreviewFailed() + ": " + ex.getMessage()));
                 return;
             }
             String title = dataObject.getPrimaryFile().getNameExt();

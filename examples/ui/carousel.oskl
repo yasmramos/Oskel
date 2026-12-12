@@ -41,6 +41,7 @@ if (len(argv) > 0 && argv[0] == "--dump") {
     "height": HEIGHT,
     "background": root.background,
     "commands": ui.commands(root),
+    "tree": ui.describe(root),
   }));
 } else {
   ui_window.run("Oskel carousel", root, WIDTH, HEIGHT, 0);

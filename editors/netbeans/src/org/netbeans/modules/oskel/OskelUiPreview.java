@@ -90,16 +90,69 @@ public final class OskelUiPreview {
         }
     }
 
+
+    /** One node of the widget tree: its kind, its frame and its children. */
+    public static final class Node {
+
+        private final String kind;
+        private final int x;
+        private final int y;
+        private final int w;
+        private final int h;
+        private final List<Node> children;
+
+        Node(String kind, int x, int y, int w, int h, List<Node> children) {
+            this.kind = kind;
+            this.x = x;
+            this.y = y;
+            this.w = w;
+            this.h = h;
+            this.children = Collections.unmodifiableList(children);
+        }
+
+        public String getKind() {
+            return kind;
+        }
+
+        public int getX() {
+            return x;
+        }
+
+        public int getY() {
+            return y;
+        }
+
+        public int getW() {
+            return w;
+        }
+
+        public int getH() {
+            return h;
+        }
+
+        public List<Node> getChildren() {
+            return children;
+        }
+
+        /** A one-line label, as a tree row shows it. */
+        @Override
+        public String toString() {
+            return kind + "  " + w + " x " + h;
+        }
+    }
     private final int width;
     private final int height;
     private final int background;
     private final List<Command> commands;
+    private final Node tree;
 
-    private OskelUiPreview(int width, int height, int background, List<Command> commands) {
+    private OskelUiPreview(int width, int height, int background, List<Command> commands,
+            Node tree) {
         this.width = width;
         this.height = height;
         this.background = background;
         this.commands = Collections.unmodifiableList(commands);
+        this.tree = tree;
     }
 
     public int getWidth() {
@@ -116,6 +169,11 @@ public final class OskelUiPreview {
 
     public List<Command> getCommands() {
         return commands;
+    }
+
+    /** The widget tree, or {@code null} when the program printed no `tree`. */
+    public Node getTree() {
+        return tree;
     }
 
     /** Reads the dump, rejecting a document that is not one. */
@@ -151,7 +209,23 @@ public final class OskelUiPreview {
                     string(entry.get("family")),
                     string(entry.get("fontFile"))));
         }
-        return new OskelUiPreview(width, height, background, commands);
+        Object tree = root.get("tree");
+        return new OskelUiPreview(width, height, background, commands,
+                tree instanceof Map ? node((Map<?, ?>) tree) : null);
+    }
+
+    private static Node node(Map<?, ?> entry) {
+        List<Node> children = new ArrayList<>();
+        Object list = entry.get("children");
+        if (list instanceof List) {
+            for (Object item : (List<?>) list) {
+                if (item instanceof Map) {
+                    children.add(node((Map<?, ?>) item));
+                }
+            }
+        }
+        return new Node(string(entry.get("kind")), number(entry.get("x")), number(entry.get("y")),
+                number(entry.get("w")), number(entry.get("h")), children);
     }
 
     private static int number(Object value) {

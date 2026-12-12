@@ -337,6 +337,12 @@ public final class OskelSelfTest {
             }
         }
         check(painted > 0, "the painter draws something over the background");
+        OskelUiPreview.Node tree = preview.getTree();
+        check(tree != null, "the dump carries the widget tree");
+        check("Column".equals(tree.getKind()), "the tree starts at the root widget");
+        check(tree.getChildren().size() == 3, "the tree carries every child");
+        check("Button".equals(tree.getChildren().get(2).getKind()),
+                "the tree names each child's kind");
 
         try {
             OskelUiPreview.parse("{\"commands\": 3}");

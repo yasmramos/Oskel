@@ -11,9 +11,14 @@ may change between minor versions.
 
 ### Added
 - NetBeans: **Preview UI** runs an Oskel file with `--dump` and paints its
-  display list (`std.ui.commands`) in a tab. The dump is the program's own
-  output, so the preview shows what the file lays out without the IDE
-  re-implementing `std.ui`; `--dump` is the convention the UI examples follow.
+  display list (`std.ui.commands`) in a tab, with the widget tree
+  (`std.ui.describe`) beside it. The dump is the program's own output, so the
+  preview shows what the file lays out without the IDE re-implementing
+  `std.ui`; `--dump` is the convention the UI examples follow.
+- `std.ui.describe(root)` answers the laid-out widget tree as plain data --
+  each node's kind, its frame and its children -- so a tool can show the
+  structure the display list does not name. Every UI example now prints it
+  beside its commands in the `--dump` document.
 - NetBeans: *New Project -> Oskel -> Oskel Application* creates a project. The
   wizard writes an `oskel.toml` whose entry is `src/main.oskl` and a program
   that prints a line, and the suite builds a project through the same code,
