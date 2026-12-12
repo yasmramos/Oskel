@@ -443,9 +443,11 @@ void repl(const std::vector<std::string>& scriptArgs, const std::string& argv0, 
             replInterfaces[entry.first] = entry.second;
           }
         } catch (const CompileError &retry) {
-          bool incomplete =
-              retry.message.find("end of input") != std::string::npos ||
-              retry.message.find("unterminated") != std::string::npos;
+          // The appended `;` can land right after a `}`, which the language
+          // rejects; that says the entry is still open, not that it is wrong.
+          bool incomplete = retry.message.find("end of input") != std::string::npos ||
+                            retry.message.find("unterminated") != std::string::npos ||
+                            retry.message.find("is not allowed after '}'") != std::string::npos;
           if (incomplete)
             continue;
           printCompileError("<repl>", buffer, retry, platformPosix());

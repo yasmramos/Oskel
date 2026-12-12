@@ -34,6 +34,11 @@ and `oskel-lsp` for the language features.
   `.oskel/` belong to `oskelp` -- so the IDE and the terminal produce the same
   build. Open the folder with *File -> Open Project*; `oskelp` is looked up
   beside the configured compiler and then on `PATH`.
+- **New Project -> Oskel -> Oskel Application** creates one: the wizard asks
+  for a name and a folder and writes `oskel.toml` plus `src/main.oskl`, a
+  program that prints a line and runs. There is no build script to generate --
+  the build, the run and the tests are `oskelp`'s -- and the wizard refuses a
+  name the manifest could not carry or a folder that already holds files.
 - **New File -> Oskel -> Oskel File** starts a file from a template that
   compiles: the wizard copies a small program the compiler's own `-c` accepts,
   so a new file is checkable from the first keystroke instead of starting empty.
@@ -254,6 +259,13 @@ NETBEANS_HOME=/path/to/netbeans cmake -DROOT=. -DOSKEL=build/oskel \
   code and follow its behaviour. The server is started lazily — the first time
   the editor asks for one of its features — and the IDE keeps one per project
   (per directory, for a file outside a project).
+- **Nothing here needs the server.** Highlighting, indentation, templates,
+  auto-closing, folding, toggle comment, Format Document and the on-save
+  compiler diagnostics are local code; only completion, hover, document symbols
+  and go-to-definition go through `oskel-lsp`. `OskelLanguageServerProvider` is
+  the single source that imports the IDE's LSP client, and
+  `check_netbeans_module` fails if any other source starts to, so the promise
+  cannot rot silently.
 - **Two diagnostic sources, on purpose.** The live diagnostics come from the
   server and the on-save ones from `oskel -c`. They are the same front end, but
   the check is the module's own: it works with no server installed, it is what
