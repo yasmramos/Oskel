@@ -19,6 +19,9 @@ may change between minor versions.
   each node's kind, its frame and its children -- so a tool can show the
   structure the display list does not name. Every UI example now prints it
   beside its commands in the `--dump` document.
+- NetBeans: a project answers *Rebuild* (`clean` then `build`) and the project
+  menu has **Check Project**, which runs `oskelp check` over the whole project
+  -- the one project command the platform has no standard action for.
 - NetBeans: *New Project -> Oskel -> Oskel Application* creates a project. The
   wizard writes an `oskel.toml` whose entry is `src/main.oskl` and a program
   that prints a line, and the suite builds a project through the same code,
