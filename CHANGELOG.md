@@ -758,6 +758,13 @@ may change between minor versions.
 
 ### Changed
 
+- **One builtin vocabulary for every engine.** `include/native/builtin_catalogue.h` lists
+  the 91 builtins and the family each one belongs to (`Core`, `Files`,
+  `Threads`, `Loader`, `Errno`, `HostAddress`), which is what decides whether
+  the WebAssembly backend has it. The x86-64 backend's bare-metal and
+  freestanding rejection loops take their names from the table, and the new
+  `builtin_catalogue` check verifies the VM, the x86-64 backend and the
+  WebAssembly backend against it in both directions. No program-visible change.
 - **A `;` after a `}` is a syntax error.** The parser used to accept a
   terminator after the closing brace of a declaration (`struct`, `class`,
   `enum`, `interface`, `@interface`, `asm fn`, `fn`) and of a block statement

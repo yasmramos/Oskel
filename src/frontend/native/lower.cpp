@@ -1,3 +1,4 @@
+#include "native/builtin_catalogue.h"
 #include "native/lower.h"
 
 #include "builtin_purity.h"
@@ -5199,9 +5200,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
   // The file and directory builtins need the prelude's file-system handles,
   // which a bare-metal image has no file system for.
   if (!hasFiles) {
-    for (const char* name :
-         {"readFile", "writeFile", "fileExists", "fsOpen", "fsRead", "fsWrite", "fsSeek", "fsClose",
-          "fsRemove", "fsRename", "fsMkdir", "fsRmdir", "fsList", "fsStat", "fsCwd", "fsChdir"}) {
+    for (const char* name : native::builtins::namesOf<native::builtins::Family::Files>()) {
       if (!unassignedRead(name)) continue;
       throw LoweringError(std::string("lowering: ") + name +
                           "() needs a file system, which the bare-metal target "
@@ -5222,7 +5221,7 @@ LoweredChunk lowerToX64(const Target& target, const Bytecode& proto, const CodeG
     builtins.emplace("dlsym", rt.dlsymBuiltin);
     builtins.emplace("cfn", rt.cfnBuiltin);
   } else {
-    for (const char* name : {"dlopen", "dlsym", "cfn"}) {
+    for (const char* name : native::builtins::namesOf<native::builtins::Family::Loader>()) {
       if (!unassignedRead(name)) continue;
       throw LoweringError(dynamicFfiRefusal(name));
     }

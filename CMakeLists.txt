@@ -1611,6 +1611,15 @@ if(BUILD_TESTING)
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_message_parity.cmake")
 
+  # --- The builtin catalogue and the three engines ---
+  # `include/native/builtins.h` is the single name list; every engine writes
+  # those names by hand, and a name added to one engine only is a run-time
+  # failure on the other (WebAssembly seeds a missing builtin as a trap).
+  add_test(NAME builtin_catalogue
+    COMMAND ${CMAKE_COMMAND}
+      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_builtin_catalogue.cmake")
+
   # --- `oskelc --dump-liveness` is a front-end-only query ---
   add_test(NAME dump_liveness
     COMMAND ${CMAKE_COMMAND}
