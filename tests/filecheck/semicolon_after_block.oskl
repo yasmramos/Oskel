@@ -1,0 +1,13 @@
+if (true) {
+  print("one");
+};
+
+// A block statement ends at its `}`: the brace already terminated it, so a `;`
+// after it is reported at the `;` instead of being read as an empty statement.
+//
+// RUN: %oskel -c %s
+// EXIT: 65
+// CHECK: {{.*}}:3:2: error: ';' is not allowed after '}'; a declaration or a block ends at its closing brace
+// CHECK-NEXT:   |
+// CHECK-NEXT: 3 | };
+// CHECK-NEXT:   |  ^
