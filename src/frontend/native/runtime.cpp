@@ -13,8 +13,11 @@
 
 #include "native/dtoa.h"
 #include "native/mathlib.h"
+#include "native/methods.h"
 #include "native/parse_float.h"
 #include "unicode_case.h"
+
+namespace methods = native::methods;
 
 namespace {
 
@@ -23986,27 +23989,19 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   const auto methodLabel = [&](const char* name, CodeGen::Label real) {
     return usedMethod(name) ? real : unusedMethod;
   };
-  const bool hasArrayMethods =
-      usedMethod("push") || usedMethod("pop") || usedMethod("shift") || usedMethod("unshift") ||
-      usedMethod("insert") || usedMethod("removeAt") || usedMethod("contains") ||
-      usedMethod("indexOf") || usedMethod("clear") || usedMethod("slice") || usedMethod("concat") ||
-      usedMethod("reversed") || usedMethod("clone") || usedMethod("map") || usedMethod("filter") ||
-      usedMethod("each") || usedMethod("find") || usedMethod("any") || usedMethod("all") ||
-      usedMethod("reduce") || usedMethod("sum") || usedMethod("join") || usedMethod("sort") ||
-      usedMethod("sorted");
-  const bool hasMapMethods = usedMethod("keys") || usedMethod("values") || usedMethod("entries") ||
-                             usedMethod("has") || usedMethod("get") || usedMethod("set") ||
-                             usedMethod("delete") || usedMethod("merge") || usedMethod("clear") ||
-                             usedMethod("clone");
-  const bool hasStringMethods =
-      usedMethod("upper") || usedMethod("lower") || usedMethod("trim") || usedMethod("trimStart") ||
-      usedMethod("trimEnd") || usedMethod("contains") || usedMethod("startsWith") ||
-      usedMethod("endsWith") || usedMethod("indexOf") || usedMethod("substr") ||
-      usedMethod("reversed") || usedMethod("repeat") || usedMethod("split") ||
-      usedMethod("lines") || usedMethod("chars") || usedMethod("replace") ||
-      usedMethod("replaceFirst") || usedMethod("padStart") || usedMethod("padEnd") ||
-      usedMethod("byteAt") || usedMethod("byteIndexOf") || usedMethod("byteSlice");
-  const bool hasRangeMethods = usedMethod("toArray") || usedMethod("contains");
+  // The vocabulary is `native/methods.h`; only the *used* names gate a family,
+  // so a program that calls one method does not carry the other families'
+  // bodies. A family is emitted when any of its names is read.
+  const auto usedOwner = [&](methods::Owner owner) {
+    for (const methods::Entry& entry : methods::kEntries) {
+      if (entry.owner == owner && usedMethod(entry.name.data())) return true;
+    }
+    return false;
+  };
+  const bool hasArrayMethods = usedOwner(methods::Owner::Array);
+  const bool hasMapMethods = usedOwner(methods::Owner::Map);
+  const bool hasStringMethods = usedOwner(methods::Owner::String);
+  const bool hasRangeMethods = usedOwner(methods::Owner::Range);
   // Collection helpers reference one another and the printers, so the env is
   // built from the handles and the labels above before any of them is emitted.
   CollectionEnv env{};
@@ -24045,30 +24040,32 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   const auto nameDisplay = [](const char* owner, const char* method) {
     return std::string("<native fn ") + owner + "." + method + ">";
   };
-  for (const char* method : {"push", "pop", "shift", "unshift", "insert",
-                             "removeAt", "contains", "indexOf", "clear",
-                             "slice", "concat", "reversed", "clone", "map",
-                             "filter", "each", "find", "any", "all", "reduce",
-                             "sum", "join", "sort", "sorted"}) {
-    env.arrayMethodDisplays.push_back(cg.newLabel());
-    env.arrayDisplayTexts.emplace_back(nameDisplay("array", method));
-  }
-  for (const char* method : {"keys", "values", "entries", "has", "get", "set",
-                             "delete", "clear", "merge", "clone"}) {
-    env.mapMethodDisplays.push_back(cg.newLabel());
-    env.mapDisplayTexts.emplace_back(nameDisplay("map", method));
-  }
-  for (const char* method :
-       {"upper",      "lower",    "trim",        "trimStart", "trimEnd",      "contains",
-        "startsWith", "endsWith", "indexOf",     "substr",    "reversed",     "repeat",
-        "split",      "lines",    "chars",       "replace",   "replaceFirst", "padStart",
-        "padEnd",     "byteAt",   "byteIndexOf", "byteSlice", "parseIntAt",   "parseDoubleAt"}) {
-    env.stringMethodDisplays.push_back(cg.newLabel());
-    env.stringDisplayTexts.emplace_back(nameDisplay("string", method));
-  }
-  for (const char* method : {"toArray", "contains"}) {
-    env.rangeMethodDisplays.push_back(cg.newLabel());
-    env.rangeDisplayTexts.emplace_back(nameDisplay("range", method));
+  // The display islands come from the vocabulary, in selector order, so a
+  // bound method's `repr` and the binder table that assigns its selector cannot
+  // disagree.
+  for (const methods::Entry& entry : methods::kEntries) {
+    std::vector<CodeGen::Label>* displays = nullptr;
+    std::vector<std::string>* texts = nullptr;
+    switch (entry.owner) {
+      case methods::Owner::Array:
+        displays = &env.arrayMethodDisplays;
+        texts = &env.arrayDisplayTexts;
+        break;
+      case methods::Owner::Map:
+        displays = &env.mapMethodDisplays;
+        texts = &env.mapDisplayTexts;
+        break;
+      case methods::Owner::String:
+        displays = &env.stringMethodDisplays;
+        texts = &env.stringDisplayTexts;
+        break;
+      case methods::Owner::Range:
+        displays = &env.rangeMethodDisplays;
+        texts = &env.rangeDisplayTexts;
+        break;
+    }
+    displays->push_back(cg.newLabel());
+    texts->emplace_back(nameDisplay(methods::ownerName(entry.owner), entry.name.data()));
   }
   env.pushMethod = methodLabel("push", handles.arrayPushMethod);
   env.popMethod = methodLabel("pop", handles.arrayPopMethod);

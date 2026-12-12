@@ -25,6 +25,11 @@ and `oskel-lsp` for the language features.
   middle one, and continues a block comment with a ` * ` under the opener — the
   rules the VS Code extension declares in `language-configuration.json`, minus
   the ones that need a language server.
+- **New File -> Oskel -> Oskel File** starts a file from a template that
+  compiles: the wizard copies a small program the compiler's own `-c` accepts,
+  so a new file is checkable from the first keystroke instead of starting empty.
+- **Check File** is on the file's node in the project view as well as in the
+  editor's context menu, so a file can be checked without opening it.
 - **Code templates** for the constructs the language has: type the abbreviation
   (`fn`, `class`, `switch`, `forin`, `defer`, ...) and press Tab. The set
   mirrors the VS Code snippets one for one.
@@ -149,6 +154,11 @@ Tools → Plugins → Downloaded → **Add Plugins...**, pick
 
 ## Develop
 
+Every release ships the module as `org-netbeans-modules-oskel.nbm`. Install it
+from the IDE: *Tools -> Plugins -> Downloaded -> Add Plugins*, pick the file and
+finish the wizard. The package is unsigned, so NetBeans asks for confirmation
+before installing it; that prompt is expected.
+
 Open `editors/netbeans` in NetBeans as a **NetBeans Module** project, or run the
 built cluster without touching the installation:
 
@@ -160,8 +170,13 @@ netbeans_extraclusters=$PWD/build/cluster netbeans
 The second command starts the IDE with the module loaded from `build/cluster`,
 so a change is one `ant netbeans` away from being live. A headless check of the
 whole build is `netbeans --nogui` plus the module list in
-`<userdir>/var/log/messages.log`, which is what the repository's CTest job does
-where a NetBeans installation is available.
+`<userdir>/var/log/messages.log`.
+
+CI compiles the module on every pull request: the `netbeans` job in
+`cmake-multi-platform.yml` downloads Apache NetBeans, sets `NETBEANS_HOME` and
+runs `netbeans_module`, so `ant netbeans` and the generated layer are checked
+on each change instead of only on a machine with the IDE installed. Locally the
+same command works with `NETBEANS_HOME` pointing at the unpacked platform.
 
 ## How it is kept in step with the language
 

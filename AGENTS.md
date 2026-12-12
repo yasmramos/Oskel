@@ -102,6 +102,15 @@ what is not true rather than reporting it as a caveat:
   artifacts. Both cover Linux, Windows and macOS — keep the three in step. A
   platform missing from the `cmake-multi-platform.yml` matrix passes CI while
   never being built, which is how a macOS-only break slips through.
+- `cmake-multi-platform.yml` carries a `netbeans` job beside the matrix: it
+  installs Apache NetBeans 32 (the `netbeans-32-bin.zip` from `dlcdn.apache.org`,
+  verified against Apache's `.sha512` and cached by version), points
+  `NETBEANS_HOME` at the unpacked platform and runs `netbeans_module`, which is
+  the only place `ant netbeans` compiles the module's NetBeans-facing classes
+  and the generated layer is read back. Without it the module build is skipped
+  on every runner and a Java source that stopped compiling ships green. One
+  Linux job covers it because the module's Java is portable; the job compiles
+  and validates the module, it does not start the IDE.
 - `artifacts.yml` does **not** run on a pull request or a branch push: a `v*`
   tag publishes, and a nightly run at 02:00 UTC (plus a manual
   `workflow_dispatch`) keeps the packaging path honest without building
@@ -381,6 +390,20 @@ what is not true rather than reporting it as a caveat:
   label". A new non-label field must trip the `static_assert`, not shift every
   handle by one. `RuntimeHandles` (`include/native/entry.h`, the prelude's
   handles) had the same hand-written list and now uses the same sweep.
+- **The bound method vocabulary has one owner: `include/native/methods.h`.**
+  It lists every `(name, owner, selector)` the four receivers answer -- array
+  24, map 10, string 24, range 2 -- and the *bodies* stay per engine, because a
+  body is emitted code. The x86-64 backend generates its `has*Methods` gates and
+  its `repr` display islands from it (so a bound method's name and its selector
+  cannot disagree), and `wasm.cpp` pins its own selector-numbered table to the
+  vocabulary with a `static_assert` on the (name, owner) set. The VM's four
+  binders are hand-written `if (name == "...")` chains that no compiler can
+  inspect, so `tests/check_method_parity.cmake` (CTest `method_parity`) reads
+  them and compares the per-owner sets: a method added to the vocabulary without
+  a VM binder, or the other way round, fails the suite. Adding a method means an
+  entry here, a body in each engine that must support it, and -- for x86-64 --
+  a `methodLabel(...)` entry in the binder table (the table's order *is* the
+  selector order).
 - **The boxed value layout has one owner: `include/native/value.h`.** It
   derives every offset and size the emitters address (`offsetof`/`sizeof`) and
   pins them with `static_assert`s, so a layout change is one edit that either
@@ -3025,6 +3048,14 @@ corpus are clean.
   hard-coding the path. `dpkg-deb`/`pkgbuild`/`hdiutil` are on their images;
   `rpmbuild` is installed on demand and the `.rpm` is skipped, not failed, if it
   cannot be.
+- The NetBeans module ships as a `.nbm` beside the `.vsix`: `ant nbm` in
+  `editors/netbeans` produces `org-netbeans-modules-oskel.nbm`, and
+  `artifacts.yml` builds it on the Linux runner with the same
+  `install-netbeans` action the `netbeans` CI job uses, so the platform the
+  module is compiled against and the one it is packaged with cannot drift. The
+  file is unsigned on purpose (a release has no signing key); NetBeans asks for
+  confirmation on install, which is the documented path in
+  `docs/RELEASING.md` and `editors/netbeans/README.md`.
 - `oskelc` (the host compiler) is the second entry point over the same front
   end: `oskel` links the runtime on top of it (VM, JIT, builtins, FFI
   marshalling) and `oskelc` links the front end alone, so the shipped compiler

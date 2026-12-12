@@ -262,6 +262,17 @@ public final class OskelSelfTest {
                 Files.write(loose.toPath(), "print(\"hello\");\n".getBytes(StandardCharsets.UTF_8));
                 check(OskelRunner.projectRoot(loose) == null, "a file with no manifest has no project");
                 List<String> looseCommand = OskelRunner.command(compiler, loose);
+                // A relative setting names a file beside the source, while the
+                // process runs in the file's directory: `ProcessBuilder` would
+                // resolve it against that directory and miss it, so the runner
+                // makes it absolute first. `-DOSKEL=build/oskel` is this shape.
+                List<String> relative = OskelRunner.command(new File("build/oskel"), loose);
+                String beside = new File(loose.getAbsoluteFile().getParentFile(), "build/oskel").getPath();
+                check(relative.size() == 2 && relative.get(0).equals(beside),
+                        "a relative compiler is resolved beside the file, got " + relative);
+                check(new File(relative.get(0)).isAbsolute(),
+                        "the compiler handed to ProcessBuilder is absolute");
+
                 check(looseCommand.size() == 2 && looseCommand.get(0).equals(compiler.getPath())
                                 && looseCommand.get(1).equals(loose.getAbsolutePath()),
                         "a loose file runs on the interpreter, got " + looseCommand);

@@ -22,7 +22,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | # | Area | P0 | P1 | P2 | P3 | Done | Open |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | VM (`src/runtime/vm.cpp`) | 0 | 0 | 0 | 0 | 17 | 0 |
-| 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 0 | 3 | 11 | 3 |
+| 2 | Parser (`src/frontend/parser.cpp`) | 0 | 0 | 0 | 2 | 12 | 2 |
 | 3 | Compiler (`src/frontend/compiler.cpp`) | 0 | 0 | 5 | 0 | 13 | 5 |
 | 4 | AST (`src/frontend/ast.h`) | 0 | 2 | 5 | 1 | 1 | 8 |
 | 5 | JIT (`src/runtime/jit/jit.cpp`) | 0 | 1 | 3 | 0 | 9 | 4 |
@@ -41,7 +41,7 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 | 18 | Platform | 0 | 0 | 0 | 0 | 8 | 0 |
 | 19 | Tests | 0 | 0 | 3 | 1 | 11 | 4 |
 | 20 | Tooling and project | 0 | 0 | 9 | 3 | 19 | 12 |
-| | **Total** | **0** | **10** | **40** | **23** | **191** | **73** |
+| | **Total** | **0** | **10** | **40** | **22** | **192** | **72** |
 
 <!-- backlog-dashboard:end -->
 
@@ -51,9 +51,6 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 ---
 
 ## 2. Parser (`src/frontend/parser.cpp`)
-
-9. **[P3]** `atLambda` cannot distinguish `(a, b) => ...` from a parenthesized
-    list followed by `=>` in an ambiguous context; fragile, add lookahead.
 
 10. **[P3]** `parseTypeAnnotation` does not validate that a struct name is
     known at annotation time when the struct is declared later; the pre-scan
@@ -353,11 +350,11 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     argument window, and recursion, mutual recursion, function values, early
     `return`s and captures (a nested function reading and writing a parent's
     local through a shared cell) work. `==`/`!=` are total over int, bool, nil,
-    string and function identity, and a wrong-arity call appends `, got N` to
-    the function's message. The arithmetic (`+ - * / %`, comparisons, unary
-    `-`) and `==`/`!=` work on `int`, `float` and `double`. Still open: the
-    variadic tail, collections, float/double printing, and `str`/`repr` of a
-    function, so the `aarch64-macos-aapcs64` target still fails with a dedicated
+    string and function identity, a wrong-arity call appends `, got N` to the
+    function's message, a function value prints `<fn name>`, and the arithmetic
+    (`+ - * / %`, comparisons, unary `-`) and `==`/`!=` work on `int`, `float`
+    and `double`. Still open: the variadic tail, collections, and float/double
+    printing, so the `aarch64-macos-aapcs64` target still fails with a dedicated
     message (exit 65, no output).
 
 32. **[P1]** `async`/`await` has a scheduler (PHASE 11.2.2), a resumable

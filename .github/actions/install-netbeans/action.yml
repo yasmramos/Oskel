@@ -1,0 +1,49 @@
+# Installs Apache NetBeans and exports NETBEANS_HOME, which is what
+# `tests/check_netbeans_module.cmake` and `ant -f editors/netbeans/build.xml`
+# need to compile the module against a real platform.
+#
+# Shared by `cmake-multi-platform.yml` (the module gate on every pull request)
+# and `artifacts.yml` (the `.nbm` in the release), so the version, the archive
+# verification and the platform-home lookup cannot drift between the two.
+name: Install Apache NetBeans
+description: Downloads a pinned Apache NetBeans, verifies it and sets NETBEANS_HOME.
+
+inputs:
+  version:
+    description: The NetBeans release to install.
+    required: false
+    default: "32"
+
+runs:
+  using: composite
+  steps:
+  - name: Cache the archive
+    uses: actions/cache@v4
+    with:
+      path: ~/.cache/netbeans
+      key: netbeans-${{ inputs.version }}-bin
+
+  - name: Download, verify and unpack
+    shell: bash
+    # The archive is checked against Apache's own SHA512 on every unpack, so a
+    # cache hit is not trusted blindly and a corrupted download fails here
+    # instead of as a mysterious ant error.
+    run: |
+      set -eu
+      version="${{ inputs.version }}"
+      archive="$HOME/.cache/netbeans/netbeans-${version}-bin.zip"
+      base="https://dlcdn.apache.org/netbeans/netbeans/${version}"
+      mkdir -p "$HOME/.cache/netbeans"
+      if [ ! -f "$archive" ] || [ ! -f "$archive.sha512" ]; then
+        curl -fsSL --retry 3 --retry-delay 5 -o "$archive" "$base/netbeans-${version}-bin.zip"
+        curl -fsSL --retry 3 --retry-delay 5 -o "$archive.sha512" "$base/netbeans-${version}-bin.zip.sha512"
+      fi
+      ( cd "$HOME/.cache/netbeans" && sha512sum -c "netbeans-${version}-bin.zip.sha512" )
+      unzip -q "$archive" -d .netbeans
+      # The archive's top directory is the platform home; derive it instead of
+      # hard-coding the name, and fail here if the layout is not the one the
+      # module build expects (`harness/` beside `platform/`).
+      home="$(dirname "$(dirname "$(find .netbeans -maxdepth 4 -path '*/etc/netbeans.conf' | head -1)")")"
+      test -d "$home/harness"
+      test -d "$home/platform"
+      echo "NETBEANS_HOME=$PWD/$home" >> "$GITHUB_ENV"

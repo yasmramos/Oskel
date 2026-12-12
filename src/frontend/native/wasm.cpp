@@ -9,6 +9,7 @@
 #include <iterator>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -16,6 +17,7 @@
 
 #include "core/value.h"
 #include "native/lower.h"
+#include "native/methods.h"
 #include "native/value.h"
 #include "unicode_case.h"
 
@@ -255,6 +257,40 @@ constexpr MethodNameEntry kMethodEntries[] = {
     {"parseDoubleAt", kMethodStrParseDoubleAt},
 };
 static_assert(std::size(kMethodEntries) == kMethodCount, "every method helper needs a name entry");
+
+// This backend numbers its selectors by the helper pool, not by the
+// vocabulary's per-owner order, so the two tables are checked as *sets*: every
+// entry must name a method `native/methods.h` gives the selector's owner, and
+// the vocabulary must be covered exactly. A method added on one side only
+// fails to compile here instead of silently returning nil at run time.
+constexpr native::methods::Owner ownerOfSelector(std::uint64_t selector) {
+  if (selector <= kMethodArraySorted) return native::methods::Owner::Array;
+  if (selector <= kMethodMapClear) return native::methods::Owner::Map;
+  if (selector == kMethodRangeToArray || selector == kMethodRangeContains) {
+    return native::methods::Owner::Range;
+  }
+  return native::methods::Owner::String;
+}
+
+constexpr bool methodVocabularyMatches() {
+  if (std::size(kMethodEntries) != native::methods::kCount) return false;
+  for (const MethodNameEntry& entry : kMethodEntries) {
+    if (!native::methods::has(ownerOfSelector(entry.selector), entry.name)) return false;
+  }
+  for (const native::methods::Entry& wanted : native::methods::kEntries) {
+    bool found = false;
+    for (const MethodNameEntry& entry : kMethodEntries) {
+      if (std::string_view(entry.name) == wanted.name &&
+          ownerOfSelector(entry.selector) == wanted.owner) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) return false;
+  }
+  return true;
+}
+static_assert(methodVocabularyMatches(), "the wasm method table drifted from native/methods.h");
 
 const char* methodNameForSelector(std::uint64_t selector) {
   for (const MethodNameEntry& entry : kMethodEntries) {

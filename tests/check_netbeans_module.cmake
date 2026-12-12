@@ -364,6 +364,67 @@ foreach(prefix_array IN LISTS prefix_arrays)
   endforeach()
 endforeach()
 
+# --- 4c. New File -> Oskel -> Oskel File -----------------------------------
+# The wizard copies a resource the layer marks `template=true`. A template the
+# compiler rejects starts a new file broken, and a layer entry that lost the
+# attribute or its display name leaves the category without an entry.
+set(file_template "${module}/src/org/netbeans/modules/oskel/resources/oskel.oskl")
+set(bundle "${module}/src/org/netbeans/modules/oskel/Bundle.properties")
+foreach(required "${file_template}" "${bundle}")
+  if(NOT EXISTS "${required}")
+    list(APPEND problems "  the New File template is missing ${required}")
+  endif()
+endforeach()
+if(EXISTS "${file_template}" AND EXISTS "${bundle}")
+  file(READ "${file_template}" template_source)
+  execute_process(
+    COMMAND "${OSKEL}" -c "${file_template}"
+    RESULT_VARIABLE template_exit
+    OUTPUT_VARIABLE template_out
+    ERROR_VARIABLE template_err)
+  if(NOT template_exit EQUAL 0)
+    string(STRIP "${template_out}${template_err}" message)
+    list(APPEND problems "  the New File template does not compile:\n${message}")
+  elseif(NOT template_source MATCHES "fn main\\(\\): void")
+    list(APPEND problems
+      "  the New File template is no longer the program it was: the check"
+      "  expects a 'fn main(): void' body so a new file starts from something"
+      "  that runs")
+  endif()
+
+  file(READ "${bundle}" bundle_text)
+  if(NOT bundle_text MATCHES "CTL_OskelTemplate=")
+    list(APPEND problems "  Bundle.properties has no CTL_OskelTemplate, so the wizard entry has no label")
+  endif()
+  foreach(fragment
+      "folder name=\"Templates\""
+      "folder name=\"Oskel\""
+      "file name=\"Oskel.oskl\""
+      "template\" boolvalue=\"true\""
+      "LBL_Oskel_CATEGORY"
+      "displayName\" bundlevalue=\"org.netbeans.modules.oskel.Bundle#CTL_OskelTemplate\"")
+    if(NOT layer_text MATCHES "${fragment}")
+      list(APPEND problems "  the layer has no ${fragment}, so New File cannot offer the template")
+    endif()
+  endforeach()
+endif()
+
+# --- 4d. Check File on the file's node --------------------------------------
+# Run File is on the loader and so is Check File: the file's node menu is where
+# a user looks for both, and the editor popup alone leaves the project view
+# without them.
+set(check_action "${module}/src/org/netbeans/modules/oskel/OskelCheckAction.java")
+if(NOT EXISTS "${check_action}")
+  list(APPEND problems "  Check File is missing ${check_action}")
+else()
+  file(READ "${check_action}" check_text)
+  if(NOT check_text MATCHES "@ActionReference\\(path = \"Loaders/text/x-oskel/Actions\"")
+    list(APPEND problems
+      "  Check File is not registered on the loader, so the file's node menu"
+      "  cannot check it")
+  endif()
+endif()
+
 # --- 5. The module's own logic, against the real compiler -------------------
 find_program(OSKEL_JAVAC NAMES javac)
 find_program(OSKEL_JAVA NAMES java)
@@ -507,6 +568,28 @@ else()
         list(APPEND problems
           "  the built module registers no ReformatTask.Factory, so the Format"
           "  action and reformat-on-save never reach the compiler's formatter")
+      endif()
+      # The New File template travels as a resource plus the static layer the
+      # manifest installs; the jar is what the IDE reads, so it is read back
+      # here instead of trusting the source tree.
+      execute_process(
+        COMMAND "${CMAKE_COMMAND}" -E tar xf "${jar}"
+                org/netbeans/modules/oskel/resources/layer.xml
+                org/netbeans/modules/oskel/resources/oskel.oskl
+        WORKING_DIRECTORY "${unpacked}"
+        RESULT_VARIABLE template_untar
+        OUTPUT_QUIET ERROR_QUIET)
+      if(NOT EXISTS "${unpacked}/org/netbeans/modules/oskel/resources/layer.xml"
+          OR NOT EXISTS "${unpacked}/org/netbeans/modules/oskel/resources/oskel.oskl")
+        list(APPEND problems
+          "  the built module carries no New File template or no static layer"
+          "  (${jar}), so New File offers no Oskel file")
+      else()
+        file(READ "${unpacked}/org/netbeans/modules/oskel/resources/layer.xml" jar_layer)
+        if(NOT jar_layer MATCHES "file name=\"Oskel\\.oskl\"")
+          list(APPEND problems
+            "  the layer inside the built module names no Oskel.oskl")
+        endif()
       endif()
     endif()
     file(REMOVE_RECURSE "${unpacked}")
