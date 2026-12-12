@@ -10,6 +10,7 @@ module ABI and the portability strategy. It is written for someone who has to
 | the rules, the phases and the conventions | [`../DEVELOPMENT.md`](../DEVELOPMENT.md) |
 | the traps that cost a debugging session each | [`../AGENTS.md`](../AGENTS.md) |
 | the open work | [`BACKLOG.md`](BACKLOG.md) |
+| where to start | §11 (reading paths by role) |
 | how source becomes bytecode | §2 (the front end) |
 | how a change travels | §8 (where the code lives) and §10 (how to change the engine) |
 | one subsystem in depth | [`linker.md`](linker.md), [`bindgen.md`](bindgen.md), [`oskelp.md`](oskelp.md), [`ui.md`](ui.md), [`aot-diagnostics.md`](aot-diagnostics.md), … |
@@ -862,7 +863,32 @@ then fails in 0.01 s with a missing-module error.
 
 ---
 
-## 11. Glossary
+## 11. Reading paths
+
+The document is long on purpose; this is the shortest route for the job you
+have. Each row names the sections to read first, the file to open, and the test
+that tells you whether you changed the right thing.
+
+| If you are... | Read first | Open | The test that pins it |
+| --- | --- | --- | --- |
+| fixing a VM bug | §3.2, §4.1, §4.4 | `src/runtime/vm.cpp` | `vm_test` |
+| adding a builtin | §4.3, §5.2 | `src/runtime/builtins.cpp` | `check_builtin_parity`, `tests/native_build_*` |
+| adding an opcode | §2.3, §4.6 | `include/bytecode.h` | `compiler_test`, `jit_test`, a parity fixture |
+| adding a language feature | §2, §3, §4, §5 | `src/frontend/compiler.cpp` | a VM/AOT/WASM fixture |
+| working on the AOT backend | §3.3, §3.10, §4.2, §6 | `src/frontend/native/lower.cpp` | `tests/build_binary.cmake`, `native_build_*` |
+| porting to a target | §6.1–§6.7 | `include/native/target.h` | `arm64_runtime_test`, `link_*_test` |
+| changing the standard library | §5.2, §6.5 | `std/` | the `std_module` fixtures |
+| working on tooling | §8, §10 | `tools/` | `oskelp.end_to_end`, `cxxbind.*` |
+
+Two rules apply to every row. The VM is the reference: a change is not done
+until the same program produces the same output on the VM and on every backend
+it reaches (§6.5). And a change that touches the front end, the grammar or a
+packaged artifact has a second home in `AGENTS.md`; §10 is the map of those
+homes.
+
+---
+
+## 12. Glossary
 
 | Term | Meaning |
 | --- | --- |
