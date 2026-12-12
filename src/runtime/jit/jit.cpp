@@ -2965,6 +2965,12 @@ Value JitFunction::call(const Value* args, std::size_t argc, const Value* global
     throw std::logic_error("jit: this body reads " + std::to_string(globalNames_.size()) +
                            " global(s) and needs their values");
   }
+  for (std::size_t i = 0; i < globalNames_.size(); ++i) {
+    if (globals[i].type() != globalTags_[i]) {
+      throw std::logic_error("jit: global '" + globalNames_[i] + "' must be '" +
+                             vtypeName(globalTags_[i]) + "', got '" + globals[i].typeName() + "'");
+    }
+  }
   Value out;
   auto entry = reinterpret_cast<Entry>(code_.entry());
   entry(args, static_cast<std::int64_t>(argc), &out, globals);
