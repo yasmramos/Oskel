@@ -1,0 +1,16 @@
+// `memSize()` is the machine's physical memory in bytes. The VM reads it from
+// its platform layer and every AOT target binds it in its own prelude:
+// `sysinfo(2)` on Linux, `GlobalMemoryStatusEx` on Windows (freestanding and
+// hosted), `sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGE_SIZE)` in the hosted
+// POSIX mode and the multiboot map on bare metal. The exact number belongs to
+// the machine, so this fixture pins the contract -- an `int`, stable across
+// calls, page-aligned and in a plausible range -- and never the value, which
+// would make the test depend on the runner's RAM.
+
+let bytes = memSize();
+
+print(type(bytes));
+print(bytes == memSize());
+print(bytes % 4096);
+print(bytes > 64 * 1024 * 1024);
+print(bytes < 16 * 1024 * 1024 * 1024 * 1024);

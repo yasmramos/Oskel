@@ -2339,20 +2339,23 @@ reassignment and a class whose method is read as a value (not shared).
     development VM it comes from the platform (`Platform::physicalMemory`:
     `sysconf(_SC_PHYS_PAGES)` on POSIX, `GlobalMemoryStatusEx` on Windows, and
     `0` for a platform with no view of the machine, so the value is never
-    invented). The AOT backend implements it for the bare-metal target only:
-    the multiboot header now sets flag bit 1 (`kMultibootFlagMemory`), the
-    prelude captures the multiboot info pointer that the boot loader passes in
-    `EBX`, and `oskel_mem_size` walks the memory map (`mmap_addr`/`mmap_length`)
-    summing the entries of type 1 (available), with the older
-    `mem_lower`/`mem_upper` fields as a fallback. On any hosted target the
-    lowerer rejects a call with `memSize() is only available on the bare-metal
-    target (x86_64-freestanding-sysv)` instead of emitting a binary that reads
-    a nil handle -- but only when the name is the builtin, so a user binding
-    (`var memSize = 5`) still shadows it exactly as it shadows `print`. Covered
-    by `tests/bare_metal_test.cpp` (`test_multiboot_requests_memory`,
-    `test_qemu_mem_size`, which boots `-m 256M` and asserts `255 MiB`),
-    `tests/lower_test.cpp` (`testMemSizeTargetGate`) and `tests/vm_test.cpp`
-    (`testMemSizeReadsThePlatform`).
+    invented). The AOT backend binds `entry.memSize` in every prelude, so the
+    builtin is seeded for every native target: `sysinfo(2)` and
+    `totalram * mem_unit` on Linux, `GlobalMemoryStatusEx` on Windows (both
+    modes), `sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGE_SIZE)` in the hosted
+    POSIX mode, and the multiboot map on bare metal -- the multiboot header
+    sets flag bit 1 (`kMultibootFlagMemory`), the prelude captures the info
+    pointer the boot loader passes in `EBX`, and `oskel_mem_size` walks the map
+    (`mmap_addr`/`mmap_length`) summing the type-1 entries, with the older
+    `mem_lower`/`mem_upper` fields as a fallback. A failed query answers 0, and
+    a user binding (`var memSize = 5`) still shadows the builtin exactly as it
+    shadows `print`. Covered by `tests/bare_metal_test.cpp`
+    (`test_multiboot_requests_memory`, `test_qemu_mem_size`, which boots
+    `-m 256M` and asserts `255 MiB`), `tests/lower_test.cpp`
+    (`testMemSizeSeededEverywhere`), `tests/vm_test.cpp`
+    (`testMemSizeReadsThePlatform`) and the `native_build_memsize` fixture
+    (`oskel.build_binary_native_build_memsize` freestanding and
+    `oskel.build_hosted_memsize`).
   - **7g.2/7g.3** (done) — AOT runtime diagnostics. A generated binary reports
     `oskel: FILE:LINE:COL: <message>`, the VM's `stack trace:` block, and the
     source snippet with its caret. The default carries a PC → line/column side

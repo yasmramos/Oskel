@@ -136,27 +136,29 @@ static void testImageIsSelfContained() {
   check(chunk.programEntry != chunk.processEntry, "the chunk and _start entries differ");
 }
 
-static void testMemSizeTargetGate() {
-  // `memSize()` is the bare-metal-only builtin: its value comes from the boot
-  // loader's memory map, which no hosted prelude provides. On a hosted target
-  // the lowerer names that limitation instead of leaving the generic "read but
-  // never assigned", so a program that calls it fails the build with a message
-  // that points at the target.
+static void testMemSizeSeededEverywhere() {
+  // `memSize()` is the machine's physical memory, and every prelude binds the
+  // handle it reads -- `sysinfo(2)` on Linux, `GlobalMemoryStatusEx` on Windows,
+  // `sysconf` in the hosted POSIX mode, the multiboot map on bare metal -- so a
+  // plain read lowers on every native target instead of naming a limitation.
   auto proto = makeProto({instr(OpCode::GETGLOBAL, 0, 0), instr(OpCode::HALT)},
                          {Value(std::string("memSize"))}, 1);
-  check(loweringThrows(proto, "memSize() is only available on the bare-metal target"),
-        "memSize() on a hosted target names the bare-metal-only limitation");
+  check(!lower(proto).code.empty(), "memSize() lowers on the host freestanding target");
+  check(!lowerToX64(Target::linuxX64(), proto, CodeGen{}, LinkMode::Hosted).code.empty(),
+        "memSize() lowers on the hosted Linux target");
+  check(!lowerToX64(Target::winX64(), proto, CodeGen{}).code.empty(),
+        "memSize() lowers on the freestanding Windows target");
+  check(!lowerToX64(Target::macX64(), proto, CodeGen{}, LinkMode::Hosted).code.empty(),
+        "memSize() lowers on the hosted macOS target");
+  check(!lowerToX64(Target::bareMetalX64(), proto, CodeGen{}).code.empty(),
+        "memSize() lowers on the bare-metal target");
 
-  // A user binding of the same name shadows the builtin, exactly like `print`:
-  // `var memSize = 5` lowers on every target, so the rejection must not fire.
+  // A user binding of the same name still shadows the builtin, exactly like
+  // `print`: `var memSize = 5` lowers without reaching the seeded builtin.
   auto shadow = makeProto({instr(OpCode::LOADK, 0, 0), instr(OpCode::SETGLOBAL, 0, 1),
                            instr(OpCode::GETGLOBAL, 1, 1), instr(OpCode::HALT)},
                           {Value(static_cast<int64_t>(5)), Value(std::string("memSize"))}, 2);
-  check(!lower(shadow).code.empty(), "a user binding named memSize lowers on a hosted target");
-
-  // On bare metal the builtin is seeded, so the plain read lowers.
-  LoweredChunk bare = lowerToX64(Target::bareMetalX64(), proto, CodeGen{});
-  check(!bare.code.empty(), "memSize() lowers on the bare-metal target");
+  check(!lower(shadow).code.empty(), "a user binding named memSize lowers");
 }
 
 static bool loweringThrowsOn(const Target& target, const Bytecode& proto,
@@ -1361,7 +1363,7 @@ static void testExecCompiledCapture() {
 int main() {
   testDiagnosticsAreOptIn();
   testImageIsSelfContained();
-  testMemSizeTargetGate();
+  testMemSizeSeededEverywhere();
   testBackingTargetGates();
   testCollectionsLower();
   testIterOperandsLower();

@@ -141,8 +141,8 @@ $ oskel build --mode hosted f.oskl -o f   # links libc
 
 The streaming and directory file builtins need a filesystem, so bare metal
 rejects them by name; `args()` is available where the entry point receives an
-argument vector; `memSize()` is bare-metal only; `std.ui.window` needs the
-bundled SDL3 and Skia bridge and a hosted build. A `native fn` with no backend
+argument vector; `std.ui.window` needs the bundled SDL3 and Skia bridge and a
+hosted build. A `native fn` with no backend
 stub fails the build with a dedicated message. This is the "no VM-only
 features" rule (§3 of `DEVELOPMENT.md`): a construct is compiled or rejected
 cleanly, never mis-compiled.

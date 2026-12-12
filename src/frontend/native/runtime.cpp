@@ -25183,12 +25183,9 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
     emitInputBuiltin(cg, handles.inputBuiltin, entry.read, handles.printValueRaw,
                      handles.alloc, fail, msgInputArgc, msgOom);
   }
-  // `memSize()` is bare metal only: the handle comes from the multiboot map, and
-  // `lower.cpp` seeds the builtin only for `Os::Freestanding`, so no other target
-  // references the label.
-  if (bareMetal) {
-    emitMemSizeBuiltin(cg, handles.memSizeBuiltin, entry.memSize, msgMemSizeArgc);
-  }
+  // `memSize()`: every prelude binds `entry.memSize`, so the builtin is emitted
+  // for every target and `lower.cpp` seeds it unconditionally.
+  emitMemSizeBuiltin(cg, handles.memSizeBuiltin, entry.memSize, msgMemSizeArgc);
   // The explicit arena scope. Every target has a bump arena -- bare metal's is
   // the fixed `.bss` region -- so the pair is seeded unconditionally and needs
   // no prelude handle.

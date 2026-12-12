@@ -28,6 +28,9 @@ constexpr long kSysUnlink = 87;
 // value the runtime cannot compute from memory, and the kernel's own clock is
 // already in UTC, so no timezone handling is needed.
 constexpr long kSysTime = 201;
+// `sysinfo(2)`: the machine's memory and load averages. `memSize()` reads its
+// `totalram` field, so the value is the same one `/proc/meminfo` reports.
+constexpr long kSysSysinfo = 99;
 
 // mmap flags: a private, anonymous, read/write mapping (no file).
 constexpr long kProtReadWrite = 3;
@@ -565,6 +568,35 @@ std::uint64_t emitFreestandingRuntime(CodeGen& code, const RuntimeHandles& handl
   code.xorReg(X64Reg::Rdi, X64Reg::Rdi);  // tloc = NULL
   code.movImm(X64Reg::Rax, kSysTime);
   code.syscallInsn();
+  code.retInsn();
+
+  // --- long oskel_mem_size(void) ---
+  // `sysinfo(2)`: `totalram * mem_unit` is the machine's physical memory in
+  // bytes. The struct is 112 bytes on x86-64 (`totalram` at +32, `mem_unit` a
+  // 32-bit field at +104), and the kernel fills every field it defines, so the
+  // frame needs no initialisation. A failed call answers 0, which is what the
+  // builtin reports as "unknown" -- the same value the VM gives on a platform
+  // that cannot see the machine.
+  code.bind(handles.memSize);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, 112);
+  code.movReg(X64Reg::Rdi, X64Reg::Rsp);
+  code.movImm(X64Reg::Rax, kSysSysinfo);
+  code.syscallInsn();
+  code.testReg(X64Reg::Rax);
+  CodeGen::Label memUnknown = code.newLabel();
+  code.jcc(Jcc::S, memUnknown);
+  code.movFromMem(X64Reg::Rax, X64Reg::Rsp, 32);     // totalram
+  code.movFromMem32(X64Reg::Rcx, X64Reg::Rsp, 104);  // mem_unit
+  code.imulReg(X64Reg::Rax, X64Reg::Rcx);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+  code.bind(memUnknown);
+  code.xorReg(X64Reg::Rax, X64Reg::Rax);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
   code.retInsn();
 
   // --- long oskel_monotonic(void) ---
@@ -1237,6 +1269,31 @@ std::uint64_t emitWindowsRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.pop(X64Reg::Rbp);
   code.retInsn();
 
+  // --- long oskel_mem_size(void) ---
+  // `GlobalMemoryStatusEx(&status)`: `ullTotalPhys` at +8 of the 64-byte
+  // MEMORYSTATUSEX, whose first field is the struct's own size. The call is a
+  // Microsoft x64 call, so rcx carries the pointer and the struct sits above
+  // the 32-byte shadow space the callee owns. A failed call answers 0.
+  code.bind(handles.memSize);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace + 64);
+  code.movImmToMem(X64Reg::Rbp, -64, 64);  // dwLength
+  code.leaMem(X64Reg::Rcx, X64Reg::Rbp, -64);
+  callImport(code, PeImport::GlobalMemoryStatusEx);
+  code.testReg(X64Reg::Rax);
+  CodeGen::Label memUnknown = code.newLabel();
+  CodeGen::Label memDone = code.newLabel();
+  code.jcc(Jcc::Eq, memUnknown);
+  code.movFromMem(X64Reg::Rax, X64Reg::Rbp, -56);  // ullTotalPhys
+  code.jmp(memDone);
+  code.bind(memUnknown);
+  code.xorReg(X64Reg::Rax, X64Reg::Rax);
+  code.bind(memDone);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
   // --- long oskel_monotonic(void) ---
   // --- long oskel_wait(const long* fds, long count, long timeoutMs) ---
   // `WaitForMultipleObjects` waits on the file handles and `Sleep` parks the
@@ -1888,6 +1945,35 @@ std::uint64_t emitHostedRuntime(CodeGen& code, const RuntimeHandles& handles,
   code.movReg(X64Reg::Rbp, X64Reg::Rsp);
   code.xorReg(X64Reg::Rdi, X64Reg::Rdi);  // tloc = NULL
   code.callExternal("time");
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  // --- long oskel_mem_size(void) ---
+  // `sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGE_SIZE)`, the same pair the VM's
+  // platform layer reads, so the image and the interpreter report one number.
+  // The selectors are libc constants and their numbering is the library's:
+  // Linux gives pages 85 and the page size 30, Darwin 200 and 29. A failed call
+  // answers 0.
+  code.bind(handles.memSize);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, 16);
+  code.movImm(X64Reg::Rdi, macos ? 200 : 85);  // _SC_PHYS_PAGES
+  code.callExternal("sysconf");
+  code.movToMem(X64Reg::Rbp, -8, X64Reg::Rax);
+  code.movImm(X64Reg::Rdi, macos ? 29 : 30);  // _SC_PAGE_SIZE
+  code.callExternal("sysconf");
+  code.movFromMem(X64Reg::Rcx, X64Reg::Rbp, -8);
+  code.imulReg(X64Reg::Rax, X64Reg::Rcx);
+  code.testReg(X64Reg::Rax);
+  CodeGen::Label memUnknown = code.newLabel();
+  CodeGen::Label memDone = code.newLabel();
+  code.jcc(Jcc::S, memUnknown);  // a negative product means a failed query
+  code.jmp(memDone);
+  code.bind(memUnknown);
+  code.xorReg(X64Reg::Rax, X64Reg::Rax);
+  code.bind(memDone);
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);
   code.retInsn();
@@ -2598,6 +2684,30 @@ std::uint64_t emitWindowsHostedRuntime(CodeGen& code, const RuntimeHandles& hand
   code.xorReg(X64Reg::Rcx, X64Reg::Rcx);  // tloc = NULL
   code.callExternal("_time64");
   code.addImm32(X64Reg::Rsp, 32);
+  code.movReg(X64Reg::Rsp, X64Reg::Rbp);
+  code.pop(X64Reg::Rbp);
+  code.retInsn();
+
+  // --- long oskel_mem_size(void) ---
+  // `GlobalMemoryStatusEx(&status)`, the same call the VM's Windows platform
+  // layer makes: `ullTotalPhys` at +8 of the 64-byte MEMORYSTATUSEX. kernel32
+  // is one of the libraries the hosted link names, so no new dependency.
+  code.bind(handles.memSize);
+  code.push(X64Reg::Rbp);
+  code.movReg(X64Reg::Rbp, X64Reg::Rsp);
+  code.subRegImm32(X64Reg::Rsp, kWinShadowSpace + 64);
+  code.movImmToMem(X64Reg::Rbp, -64, 64);  // dwLength
+  code.leaMem(X64Reg::Rcx, X64Reg::Rbp, -64);
+  code.callExternal("GlobalMemoryStatusEx");
+  code.testReg(X64Reg::Rax);
+  CodeGen::Label memUnknown = code.newLabel();
+  CodeGen::Label memDone = code.newLabel();
+  code.jcc(Jcc::Eq, memUnknown);
+  code.movFromMem(X64Reg::Rax, X64Reg::Rbp, -56);  // ullTotalPhys
+  code.jmp(memDone);
+  code.bind(memUnknown);
+  code.xorReg(X64Reg::Rax, X64Reg::Rax);
+  code.bind(memDone);
   code.movReg(X64Reg::Rsp, X64Reg::Rbp);
   code.pop(X64Reg::Rbp);
   code.retInsn();
