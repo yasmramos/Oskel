@@ -150,8 +150,13 @@ void VM::noteMapMutation() {
   }
 }
 
+const Bytecode* VM::rootChunk() const {
+  if (frames_.empty()) return nullptr;
+  return frames_.front().proto.get();
+}
+
 JitFunction* VM::jitFor(const std::shared_ptr<const Bytecode>& proto, const Value* args,
-                        std::size_t argc) {
+                        std::size_t argc, const Bytecode* chunk) {
   if (!jitEnabled_ || !proto) return nullptr;
   // The compiled body reads the tags its parameter annotations declare, so it
   // is only a valid drop-in when every argument has that tag and the count
@@ -159,7 +164,33 @@ JitFunction* VM::jitFor(const std::shared_ptr<const Bytecode>& proto, const Valu
   // stays interpreted. `getHot` keeps the first eligible calls interpreted and
   // compiles only once the proto is hot; either way the result is the same.
   if (!jitAcceptsArguments(*proto, args, argc)) return nullptr;
-  return jit_.getHot(proto);
+  JitFunction* jitted = jit_.getHot(proto, chunk);
+  if (jitted == nullptr) return nullptr;
+  // A body that reads module-level globals assumes the kind the chunk's writes
+  // prove. The value is looked up by name here, on every call, and a name that
+  // is gone or no longer holds that kind sends the call to the interpreter --
+  // which is also what raises "undefined variable" when the name is missing.
+  const std::vector<std::string>& names = jitted->globalNames();
+  if (names.empty()) {
+    jitGlobals_.clear();
+    return jitted;
+  }
+  const std::vector<VType>& tags = jitted->globalTags();
+  jitGlobals_.clear();
+  jitGlobals_.reserve(names.size());
+  {
+    std::unique_lock<std::recursive_mutex> lock(shared_->mutex, std::defer_lock);
+    if (runtimeThreadCount() > 0) lock.lock();
+    for (std::size_t i = 0; i < names.size(); ++i) {
+      const auto it = shared_->globals.find(names[i]);
+      if (it == shared_->globals.end() || it->second.type() != tags[i]) {
+        jitGlobals_.clear();
+        return nullptr;
+      }
+      jitGlobals_.push_back(it->second);
+    }
+  }
+  return jitted;
 }
 
 std::vector<Value>& VM::nativeArgsSlot() {
@@ -402,8 +433,9 @@ Value VM::call(const Value& callee, std::vector<Value> args, int line, int col) 
   // The JIT, when enabled, runs an accepted proto natively. The arguments were
   // already validated by `jitFor`, so the compiled code is a drop-in for the
   // interpreted body: same arity, same integer-only inputs.
-  if (JitFunction* jitted = jitFor(function->proto, args.data(), args.size())) {
-    return jitted->call(args.data(), args.size());
+  if (JitFunction* jitted = jitFor(function->proto, args.data(), args.size(), rootChunk())) {
+    return jitted->call(args.data(), args.size(),
+                        jitGlobals_.empty() ? nullptr : jitGlobals_.data());
   }
 
   // `Runtime::maxDepth` bounds interpreted frames, which live on the heap.
@@ -1067,11 +1099,13 @@ Value VM::runFrames(std::size_t stopDepth) {
                       registers_.begin() + static_cast<std::ptrdiff_t>(argBase + argc));
           setReg(instruction.a, callNativeAt(*function, args, line, col));
         } else if (JitFunction* jitted =
-                       jitFor(function->proto, registers_.data() + argBase, argc)) {
+                       jitFor(function->proto, registers_.data() + argBase, argc, rootChunk())) {
           // The JIT, when enabled and the proto is accepted, runs the call
-          // natively; the arguments are all integers and the arity matches, so
-          // the compiled body is a drop-in for the interpreted one.
-          setReg(instruction.a, jitted->call(registers_.data() + argBase, argc));
+          // natively; the argument tags and the arity match, so the compiled
+          // body is a drop-in for the interpreted one.
+          setReg(instruction.a,
+                 jitted->call(registers_.data() + argBase, argc,
+                              jitGlobals_.empty() ? nullptr : jitGlobals_.data()));
         } else {
           // A bytecode function gets a new frame; its RETURN publishes the
           // result into the caller's R[a].

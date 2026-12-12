@@ -112,14 +112,19 @@ closed item and a `§N #M` reference that is not in this file resolves there.
 ## 5. JIT (`src/runtime/jit/jit.cpp`)
 
 1. **[P1]** The JIT compiles only `nil`/`bool`/`int`/`float`/`double`: no
-   strings, containers, `CALL`, `GETGLOBAL`/`SETGLOBAL`. It accelerates very
-   little. Float `DIV` only accepts a non-zero constant divisor (the leaf body
-   has no error path); a variable divisor stays interpreted.
+   strings, containers, `CALL`, `SETGLOBAL`. A `GETGLOBAL` is read now when the
+   chunk writes the name only with scalar constants of one kind (the value is
+   staged into the frame and the VM re-checks its tag on every call, so a REPL
+   chunk that redefines it falls back to the interpreter); a global the program
+   assigns a computed value, or holds a string, still keeps the proto
+   interpreted. It accelerates very little. Float `DIV` only accepts a non-zero
+   constant divisor (the leaf body has no error path); a variable divisor stays
+   interpreted.
 
 7. **[P2]** `emitProto` does not handle `POW`, a float `DIV` or `MOD` with a
-   variable divisor, `CALL`, `GETGLOBAL`/`SETGLOBAL` or
-   `NEWTABLE`/`GETTABLE`/`SETTABLE`; any function using a builtin or a
-   collection is not compiled. The integer `MOD` landed: a power-of-two divisor
+   variable divisor, `CALL`, `SETGLOBAL` or
+   `NEWTABLE`/`GETTABLE`/`SETTABLE`; any function using a builtin, assigning a
+   module-level global or a collection is not compiled. The integer `MOD` landed: a power-of-two divisor
    takes a mask path, any other constant one `idiv`, and a zero divisor or -1
    is refused (the interpreter raises on the first and `idiv` traps on
    `INT64_MIN % -1`, where the interpreter answers 0), so `i % 2` in a loop

@@ -171,6 +171,10 @@ class VM : public Runtime {
   // Development-engine JIT (slice 1). Disabled unless the CLI turns it on, so
   // the interpreter path is unchanged when it is off.
   Jit jit_;
+  // Values of the module-level globals the body being called reads, in the
+  // order `JitFunction::globalNames` asks for. Refilled per JIT call; a compiled
+  // body makes no call, so one buffer serves every depth.
+  std::vector<Value> jitGlobals_;
   bool jitEnabled_ = false;
 
   // Calls that re-enter the VM through C++ (pcall, a sort comparator, an FFI
@@ -181,10 +185,18 @@ class VM : public Runtime {
   int hostCallDepth_ = 0;
 
   // Returns the compiled function for `proto` when the JIT is enabled and
-  // accepts it, or nullptr to interpret. The arguments must all be integers
-  // and the arity must match, because the native code reads integer slots only.
+  // accepts it, or nullptr to interpret. The arguments must have the tags the
+  // proto declares and the arity must match, because the native code reads
+  // those slots only. A body that reads module-level globals has their live
+  // values staged in `jitGlobals_` here, and a global whose tag no longer
+  // matches the kind the body was compiled for makes this return nullptr, so
+  // the interpreter (which reads the name properly) runs instead.
   JitFunction* jitFor(const std::shared_ptr<const Bytecode>& proto, const Value* args,
-                      std::size_t argc);
+                      std::size_t argc, const Bytecode* chunk);
+
+  // The root proto of the running chunk, or null when no frame is active. The
+  // JIT reads its writes to decide what kind a module-level global holds.
+  const Bytecode* rootChunk() const;
 
   // Binds a trap for every `asm fn` in the proto tree (PHASE 13). The VM has
   // no x86-64 execution path, so a call reports that the function needs a
