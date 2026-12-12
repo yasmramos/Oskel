@@ -10,6 +10,10 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- NetBeans: a Test run ends with a summary. The module reads `oskelp test`'s
+  own output back, prints `N passed, M failed` and one clickable line per
+  failure that opens the test at the line that raised -- naming the test's
+  source rather than the runner the tool generates under `target/`.
 - NetBeans: a directory with an `oskel.toml` is a project. The module declares
   the project type in its layer and registers a `ProjectFactory`, so *Open
   Project* gives a project node whose Build, Run, Clean and Test are `oskelp`'s

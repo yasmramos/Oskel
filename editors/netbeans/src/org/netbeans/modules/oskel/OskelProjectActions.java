@@ -2,12 +2,23 @@ package org.netbeans.modules.oskel;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import javax.swing.SwingUtilities;
 import org.netbeans.spi.project.ActionProvider;
+import org.openide.cookies.OpenCookie;
+import org.openide.filesystems.FileObject;
 import org.openide.filesystems.FileUtil;
+import org.openide.loaders.DataObject;
+import org.openide.loaders.DataObjectNotFoundException;
+import org.openide.text.Line;
+import org.openide.cookies.LineCookie;
 import org.openide.util.Lookup;
 import org.openide.windows.IOProvider;
 import org.openide.windows.InputOutput;
+import org.openide.windows.OutputEvent;
+import org.openide.windows.OutputListener;
 import org.openide.windows.OutputWriter;
 
 /**
@@ -60,10 +71,19 @@ final class OskelProjectActions implements ActionProvider {
             // A tab that cannot be cleared still shows the command.
         }
         out.println("oskelp " + tool + " in " + root);
+        // A test run is read back once it ends: the tool's own summary and a
+        // link per failure are worth more than a wall of text the user has to
+        // scan for the word FAILED.
+        List<String> output = "test".equals(tool)
+                ? Collections.synchronizedList(new ArrayList<>()) : null;
         OskelRunner.Handle handle;
         try {
-            handle = OskelRunner.start(compiler, root, tool,
-                    line -> SwingUtilities.invokeLater(() -> out.println(line)));
+            handle = OskelRunner.start(compiler, root, tool, line -> {
+                if (output != null) {
+                    output.add(line);
+                }
+                SwingUtilities.invokeLater(() -> out.println(line));
+            });
         } catch (IOException ex) {
             out.println("oskel: cannot run 'oskelp " + tool + "': " + ex.getMessage());
             out.flush();
@@ -72,14 +92,69 @@ final class OskelProjectActions implements ActionProvider {
         out.flush();
         Thread watcher = new Thread(() -> {
             int exit = handle.waitFor();
+            OskelTestReport.Summary summary = output == null
+                    ? null : OskelTestReport.parse(String.join("\n", output));
             SwingUtilities.invokeLater(() -> {
                 out.println();
+                if (summary != null && summary.isFinished()) {
+                    out.println("oskel: " + summary.getPassed() + " passed, "
+                            + summary.getFailed() + " failed");
+                    for (OskelTestReport.Failure failure : summary.getFailures()) {
+                        String text = "  " + failure.getFile() + ":" + failure.getLine() + "  "
+                                + failure.getTest() + ": " + failure.getMessage();
+                        try {
+                            out.println(text, linkTo(root, failure));
+                        } catch (IOException ex) {
+                            out.println(text);
+                        }
+                    }
+                }
                 out.println("oskel: exit " + exit);
                 out.flush();
             });
         }, "oskel-project-" + tool);
         watcher.setDaemon(true);
         watcher.start();
+    }
+
+    /** A line in the output that opens the failing test where it raised. */
+    private static OutputListener linkTo(File root, OskelTestReport.Failure failure) {
+        return new OutputListener() {
+            @Override
+            public void outputLineSelected(OutputEvent event) {
+            }
+
+            @Override
+            public void outputLineAction(OutputEvent event) {
+                open(root, failure);
+            }
+
+            @Override
+            public void outputLineCleared(OutputEvent event) {
+            }
+        };
+    }
+
+    private static void open(File root, OskelTestReport.Failure failure) {
+        FileObject file = FileUtil.toFileObject(
+                FileUtil.normalizeFile(new File(root, failure.getFile())));
+        if (file == null) {
+            return;
+        }
+        try {
+            DataObject dataObject = DataObject.find(file);
+            OpenCookie open = dataObject.getLookup().lookup(OpenCookie.class);
+            if (open != null) {
+                open.open();
+            }
+            LineCookie lines = dataObject.getLookup().lookup(LineCookie.class);
+            if (lines != null && failure.getLine() > 0) {
+                lines.getLineSet().getCurrent(failure.getLine() - 1)
+                        .show(Line.ShowOpenType.OPEN, Line.ShowVisibilityType.FOCUS);
+            }
+        } catch (DataObjectNotFoundException ex) {
+            // The file the tool named is gone; the output line still says where.
+        }
     }
 
     /** The {@code oskelp} subcommand a standard project action runs. */
