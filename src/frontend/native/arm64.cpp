@@ -325,6 +325,18 @@ void Encoder::fmovFromFp(int rd, int rn) {
   emit(0x9E660000u | (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
 }
 
+void Encoder::fmovToFp32(int rd, int rn) {
+  requireReg(rd);
+  requireReg(rn);
+  emit(0x1E270000u | (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
+void Encoder::fmovFromFp32(int rd, int rn) {
+  requireReg(rd);
+  requireReg(rn);
+  emit(0x1E260000u | (static_cast<std::uint32_t>(rn) << 5) | static_cast<std::uint32_t>(rd));
+}
+
 void Encoder::scvtf(int rd, int rn) {
   requireReg(rd);
   requireReg(rn);

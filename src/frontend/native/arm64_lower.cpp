@@ -95,6 +95,7 @@ struct Runtime {
   Encoder::Label notOp;
   Encoder::Label bnot;
   Encoder::Label printBody;
+  Encoder::Label formatDouble;
   Message notCallable;
   Message badArith;
   Message divZero;
@@ -682,6 +683,7 @@ void emitPrint(Encoder& e, const Runtime& rt, const Message& space, const Messag
   Encoder::Label printNil = e.newLabel();
   Encoder::Label printFunc = e.newLabel();
   Encoder::Label printFuncPlain = e.newLabel();
+  Encoder::Label printNumber = e.newLabel();
   Encoder::Label printFalse = e.newLabel();
   Encoder::Label printLiteral = e.newLabel();
   Encoder::Label printBad = e.newLabel();
@@ -724,6 +726,10 @@ void emitPrint(Encoder& e, const Runtime& rt, const Message& space, const Messag
   e.bCond(Encoder::Eq, printNil);
   e.cmpImm(0, static_cast<std::uint32_t>(kTagFunc));
   e.bCond(Encoder::Eq, printFunc);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagFloat));
+  e.bCond(Encoder::Eq, printNumber);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagDouble));
+  e.bCond(Encoder::Eq, printNumber);
   e.b(printBad);
   e.bind(next);
   e.addImm(21, 21, 1);
@@ -820,8 +826,508 @@ void emitPrint(Encoder& e, const Runtime& rt, const Message& space, const Messag
   e.bl(rt.write);
   e.b(next);
 
+  // A Float/Double renders through the shortest round-trip formatter into the
+  // frame's 64-byte scratch buffer.
+  e.bind(printNumber);
+  e.addImm(2, 31, 0);
+  e.bl(rt.formatDouble);
+  e.movReg(2, 0);
+  e.addImm(1, 31, 0);
+  e.movz(0, 1);
+  e.bl(rt.write);
+  e.b(next);
+
   e.bind(printBad);
   emitFailCall(e, rt.fail, rt.printBad);
+}
+
+struct FormatCalls {
+  std::size_t snprintfCall = 0;
+  std::size_t strtodCall = 0;
+  std::size_t strtofCall = 0;
+};
+
+// long oskel_format_double(long tag, long payload, char* out)
+//
+// Writes the shortest round-trip text for a Float/Double and returns its length.
+// The significant digits come from libSystem's correctly rounded `%.*g`, tried
+// at increasing precision until the text parses back to the same bits (`strtof`
+// for a Float, `strtod` for a Double); the fixed and scientific forms are then
+// rebuilt here so the presentation follows `std::to_chars` (the shorter of the
+// two, fixed on a tie) instead of `%g`'s rule.
+FormatCalls emitFormatDouble(Encoder& e, Encoder::Label label, const Message& fmt) {
+  FormatCalls calls;
+  Encoder::Label special = e.newLabel();
+  Encoder::Label finite = e.newLabel();
+  Encoder::Label zero = e.newLabel();
+  Encoder::Label zeroBody = e.newLabel();
+  Encoder::Label infBody = e.newLabel();
+  Encoder::Label nanPath = e.newLabel();
+  Encoder::Label limitSet = e.newLabel();
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label parseDouble = e.newLabel();
+  Encoder::Label nextP = e.newLabel();
+  Encoder::Label found = e.newLabel();
+  Encoder::Label parseLoop = e.newLabel();
+  Encoder::Label parseDone = e.newLabel();
+  Encoder::Label expStart = e.newLabel();
+  Encoder::Label expPlus = e.newLabel();
+  Encoder::Label expLoop = e.newLabel();
+  Encoder::Label dot = e.newLabel();
+  Encoder::Label noFrac = e.newLabel();
+  Encoder::Label stripLead = e.newLabel();
+  Encoder::Label leadDone = e.newLabel();
+  Encoder::Label shiftLoop = e.newLabel();
+  Encoder::Label shiftDone = e.newLabel();
+  Encoder::Label stripTrail = e.newLabel();
+  Encoder::Label trailDone = e.newLabel();
+  Encoder::Label fixedKGe = e.newLabel();
+  Encoder::Label fixedKPos = e.newLabel();
+  Encoder::Label fixedKNeg = e.newLabel();
+  Encoder::Label fixDigitsLoop = e.newLabel();
+  Encoder::Label fixDigitsDone = e.newLabel();
+  Encoder::Label fixZeroLoop = e.newLabel();
+  Encoder::Label fixIntLoop = e.newLabel();
+  Encoder::Label fixDot = e.newLabel();
+  Encoder::Label fixFracLoop = e.newLabel();
+  Encoder::Label fixNegZeros = e.newLabel();
+  Encoder::Label fixNegDigits = e.newLabel();
+  Encoder::Label fixNegLoop = e.newLabel();
+  Encoder::Label fixedEnd = e.newLabel();
+  Encoder::Label sciEnd = e.newLabel();
+  Encoder::Label sciFrac = e.newLabel();
+  Encoder::Label sciExp = e.newLabel();
+  Encoder::Label sciPos = e.newLabel();
+  Encoder::Label sciAbs = e.newLabel();
+  Encoder::Label sciWidth = e.newLabel();
+  Encoder::Label sciPow = e.newLabel();
+  Encoder::Label sciPowDone = e.newLabel();
+  Encoder::Label sciEmit = e.newLabel();
+  Encoder::Label useSci = e.newLabel();
+  Encoder::Label copy = e.newLabel();
+  Encoder::Label copyBody = e.newLabel();
+  Encoder::Label copyLoop = e.newLabel();
+  Encoder::Label finish = e.newLabel();
+
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.stpPre(23, 24, 31, -2);
+  e.stpPre(25, 26, 31, -2);
+  e.stpPre(27, 28, 31, -2);
+  e.subImm(31, 31, 928);
+  e.movReg(19, 2);  // out
+  e.movReg(20, 1);  // bits
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagFloat));
+  e.cset(21, Encoder::Eq);  // isFloat
+  e.lsrImm(28, 20, 63);     // sign
+  e.addImm(22, 31, 0);      // snprintf buffer (sp)
+  e.addImm(23, 31, 64);     // digits
+  e.addImm(24, 31, 128);    // fixed text
+  e.addImm(25, 31, 528);    // scientific text
+
+  // Exponent and fraction of the binary64 payload.
+  e.lsrImm(9, 20, 52);
+  e.movz(10, 0x7FF);
+  e.andReg(9, 9, 10);
+  e.lslImm(10, 20, 12);
+  e.lsrImm(10, 10, 12);
+  e.cmpImm(9, 0x7FF);
+  e.bCond(Encoder::Eq, special);
+  e.cbnz(9, finite);
+  e.cbnz(10, finite);
+  e.b(zero);
+
+  e.bind(finite);
+  // The binary32 bits a Float payload widens from, for the strtof round trip.
+  e.fmovToFp(0, 20);
+  e.fcvtToSingle(0, 0);
+  e.fmovFromFp32(27, 0);
+
+  e.movz(26, 1);  // precision
+  e.bind(loop);
+  e.movReg(0, 22);
+  e.movz(1, 64);
+  e.adr(2, fmt.label);
+  e.movReg(3, 26);
+  e.fmovToFp(0, 20);
+  calls.snprintfCall = e.blExternal();
+  e.movReg(0, 22);
+  e.movz(1, 0);
+  e.cbz(21, parseDouble);
+  calls.strtofCall = e.blExternal();
+  e.fmovFromFp32(9, 0);
+  e.cmpReg(9, 27);
+  e.bCond(Encoder::Eq, found);
+  e.b(nextP);
+  e.bind(parseDouble);
+  calls.strtodCall = e.blExternal();
+  e.fmovFromFp(9, 0);
+  e.cmpReg(9, 20);
+  e.bCond(Encoder::Eq, found);
+  e.bind(nextP);
+  e.addImm(26, 26, 1);
+  e.movz(12, 9);
+  e.cbnz(21, limitSet);
+  e.movz(12, 17);
+  e.bind(limitSet);
+  e.cmpReg(26, 12);
+  e.bCond(Encoder::Le, loop);
+  e.b(found);
+
+  // Parse the `%g` text into raw digits, their count and the decimal exponent
+  // k (value = 0.d0d1... * 10^k). The sign is taken from the bits, not the text.
+  e.bind(found);
+  e.movz(8, 0);   // cursor
+  e.movz(10, 0);  // digit count
+  e.movz(11, 0);  // fraction digits
+  e.movz(12, 0);  // exponent
+  e.movz(13, 1);  // exponent sign
+  e.movz(14, 0);  // seen dot
+  e.addReg(16, 22, 8);
+  e.ldrb(9, 16, 0);
+  e.cmpImm(9, '-');
+  e.bCond(Encoder::Ne, parseLoop);
+  e.movz(8, 1);
+  e.bind(parseLoop);
+  e.addReg(16, 22, 8);
+  e.ldrb(9, 16, 0);
+  e.cbz(9, parseDone);
+  e.cmpImm(9, 'e');
+  e.bCond(Encoder::Eq, expStart);
+  e.cmpImm(9, 'E');
+  e.bCond(Encoder::Eq, expStart);
+  e.cmpImm(9, '.');
+  e.bCond(Encoder::Eq, dot);
+  e.subImm(9, 9, '0');
+  e.addReg(16, 23, 10);
+  e.strb(9, 16, 0);
+  e.addImm(10, 10, 1);
+  e.cbz(14, noFrac);
+  e.addImm(11, 11, 1);
+  e.bind(noFrac);
+  e.addImm(8, 8, 1);
+  e.b(parseLoop);
+  e.bind(dot);
+  e.movz(14, 1);
+  e.addImm(8, 8, 1);
+  e.b(parseLoop);
+  e.bind(expStart);
+  e.addImm(8, 8, 1);
+  e.addReg(16, 22, 8);
+  e.ldrb(9, 16, 0);
+  e.cmpImm(9, '-');
+  e.bCond(Encoder::Ne, expPlus);
+  e.movn(13, 0);
+  e.addImm(8, 8, 1);
+  e.b(expLoop);
+  e.bind(expPlus);
+  e.cmpImm(9, '+');
+  e.bCond(Encoder::Ne, expLoop);
+  e.addImm(8, 8, 1);
+  e.bind(expLoop);
+  e.addReg(16, 22, 8);
+  e.ldrb(9, 16, 0);
+  e.cbz(9, parseDone);
+  e.subImm(9, 9, '0');
+  e.movz(16, 10);
+  e.mul(12, 12, 16);
+  e.addReg(12, 12, 9);
+  e.addImm(8, 8, 1);
+  e.b(expLoop);
+
+  e.bind(parseDone);
+  // Strip leading zeros, then move the significant digits to digits[0..].
+  e.movz(8, 0);
+  e.bind(stripLead);
+  e.subImm(16, 10, 1);
+  e.cmpReg(8, 16);
+  e.bCond(Encoder::Ge, leadDone);
+  e.addReg(16, 23, 8);
+  e.ldrb(9, 16, 0);
+  e.cbnz(9, leadDone);
+  e.addImm(8, 8, 1);
+  e.b(stripLead);
+  e.bind(leadDone);
+  e.movz(16, 0);
+  e.bind(shiftLoop);
+  e.cmpReg(16, 10);
+  e.bCond(Encoder::Ge, shiftDone);
+  e.addReg(17, 8, 16);
+  e.addReg(17, 23, 17);
+  e.ldrb(9, 17, 0);
+  e.addReg(17, 23, 16);
+  e.strb(9, 17, 0);
+  e.addImm(16, 16, 1);
+  e.b(shiftLoop);
+  e.bind(shiftDone);
+  e.subReg(10, 10, 8);
+  e.bind(stripTrail);
+  e.cmpImm(10, 1);
+  e.bCond(Encoder::Le, trailDone);
+  e.subImm(16, 10, 1);
+  e.addReg(16, 23, 16);
+  e.ldrb(9, 16, 0);
+  e.cbnz(9, trailDone);
+  e.subImm(10, 10, 1);
+  e.b(stripTrail);
+  e.bind(trailDone);
+  e.mul(12, 12, 13);
+  e.addReg(9, 10, 12);
+  e.subReg(9, 9, 11);  // k
+
+  // Fixed form into text.
+  e.movz(12, 0);
+  e.cmpReg(9, 10);
+  e.bCond(Encoder::Ge, fixedKGe);
+  e.cmpImm(9, 0);
+  e.bCond(Encoder::Le, fixedKNeg);
+  e.b(fixedKPos);
+
+  e.bind(fixedKGe);
+  e.movz(16, 0);
+  e.bind(fixDigitsLoop);
+  e.cmpReg(16, 10);
+  e.bCond(Encoder::Ge, fixDigitsDone);
+  e.addReg(17, 23, 16);
+  e.ldrb(13, 17, 0);
+  e.addImm(13, 13, '0');
+  e.addReg(17, 24, 12);
+  e.strb(13, 17, 0);
+  e.addImm(12, 12, 1);
+  e.addImm(16, 16, 1);
+  e.b(fixDigitsLoop);
+  e.bind(fixDigitsDone);
+  e.subReg(16, 9, 10);
+  e.bind(fixZeroLoop);
+  e.cbz(16, fixedEnd);
+  e.movz(13, '0');
+  e.addReg(17, 24, 12);
+  e.strb(13, 17, 0);
+  e.addImm(12, 12, 1);
+  e.subImm(16, 16, 1);
+  e.b(fixZeroLoop);
+
+  e.bind(fixedKPos);
+  e.movz(16, 0);
+  e.bind(fixIntLoop);
+  e.cmpReg(16, 9);
+  e.bCond(Encoder::Ge, fixDot);
+  e.addReg(17, 23, 16);
+  e.ldrb(13, 17, 0);
+  e.addImm(13, 13, '0');
+  e.addReg(17, 24, 12);
+  e.strb(13, 17, 0);
+  e.addImm(12, 12, 1);
+  e.addImm(16, 16, 1);
+  e.b(fixIntLoop);
+  e.bind(fixDot);
+  e.movz(13, '.');
+  e.addReg(17, 24, 12);
+  e.strb(13, 17, 0);
+  e.addImm(12, 12, 1);
+  e.bind(fixFracLoop);
+  e.cmpReg(16, 10);
+  e.bCond(Encoder::Ge, fixedEnd);
+  e.addReg(17, 23, 16);
+  e.ldrb(13, 17, 0);
+  e.addImm(13, 13, '0');
+  e.addReg(17, 24, 12);
+  e.strb(13, 17, 0);
+  e.addImm(12, 12, 1);
+  e.addImm(16, 16, 1);
+  e.b(fixFracLoop);
+
+  e.bind(fixedKNeg);
+  e.movz(13, '0');
+  e.addReg(17, 24, 12);
+  e.strb(13, 17, 0);
+  e.addImm(12, 12, 1);
+  e.movz(13, '.');
+  e.addReg(17, 24, 12);
+  e.strb(13, 17, 0);
+  e.addImm(12, 12, 1);
+  e.neg(16, 9);
+  e.bind(fixNegZeros);
+  e.cbz(16, fixNegDigits);
+  e.movz(13, '0');
+  e.addReg(17, 24, 12);
+  e.strb(13, 17, 0);
+  e.addImm(12, 12, 1);
+  e.subImm(16, 16, 1);
+  e.b(fixNegZeros);
+  e.bind(fixNegDigits);
+  e.movz(16, 0);
+  e.bind(fixNegLoop);
+  e.cmpReg(16, 10);
+  e.bCond(Encoder::Ge, fixedEnd);
+  e.addReg(17, 23, 16);
+  e.ldrb(13, 17, 0);
+  e.addImm(13, 13, '0');
+  e.addReg(17, 24, 12);
+  e.strb(13, 17, 0);
+  e.addImm(12, 12, 1);
+  e.addImm(16, 16, 1);
+  e.b(fixNegLoop);
+
+  // Scientific form into text2.
+  e.bind(fixedEnd);
+  e.movz(13, 0);
+  e.ldrb(14, 23, 0);
+  e.addImm(14, 14, '0');
+  e.addReg(17, 25, 13);
+  e.strb(14, 17, 0);
+  e.addImm(13, 13, 1);
+  e.cmpImm(10, 1);
+  e.bCond(Encoder::Le, sciExp);
+  e.movz(14, '.');
+  e.addReg(17, 25, 13);
+  e.strb(14, 17, 0);
+  e.addImm(13, 13, 1);
+  e.movz(16, 1);
+  e.bind(sciFrac);
+  e.cmpReg(16, 10);
+  e.bCond(Encoder::Ge, sciExp);
+  e.addReg(17, 23, 16);
+  e.ldrb(14, 17, 0);
+  e.addImm(14, 14, '0');
+  e.addReg(17, 25, 13);
+  e.strb(14, 17, 0);
+  e.addImm(13, 13, 1);
+  e.addImm(16, 16, 1);
+  e.b(sciFrac);
+  e.bind(sciExp);
+  e.movz(14, 'e');
+  e.addReg(17, 25, 13);
+  e.strb(14, 17, 0);
+  e.addImm(13, 13, 1);
+  e.subImm(9, 9, 1);
+  e.cmpImm(9, 0);
+  e.bCond(Encoder::Ge, sciPos);
+  e.movz(14, '-');
+  e.addReg(17, 25, 13);
+  e.strb(14, 17, 0);
+  e.addImm(13, 13, 1);
+  e.neg(9, 9);
+  e.b(sciAbs);
+  e.bind(sciPos);
+  e.movz(14, '+');
+  e.addReg(17, 25, 13);
+  e.strb(14, 17, 0);
+  e.addImm(13, 13, 1);
+  e.bind(sciAbs);
+  e.movz(15, 2);
+  e.cmpImm(9, 100);
+  e.bCond(Encoder::Lt, sciWidth);
+  e.movz(15, 3);
+  e.bind(sciWidth);
+  e.movz(16, 1);
+  e.movz(17, 10);
+  e.subImm(18, 15, 1);
+  e.bind(sciPow);
+  e.cbz(18, sciPowDone);
+  e.mul(16, 16, 17);
+  e.subImm(18, 18, 1);
+  e.b(sciPow);
+  e.bind(sciPowDone);
+  e.bind(sciEmit);
+  e.cbz(15, sciEnd);
+  e.udiv(0, 9, 16);
+  e.msub(9, 0, 16, 9);
+  e.addImm(0, 0, '0');
+  e.addReg(1, 25, 13);
+  e.strb(0, 1, 0);
+  e.addImm(13, 13, 1);
+  e.udiv(16, 16, 17);
+  e.subImm(15, 15, 1);
+  e.b(sciEmit);
+
+  e.bind(sciEnd);
+  e.cmpReg(12, 13);
+  e.bCond(Encoder::Gt, useSci);
+  e.movReg(1, 24);
+  e.movReg(2, 12);
+  e.b(copy);
+  e.bind(useSci);
+  e.movReg(1, 25);
+  e.movReg(2, 13);
+  e.bind(copy);
+  e.movReg(0, 19);
+  e.movz(3, 0);
+  e.cbz(28, copyBody);
+  e.movz(4, '-');
+  e.strb(4, 0, 0);
+  e.addImm(3, 3, 1);
+  e.bind(copyBody);
+  e.movz(4, 0);
+  e.bind(copyLoop);
+  e.cmpReg(4, 2);
+  e.bCond(Encoder::Ge, finish);
+  e.addReg(5, 1, 4);
+  e.ldrb(6, 5, 0);
+  e.addReg(5, 0, 3);
+  e.strb(6, 5, 0);
+  e.addImm(4, 4, 1);
+  e.addImm(3, 3, 1);
+  e.b(copyLoop);
+
+  e.bind(special);
+  e.cbnz(10, nanPath);
+  e.movReg(0, 19);
+  e.movz(3, 0);
+  e.cbz(28, infBody);
+  e.movz(4, '-');
+  e.strb(4, 0, 0);
+  e.addImm(3, 3, 1);
+  e.bind(infBody);
+  e.addReg(5, 0, 3);
+  e.movz(4, 'i');
+  e.strb(4, 5, 0);
+  e.movz(4, 'n');
+  e.strb(4, 5, 1);
+  e.movz(4, 'f');
+  e.strb(4, 5, 2);
+  e.addImm(3, 3, 3);
+  e.b(finish);
+  e.bind(nanPath);
+  e.movReg(0, 19);
+  e.movz(3, 0);
+  e.addReg(5, 0, 3);
+  e.movz(4, 'n');
+  e.strb(4, 5, 0);
+  e.movz(4, 'a');
+  e.strb(4, 5, 1);
+  e.movz(4, 'n');
+  e.strb(4, 5, 2);
+  e.movz(3, 3);
+  e.b(finish);
+
+  e.bind(zero);
+  e.movReg(0, 19);
+  e.movz(3, 0);
+  e.cbz(28, zeroBody);
+  e.movz(4, '-');
+  e.strb(4, 0, 0);
+  e.addImm(3, 3, 1);
+  e.bind(zeroBody);
+  e.movz(4, '0');
+  e.addReg(5, 0, 3);
+  e.strb(4, 5, 0);
+  e.addImm(3, 3, 1);
+
+  e.bind(finish);
+  e.movReg(0, 3);
+  e.addImm(31, 31, 928);
+  e.ldpPost(27, 28, 31, 2);
+  e.ldpPost(25, 26, 31, 2);
+  e.ldpPost(23, 24, 31, 2);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+  return calls;
 }
 
 std::size_t emitWrite(Encoder& e, Encoder::Label label) {
@@ -1596,6 +2102,7 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   rt.divZero = addMessage(e, blobs, "arm64: division by zero");
   rt.undefinedVar = addMessage(e, blobs, "arm64: undefined variable");
   rt.printBad = addMessage(e, blobs, "arm64: print cannot render this value yet");
+  rt.formatDouble = e.newLabel();
   const Message space = addMessage(e, blobs, " ");
   const Message newline = addMessage(e, blobs, "\n");
   const Message trueText = addMessage(e, blobs, "true");
@@ -1623,6 +2130,8 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
   emitNot(e, rt);
   emitBnot(e, rt);
   emitCall(e, rt);
+  const Message fmtDouble = addMessage(e, blobs, std::string("%.*g\0", 5));
+  const FormatCalls fmtCalls = emitFormatDouble(e, rt.formatDouble, fmtDouble);
   emitPrint(e, rt, space, newline, trueText, falseText, nilText, fnText);
   const std::size_t closureMalloc = emitClosure(e, rt.closure);
   const std::size_t cellMalloc = emitCellNew(e, rt.cellNew);
@@ -1651,6 +2160,9 @@ Arm64Image lowerArm64Program(const Bytecode& proto) {
       ExternalRef{closureMalloc, "malloc", true, RelocKind::Branch26},
       ExternalRef{cellMalloc, "malloc", true, RelocKind::Branch26},
       ExternalRef{fmodCall, "fmod", true, RelocKind::Branch26},
+      ExternalRef{fmtCalls.snprintfCall, "snprintf", true, RelocKind::Branch26},
+      ExternalRef{fmtCalls.strtodCall, "strtod", true, RelocKind::Branch26},
+      ExternalRef{fmtCalls.strtofCall, "strtof", true, RelocKind::Branch26},
   };
   return image;
 }
