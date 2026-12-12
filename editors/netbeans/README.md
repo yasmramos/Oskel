@@ -36,6 +36,11 @@ and `oskel-lsp` for the language features.
   beside the configured compiler and then on `PATH`. *Rebuild* is `clean` then
   `build` in one go, and the project's context menu has **Check Project**
   (`oskelp check` over every member), which no standard action covers.
+- **New Project -> Oskel -> Oskel Application** creates one: the wizard asks
+  for a name and a folder and writes `oskel.toml` plus `src/main.oskl`, a
+  program that prints a line and runs. There is no build script to generate --
+  the build, the run and the tests are `oskelp`'s -- and the wizard refuses a
+  name the manifest could not carry or a folder that already holds files.
 - **New File -> Oskel -> Oskel File** starts a file from a template that
   compiles: the wizard copies a small program the compiler's own `-c` accepts,
   so a new file is checkable from the first keystroke instead of starting empty.

@@ -13,6 +13,11 @@ may change between minor versions.
 - NetBeans: a project answers *Rebuild* (`clean` then `build`) and the project
   menu has **Check Project**, which runs `oskelp check` over the whole project
   -- the one project command the platform has no standard action for.
+- NetBeans: *New Project -> Oskel -> Oskel Application* creates a project. The
+  wizard writes an `oskel.toml` whose entry is `src/main.oskl` and a program
+  that prints a line, and the suite builds a project through the same code,
+  compiles the entry and runs it with `oskelp`, so the manifest the IDE writes
+  is one `oskelp` reads.
 - NetBeans: the editor's own features are pinned as server-free. Only
   `OskelLanguageServerProvider` may import the IDE's LSP client; the check fails
   when any other source starts to, so completion, hover and go-to-definition
