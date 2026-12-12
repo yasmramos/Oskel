@@ -30,6 +30,9 @@
 if(NOT DEFINED ROOT)
   get_filename_component(ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 endif()
+# `-DROOT=.` is common and would leave every path below relative to the build
+# directory, which is not where the module lives.
+get_filename_component(ROOT "${ROOT}" ABSOLUTE)
 if(NOT DEFINED OSKEL)
   message(FATAL_ERROR "check_netbeans_module.cmake: OSKEL (path to the built binary) is required")
 endif()
