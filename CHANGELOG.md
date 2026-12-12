@@ -750,6 +750,14 @@ may change between minor versions.
 
 ### Changed
 
+- **The arithmetic and comparison fast paths skip the tag checks when the
+  analysis proved both operands are ints.** `ADD`/`SUB`/`MUL` and the six
+  comparisons already inlined the int case and jumped to the helper for
+  everything else; a proven pair now goes straight to that body, without the two
+  tag compares, the jump around the helper and the helper's own copy of it. Over
+  the corpus 196 objects shrink and none grows, by 440 592 bytes in total; a
+  `while (i < 100) { s = s + i; i = i + 1; }` loop loses 144.
+
 - **A `;` after a `}` is a syntax error.** The parser used to accept a
   terminator after the closing brace of a declaration (`struct`, `class`,
   `enum`, `interface`, `@interface`, `asm fn`, `fn`) and of a block statement
@@ -811,6 +819,17 @@ may change between minor versions.
   portable surface, and the VM, AOT and WebAssembly fixtures still agree.
 
 ### Fixed
+
+- **A parameter annotation is not a type proof.** `slotTypes` seeded every
+  parameter declared `int` as provably an integer, and the promoted loop reads a
+  proven slot as an unboxed int without its tag. A call through a value is
+  checked by neither engine against the declared type, so `let g = f; g("s")`
+  reached the body with a string and the promoted loop printed a number where
+  the VM reports `unsupported operand types for '+': 'string' and 'int'`. Every
+  parameter now starts unknown, and only an operation the analysis models can
+  make a slot an int. `tests/aot_param_annotation.oskl` pins the VM's exit code,
+  message and trace, and `oskel.build_runtime_error_param_annotation` builds
+  the image.
 
 - **Three UI examples fit their content.** `sparkline.oskl` grows to 480
   pixels so the P95 panel is no longer cut at the window edge,
