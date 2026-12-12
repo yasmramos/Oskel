@@ -19,6 +19,10 @@ may change between minor versions.
   answers the same number the VM's platform layer reports (16 767 217 664 bytes
   on the development host, identical in all three Linux engines). A failed
   query answers 0 instead of an invented value.
+- NetBeans: a directory with an `oskel.toml` is a project. The module declares
+  the project type in its layer and registers a `ProjectFactory`, so *Open
+  Project* gives a project node whose Build, Run, Clean and Test are `oskelp`'s
+  own commands; nothing is written into the tree.
 - **JIT: a function that reads a module-level scalar global is compiled.** A
   hot loop whose bound lives at module level (`const LIMIT = 20000000;` and
   `while (i < LIMIT)` inside the function) kept the whole function interpreted,

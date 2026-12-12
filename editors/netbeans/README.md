@@ -27,6 +27,13 @@ and `oskel-lsp` for the language features.
   middle one, and continues a block comment with a ` * ` under the opener — the
   rules the VS Code extension declares in `language-configuration.json`, minus
   the ones that need a language server.
+- **Oskel projects**: a directory with an `oskel.toml` opens as a project, not
+  as a plain folder, so the Projects window gives it Build, Run, Clean and Test
+  and each one is `oskelp`'s own command run in the project directory. The
+  module writes nothing into the tree -- the manifest, `src/`, `target/` and
+  `.oskel/` belong to `oskelp` -- so the IDE and the terminal produce the same
+  build. Open the folder with *File -> Open Project*; `oskelp` is looked up
+  beside the configured compiler and then on `PATH`.
 - **New File -> Oskel -> Oskel File** starts a file from a template that
   compiles: the wizard copies a small program the compiler's own `-c` accepts,
   so a new file is checkable from the first keystroke instead of starting empty.
