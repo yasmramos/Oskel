@@ -742,6 +742,13 @@ may change between minor versions.
 
 ### Changed
 
+- **One builtin vocabulary for every engine.** `include/native/builtin_catalogue.h` lists
+  the 91 builtins and the family each one belongs to (`Core`, `Files`,
+  `Threads`, `Loader`, `Errno`, `HostAddress`), which is what decides whether
+  the WebAssembly backend has it. The x86-64 backend's bare-metal and
+  freestanding rejection loops take their names from the table, and the new
+  `builtin_catalogue` check verifies the VM, the x86-64 backend and the
+  WebAssembly backend against it in both directions. No program-visible change.
 - **One spelling for the runtime's messages.** `include/native/messages.h` owns
   the 143 sentences and fragments the VM, the x86-64 backend and the WebAssembly
   backend word for the same failure (`array index must be an integer`,

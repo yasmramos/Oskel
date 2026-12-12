@@ -2423,7 +2423,11 @@ reassignment and a class whose method is read as a value (not shared).
   command reports an unsupported target rather than emitting bytes for an ABI
   the backend cannot produce, and the emitted binary embeds only the runtime,
   never the compiler (DEVELOPMENT.md §3, the GraalVM pitfall).
-  **The runtime's text follows the same rule.** `include/native/messages.h`
+  **The builtins follow it too.** `include/native/builtin_catalogue.h` owns the 91
+  names and the family each belongs to (`Core` for all three engines,
+  `Files`/`Threads`/`Loader`/`Errno` for the hosted surfaces, `HostAddress` for
+  `cstrAt`); `builtin_catalogue` verifies the three engines against it. **The
+  runtime's text follows the same rule.** `include/native/messages.h`
   owns the 143 sentences and fragments a runtime error is worded with, because
   the three engines must word the same failure identically (a `pcall` handler
   compares what it catches); `message_parity` fails when a quoted copy comes
