@@ -10,6 +10,7 @@ module ABI and the portability strategy. It is written for someone who has to
 | the rules, the phases and the conventions | [`../DEVELOPMENT.md`](../DEVELOPMENT.md) |
 | the traps that cost a debugging session each | [`../AGENTS.md`](../AGENTS.md) |
 | the open work | [`BACKLOG.md`](BACKLOG.md) |
+| how a change travels | §8 (where the code lives) and §10 (how to change the engine) |
 | one subsystem in depth | [`linker.md`](linker.md), [`bindgen.md`](bindgen.md), [`oskelp.md`](oskelp.md), [`ui.md`](ui.md), [`aot-diagnostics.md`](aot-diagnostics.md), … |
 
 `docs/PROJECT_ANALYSIS.md` is a point-in-time snapshot of the tree, kept for
@@ -60,9 +61,34 @@ listed here wins.
 | what the destination can do | `include/native/target.h` (`Target`, `LinkMode`) |
 | what an image may contain | `include/bytecode_io.h` (`kOskcVersion`) |
 | what a C signature may be | `include/ffi_types.h` (`AbiCapabilities`) |
-| what the type checker knows | `include/compiler.h` (`TypeDesc`) |
+| what a proto carries about types | `include/bytecode.h` (`TypeDesc`) |
 | exit codes | `README.md` "Exit codes", implemented in `src/frontend/cli.cpp` |
 | the builtin vocabulary | `src/runtime/builtins.cpp` (`addNative`) |
+
+### The engine and the compiler
+
+The diagram names two executables, and the split is a hard rule, not a build
+convenience:
+
+- **`oskel` is the development engine.** It links the VM, the JIT, the builtins
+  and the FFI marshalling. It does **not** link the AOT backend or the
+  containers; `oskel_has_no_aot_backend` checks the symbol table.
+- **`oskelc` is the compiler.** It links the front end, the AOT backend, the
+  object writers and the linkers. It does **not** link the VM, the JIT or the
+  builtins; `oskelc_has_no_vm` fails when `nm` finds `VM::`, `Jit::` or
+  `registerBuiltins` in it or in `liboskel_frontend.a`.
+
+`oskel build` never compiles in process: `runCompiler` in
+`src/frontend/cli.cpp` starts `oskelc` as a child (`posix_spawn` on POSIX,
+`CreateProcessA` on Windows) and returns its exit status unchanged, so a usage
+error stays 64, a lowering error 65 and a write failure 74. `$OSKELC` names the
+compiler; otherwise it is the `oskelc` beside the executable and then `PATH`. A
+missing compiler is exit 69, never an in-process fallback.
+
+The shared piece is `CodeGen`: the JIT and the FFI trampoline emit machine code
+at run time and reuse the assembler, so `include/native/codegen.h` stays in the
+front-end library. Only the lowering and the containers are exclusive to
+`oskelc`.
 
 ---
 
@@ -112,9 +138,10 @@ LOADK     R1, K1   ; R1 = "hi"
 CALL      R0, 1    ; call R0 with b = 1 argument, read from R[a+1 .. a+b]
 ```
 
-The callee slot and its arguments are one contiguous window, so the VM copies
-nothing and the native backend reads the arguments straight out of the caller's
-register file (§4.1).
+The callee slot and its arguments are one contiguous window: a call allocates
+nothing, the VM copies the window into the callee's frame (a plain register
+copy), and the native backend reads it straight out of the caller's register
+file (§4.1).
 
 **The image** (`.oskc`) is the bytecode on disk, versioned, little-endian and
 validated on load — see §5.4.
@@ -258,12 +285,14 @@ box, which is why capturing a local and mutating it is visible to both sides.
 
 A **class** is parser sugar over maps: the constructor builds a map of fields
 plus a map of methods. When a class provably never reads a method as a value
-and never uses `super`, both engines replace the per-instance method table with
-one **shared** table (`src/frontend/native/method_table.cpp`, the single
-analysis both engines read). A shared table stores bodies tagged `Unbound`; a
-fused call (`obj.name(...)`) hands the receiver to the body directly, with no
+and never uses `super`, the VM and the AOT backend replace the per-instance
+method table with one **shared** table (`src/frontend/native/method_table.cpp`,
+the single analysis both read). A shared table stores bodies tagged `Unbound`;
+a fused call (`obj.name(...)`) hands the receiver to the body directly, with no
 closure allocation. A method *read* as a value still binds a closure, because
-`obj.m == obj.m` must stay `false`.
+`obj.m == obj.m` must stay `false`. The WASM backend keeps the per-instance
+table: its `memberGet` is emitted once for the whole program and has no
+per-proto flag to branch on yet.
 
 ### 3.8 Errors and pointers
 
@@ -387,7 +416,8 @@ contract:
 - **Re-entry is allowed** (`map`, `filter`, a comparator): the nested call runs
   one depth deeper and takes the next argument slot.
 - A builtin that the arena's rewind analysis treats as **pure** must not retain
-  its arguments; the list is `kPureBuiltins` in `lower.cpp`.
+  its arguments; `builtinKeepsNoArguments` in `include/builtin_purity.h` is the
+  one list, shared by the frame rewind and the implicit loop mark.
 
 ### 4.4 Errors and `pcall`
 
@@ -415,6 +445,44 @@ global table, no GIL. What the runtime guarantees is *ownership transfer* and a
 safe collector — not synchronization of arbitrary writes; that is `Mutex` and
 `Channel`. Per-execution state (registers, frames, locals) is per VM; anything
 program-wide lives in `VMShared` under a recursive mutex.
+
+### 4.6 The JIT
+
+The JIT is not a fourth engine: it is an optimization inside the VM. It
+compiles a proto to x86-64 on the first call when the body has a backward
+branch (a loop repays the compilation immediately), or after `kHotThreshold`
+(4) calls for a leaf, and the VM keeps interpreting anything outside the
+contract.
+
+The contract is deliberately narrow:
+
+- a **leaf** proto (no `CALL`) over `nil`, `bool`, `int`, `float` and `double`.
+  Strings, containers and functions stay interpreted, so the generated code
+  never touches the heap, the reference count or the collector. A module-level
+  global is readable when the chunk's own writes prove it only ever holds one
+  scalar kind: the value is staged into the frame on entry and the VM re-checks
+  its tag on every call, because a later REPL chunk can redefine the name. A
+  global write keeps the proto interpreted.
+- x86-64 System V only (Linux and x86-64 macOS). On Windows and arm64
+  `jitHostSupported()` is false, the CLI says why, and `--no-jit` changes
+  nothing.
+
+A supported proto keeps its slots in a `Value` frame, but the allocator places
+the hot ones in the seven caller-saved registers `rax`, `rcx`, `rdx`, `rsi`,
+`rdi`, `r8`, `r9` (the liveness pass marks them in `regResident`); `r10`/`r11`
+are scratch and `rbp` is the frame pointer. Because the proto is a leaf, no
+call can clobber them.
+
+The JIT is a set of **parallel opcode tables**, and every table must name the
+same opcodes: `analyze`'s transfer function, the verifier, the constant
+propagation (reads and transfer), `defConst`, `instrReads`/`instrWrites`, the
+liveness pass behind `regResident` and the emitter. A missing entry in
+`instrWrites` or liveness falls through to `default:`, so the allocator
+believes a destination still holds its old register and the body computes with
+a stale value; `jit_test` exists because that is a silent mis-compile, not a
+build error. A helper whose result the emitter needs must be called **outside**
+an `assert`: the build is Release, `NDEBUG` strips the call with the assert,
+and the emitted `idiv` then divides by a zero initialiser (SIGFPE).
 
 ---
 
@@ -499,7 +567,7 @@ Four declarations reach C, and they are not interchangeable:
 | `extern "C" fn` | a C function the program calls | hosted only; validated against the **destination** ABI |
 | `native fn` | a host function the backend has a stub for | per target, with a dedicated message otherwise |
 | `asm fn` | an inline-assembly body, assembled by `src/frontend/native/asm.cpp` | x86-64 native only; VM raises, WASM refuses |
-| `export fn` | an Oskel function a C caller can call | hosted, `--emit-object` library build |
+| `export fn` | an Oskel function a C caller can call | hosted, `--emit-object` / `--emit-shared` library build |
 
 The extern marshalling surface is a set of classes — scalar, `cstring`, `ptr`,
 struct by value (register class and MEMORY class), C variadic, callback — each
@@ -524,7 +592,7 @@ A target is `(arch, os, abi)`; a **link mode** decides how the image is closed.
 | `x86_64-macos-sysv` | ❌ | ✅ default | Mach-O + ad-hoc signature |
 | `x86_64-bare-metal` | ✅ multiboot kernel | ❌ | flat image + `.bss` |
 | `wasm32-freestanding-wasm` | ✅ | ❌ | `.wasm` module |
-| `aarch64-macos-aapcs64` | ❌ | ❌ (no collections, floats or printing yet, §6.7) | Mach-O (object + linker) |
+| `aarch64-macos-aapcs64` | ❌ | ❌ (no collections yet, §6.7) | Mach-O (object + linker) |
 
 An unsupported pair is **reported**, never emitted. macOS has no freestanding
 image, so `oskel build` defaults to hosted there and an explicit
@@ -566,7 +634,7 @@ produces, so a real builtin must not reach it.
 - `oskel_aot_parity_fixtures` in `CMakeLists.txt` lists every `tests/*.oskl`
   the backend can compile; a script that is not on the list is invisible to the
   backend, and the ones deliberately absent are named with their reason in
-  `BACKLOG.md` §19.
+  `BACKLOG_CLOSED.md` (the item that widened the list).
 - `tests/native_build_*.oskl` are the cross-engine fixtures; the WASM ones are
   registered through the same lists.
 - `check_builtin_parity` compares the VM's `addNative` registry with the
@@ -594,20 +662,20 @@ message and exit 65 rather than emit an incomplete image.
 - `buildRelocatableObject(Target::macArm64(), …)` and `linkMachOExecutable`
   accept the target (`CPU_TYPE_ARM64`, a 12-byte `adrp`/`ldr`/`br` stub per
   import, `BRANCH26`/`UNSIGNED` relocations).
-- `arm64::lowerArm64Program` lowers the runtime helpers, `oskel_call`, `print`,
-  the globals table, `main`, functions and closures (arity check, parameter
+- `arm64::lowerArm64Program` lowers the runtime helpers, `oskel_call`, `print`
+  (including the shortest round-trip float/double text and `<fn name>`), the
+  globals table, `main`, functions and closures (arity check, parameter
   binding, recursion, captures through a shared cell), `==`/`!=` over `int`,
-  `bool`, `nil`, `string` and function identity, and the `, got N` suffix on a
-  wrong-arity message; `arm64_runtime_test` runs those fixtures on an Apple
-  Silicon host.
-- **Still missing:** the variadic tail, collections, `float`/`double`
-  arithmetic and printing, and `str`/`repr` of a function. The design also
-  keeps the AAPCS64 extern thunk (callbacks and struct-by-value) and the arm64
+  `bool`, `nil`, `string` and function identity, the arithmetic and comparisons
+  over `int`, `float` and `double`, and the `, got N` suffix on a wrong-arity
+  message; `arm64_runtime_test` runs those fixtures on an Apple Silicon host.
+- **Still missing:** the variadic tail and collections. The design also keeps
+  the AAPCS64 extern thunk (callbacks and struct-by-value) and the arm64
   unwind/function-start tables in the slice before the target can be enabled. A
   shape the lowering cannot handle throws instead of emitting a wrong image.
 
 The plan is [`phase10-arm64-design.md`](phase10-arm64-design.md); the live gap
-list is the end of [`BACKLOG.md`](BACKLOG.md) §6 item 30.
+list is the end of [`BACKLOG.md`](BACKLOG.md) §6 item 31.
 
 ---
 
@@ -642,7 +710,7 @@ the compiled artifact already carries the annotations:
 | `src/runtime/` | VM, JIT, operators, builtins, FFI marshalling, threads |
 | `include/` | the vocabulary the three engines share: bytecode, values, targets, FFI classes |
 | `std/` | the standard library, written in Oskel over the portable surface |
-| `tools/` | `oskelp`, `oskeldoc`, `oskelint`, `bindgen`, the language server — none of them links the engine |
+| `tools/` | `oskelp`, `oskeldoc`, `bindgen`, `oskel-fmt` and the language server — none links the engine; `oskelint` is the exception, because it reads the builtin table from a `VM` |
 | `tests/` | fixtures: `*.oskl` programs, `native_build_*` parity, `errors/` refusals, C++ unit tests |
 
 A file dropped straight into `src/` is a configure error: the directory decides
@@ -671,7 +739,36 @@ Each one cost a real bug; `AGENTS.md` has the story behind it.
 
 ---
 
-## 10. Glossary
+## 10. Changing the engine
+
+A change is not finished when it compiles: each kind below has a second and
+third home, and the suite is what proves they agree. `AGENTS.md` has the
+detailed rules; this is the map.
+
+| Change | Also touches | Proof |
+| --- | --- | --- |
+| an opcode | the compiler's emit, the VM dispatch, **every** JIT table (§4.6), the AOT lowerer and the WASM emitter; `.oskc` if it is serialised | `compiler_test`, `jit_test`, a VM/AOT/WASM parity fixture |
+| a builtin | `addNative` in `src/runtime/builtins.cpp`, the AOT `builtins` map, the WASM binding and the VS Code grammar; add it to `builtinKeepsNoArguments` only if it keeps no reference | `check_builtin_parity`, `tests/native_build_*`, the error-message fixture |
+| a keyword or a type name | the lexer, the parser/AST, the VS Code grammar and snippets, the NetBeans templates | `vscode_grammar`, `vscode_snippets`, `netbeans_module` |
+| a standard-library module | the portable primitive surface, the class-module shape if PascalCase, a `kOskcNeeds*` bit if it is hosted-only | a VM fixture and its AOT/WASM parity fixture |
+| a target | `Target`/`LinkMode`, `isSupportedTarget`, the prelude, the object writer, the linker and the target matrix (§6.1) | a structural unit test and an execution or refusal fixture |
+
+Two commands cover the tree:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j4
+(cd build && env -u OSKEL_MODULE_ROOT ctest --parallel 4)
+```
+
+The suite globs `tests/*.oskl` and `examples/*.oskl` at **configure** time, so
+re-run the configure step after adding a fixture; the build alone will not pick
+it up. `OSKEL_MODULE_ROOT` must not leak into the environment: every module test
+then fails in 0.01 s with a missing-module error.
+
+---
+
+## 11. Glossary
 
 | Term | Meaning |
 | --- | --- |
