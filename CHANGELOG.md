@@ -14,6 +14,16 @@ may change between minor versions.
   `OskelLanguageServerProvider` may import the IDE's LSP client; the check fails
   when any other source starts to, so completion, hover and go-to-definition
   stay the only things that need `oskel-lsp`.
+- **JIT: a function that reads a module-level scalar global is compiled.** A
+  hot loop whose bound lives at module level (`const LIMIT = 20000000;` and
+  `while (i < LIMIT)` inside the function) kept the whole function interpreted,
+  which cost two orders of magnitude: the same loop with a local bound ran in
+  10 ms against 2.4 s. The chunk's own writes decide the kind of each global
+  (`LOADK` of a scalar immediately before the `SETGLOBAL`, never a jump target),
+  the value is staged into the frame on entry, and the VM re-checks its tag on
+  every call, so a REPL chunk that redefines the name falls back to the
+  interpreter. A global the program assigns a computed value, or one that holds
+  a string, keeps the proto interpreted. The loop above now runs in 16 ms.
 - **NetBeans: New File and Check on the node.** `File -> New File -> Oskel ->
   Oskel File` starts a file from a template the compiler's own `-c` accepts, so
   a new file is checkable from the first keystroke. `Check File` is on the

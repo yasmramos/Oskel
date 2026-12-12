@@ -1,0 +1,8 @@
+// expect-exit: 65
+// An imported struct's literal is validated against the declaration in the
+// other module, so a missing field is the same error a local struct reports
+// (§2 #10).
+import { Date } from std.datetime;
+
+let d = Date { year: 2026, month: 12 };
+print(d.year);

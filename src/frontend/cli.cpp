@@ -81,6 +81,7 @@ class EnumScannerImpl {
  public:
   explicit EnumScannerImpl(ModuleResolver resolver) : resolver_(std::move(resolver)) {}
 
+  void setStructScanner(Parser::StructScanner scanner) { structScanner_ = std::move(scanner); }
   void setInterfaceScanner(Parser::InterfaceScanner scanner) {
     interfaceScanner_ = std::move(scanner);
   }
@@ -105,6 +106,7 @@ class EnumScannerImpl {
           parser.setInterfaceScanner(interfaceScanner_);
           parser.setClassScanner(classScanner_);
           parser.setAnnotationScanner(annotationScanner_);
+          parser.setStructScanner(structScanner_);
           StmtPtr program = parser.parseProgram();
           if (const auto *block =
                   program ? std::get_if<BlockStmt>(&program->node) : nullptr) {
@@ -141,6 +143,7 @@ class EnumScannerImpl {
   Parser::InterfaceScanner interfaceScanner_;
   Parser::ClassScanner classScanner_;
   Parser::AnnotationScanner annotationScanner_;
+  Parser::StructScanner structScanner_;
   std::unordered_map<std::string,
                      std::unordered_map<std::string, std::vector<EnumMember>>>
       cache_;
@@ -164,6 +167,8 @@ class InterfaceScannerImpl {
     annotationScanner_ = std::move(scanner);
   }
 
+  void setStructScanner(Parser::StructScanner scanner) { structScanner_ = std::move(scanner); }
+
   std::unordered_map<std::string, Parser::InterfaceInfo> scan(const std::string &path) {
     auto cached = cache_.find(path);
     if (cached != cache_.end()) return cached->second;
@@ -181,6 +186,7 @@ class InterfaceScannerImpl {
               [this](const std::string &nested) { return scan(nested); });
           parser.setClassScanner(classScanner_);
           parser.setAnnotationScanner(annotationScanner_);
+          parser.setStructScanner(structScanner_);
           parser.parseProgram();
           result = parser.declaredInterfaces();
         } catch (const CompileError& error) {
@@ -209,6 +215,7 @@ class InterfaceScannerImpl {
   Parser::EnumScanner enumScanner_;
   Parser::ClassScanner classScanner_;
   Parser::AnnotationScanner annotationScanner_;
+  Parser::StructScanner structScanner_;
   std::unordered_map<std::string, std::unordered_map<std::string, Parser::InterfaceInfo>>
       cache_;
   std::unordered_set<std::string> visiting_;
@@ -232,6 +239,8 @@ class ClassScannerImpl {
     annotationScanner_ = std::move(scanner);
   }
 
+  void setStructScanner(Parser::StructScanner scanner) { structScanner_ = std::move(scanner); }
+
   std::unordered_map<std::string, ClassInfo> scan(const std::string& path) {
     auto cached = cache_.find(path);
     if (cached != cache_.end()) return cached->second;
@@ -248,6 +257,7 @@ class ClassScannerImpl {
           parser.setInterfaceScanner(interfaceScanner_);
           parser.setClassScanner([this](const std::string& nested) { return scan(nested); });
           parser.setAnnotationScanner(annotationScanner_);
+          parser.setStructScanner(structScanner_);
           parser.parseProgram();
           result = parser.effectiveClassInfos();
         } catch (const CompileError& error) {
@@ -275,6 +285,7 @@ class ClassScannerImpl {
   Parser::EnumScanner enumScanner_;
   Parser::InterfaceScanner interfaceScanner_;
   Parser::AnnotationScanner annotationScanner_;
+  Parser::StructScanner structScanner_;
   std::unordered_map<std::string, std::unordered_map<std::string, ClassInfo>> cache_;
   std::unordered_set<std::string> visiting_;
 };
@@ -293,6 +304,7 @@ class AnnotationScannerImpl {
     interfaceScanner_ = std::move(scanner);
   }
   void setClassScanner(Parser::ClassScanner scanner) { classScanner_ = std::move(scanner); }
+  void setStructScanner(Parser::StructScanner scanner) { structScanner_ = std::move(scanner); }
 
   std::unordered_map<std::string, AnnotationDeclStmt> scan(const std::string& path) {
     auto cached = cache_.find(path);
@@ -310,6 +322,7 @@ class AnnotationScannerImpl {
           parser.setInterfaceScanner(interfaceScanner_);
           parser.setClassScanner(classScanner_);
           parser.setAnnotationScanner([this](const std::string& nested) { return scan(nested); });
+          parser.setStructScanner(structScanner_);
           StmtPtr program = parser.parseProgram();
           if (const auto* block = program ? std::get_if<BlockStmt>(&program->node) : nullptr) {
             for (const auto& child : block->stmts) {
@@ -348,7 +361,73 @@ class AnnotationScannerImpl {
   Parser::EnumScanner enumScanner_;
   Parser::InterfaceScanner interfaceScanner_;
   Parser::ClassScanner classScanner_;
+  Parser::StructScanner structScanner_;
   std::unordered_map<std::string, std::unordered_map<std::string, AnnotationDeclStmt>> cache_;
+  std::unordered_set<std::string> visiting_;
+};
+
+// Parses a module once and returns the `struct` declarations it owns. The other
+// probes are installed too, so a module whose fields annotate with an imported
+// enum or class is read without a spurious annotation error.
+class StructScannerImpl {
+ public:
+  explicit StructScannerImpl(ModuleResolver resolver) : resolver_(std::move(resolver)) {}
+
+  void setEnumScanner(Parser::EnumScanner scanner) { enumScanner_ = std::move(scanner); }
+  void setInterfaceScanner(Parser::InterfaceScanner scanner) {
+    interfaceScanner_ = std::move(scanner);
+  }
+  void setClassScanner(Parser::ClassScanner scanner) { classScanner_ = std::move(scanner); }
+  void setAnnotationScanner(Parser::AnnotationScanner scanner) {
+    annotationScanner_ = std::move(scanner);
+  }
+
+  std::unordered_map<std::string, Parser::StructInfo> scan(const std::string& path) {
+    auto cached = cache_.find(path);
+    if (cached != cache_.end()) return cached->second;
+    if (!visiting_.insert(path).second) return {};
+    std::unordered_map<std::string, Parser::StructInfo> result;
+    std::string file;
+    std::string message;
+    if (resolver_.resolve(path, file, message)) {
+      std::string source;
+      if (readSourceFile(file, source)) {
+        try {
+          Parser parser(lex(source), file);
+          parser.setEnumScanner(enumScanner_);
+          parser.setInterfaceScanner(interfaceScanner_);
+          parser.setClassScanner(classScanner_);
+          parser.setAnnotationScanner(annotationScanner_);
+          parser.setStructScanner([this](const std::string& nested) { return scan(nested); });
+          parser.parseProgram();
+          result = parser.declaredStructFields();
+        } catch (const CompileError& error) {
+          // See `EnumScannerImpl`: the failure is kept for the parser's
+          // unknown-type diagnostic.
+          recordFailure(file, error);
+        }
+      }
+    }
+    visiting_.erase(path);
+    cache_[path] = result;
+    return result;
+  }
+
+  void setFailureLog(std::shared_ptr<std::vector<std::string>> log) { failures_ = std::move(log); }
+
+ private:
+  // "<file>:<line>: <error>" for a module this probe could not parse.
+  void recordFailure(const std::string& file, const CompileError& error) {
+    if (failures_ == nullptr) return;
+    failures_->push_back(file + ":" + std::to_string(error.line) + ": " + error.message);
+  }
+  std::shared_ptr<std::vector<std::string>> failures_;
+  ModuleResolver resolver_;
+  Parser::EnumScanner enumScanner_;
+  Parser::InterfaceScanner interfaceScanner_;
+  Parser::ClassScanner classScanner_;
+  Parser::AnnotationScanner annotationScanner_;
+  std::unordered_map<std::string, std::unordered_map<std::string, Parser::StructInfo>> cache_;
   std::unordered_set<std::string> visiting_;
 };
 
@@ -359,13 +438,15 @@ ModuleScanners makeModuleScanners(ModuleResolver resolver) {
   auto interfaces = std::make_shared<InterfaceScannerImpl>(resolver);
   auto classes = std::make_shared<ClassScannerImpl>(resolver);
   auto annotations = std::make_shared<AnnotationScannerImpl>(resolver);
-  // One log for the four probes: a module is parsed once per probe kind, and
-  // the first failure is the one worth reporting.
+  auto structs = std::make_shared<StructScannerImpl>(resolver);
+  // One log for the probes: a module is parsed once per probe kind, and the
+  // first failure is the one worth reporting.
   auto failures = std::make_shared<std::vector<std::string>>();
   enums->setFailureLog(failures);
   interfaces->setFailureLog(failures);
   classes->setFailureLog(failures);
   annotations->setFailureLog(failures);
+  structs->setFailureLog(failures);
 
   Parser::EnumScanner enumScanner = [enums](const std::string& path) { return enums->scan(path); };
   Parser::InterfaceScanner interfaceScanner = [interfaces](const std::string& path) {
@@ -377,6 +458,9 @@ ModuleScanners makeModuleScanners(ModuleResolver resolver) {
   Parser::AnnotationScanner annotationScanner = [annotations](const std::string& path) {
     return annotations->scan(path);
   };
+  Parser::StructScanner structScanner = [structs](const std::string& path) {
+    return structs->scan(path);
+  };
 
   // The probes call each other while parsing nested imports. Wire them through
   // weak references so the bundle does not own a reference cycle.
@@ -384,9 +468,14 @@ ModuleScanners makeModuleScanners(ModuleResolver resolver) {
   std::weak_ptr<InterfaceScannerImpl> weakInterfaces = interfaces;
   std::weak_ptr<ClassScannerImpl> weakClasses = classes;
   std::weak_ptr<AnnotationScannerImpl> weakAnnotations = annotations;
+  std::weak_ptr<StructScannerImpl> weakStructs = structs;
   auto annotationProbe = [weakAnnotations](const std::string& path) {
     auto scanner = weakAnnotations.lock();
     return scanner ? scanner->scan(path) : std::unordered_map<std::string, AnnotationDeclStmt>{};
+  };
+  auto structProbe = [weakStructs](const std::string& path) {
+    auto scanner = weakStructs.lock();
+    return scanner ? scanner->scan(path) : std::unordered_map<std::string, Parser::StructInfo>{};
   };
   enums->setInterfaceScanner([weakInterfaces](const std::string& path) {
     auto scanner = weakInterfaces.lock();
@@ -417,6 +506,24 @@ ModuleScanners makeModuleScanners(ModuleResolver resolver) {
   enums->setAnnotationScanner(annotationProbe);
   interfaces->setAnnotationScanner(annotationProbe);
   classes->setAnnotationScanner(annotationProbe);
+  annotations->setStructScanner(structProbe);
+  enums->setStructScanner(structProbe);
+  interfaces->setStructScanner(structProbe);
+  classes->setStructScanner(structProbe);
+  structs->setEnumScanner([weakEnums](const std::string& path) {
+    auto scanner = weakEnums.lock();
+    return scanner ? scanner->scan(path)
+                   : std::unordered_map<std::string, std::vector<EnumMember>>{};
+  });
+  structs->setInterfaceScanner([weakInterfaces](const std::string& path) {
+    auto scanner = weakInterfaces.lock();
+    return scanner ? scanner->scan(path) : std::unordered_map<std::string, Parser::InterfaceInfo>{};
+  });
+  structs->setClassScanner([weakClasses](const std::string& path) {
+    auto scanner = weakClasses.lock();
+    return scanner ? scanner->scan(path) : std::unordered_map<std::string, ClassInfo>{};
+  });
+  structs->setAnnotationScanner(annotationProbe);
   annotations->setEnumScanner([weakEnums](const std::string& path) {
     auto scanner = weakEnums.lock();
     return scanner ? scanner->scan(path)
@@ -430,8 +537,8 @@ ModuleScanners makeModuleScanners(ModuleResolver resolver) {
     auto scanner = weakClasses.lock();
     return scanner ? scanner->scan(path) : std::unordered_map<std::string, ClassInfo>{};
   });
-  return {std::move(enumScanner), std::move(interfaceScanner), std::move(classScanner),
-          std::move(annotationScanner), std::move(failures)};
+  return {std::move(enumScanner),       std::move(interfaceScanner), std::move(classScanner),
+          std::move(annotationScanner), std::move(structScanner),    std::move(failures)};
 }
 
 void installModuleProbes(Parser& parser, const ModuleScanners& scanners) {
@@ -439,6 +546,7 @@ void installModuleProbes(Parser& parser, const ModuleScanners& scanners) {
   parser.setInterfaceScanner(scanners.interfaces);
   parser.setClassScanner(scanners.classes);
   parser.setAnnotationScanner(scanners.annotations);
+  parser.setStructScanner(scanners.structs);
   parser.setImportScanLog(scanners.failures);
 }
 
@@ -963,6 +1071,7 @@ int runDumpLivenessCommand(const std::vector<std::string>& arguments, const std:
   Compiler compiler;
   compiler.setStrictTypes(strictForSource(source, TypeRule::Auto));
   compiler.setEnumScanner(scanners.enums);
+  compiler.setStructScanner(scanners.structs);
   compiler.setInterfaceScanner(scanners.interfaces);
   compiler.setAnnotationScanner(scanners.annotations);
   try {
