@@ -450,6 +450,37 @@ int main() {
                    "INT64_MAX % 3 matches the VM");
   differential(mods, "modLoop", {Value(10)}, "a remainder in a loop matches the VM");
 
+  // --- Integer power: constant, non-negative exponent -----------------------
+  // `intPow` is exponentiation by squaring over unsigned arithmetic, so the
+  // low 64 bits wrap. The JIT unrolls the same sequence; a negative exponent
+  // answers a double through `std::pow` and stays interpreted.
+  const char* powers =
+      "fn pow0(x: int): int { return x ** 0; }\n"
+      "fn pow1(x: int): int { return x ** 1; }\n"
+      "fn pow2(x: int): int { return x ** 2; }\n"
+      "fn pow5(x: int): int { return x ** 5; }\n"
+      "fn powLoop(n: int): int {\n"
+      "  var acc = 0;\n"
+      "  var i = 0;\n"
+      "  while (i < n) { acc = acc + i ** 2; i = i + 1; }\n"
+      "  return acc;\n"
+      "}\n";
+  for (const int64_t v : {int64_t{0}, int64_t{1}, int64_t{-1}, int64_t{2}, int64_t{-2}, int64_t{7},
+                          int64_t{-7}, int64_t{1000000}}) {
+    const std::string shown = std::to_string(v);
+    for (const char* fn : {"pow0", "pow1", "pow2", "pow5"}) {
+      const std::string what = std::string(fn) + "(" + shown + ") matches the VM";
+      differential(powers, fn, {Value(v)}, what.c_str());
+    }
+  }
+  differentialCall(powers, "pow2", "9223372036854775807", {Value(INT64_MAX)},
+                   "INT64_MAX ** 2 wraps like the VM");
+  differentialCall(powers, "pow5", "-9223372036854775807 - 1", {Value(INT64_MIN)},
+                   "INT64_MIN ** 5 wraps like the VM");
+  differential(powers, "powLoop", {Value(10)}, "a power in a loop matches the VM");
+  differentialCall("fn powConst(): int { return 2 ** 10; }\n", "powConst", "", {},
+                   "a constant power folds like the VM");
+
   // --- Register allocation: pool overflow and mixed scalar kinds -------------
   // `wide` has ten live parameters, more than the physical-register pool, so
   // the extra slots stay on the stack; the two representations must agree.
@@ -692,6 +723,12 @@ int main() {
                  "a zero modulo divisor is rejected");
   expectRejected("fn mneg(a: int): int { return a % -1; }\n", "mneg",
                  "a -1 modulo divisor is rejected (idiv traps on INT64_MIN)");
+  expectRejected("fn powf(x: double): double { return x ** 2; }\n", "powf",
+                 "a float power is rejected");
+  expectRejected("fn powv(x: int, e: int): int { return x ** e; }\n", "powv",
+                 "a variable exponent is rejected");
+  expectRejected("fn pown(x: int): int { return x ** -1; }\n", "pown",
+                 "a negative exponent is rejected");
   expectRejected("fn callIt(n) { return n; }\nfn g(n) { return callIt(n); }\n", "g",
                  "a proto that CALLs is rejected");
   expectRejected("fn mk(n) { return (x) => x; }\n", "mk",
