@@ -33,7 +33,9 @@ and `oskel-lsp` for the language features.
   module writes nothing into the tree -- the manifest, `src/`, `target/` and
   `.oskel/` belong to `oskelp` -- so the IDE and the terminal produce the same
   build. Open the folder with *File -> Open Project*; `oskelp` is looked up
-  beside the configured compiler and then on `PATH`.
+  beside the configured compiler and then on `PATH`. *Rebuild* is `clean` then
+  `build` in one go, and the project's context menu has **Check Project**
+  (`oskelp check` over every member), which no standard action covers.
 - **New Project -> Oskel -> Oskel Application** creates one: the wizard asks
   for a name and a folder and writes `oskel.toml` plus `src/main.oskl`, a
   program that prints a line and runs. There is no build script to generate --
