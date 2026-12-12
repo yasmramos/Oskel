@@ -123,6 +123,18 @@ public final class OskelSelfTest {
         check(OskelPairing.decide('"', '\\', '\0') == OskelPairing.Action.NONE, "an escaped quote does not pair");
         check(OskelPairing.closerFor('{') == '}', "a brace closes with a brace");
         check(OskelPairing.closerFor('x') == 0, "an ordinary character has no partner");
+        check(OskelPairing.decide('(', '\0', ':') == OskelPairing.Action.INSERT_PAIR,
+                "a colon is in autoCloseBefore");
+        check(OskelPairing.decide('[', '\0', '>') == OskelPairing.Action.INSERT_PAIR,
+                "a greater-than sign is in autoCloseBefore");
+        check("(foo)".equals(OskelPairing.wrap('(', "foo")), "a pair wraps the selection");
+        check("\"foo\"".equals(OskelPairing.wrap('"', "foo")), "a quote wraps the selection");
+        check(OskelPairing.wrap('x', "foo") == null, "an ordinary character does not wrap");
+        check(OskelPairing.wrap('(', "") == null, "an empty selection is not wrapped");
+        check(OskelPairing.wrap('"', "a\"b") == null, "a quote does not wrap text that has one");
+        check("foo".equals(OskelPairing.unwrap('(', "(foo)")), "a wrapped selection is unwrapped");
+        check(OskelPairing.unwrap('(', "foo") == null, "a selection without the pair stays");
+        check(OskelPairing.unwrap('(', "(foo") == null, "half a pair is not unwrapped");
     }
 
     private static void columns() {

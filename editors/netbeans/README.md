@@ -18,8 +18,10 @@ and `oskel-lsp` for the language features.
   (`oskel.tmLanguage.json`) is *the* grammar the VS Code extension ships, byte
   for byte, so both editors highlight the same words and the colours follow the
   active NetBeans theme.
-- **Editor behaviour**: auto-closing for `()`, `[]`, `{}` and `""`, and typing
-  over a closer that is already there. Enter keeps the current indentation,
+- **Editor behaviour**: auto-closing for `()`, `[]`, `{}` and `""`, typing
+  over a closer that is already there, and wrapping a selection when a pair is
+  typed over it (typing it again removes the pair). Enter keeps the current
+  indentation,
   indents one level after a line that ends with an unclosed `{`, `(` or `[`,
   splits an auto-closed pair onto three lines with the caret on the indented
   middle one, and continues a block comment with a ` * ` under the opener — the
