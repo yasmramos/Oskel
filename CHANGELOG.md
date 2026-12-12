@@ -10,6 +10,10 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- NetBeans: the installable `.nbm` is verified by the suite. The check builds
+  it, unpacks it and asserts that its `Info/info.xml` names the module and
+  declares the LSP client dependency, so a package that would not install fails
+  before release instead of in a user's IDE.
 - NetBeans: a directory with an `oskel.toml` is a project. The module declares
   the project type in its layer and registers a `ProjectFactory`, so *Open
   Project* gives a project node whose Build, Run, Clean and Test are `oskelp`'s
