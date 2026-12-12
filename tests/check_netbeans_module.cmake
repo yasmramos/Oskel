@@ -560,9 +560,11 @@ else()
   # `clean` first: ant packs every class under `build/classes`, so a source
   # deleted from the tree would still reach the jar and the layer would describe
   # an action whose class is gone.
+  # `nbm` as well as `netbeans`: the installable package is what a user
+  # downloads, and a module can build yet pack a package the IDE refuses.
   execute_process(
     COMMAND "${CMAKE_COMMAND}" -E env "JAVA_HOME=${java_home}" "NETBEANS_HOME=${netbeans_home}"
-            "${OSKEL_ANT}" -f "${module}/build.xml" clean netbeans
+            "${OSKEL_ANT}" -f "${module}/build.xml" clean netbeans nbm
     WORKING_DIRECTORY "${module}"
     RESULT_VARIABLE ant_exit
     OUTPUT_VARIABLE ant_out
@@ -648,6 +650,40 @@ else()
       endif()
     endif()
     file(REMOVE_RECURSE "${unpacked}")
+    # The package the release ships. Its `Info/info.xml` is what the installer
+    # reads, so a module whose dependencies changed but whose package was never
+    # repacked is caught here rather than by a user's failed install.
+    set(nbm "${module}/build/org-netbeans-modules-oskel.nbm")
+    if(NOT EXISTS "${nbm}")
+      list(APPEND problems
+        "  `ant nbm` produced no ${nbm}, so there is nothing to install")
+    else()
+      set(nbm_dir "${module}/build/nbm-check")
+      file(REMOVE_RECURSE "${nbm_dir}")
+      file(MAKE_DIRECTORY "${nbm_dir}")
+      execute_process(
+        COMMAND "${CMAKE_COMMAND}" -E tar xf "${nbm}"
+        WORKING_DIRECTORY "${nbm_dir}"
+        RESULT_VARIABLE nbm_untar
+        OUTPUT_QUIET ERROR_QUIET)
+      if(NOT EXISTS "${nbm_dir}/Info/info.xml"
+          OR NOT EXISTS "${nbm_dir}/netbeans/modules/org-netbeans-modules-oskel.jar")
+        list(APPEND problems
+          "  the package carries no Info/info.xml or no module jar")
+      else()
+        file(READ "${nbm_dir}/Info/info.xml" nbm_info)
+        if(NOT nbm_info MATCHES "codenamebase=\"org\\.netbeans\\.modules\\.oskel\"")
+          list(APPEND problems
+            "  the package's info.xml does not name org.netbeans.modules.oskel")
+        endif()
+        if(NOT nbm_info MATCHES "org\\.netbeans\\.modules\\.lsp\\.client")
+          list(APPEND problems
+            "  the package does not declare its dependency on the LSP client,"
+            "  so the IDE would load it without the API it compiles against")
+        endif()
+      endif()
+      file(REMOVE_RECURSE "${nbm_dir}")
+    endif()
   endif()
 endif()
 
