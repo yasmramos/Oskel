@@ -83,3 +83,14 @@ let shout = (s: string) => s + "!";
 assertEq(double(21), 42);
 assertEq(negate(7), -7);
 assertEq(shout("hi"), "hi!");
+
+// A parameter annotation is the full type grammar, not just a name: a union, a
+// callback signature and a qualified name all keep the arrow where it is, in
+// the parenthesized form and in the bare-parameter one.
+let either = (v: int | string) => v;
+let apply = (f: fn(int): int) => f(2);
+let bareUnion = v: int | string => v;
+assertEq(either(1), 1);
+assertEq(either("s"), "s");
+assertEq(apply((n) => n * 10), 20);
+assertEq(bareUnion(3), 3);

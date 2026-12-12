@@ -2035,6 +2035,27 @@ void testConstOverflowWarning() {
   assert(found);
 }
 
+void testLambdaHeadIsParsedWithTheTypeGrammar() {
+  // `atLambda` used to scan for `: Ident [?]`, so a lambda whose parameter
+  // carried a union, a callback signature or a qualified type was read as a
+  // parenthesized expression and failed to parse. The head is now parsed with
+  // the real annotation grammar and the stream restored.
+  auto lambdas = [](const std::string& source) { return compileSource(source).children.size(); };
+  assert(lambdas("let f = (x: int | string) => x;\n") == 1);
+  assert(lambdas("let f = (g: fn(int): int) => g(1);\n") == 1);
+  assert(lambdas("let f = (x: int?) => x;\n") == 1);
+  // The bare-parameter form takes the same annotation grammar.
+  assert(lambdas("let f = x: int | string => x;\n") == 1);
+  // A parenthesized expression is still an expression, not a lambda head.
+  assert(lambdas("let x = (1 + 2) * 3;\n") == 0);
+  assert(lambdas("let y = (1);\n") == 0);
+  assert(lambdas("let z = c ? a : b;\n") == 0);
+  // A head that does not parse keeps its own diagnostic instead of being read
+  // as an expression with a stray ':'.
+  expectCompileErrorContaining("let f = (x: Nope) => x;\n", "unknown type name", "lambda head");
+  expectCompileErrorContaining("let f = x: Nope => x;\n", "unknown type name", "lambda head");
+}
+
 void testLogicalAssignmentBytecode() {
   // `x ??= v` (PHASE 6.5 operators, compound form): read the target once,
   // compare against nil with NEQ, and short-circuit with JMP_IF_TRUE. No new
@@ -2699,6 +2720,7 @@ int main() {
   testFloatLiteralRange();
   testIntegerLiteralAtInt64Min();
   testConstOverflowWarning();
+  testLambdaHeadIsParsedWithTheTypeGrammar();
   testNullCoalesceBytecode();
   testLogicalAssignmentBytecode();
   testLogicalAssignmentErrors();

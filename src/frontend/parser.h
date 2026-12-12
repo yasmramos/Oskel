@@ -631,8 +631,15 @@ class Parser {
   ExprPtr parseStructLiteralBody(const std::string& typeName, std::vector<TypeRef> typeArgs,
                                  int line, int col);
   // True when the upcoming tokens start a lambda: `x =>` or `(a, b) =>`.
-  bool atLambda(std::size_t offset = 0) const;
-  bool skipLambdaAnnotation(std::size_t& index) const;
+  // The probe runs the real parameter grammar and restores the stream, so a
+  // parameter type the annotation accepts (a union, a callback signature, a
+  // generic) is recognised without a second copy of that grammar to drift.
+  bool atLambda(std::size_t offset = 0);
+  // True when a top-level `=>` follows the token at `index` before anything
+  // that would close the enclosing expression. Used only after a lambda head
+  // failed to parse, to report the head's own error instead of reading it as a
+  // parenthesized expression.
+  bool arrowAfterHead(std::size_t index) const;
   ExprPtr parseLambda(bool isAsync = false);
 
   ExprPtr buildString(const Token& token);
