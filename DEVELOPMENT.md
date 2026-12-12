@@ -2569,6 +2569,27 @@ the cache cap still evicts the oldest entry, cold or compiled. The first calls
 are ordinary interpreter executions, so tiering cannot change a result; it only
 avoids paying the compile cost for a function called once.
 
+Slice 7 (done) lets the body **read a module-level global**. A hot loop whose
+bound lives at module level (`const LIMIT = 20000000;` and `while (i < LIMIT)`
+inside a function) used to keep the whole function interpreted, which cost two
+orders of magnitude: the same loop with the bound declared inside the function
+ran in 10 ms against 2.4 s. `collectGlobalKinds` walks the chunk tree and records
+the kind of every global it writes with a scalar constant -- a `LOADK` of a
+scalar immediately before the `SETGLOBAL`, and not a jump target, since control
+could otherwise arrive with the register holding something else -- meeting two
+different kinds to `Top`. A proto whose `GETGLOBAL` names a `Top` global stays
+interpreted, so a global the program assigns a computed value (`counter =
+counter + 1`) or that holds a string is never read by a compiled body. The
+emitter stages each such global into a frame slot of its own on entry (the
+pointer arrives in `rcx`, which the allocator also uses, so it is saved to a
+slot before the argument lift), and `GETGLOBAL` becomes a slot copy. The VM looks
+each name up on every call and compares the live value's tag with the kind the
+body was compiled for; a mismatch (a later REPL chunk redefining the name) sends
+the call to the interpreter, which is what keeps the compiled body from reading a
+string's payload as an integer. The loop above now runs in 16 ms, and the
+fixtures are `tests/jit_test.cpp`'s module-global block and
+`vm_test.cpp::testJitGlobalKindChangeFallsBack`.
+
 Later slices widen the subset (strings, then the boxed value runtime, then calls
 and guards), following LuaJIT as the reference. Everything stays 1:1 with the
 bytecode in the sense above; the moment a design needs inline caching or
