@@ -13,6 +13,11 @@ package org.netbeans.modules.oskel;
  * <p>A double quote is not an indent trigger even though {@link OskelPairing}
  * pairs it: a string that continues onto the next line is a concatenation, not a
  * nested block.
+ *
+ * <p>A block comment continues the way the extension's {@code onEnterRules}
+ * say it does: Enter inside a block comment starts the next line with
+ * {@code *}, aligned under the opener, so a long comment does not need its
+ * stars typed by hand.
  */
 public final class OskelIndentation {
 
@@ -48,7 +53,23 @@ public final class OskelIndentation {
      * @param unit the indentation unit, as {@link #unitFor} answers it
      */
     public static Indent onEnter(String before, String after, String unit) {
+        return onEnter("", before, after, unit);
+    }
+
+    /**
+     * @param previousLine the whole line above the caret, which is where a block
+     *        comment the caret's line has not opened yet begins
+     * @param before the text from the start of the line to the caret
+     * @param after the text from the caret to the end of the line
+     * @param unit the indentation unit, as {@link #unitFor} answers it
+     */
+    public static Indent onEnter(String previousLine, String before, String after, String unit) {
         String base = leadingWhitespace(before);
+        if (opensBlockComment(before)
+                || (before.trim().isEmpty() && opensBlockComment(previousLine))) {
+            String text = "\n" + base + " * ";
+            return new Indent(text, text.length());
+        }
         char closer = closingFor(lastNonSpace(before));
         char next = firstNonSpace(after);
         if (closer != 0 && next == closer) {
@@ -70,6 +91,12 @@ public final class OskelIndentation {
     /** The unit the line before the caret is indented with. */
     public static String unitFor(String before) {
         return leadingWhitespace(before).indexOf('\t') >= 0 ? "\t" : DEFAULT_UNIT;
+    }
+
+    /** Whether {@code line} opens a block comment it does not close. */
+    static boolean opensBlockComment(String line) {
+        int open = line.lastIndexOf("/*");
+        return open >= 0 && line.indexOf("*/", open + 2) < 0;
     }
 
     private static char closingFor(char opener) {
