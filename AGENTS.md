@@ -390,6 +390,18 @@ what is not true rather than reporting it as a caveat:
   label". A new non-label field must trip the `static_assert`, not shift every
   handle by one. `RuntimeHandles` (`include/native/entry.h`, the prelude's
   handles) had the same hand-written list and now uses the same sweep.
+- **The runtime's text has one owner: `include/native/messages.h`.** A runtime
+  error is observable through `pcall`, so the three engines must word the same
+  failure identically -- and the AOT wording must start with the VM's. The
+  sentence used to be typed once per engine (`rt.fail("...")`,
+  `addText("...")`, `pool.addString("...")`), which is how a reworded message
+  landed on one engine while the others stayed right. The header owns 143
+  shared sentences and fragments (a name ending in `Fragment` is a piece an
+  engine concatenates: a prefix a type name follows, or the `, got '` tail);
+  the VM, the x86-64 runtime and the WebAssembly backend reference the
+  constants, and `tests/check_message_parity.cmake` (CTest `message_parity`)
+  fails when a quoted copy of one comes back into an engine. It skips comment
+  lines, so a comment may still describe a message.
 - **The bound method vocabulary has one owner: `include/native/methods.h`.**
   It lists every `(name, owner, selector)` the four receivers answer -- array
   24, map 10, string 24, range 2 -- and the *bodies* stay per engine, because a

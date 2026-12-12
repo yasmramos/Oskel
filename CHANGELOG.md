@@ -708,6 +708,13 @@ may change between minor versions.
 
 ### Changed
 
+- **One spelling for the runtime's messages.** `include/native/messages.h` owns
+  the 143 sentences and fragments the VM, the x86-64 backend and the WebAssembly
+  backend word for the same failure (`array index must be an integer`,
+  `() expects `, `cannot convert '`, ...). Each engine references the constant,
+  so a reworded message cannot land on one engine only, and the new
+  `message_parity` check fails when a quoted copy comes back. No
+  program-visible change: the text is byte for byte the same.
 - **One method vocabulary for every engine.** `include/native/methods.h` now
   lists the 60 `(name, owner, selector)` pairs an array, a map, a string and a
   range answer. The x86-64 backend generates its method gates and `repr` display

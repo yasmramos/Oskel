@@ -1601,6 +1601,16 @@ if(BUILD_TESTING)
       -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_method_parity.cmake")
 
+  # --- Every runtime message is spelled once ---
+  # A runtime error is observable through `pcall`, so the three engines must
+  # word it identically (AGENTS.md). The text lives in
+  # `include/native/messages.h`; a quoted copy in an engine is how the wording
+  # drifted before.
+  add_test(NAME message_parity
+    COMMAND ${CMAKE_COMMAND}
+      -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_message_parity.cmake")
+
   # --- `oskelc --dump-liveness` is a front-end-only query ---
   add_test(NAME dump_liveness
     COMMAND ${CMAKE_COMMAND}
