@@ -879,6 +879,7 @@ int buildBinary(const std::string& source, const std::string& name, const std::s
   compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
   compiler.setStrictTypes(strictForSource(source, typeRule));
   compiler.setEnumScanner(scanners.enums);
+  compiler.setStructScanner(scanners.structs);
   compiler.setInterfaceScanner(scanners.interfaces);
   compiler.setAnnotationScanner(scanners.annotations);
   try {
@@ -1031,6 +1032,7 @@ int emitBytecodeFile(const std::string& source, const std::string& name, const s
   compiler.setAbiCapabilities(ffi::kAotAbiCapabilities);
   compiler.setStrictTypes(strictForSource(source, typeRule));
   compiler.setEnumScanner(scanners.enums);
+  compiler.setStructScanner(scanners.structs);
   compiler.setInterfaceScanner(scanners.interfaces);
   compiler.setAnnotationScanner(scanners.annotations);
   try {

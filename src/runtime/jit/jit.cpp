@@ -214,6 +214,87 @@ Ty constTy(const Value& value) {
   }
 }
 
+// ------------------------------------------------------ module-level globals
+//
+// A proto that reads a module-level global used to be outside the subset, which
+// left the whole function interpreted: `const LIMIT = 20000000;` plus
+// `while (i < LIMIT)` inside a function is the shape of a hot loop whose bound
+// lives at module level, and losing the JIT there costs two orders of
+// magnitude. The chunk's own writes say what kind a global holds, so a global
+// that is only ever written with scalar constants of one kind may be read by a
+// compiled body, which stages the value into its frame on entry. The VM checks
+// the value's tag on every call -- a later REPL chunk can redefine the name --
+// so a compiled body only runs while the assumption still holds.
+using GlobalKinds = std::unordered_map<std::string, Ty>;
+
+// `b` of a `GETGLOBAL`/`SETGLOBAL` indexes the proto's own constant pool (the
+// VM resolves it with `nameAt`), so the name is recovered here the same way.
+std::string globalNameOf(const Bytecode& proto, int index) {
+  if (index < 0 || static_cast<std::size_t>(index) >= proto.constants.size()) return {};
+  const Value& value = proto.constants[static_cast<std::size_t>(index)];
+  return value.isStr() ? value.asStr() : std::string();
+}
+
+void mergeGlobalKind(GlobalKinds& kinds, const std::string& name, Ty kind) {
+  if (name.empty()) return;
+  const auto it = kinds.find(name);
+  if (it == kinds.end()) {
+    kinds.emplace(name, kind);
+  } else if (it->second != kind) {
+    it->second = Ty::Top;
+  }
+}
+
+// Records the kind of every global the chunk writes with a scalar constant. A
+// write of any other shape marks the name `Top`, so no compiled body reads it.
+// The write must be a `LOADK` of a scalar constant immediately before the
+// `SETGLOBAL` and must not be a jump target (which would let control arrive
+// with the register holding something else).
+void collectGlobalKinds(const Bytecode& proto, GlobalKinds& kinds) {
+  std::vector<bool> jumpTarget(proto.code.size(), false);
+  for (const Instruction& in : proto.code) {
+    if ((in.op == OpCode::JMP || in.op == OpCode::JMP_IF_FALSE || in.op == OpCode::JMP_IF_TRUE) &&
+        in.jump >= 0 && static_cast<std::size_t>(in.jump) < jumpTarget.size()) {
+      jumpTarget[static_cast<std::size_t>(in.jump)] = true;
+    }
+  }
+  for (std::size_t i = 0; i < proto.code.size(); ++i) {
+    const Instruction& in = proto.code[i];
+    if (in.op != OpCode::SETGLOBAL) continue;
+    const std::string name = globalNameOf(proto, in.b);
+    if (name.empty()) continue;
+    Ty kind = Ty::Top;
+    if (i > 0 && !jumpTarget[i]) {
+      const Instruction& prev = proto.code[i - 1];
+      if (prev.op == OpCode::LOADK && prev.a == in.a && prev.b >= 0 &&
+          static_cast<std::size_t>(prev.b) < proto.constants.size()) {
+        kind = constTy(proto.constants[static_cast<std::size_t>(prev.b)]);
+      }
+    }
+    mergeGlobalKind(kinds, name, kind);
+  }
+  for (const auto& child : proto.children) {
+    if (child) collectGlobalKinds(*child, kinds);
+  }
+}
+
+// The `VType` a scalar slot holds, for the tag contract a staged global is
+// checked against.
+VType vtypeOf(Ty t) {
+  switch (t) {
+    case Ty::Nil:
+      return VType::Nil;
+    case Ty::Bool:
+      return VType::Bool;
+    case Ty::Float:
+      return VType::Float;
+    case Ty::Double:
+      return VType::Double;
+    default:
+      return VType::Int;
+  }
+}
+
 std::uint8_t tagOf(Ty t) {
   switch (t) {
     case Ty::Nil:
@@ -506,6 +587,14 @@ struct Analysis {
   // folded expression leaves behind, e.g. a `LOADK` whose constant the emitter
   // already used as an immediate.
   std::vector<bool> deadDef;
+
+  // Module-level globals the body reads, one entry per distinct constant index
+  // (`b` of a `GETGLOBAL`), sorted by that index. The value of entry `i` is
+  // staged into frame slot `numRegs + numLocals + i` on entry, so a `GETGLOBAL`
+  // is a slot copy. `globalKinds` holds the scalar kind the chunk's writes
+  // prove; the VM re-checks the tag of the live value on every call.
+  std::vector<int> globalIndices;
+  std::vector<Ty> globalKinds;
 };
 
 // The slots an instruction reads. Shared by the liveness pass, the fusion pass
@@ -583,6 +672,7 @@ void instrWrites(const Instruction& in, int numRegs, int total, std::vector<int>
     case OpCode::GT:
     case OpCode::GTE:
     case OpCode::GETLOCAL:
+    case OpCode::GETGLOBAL:
     case OpCode::ARENA_MARK:
       if (ok(in.a)) out.push_back(in.a);
       break;
@@ -1173,7 +1263,7 @@ void allocateRegisters(const Bytecode& proto, Analysis& result) {
 // sound over-approximation: a register the fixpoint cannot pin down to a
 // concrete scalar fails the verification pass, so an unsupported proto is
 // rejected rather than miscompiled.
-Analysis analyze(const Bytecode& proto) {
+Analysis analyze(const Bytecode& proto, const GlobalKinds* globals) {
   Analysis result;
   // Both windows come from the proto's single derivation: `frameRegisters`
   // keeps every parameter in a slot even when a hand-built proto
@@ -1293,6 +1383,20 @@ Analysis analyze(const Bytecode& proto) {
       case OpCode::GETLOCAL:
         if (indexOk(in.a)) st[in.a] = local(in.b);
         break;
+      case OpCode::GETGLOBAL: {
+        // A global carries the kind the chunk's writes prove; a name the scan
+        // did not pin down stays `Top` and the verifier rejects the proto.
+        Ty kind = Ty::Top;
+        if (globals != nullptr) {
+          const std::string name = globalNameOf(proto, in.b);
+          if (!name.empty()) {
+            const auto it = globals->find(name);
+            if (it != globals->end()) kind = it->second;
+          }
+        }
+        if (indexOk(in.a)) st[in.a] = kind;
+        break;
+      }
       case OpCode::JMP:
       case OpCode::JMP_IF_FALSE:
       case OpCode::JMP_IF_TRUE:
@@ -1520,6 +1624,10 @@ Analysis analyze(const Bytecode& proto) {
             break;
           case OpCode::ARENA_RELEASE:
             break;
+          case OpCode::GETGLOBAL:
+            // The staged value is not known until the call runs.
+            writeConst(in.a, false, 0, Ty::Undef);
+            break;
           case OpCode::GETLOCAL: {
             const int slot = result.numRegs + in.b;
             if (indexOk(slot) && outState[slot] == 1) {
@@ -1744,6 +1852,24 @@ Analysis analyze(const Bytecode& proto) {
         if (!indexOk(in.a) || !indexOk(result.numRegs + in.b) || !isScalar(local(in.b)))
           return result;
         break;
+      case OpCode::GETGLOBAL: {
+        if (!indexOk(in.a)) return result;
+        Ty kind = Ty::Top;
+        if (globals != nullptr) {
+          const std::string name = globalNameOf(proto, in.b);
+          if (!name.empty()) {
+            const auto it = globals->find(name);
+            if (it != globals->end()) kind = it->second;
+          }
+        }
+        if (!isScalar(kind)) return result;
+        if (std::find(result.globalIndices.begin(), result.globalIndices.end(), in.b) ==
+            result.globalIndices.end()) {
+          result.globalIndices.push_back(in.b);
+          result.globalKinds.push_back(kind);
+        }
+        break;
+      }
       case OpCode::RETURN:
         if (!indexOk(in.a) || !scalarReg(in.a)) return result;
         break;
@@ -1847,6 +1973,18 @@ Analysis analyze(const Bytecode& proto) {
           noteRead(result.numRegs + in.b);
           noteWrite(in.a, lty(in.b));
           break;
+        case OpCode::GETGLOBAL: {
+          Ty kind = Ty::Top;
+          if (globals != nullptr) {
+            const std::string name = globalNameOf(proto, in.b);
+            if (!name.empty()) {
+              const auto it = globals->find(name);
+              if (it != globals->end()) kind = it->second;
+            }
+          }
+          noteWrite(in.a, kind);
+          break;
+        }
         case OpCode::RETURN:
           noteRead(in.a);
           break;
@@ -1978,12 +2116,21 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
   const int numLocals = analysis.numLocals;
   const int n = static_cast<int>(proto.code.size());
   const int total = numRegs + numLocals;
-  const std::int64_t frameSize = kSlotBytes * (static_cast<std::int64_t>(total) + 1);
+  // Frame slots: registers, then locals, then one per staged global, then the
+  // out pointer.
+  const int numGlobals = static_cast<int>(analysis.globalIndices.size());
+  // The globals pointer gets a frame slot of its own: `rcx` carries it on
+  // entry and is also one of the allocator's registers, so it cannot survive
+  // in the register file.
+  const int globalsSlot = numGlobals > 0 ? total + numGlobals + 1 : -1;
+  const std::int64_t frameSize =
+      kSlotBytes * (static_cast<std::int64_t>(total) + numGlobals + 1 + (numGlobals > 0 ? 1 : 0));
 
-  // A slot is numbered 0..numRegs-1 for registers and numRegs..total-1 for
-  // locals, so one formula places every slot in the frame.
+  // A slot is numbered 0..numRegs-1 for registers, numRegs..total-1 for locals
+  // and total..total+numGlobals-1 for the staged globals, so one formula places
+  // every slot in the frame.
   auto slotDisp = [](int s) { return -kSlotBytes * (static_cast<std::int64_t>(s) + 1); };
-  auto outDisp = [&]() { return slotDisp(total); };
+  auto outDisp = [&]() { return slotDisp(total + numGlobals); };
 
   // Register allocation lookup. `curI` is the instruction being emitted, set at
   // the top of the loop below; these helpers resolve a slot's register through
@@ -2110,6 +2257,7 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
   cg.movReg(X64Reg::Rbp, X64Reg::Rsp);
   cg.subRegImm32(X64Reg::Rsp, static_cast<std::int32_t>(frameSize));
   cg.movToMem(X64Reg::Rbp, outDisp(), X64Reg::Rdx);
+  if (numGlobals > 0) cg.movToMem(X64Reg::Rbp, slotDisp(globalsSlot), X64Reg::Rcx);
   for (int i = 0; i < proto.numParams && i < numRegs; ++i) {
     cg.movFromMem(X64Reg::R10, X64Reg::Rdi, kSlotBytes * i + kSlotPayload);
     cg.movToMem(X64Reg::Rbp, slotDisp(i) + kSlotPayload, X64Reg::R10);
@@ -2119,6 +2267,21 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
   for (int i = 0; i < proto.numParams && i < numRegs; ++i) {
     if (entryRegOf(i) >= 0)
       cg.movFromMem(poolReg(entryRegOf(i)), X64Reg::Rbp, slotDisp(i) + kSlotPayload);
+  }
+  // Stage the module-level globals the body reads (see `JitFunction::Entry`).
+  // The pointer comes from the frame slot the prologue saved it in: `rcx` is
+  // an allocator register, so the lift loop above may already have overwritten
+  // it. The VM has checked each value's tag against the kind the body was
+  // compiled for.
+  if (numGlobals > 0) {
+    cg.movFromMem(X64Reg::R11, X64Reg::Rbp, slotDisp(globalsSlot));
+    for (int g = 0; g < numGlobals; ++g) {
+      const int slot = total + g;
+      cg.movFromMem(X64Reg::R10, X64Reg::R11, kSlotBytes * g + kSlotPayload);
+      cg.movToMem(X64Reg::Rbp, slotDisp(slot) + kSlotPayload, X64Reg::R10);
+      cg.movzxFromMem(X64Reg::R10, X64Reg::R11, kSlotBytes * g);
+      cg.movByteToMem(X64Reg::Rbp, slotDisp(slot), X64Reg::R10);
+    }
   }
 
   // The compile-time constant of `slot` on entry to instruction `i`, if the
@@ -2665,6 +2828,14 @@ std::vector<std::uint8_t> emitProto(const Bytecode& proto, const Analysis& analy
         else copySlotValueAt(i, in.a, ltyOf(in.b), numRegs + in.b);
         break;
       }
+      case OpCode::GETGLOBAL: {
+        const auto it =
+            std::find(analysis.globalIndices.begin(), analysis.globalIndices.end(), in.b);
+        assert(it != analysis.globalIndices.end() && "the verifier recorded every GETGLOBAL");
+        const std::size_t g = static_cast<std::size_t>(it - analysis.globalIndices.begin());
+        copySlotValueAt(i, in.a, analysis.globalKinds[g], total + static_cast<int>(g));
+        break;
+      }
       case OpCode::ARENA_MARK:
         // The interpreter's arena cursor is 0 by definition, so the mark is a
         // constant and the release is a no-op: a loop keeps compiling.
@@ -2771,11 +2942,11 @@ bool JitCode::assign(const std::vector<std::uint8_t>& bytes) {
 
 // --------------------------------------------------------------- public API
 
-Value JitFunction::call(const std::vector<Value>& args) const {
-  return call(args.data(), args.size());
+Value JitFunction::call(const std::vector<Value>& args, const Value* globals) const {
+  return call(args.data(), args.size(), globals);
 }
 
-Value JitFunction::call(const Value* args, std::size_t argc) const {
+Value JitFunction::call(const Value* args, std::size_t argc, const Value* globals) const {
   // The native body reads `args[0 .. numParams_ - 1]` with no bounds check, so
   // a shorter vector would be an out-of-bounds read. A value of the wrong tag
   // would be read as another type. `VM::jitFor` already guarantees both; this
@@ -2790,9 +2961,19 @@ Value JitFunction::call(const Value* args, std::size_t argc) const {
                              vtypeName(paramTags_[i]) + "', got '" + args[i].typeName() + "'");
     }
   }
+  if (!globalNames_.empty() && globals == nullptr) {
+    throw std::logic_error("jit: this body reads " + std::to_string(globalNames_.size()) +
+                           " global(s) and needs their values");
+  }
+  for (std::size_t i = 0; i < globalNames_.size(); ++i) {
+    if (globals[i].type() != globalTags_[i]) {
+      throw std::logic_error("jit: global '" + globalNames_[i] + "' must be '" +
+                             vtypeName(globalTags_[i]) + "', got '" + globals[i].typeName() + "'");
+    }
+  }
   Value out;
   auto entry = reinterpret_cast<Entry>(code_.entry());
-  entry(args, static_cast<std::int64_t>(argc), &out);
+  entry(args, static_cast<std::int64_t>(argc), &out, globals);
   return out;
 }
 
@@ -2810,9 +2991,11 @@ bool jitAcceptsArguments(const Bytecode& proto, const Value* args, std::size_t a
   return true;
 }
 
-std::unique_ptr<JitFunction> jitCompile(const Bytecode& proto) {
+std::unique_ptr<JitFunction> jitCompile(const Bytecode& proto, const Bytecode* chunk) {
   if (!jitHostSupported()) return nullptr;
-  const Analysis analysis = analyze(proto);
+  GlobalKinds kinds;
+  if (chunk != nullptr) collectGlobalKinds(*chunk, kinds);
+  const Analysis analysis = analyze(proto, chunk != nullptr ? &kinds : nullptr);
   if (!analysis.supported) return nullptr;
   std::vector<std::uint8_t> bytes = emitProto(proto, analysis);
   if (bytes.empty()) return nullptr;
@@ -2825,11 +3008,20 @@ std::unique_ptr<JitFunction> jitCompile(const Bytecode& proto) {
     if (declared == Ty::Top) return nullptr;
     paramTags.push_back(paramVType(declared));
   }
-  return std::unique_ptr<JitFunction>(
-      new JitFunction(std::move(code), proto.numParams, std::move(paramTags)));
+  std::vector<std::string> globalNames;
+  std::vector<VType> globalTags;
+  globalNames.reserve(analysis.globalIndices.size());
+  globalTags.reserve(analysis.globalIndices.size());
+  for (std::size_t i = 0; i < analysis.globalIndices.size(); ++i) {
+    globalNames.push_back(globalNameOf(proto, analysis.globalIndices[i]));
+    globalTags.push_back(vtypeOf(analysis.globalKinds[i]));
+  }
+  return std::unique_ptr<JitFunction>(new JitFunction(
+      std::move(code), proto.numParams, std::move(paramTags), std::move(globalNames),
+      std::move(globalTags)));
 }
 
-JitFunction* Jit::get(const std::shared_ptr<const Bytecode>& proto) {
+JitFunction* Jit::get(const std::shared_ptr<const Bytecode>& proto, const Bytecode* chunk) {
   if (!proto) return nullptr;
   const Bytecode* key = proto.get();
   auto it = functions_.find(key);
@@ -2839,12 +3031,12 @@ JitFunction* Jit::get(const std::shared_ptr<const Bytecode>& proto) {
       // The caller edited the proto after this entry was compiled. Replace the
       // body in place: the key keeps its single place in `order_`, so a stale
       // duplicate cannot evict the fresh entry later.
-      entry.function = jitCompile(*proto);
+      entry.function = jitCompile(*proto, chunk);
       entry.revision = proto->revision;
       entry.attempted = true;
     }
     if (!entry.attempted) {
-      entry.function = jitCompile(*proto);
+      entry.function = jitCompile(*proto, chunk);
       entry.attempted = true;
     }
     return entry.function.get();
@@ -2853,7 +3045,7 @@ JitFunction* Jit::get(const std::shared_ptr<const Bytecode>& proto) {
   Entry entry;
   entry.proto = proto;
   entry.revision = proto->revision;
-  entry.function = jitCompile(*proto);
+  entry.function = jitCompile(*proto, chunk);
   entry.attempted = true;
   JitFunction* result = entry.function.get();
   // Cache even a failed compilation (nullptr function) so a proto outside the
@@ -2874,7 +3066,7 @@ JitFunction* Jit::get(const std::shared_ptr<const Bytecode>& proto) {
   return result;
 }
 
-JitFunction* Jit::getHot(const std::shared_ptr<const Bytecode>& proto) {
+JitFunction* Jit::getHot(const std::shared_ptr<const Bytecode>& proto, const Bytecode* chunk) {
   if (!proto) return nullptr;
   const Bytecode* key = proto.get();
   auto it = functions_.find(key);
@@ -2888,14 +3080,14 @@ JitFunction* Jit::getHot(const std::shared_ptr<const Bytecode>& proto) {
       entry.revision = proto->revision;
       entry.calls = 1;
       if (protoHasLoop(*proto)) {
-        entry.function = jitCompile(*proto);
+        entry.function = jitCompile(*proto, chunk);
         entry.attempted = true;
       }
       return entry.function.get();
     }
     if (entry.attempted) return entry.function.get();
     if (++entry.calls < kHotThreshold) return nullptr;
-    entry.function = jitCompile(*proto);
+    entry.function = jitCompile(*proto, chunk);
     entry.attempted = true;
     return entry.function.get();
   }
@@ -2908,7 +3100,7 @@ JitFunction* Jit::getHot(const std::shared_ptr<const Bytecode>& proto) {
   entry.revision = proto->revision;
   entry.calls = 1;
   if (protoHasLoop(*proto)) {
-    entry.function = jitCompile(*proto);
+    entry.function = jitCompile(*proto, chunk);
     entry.attempted = true;
   }
   JitFunction* result = entry.function.get();
