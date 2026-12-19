@@ -50,6 +50,9 @@ constexpr std::uint32_t kStubSizeArm64 = 12;
 constexpr std::uint32_t kArm64BrX16 = 0xD61F0200;
 constexpr std::uint32_t kPlatformMacOs = 1;
 constexpr std::uint32_t kMacOs10_15 = (10u << 16) | (15u << 8);
+// 11 is the first macOS release that runs arm64, so an arm64 image tagged below
+// it is refused by the loader; x86-64 keeps 10.15.
+constexpr std::uint32_t kMacOs11_0 = (11u << 16);
 constexpr std::uint32_t kMhFlags = 0x4 | 0x80;  // MH_DYLDLINK | MH_TWOLEVEL
 constexpr std::uint8_t kNExt = 0x01;
 constexpr std::uint8_t kNUndef = 0x00;
@@ -391,6 +394,7 @@ std::vector<std::uint8_t> linkMachOExecutable(
     throw LinkError("the Mach-O linker takes one object for now");
   }
   const bool arm64 = options.target.arch == Arch::Aarch64;
+  const std::uint32_t minOs = arm64 ? kMacOs11_0 : kMacOs10_15;
   if ((options.target.arch != Arch::X86_64 && !arm64) ||
       options.target.os != Os::MacOs) {
     throw LinkError(
@@ -813,8 +817,8 @@ std::vector<std::uint8_t> linkMachOExecutable(
   put32(out, cmd, kBuildVersion);
   put32(out, cmd + 4, 24);
   put32(out, cmd + 8, kPlatformMacOs);
-  put32(out, cmd + 12, kMacOs10_15);
-  put32(out, cmd + 16, kMacOs10_15);
+  put32(out, cmd + 12, minOs);
+  put32(out, cmd + 16, minOs);
   put32(out, cmd + 20, 0);
   cmd += 24;
   put32(out, cmd, kSymtab);
@@ -915,6 +919,7 @@ std::vector<std::uint8_t> linkRelocatableMachO(
   // `PAGE21`/`PAGEOFF12` pair or `UNSIGNED` word survives unchanged. Only the
   // header's CPU fields name the arch.
   const bool arm64 = options.target.arch == Arch::Aarch64;
+  const std::uint32_t minOs = arm64 ? kMacOs11_0 : kMacOs10_15;
   std::vector<MachObject> objects;
   objects.reserve(inputs.size());
   for (const LinkInput& input : inputs) {
@@ -1110,8 +1115,8 @@ std::vector<std::uint8_t> linkRelocatableMachO(
   push32(out, kBuildVersion);
   push32(out, 24);
   push32(out, kPlatformMacOs);
-  push32(out, kMacOs10_15);
-  push32(out, kMacOs10_15);
+  push32(out, minOs);
+  push32(out, minOs);
   push32(out, 0);
 
   push32(out, kSymtab);

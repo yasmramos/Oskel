@@ -331,6 +331,28 @@ static void testObjectAndImage() {
 }
 
 #if defined(__APPLE__) && defined(__aarch64__)
+// A run that fails at exec time is a code-signature or platform-command
+// problem, and the reason is in `codesign`'s verdict rather than in the exit
+// status: print it, so a runner's log names the cause instead of a bare signal.
+static void diagnose(const char* path) {
+  // `--verify` answers "valid on disk"; `-d` is what names the CodeDirectory's
+  // flags, which is the datum that separates an image the kernel accepts from
+  // one it kills at exec while `codesign` still calls it valid.
+  const std::string command = std::string("codesign --verify --strict --verbose=4 '") + path +
+                              "' 2>&1; codesign -d --verbose=4 '" + path + "' 2>&1; file '" + path +
+                              "'; otool -l '" + path + "' | grep -A4 LC_BUILD_VERSION";
+  FILE* pipe = popen(command.c_str(), "r");
+  if (pipe == nullptr) return;
+  char buffer[256];
+  std::size_t n = 0;
+  while ((n = fread(buffer, 1, sizeof(buffer), pipe)) > 0) {
+    std::printf("  ");
+    std::fwrite(buffer, 1, n, stdout);
+  }
+  std::printf("\n");
+  pclose(pipe);
+}
+
 static void runImage(const std::vector<std::uint8_t>& image, const std::string& expected,
                      const char* what) {
   char path[] = "/tmp/oskel-arm64-runtime-XXXXXX";
@@ -361,6 +383,10 @@ static void runImage(const std::vector<std::uint8_t>& image, const std::string& 
     while ((n = fread(buffer, 1, sizeof(buffer), pipe)) > 0) output.append(buffer, n);
     const int status = pclose(pipe);
     ok = WIFEXITED(status) && WEXITSTATUS(status) == 0 && output == expected;
+    if (!ok && WIFSIGNALED(status)) {
+      std::printf("  the image died with signal %d\n", WTERMSIG(status));
+      diagnose(path);
+    }
   }
   unlink(path);
   if (!ok) std::printf("  expected %s, got %s\n", expected.c_str(), output.c_str());
@@ -401,12 +427,39 @@ static void runImageFailure(const std::vector<std::uint8_t>& image, int expected
     const bool matched =
         prefixOnly ? output.rfind(expected, 0) == 0 : output.find(expected) != std::string::npos;
     ok = WIFEXITED(status) && WEXITSTATUS(status) == expectedCode && matched;
+    if (!ok && WIFSIGNALED(status)) {
+      std::printf("  the image died with signal %d\n", WTERMSIG(status));
+      diagnose(path);
+    }
   }
   unlink(path);
   if (!ok)
     std::printf("  expected exit %d with %s, got %s\n", expectedCode, expected.c_str(),
                 output.c_str());
   check(ok, what);
+}
+
+#else
+
+// Every fixture still compiles and links on any host; only the run needs an
+// arm64 macOS kernel. Keeping the helpers defined means `testExecution` is
+// compiled everywhere, so a fixture that stops compiling fails on Linux
+// instead of aborting the binary on the one runner that executes it.
+static void runImage(const std::vector<std::uint8_t>& image, const std::string& expected,
+                     const char* what) {
+  (void)image;
+  (void)expected;
+  (void)what;
+}
+
+static void runImageFailure(const std::vector<std::uint8_t>& image, int expectedCode,
+                            const std::string& expected, const char* what,
+                            bool prefixOnly = false) {
+  (void)image;
+  (void)expectedCode;
+  (void)expected;
+  (void)what;
+  (void)prefixOnly;
 }
 
 #endif
@@ -543,7 +596,6 @@ static const char* const kExternSource =
 [[maybe_unused]] static const char* const kArenaMarkAritySource = "print(arenaMark(1));\n";
 [[maybe_unused]] static const char* const kArenaReleaseTypeSource = "print(arenaRelease(\"x\"));\n";
 
-#if defined(__APPLE__) && defined(__aarch64__)
 static void testExecution() {
   const arm64::RuntimePrelude prelude = arm64::emitRuntimePrelude("hello\n");
   const std::vector<std::uint8_t> object = buildRelocatableObject(
@@ -706,7 +758,6 @@ static void testExecution() {
       linkProgram(arm64::lowerArm64Program(arityProto, DebugSource{"probe.oskl", {}, false})), 70,
       arityPrefix, "an arity error starts with its source position", true);
 }
-#endif
 
 static std::string cStringAt(const std::vector<std::uint8_t>& b, std::size_t off) {
   std::string s;
@@ -1453,7 +1504,6 @@ static void testProgram() {
   const std::vector<std::uint8_t> mathPanicArity = failureImage("panic(1, 2);\n");
   check(read32(mathPanicArity, 12) == 2u, "the panic arity image is MH_EXECUTE");
 
-#if defined(__APPLE__) && defined(__aarch64__)
   runImage(helloExecutable, "hello from arm64\n", "the hello program prints its string");
   runImage(arithmeticExecutable, "7\n", "the arithmetic program prints 7");
   runImage(loopExecutable, "0\n1\n2\n", "the loop program prints 0, 1, 2");
@@ -1674,7 +1724,7 @@ static void testProgram() {
   // and `chr` back to the same text.
   const Bytecode core = compileSource(
       "class P {\n"
-      "  var x = 1;\n"
+      "  x: int = 1;\n"
       "}\n"
       "print(type(1));\n"
       "print(type(1.5));\n"
@@ -1687,7 +1737,7 @@ static void testProgram() {
       "print(type(1..3));\n"
       "print(type(range(3)));\n"
       "print(type(range(1, 4)));\n"
-      "print(type(fn () => 1));\n"
+      "print(type(() => 1));\n"
       "print(type(P()));\n"
       "print(len(\"h\xC3\xA9llo\"));\n"
       "print(len([1, 2, 3]));\n"
@@ -1708,6 +1758,54 @@ static void testProgram() {
            "5\n3\n2\n65\n233\n8364\n128512\nA\n\xC3\xA9\n\xE2\x82\xAC\n"
            "\xF0\x9F\x98\x80\n",
            "type/len/ord/chr match the VM");
+  // Classes: the builder's `$setClass` writes the class name and the method
+  // table into the instance header, a member call binds the receiver into the
+  // body's `self` cell, a method read as a value answers a bound closure, a
+  // child clones its parent's table and reaches it through `super`, and
+  // `clone` of an instance is a plain map (entries only).
+  const Bytecode classes = compileSource(
+      "class Point {\n"
+      "  x: int = 0;\n"
+      "  y: int = 0;\n"
+      "  fn init(x: int, y: int) {\n"
+      "    self.x = x;\n"
+      "    self.y = y;\n"
+      "  }\n"
+      "  fn sum(): int { return self.x + self.y; }\n"
+      "  fn scale(k: int): int { return self.sum() * k; }\n"
+      "}\n"
+      "class Tagged extends Point {\n"
+      "  tag: string = \"\";\n"
+      "  fn init(x: int, y: int, tag: string) {\n"
+      "    super(x, y);\n"
+      "    self.tag = tag;\n"
+      "  }\n"
+      "  fn sum(): int { return super.sum() + 1; }\n"
+      "}\n"
+      "let p = Point(1, 2);\n"
+      "print(p.sum(), p.scale(3), type(p));\n"
+      "let t = Tagged(1, 2, \"t\");\n"
+      "print(t.sum(), t.scale(2), t.tag, type(t));\n"
+      "let f = p.sum;\n"
+      "print(f(), type(f));\n"
+      "let c = p.clone();\n"
+      "print(type(c), c.x, len(c));\n"
+      "p.y = 9;\n"
+      "print(p.sum(), t.sum());\n");
+  const std::vector<std::uint8_t> classesExecutable =
+      linkProgram(arm64::lowerArm64Program(classes));
+  check(read32(classesExecutable, 12) == 2u, "the class image is MH_EXECUTE");
+  runImage(classesExecutable, "3 9 Point\n4 8 t Tagged\n3 function\nmap 1 2\n10 4\n",
+           "the class surface matches the VM");
+  const Bytecode noField =
+      compileSource("class P {\n  x: int = 1;\n}\nlet p = P();\np.nope = 2;\n");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(noField)), 70,
+                  "class 'P' has no field 'nope'",
+                  "an unknown class field quotes the class and the field");
+  const Bytecode notCallable = compileSource("let x = 1;\nx();\n");
+  runImageFailure(linkProgram(arm64::lowerArm64Program(notCallable)), 70,
+                  "cannot call a value of type 'int'",
+                  "a callee that is not a function quotes its type");
   const Bytecode lenBadType = compileSource("print(len(1));\n");
   const arm64::Arm64Image lenBadTypeImage = arm64::lowerArm64Program(lenBadType);
   runImageFailure(linkProgram(lenBadTypeImage), 70, "len() is not defined for values of type 'int'",
@@ -1820,19 +1918,24 @@ static void testProgram() {
   runImageFailure(linkProgram(keyValueRangeImage), 70,
                   "key/value iteration ('for k, v in ...') requires a map, got 'range'",
                   "a key/value loop over a range names the type");
-#endif
 }
 
 int main() {
-  testPreludeWords();
-  testObjectAndImage();
-  testExternThunks();
-  testProgram();
-  testSourcePositions();
-  testRangeWindow();
-#if defined(__APPLE__) && defined(__aarch64__)
-  testExecution();
-#else
+  // A fixture that stops compiling or lowering names itself instead of
+  // aborting the binary, so one broken source cannot hide its siblings.
+  try {
+    testPreludeWords();
+    testObjectAndImage();
+    testExternThunks();
+    testProgram();
+    testSourcePositions();
+    testRangeWindow();
+    testExecution();
+  } catch (const std::exception& error) {
+    std::printf("  a fixture threw: %s\n", error.what());
+    check(false, "every fixture compiles and lowers");
+  }
+#if !defined(__APPLE__) || !defined(__aarch64__)
   std::printf("note: execution skipped (the host cannot run an arm64 image)\n");
 #endif
   if (g_failures != 0) {

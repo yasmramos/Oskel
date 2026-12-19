@@ -198,6 +198,14 @@ void testHello() {
   const std::size_t dysymtab = findCommand(pe, 0xB);
   check(dysymtab != 0 && read32(pe, dysymtab + 60) == 2, "two indirect symbols");
   check(findCommand(pe, 0x1D) != 0, "the image carries an LC_CODE_SIGNATURE");
+  // An x86-64 image keeps macOS 10.15: the 11.0 floor belongs to arm64, and a
+  // target nobody needs would drop the Intel releases the backend supports.
+  const std::size_t build = findCommand(pe, 0x32);
+  check(build != 0, "the image carries an LC_BUILD_VERSION");
+  if (build != 0) {
+    check(read32(pe, build + 12) == ((10u << 16) | (15u << 8)),
+          "an x86-64 image names macOS 10.15 as its deployment target");
+  }
 }
 
 // A data import: a pcrel `X86_64_RELOC_SIGNED` reference (`call = false`) must
@@ -605,7 +613,9 @@ void testCodeSignature() {
   const std::size_t directory = dataoff + directoryOffset;
   check(readBig32(image, directory) == 0xFADE0C02, "CS_CodeDirectory magic");
   check(readBig32(image, directory + 8) == 0x20400, "CodeDirectory version 0x20400");
-  check(readBig32(image, directory + 12) == 2, "CS_ADHOC is the only signature flag");
+  // CS_ADHOC | CS_LINKER_SIGNED: the flag set `ld` writes, and the one an arm64
+  // macOS kernel demands before it will run an ad-hoc image at all.
+  check(readBig32(image, directory + 12) == 0x20002, "the signature is ad-hoc and linker-signed");
   check(image[directory + 37] == 2, "hashes are SHA-256");
   check(image[directory + 39] == 12, "pages are 4 KiB");
   const std::uint32_t slots = readBig32(image, directory + 28);

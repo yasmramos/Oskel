@@ -137,9 +137,20 @@ else()
   )
 endif()
 if(NOT run_exit EQUAL 0)
+  # A macOS image that the loader refuses looks like any other non-zero exit.
+  # The verdict is in `codesign` and in the CodeDirectory's flags, so print
+  # them here rather than in a debugger session on the runner.
+  set(signature_verdict "")
+  if(CMAKE_HOST_APPLE)
+    execute_process(
+      COMMAND sh -c "codesign --verify --strict --verbose=4 '\$0' 2>&1; codesign -d --verbose=4 '\$0' 2>&1; file '\$0'"
+        "${out}"
+      OUTPUT_VARIABLE signature_verdict
+      ERROR_VARIABLE signature_verdict)
+  endif()
   message(FATAL_ERROR
     "the generated binary exited ${run_exit}\n--- stdout ---\n${run_stdout}\n"
-    "--- stderr ---\n${run_stderr}")
+    "--- stderr ---\n${run_stderr}\n--- signature ---\n${signature_verdict}")
 endif()
 if(NOT run_stdout STREQUAL vm_stdout)
   message(FATAL_ERROR

@@ -375,8 +375,11 @@ constexpr std::uint32_t kLcSymtab = 0x2;
 constexpr std::uint32_t kLcBuildVersion = 0x32;
 constexpr std::uint32_t kMachPlatformMacos = 1;
 // (major << 16) | (minor << 8) | patch: macOS 10.15, the first release whose
-// SDK ships the libSystem symbols the hosted prelude names.
+// SDK ships the libSystem symbols the hosted prelude names. An arm64 binary
+// must name 11.0 instead: 11 is the first release that runs arm64, so the
+// loader refuses (EBADEXEC) an arm64 image tagged below it.
 constexpr std::uint32_t kMacOsVersion10_15 = (10u << 16) | (15u << 8);
+constexpr std::uint32_t kMacOsVersion11_0 = (11u << 16);
 
 constexpr std::uint8_t kMachNExt = 0x01;
 constexpr std::uint8_t kMachNUndf = 0x00;
@@ -738,13 +741,15 @@ static std::vector<std::uint8_t> buildMachOObject(
     write32(out, 0);
   }
 
-  // LC_BUILD_VERSION: macOS, 10.15. The object itself is platform-tagged so a
-  // linker does not have to infer the platform from the host.
+  // LC_BUILD_VERSION: macOS, 10.15 on x86-64 and 11.0 on arm64. The object
+  // itself is platform-tagged so a linker does not have to infer the platform
+  // from the host.
+  const std::uint32_t minOs = arm64 ? kMacOsVersion11_0 : kMacOsVersion10_15;
   write32(out, kLcBuildVersion);
   write32(out, 24);
   write32(out, kMachPlatformMacos);
-  write32(out, kMacOsVersion10_15);  // minos
-  write32(out, kMacOsVersion10_15);  // sdk
+  write32(out, minOs);               // minos
+  write32(out, minOs);               // sdk
   write32(out, 0);                   // ntools
 
   write32(out, kLcSymtab);

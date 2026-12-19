@@ -24065,7 +24065,7 @@ void emitAotRuntime(CodeGen& cg, const AotRuntimeHandles& handles, const Runtime
   DataBlob msgSliceStepType = addText(messages::kSliceStepMustBeAnInteger);
   DataBlob msgSliceStep = addText(messages::kSliceStepMustNotBeZero);
   DataBlob msgSliceType = addText(messages::kCannotSliceAValueOfType);
-  DataBlob msgSetClassArgc = addText("$setClass() expects 3 arguments");
+  DataBlob msgSetClassArgc = addText(messages::kSetClassExpects3Arguments);
   DataBlob textQuote = addText("\"");
   DataBlob textEscQuote = addText("\\\"");
   DataBlob textEscBackslash = addText("\\\\");

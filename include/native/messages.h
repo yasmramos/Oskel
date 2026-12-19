@@ -185,6 +185,12 @@ inline constexpr const char* kReplaceSearchTextCannotBeEmpty =
     "replace() search text cannot be empty";
 
 inline constexpr const char* kSeedExpectsAnIntegerArgument = "seed() expects an integer argument";
+inline constexpr const char* kSetClassExpects3Arguments = "$setClass() expects 3 arguments";
+inline constexpr const char* kSetClassExpectsAClassNameString =
+    "$setClass() expects a class name string";
+inline constexpr const char* kSetClassExpectsAMapInstance = "$setClass() expects a map instance";
+inline constexpr const char* kSetClassExpectsAMethodMap = "$setClass() expects a method map";
+
 inline constexpr const char* kShiftCountMustBeBetween0And63 =
     "shift count must be between 0 and 63";
 inline constexpr const char* kSliceEndMustBeAnInteger = "slice end must be an integer";

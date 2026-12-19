@@ -12,6 +12,10 @@ constexpr std::uint32_t kCodeDirectoryMagic = 0xFADE0C02;
 constexpr std::uint32_t kRequirementsMagic = 0xFADE0C01;
 constexpr std::uint32_t kCodeDirectoryVersion = 0x20400;
 constexpr std::uint32_t kAdHocFlag = 0x2;  // CS_ADHOC: what `codesign -d` reports
+// CS_LINKER_SIGNED: an image `ld` signed at build time. An arm64 macOS kernel
+// kills an ad-hoc image that does not carry it at exec, whatever `codesign`
+// says about the pages, so it is not optional for this writer.
+constexpr std::uint32_t kLinkerSignedFlag = 0x20000;
 constexpr std::uint8_t kHashTypeSha256 = 2;
 constexpr std::uint32_t kHashSize = 32;
 // An empty `CSMAGIC_REQUIREMENTS` set: magic, length and a zero count, the
@@ -161,7 +165,7 @@ std::vector<std::uint8_t> adHocSignature(const std::vector<std::uint8_t>& code,
   const std::size_t base = kSignaturePreamble;
   putBlobHeader(out, base, kCodeDirectoryMagic, directory);
   putBig32(out, base + 8, kCodeDirectoryVersion);
-  putBig32(out, base + 12, kAdHocFlag);
+  putBig32(out, base + 12, kAdHocFlag | kLinkerSignedFlag);
   // The layout is the one Apple defines: header, then nSpecialSlots hashes,
   // then nCodeSlots hashes, then the NUL-terminated identifier. So hashOffset
   // is the header size (no special slots) and identOffset is past every hash.

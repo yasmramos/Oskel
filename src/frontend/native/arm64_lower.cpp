@@ -180,15 +180,17 @@ struct Runtime {
   Encoder::Label typeBody;
   Encoder::Label ordBody;
   Encoder::Label chrBody;
-  Encoder::Label rangeBody;    // $range() builtin body
-  Encoder::Label rangeFnBody;  // range() builtin body
-  Encoder::Label rangeStr;     // AotString* oskel_range_str(AotRange*)
-  Encoder::Label errorBody;    // error() builtin body
-  Encoder::Label isErrorBody;  // isError()/$isError() builtin body
-  Encoder::Label nonNullBody;  // $nonNull() builtin body
-  Encoder::Label assertBody;   // assert() builtin body
-  Encoder::Label panicBody;    // panic() builtin body
-  Encoder::Label reprBody;     // repr() builtin body
+  Encoder::Label rangeBody;       // $range() builtin body
+  Encoder::Label rangeFnBody;     // range() builtin body
+  Encoder::Label rangeStr;        // AotString* oskel_range_str(AotRange*)
+  Encoder::Label errorBody;       // error() builtin body
+  Encoder::Label setClassBody;    // $setClass() builtin body
+  Encoder::Label bindMethod;      // oskel_bind_method: a class method bound to its receiver
+  Encoder::Label isErrorBody;     // isError()/$isError() builtin body
+  Encoder::Label nonNullBody;     // $nonNull() builtin body
+  Encoder::Label assertBody;      // assert() builtin body
+  Encoder::Label panicBody;       // panic() builtin body
+  Encoder::Label reprBody;        // repr() builtin body
   Encoder::Label doubleBitsBody;  // doubleBits() builtin body
   Encoder::Label bitsDoubleBody;  // bitsDouble() builtin body
   Encoder::Label floatBitsBody;   // floatBits() builtin body
@@ -262,6 +264,13 @@ struct Runtime {
   Message arenaMarkArity;
   Message arenaReleaseArity;
   Message arenaReleaseType;
+  // `$setClass` and the class-field sentence it makes possible.
+  Message setClassArity;
+  Message setClassMapPrefix;
+  Message setClassNamePrefix;
+  Message setClassMethodsPrefix;
+  Message classFieldOpen;
+  Message hasNoField;
 
   // `std.math`: one body per unary name the program reads, plus `pow` and the
   // `double()` conversion.
@@ -300,19 +309,21 @@ struct Runtime {
   Encoder::Label mapNew;      // AotMap* oskel_map_new(long capacity)
   Encoder::Label mapGrow;     // void oskel_map_grow(AotMap* map, long needed)
   Encoder::Label mapGet;      // (AotMap*, AotString* key) -> x0 tag, x1 payload
+  Encoder::Label mapHas;      // (AotMap*, AotString* key) -> x0 1/0: key present
+  Encoder::Label mapClone;    // (AotMap*) -> x0 a plain copy of the entries
   Encoder::Label mapSet;      // void oskel_map_set(AotMap*, AotString*, long tag, long payload)
   Encoder::Label mapKey;      // (tag, payload) -> x0 AotString* literal/index key
   Encoder::Label strEq;       // long oskel_string_equal(AotString* a, AotString* b)
   Encoder::Label concat;      // (aTag, aStr, bTag, bStr) -> x0 tag, x1 AotString*
   Encoder::Label utf8Length;  // long oskel_utf8_length(AotString* s)
-  Encoder::Label stringIndex;    // (AotString* s, long i) -> x0 AotString*
-  Encoder::Label stringStep;     // (AotString* s, long at) -> x0 nextAt| -1, x1 AotString*
-  Encoder::Label stringCompare;  // (AotString* a, AotString* b) -> x0 -1/0/1
-  Encoder::Label strFind;        // (AotString* hay, AotString* needle) -> x0 offset|-1
-  Encoder::Label strFindFrom;    // (hay, needle, start) -> x0 offset|-1
-  Encoder::Label strSliceCopy;   // (text, start, end) -> AotString*
+  Encoder::Label stringIndex;      // (AotString* s, long i) -> x0 AotString*
+  Encoder::Label stringStep;       // (AotString* s, long at) -> x0 nextAt| -1, x1 AotString*
+  Encoder::Label stringCompare;    // (AotString* a, AotString* b) -> x0 -1/0/1
+  Encoder::Label strFind;          // (AotString* hay, AotString* needle) -> x0 offset|-1
+  Encoder::Label strFindFrom;      // (hay, needle, start) -> x0 offset|-1
+  Encoder::Label strSliceCopy;     // (text, start, end) -> AotString*
   Encoder::Label encodeCodePoint;  // (dest, code point) -> bytes written
-  Encoder::Label strContains;    // (hay, needle) -> x0 tag, x1 bool
+  Encoder::Label strContains;      // (hay, needle) -> x0 tag, x1 bool
   Encoder::Label strStartsWith;
   Encoder::Label strEndsWith;
   Encoder::Label strIndexOf;
@@ -438,6 +449,13 @@ struct Plan {
   int sourceColSlot = -1;
 };
 
+// True when the program builds a class, which is what makes a map a possible
+// class instance: the binder and the class-field sentence are emitted only then,
+// so a program without one keeps its bytes.
+bool planHasClasses(const Plan& plan) {
+  return plan.globals != nullptr && plan.globals->count("$setClass") != 0;
+}
+
 // The stack frame a proto runs in: the register file at x19, the locals at x20
 // and, for a function, the `AotClosure*` it was entered with (the `self` slot)
 // after the locals. A local a direct child captures holds a cell pointer
@@ -546,6 +564,7 @@ struct GlobalPlan {
   int intToPtrSlot = -1;
   int ptrToIntSlot = -1;
   int freeSlot = -1;
+  int setClassSlot = -1;
   int arenaMarkSlot = -1;
   int arenaReleaseSlot = -1;
 
@@ -1125,6 +1144,8 @@ void emitBnot(Encoder& e, const Runtime& rt) {
 // `AotValue oskel_call(AotValue callee, long argc, AotValue* args)` with the
 // tag in x0, the closure in x1, the count in x2 and the window in x3. A
 // function is entered with the lowering's own convention `(args, argc, self)`.
+void emitTypeFail(Encoder& e, const Runtime& rt, int tagReg, int payloadReg, const Message& prefix);
+
 void emitCall(Encoder& e, const Runtime& rt) {
   Encoder::Label bad = e.newLabel();
   e.bind(rt.call);
@@ -1142,7 +1163,9 @@ void emitCall(Encoder& e, const Runtime& rt) {
   e.ret();
   e.bind(bad);
   e.ldpPost(29, 30, 31, 2);
-  emitFailCall(e, rt.fail, rt.notCallable);
+  // `cannot call a value of type '<t>'`: the callee's tag and payload are
+  // still in x0/x1, and the VM's sentence is the one `pcall` observes.
+  emitTypeFail(e, rt, 0, 1, rt.notCallable);
 }
 
 // `print` over the scalar values the lowering supports: `str`, `int`, `bool`
@@ -2556,6 +2579,149 @@ void emitTypeFail(Encoder& e, const Runtime& rt, int tagReg, int payloadReg,
   e.ldrUoff(1, 9, static_cast<std::uint32_t>(offsetof(AotString, length)));
   e.addImm(0, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
   e.b(rt.fail);
+}
+
+// `class '<ClassName>' has no field '<name>'`, the hosted `memberSet` wording.
+// A class instance is a map whose header carries the class name, so both names
+// the message quotes are already `AotString`s: the sentence is assembled from
+// the three fragments and the class name, and a program observes it through
+// `pcall`. It never returns, so it may clobber x19/x20 -- the register file
+// base included -- the way the other `fail` bodies do.
+void emitClassFieldFail(Encoder& e, const Runtime& rt, int classReg, int nameReg) {
+  // `rt.concat` keeps x19/x20, so the two names survive the first call.
+  e.stpPre(19, 20, 31, -2);
+  e.movReg(19, classReg);
+  e.movReg(20, nameReg);
+  e.adr(1, rt.classFieldOpen.label);
+  e.movz(0, static_cast<std::uint16_t>(kTagStr));
+  e.movz(2, static_cast<std::uint16_t>(kTagStr));
+  e.movReg(3, 19);
+  e.bl(rt.concat);
+  e.adr(3, rt.hasNoField.label);
+  e.movz(2, static_cast<std::uint16_t>(kTagStr));
+  e.bl(rt.concat);
+  e.movz(2, static_cast<std::uint16_t>(kTagStr));
+  e.movReg(3, 20);
+  e.bl(rt.concat);
+  e.adr(3, rt.typeTail.label);
+  e.movz(2, static_cast<std::uint16_t>(kTagStr));
+  e.bl(rt.concat);
+  e.movReg(9, 1);
+  e.ldrUoff(1, 9, static_cast<std::uint32_t>(offsetof(AotString, length)));
+  e.addImm(0, 9, static_cast<std::uint32_t>(kAotStringDataOffset));
+  e.b(rt.fail);
+}
+
+// `$setClass(obj, name, methods)`: writes the class-name `AotString` and the
+// method-table `AotMap` into the instance header. The class desugaring emits
+// exactly three arguments of the three types, and the VM checks all four, so
+// this does too.
+void emitSetClassBuiltin(Encoder& e, const Runtime& rt, Encoder::Label label, const Message& arity,
+                         const Message& mapPrefix, const Message& namePrefix,
+                         const Message& methodsPrefix) {
+  Encoder::Label failArity = e.newLabel();
+  Encoder::Label failMap = e.newLabel();
+  Encoder::Label failName = e.newLabel();
+  Encoder::Label failMethods = e.newLabel();
+  e.bind(label);
+  emitBuiltinPrologue(e);
+  e.movReg(19, 0);
+  e.cmpImm(1, 3);
+  e.bCond(Encoder::Ne, failArity);
+  e.ldrUoff(9, 19, 0);
+  e.ldrUoff(20, 19, 8);  // the instance map
+  e.cmpImm(9, static_cast<std::uint32_t>(kTagMap));
+  e.bCond(Encoder::Ne, failMap);
+  e.ldrUoff(9, 19, 16);
+  e.ldrUoff(21, 19, 24);  // the class name
+  e.cmpImm(9, static_cast<std::uint32_t>(kTagStr));
+  e.bCond(Encoder::Ne, failName);
+  e.ldrUoff(9, 19, 32);
+  e.ldrUoff(22, 19, 40);  // the method table
+  e.cmpImm(9, static_cast<std::uint32_t>(kTagMap));
+  e.bCond(Encoder::Ne, failMethods);
+  e.strUoff(21, 20, static_cast<std::uint32_t>(kAotMapClassNameOffset));
+  e.strUoff(22, 20, static_cast<std::uint32_t>(kAotMapMethodsOffset));
+  e.movz(0, static_cast<std::uint16_t>(kTagNil));
+  e.movz(1, 0);
+  emitBuiltinEpilogue(e);
+  e.bind(failArity);
+  emitArityFailCall(e, rt.arityFail, arity);
+  e.bind(failMap);
+  emitTypeFail(e, rt, 9, 20, mapPrefix);
+  e.bind(failName);
+  emitTypeFail(e, rt, 9, 21, namePrefix);
+  e.bind(failMethods);
+  emitTypeFail(e, rt, 9, 22, methodsPrefix);
+}
+
+// `oskel_bind_method(AotMap* instance, AotString* name)`: what `instance.name`
+// answers for a class instance -- the stored method body with a fresh cell
+// holding the receiver in upvalue 0, which is the shape the VM's
+// `bindUserMethod` builds. The stored cell belongs to the class's other
+// instances, so the copy is what keeps `a.m()` and `b.m()` apart. A body that
+// captures nothing never reads `self` and is answered unbound; a name the table
+// does not hold is nil.
+void emitBindMethod(Encoder& e, const Runtime& rt) {
+  Encoder::Label none = e.newLabel();
+  Encoder::Label answer = e.newLabel();
+  Encoder::Label copy = e.newLabel();
+  Encoder::Label copied = e.newLabel();
+  e.bind(rt.bindMethod);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.stpPre(23, 24, 31, -2);
+  e.movReg(19, 0);  // the instance
+  e.movReg(20, 1);  // the member name
+  e.ldrUoff(21, 19, static_cast<std::uint32_t>(kAotMapMethodsOffset));
+  e.cbz(21, none);
+  e.movReg(0, 21);
+  e.movReg(1, 20);
+  e.bl(rt.mapGet);
+  e.cmpImm(0, static_cast<std::uint32_t>(kTagFunc));
+  e.bCond(Encoder::Ne, answer);  // nil, or a non-function the program stored
+  e.movReg(22, 1);
+  e.ldrUoff(23, 22, static_cast<std::uint32_t>(kAotClosureUpvalueCountOffset));
+  e.cbz(23, answer);
+  e.ldrUoff(0, 22, 0);
+  e.ldrUoff(1, 22, 8);
+  e.movReg(2, 23);
+  e.ldrUoff(3, 22, 24);
+  e.bl(rt.closure);
+  e.movReg(24, 0);
+  e.movz(9, 1);
+  e.bind(copy);
+  e.cmpReg(9, 23);
+  e.bCond(Encoder::Ge, copied);
+  e.addImm(10, 9, 1);
+  e.lslImm(10, 10, 3);
+  e.addReg(10, 22, 10);
+  e.ldrUoff(11, 10, 0);
+  e.addImm(12, 9, 1);
+  e.lslImm(12, 12, 3);
+  e.addReg(12, 24, 12);
+  e.strUoff(11, 12, 0);
+  e.addImm(9, 9, 1);
+  e.b(copy);
+  e.bind(copied);
+  e.movz(0, static_cast<std::uint16_t>(kTagMap));
+  e.movReg(1, 19);
+  e.bl(rt.cellNew);
+  e.strUoff(0, 24, static_cast<std::uint32_t>(kAotClosureHeaderSize));
+  e.movz(0, static_cast<std::uint16_t>(kTagFunc));
+  e.movReg(1, 24);
+  e.b(answer);
+  e.bind(none);
+  e.movz(0, static_cast<std::uint16_t>(kTagNil));
+  e.movz(1, 0);
+  e.bind(answer);
+  e.ldpPost(23, 24, 31, 2);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
 }
 
 // `type(value)`: the type-name table above, with the map branch for a class.
@@ -6362,6 +6528,94 @@ void emitMapGet(Encoder& e, Encoder::Label label, Encoder::Label strEq) {
   e.ret();
 }
 
+// `oskel_map_has(map, name) -> 1/0`: whether the map carries the key at all.
+// `mapGet` answers the *value*, so a field that holds nil is indistinguishable
+// from a missing one; a class instance's fixed field set needs the difference.
+void emitMapHas(Encoder& e, Encoder::Label label, Encoder::Label strEq) {
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label found = e.newLabel();
+  Encoder::Label missing = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.stpPre(23, 24, 31, -2);
+  e.movReg(19, 0);
+  e.movReg(20, 1);
+  e.ldrUoff(21, 19, static_cast<std::uint32_t>(kAotMapLengthOffset));
+  e.ldrUoff(22, 19, static_cast<std::uint32_t>(kAotMapEntriesOffset));
+  e.movz(23, 0);
+  e.bind(loop);
+  e.cmpReg(23, 21);
+  e.bCond(Encoder::Ge, missing);
+  e.movz(9, static_cast<std::uint16_t>(kAotMapEntrySize));
+  e.mul(10, 23, 9);
+  e.addReg(10, 22, 10);
+  e.ldrUoff(11, 10, static_cast<std::uint32_t>(kAotMapEntryKeyOffset));
+  e.movReg(0, 11);
+  e.movReg(1, 20);
+  e.bl(strEq);
+  e.cbnz(0, found);
+  e.addImm(23, 23, 1);
+  e.b(loop);
+  e.bind(found);
+  e.movz(0, 1);
+  e.b(done);
+  e.bind(missing);
+  e.movz(0, 0);
+  e.bind(done);
+  e.ldpPost(23, 24, 31, 2);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+}
+
+// `oskel_map_clone(map) -> AotMap*`: the entries and nothing else, so a clone
+// of a class instance is a plain map -- the answer the VM, the WebAssembly
+// backend and `map.clone()` all give. The class desugaring needs it: a child's
+// method table is a clone of its parent's.
+void emitMapClone(Encoder& e, Encoder::Label label, const Runtime& rt) {
+  Encoder::Label loop = e.newLabel();
+  Encoder::Label done = e.newLabel();
+  e.bind(label);
+  e.stpPre(29, 30, 31, -2);
+  e.addImm(29, 31, 0);
+  e.stpPre(19, 20, 31, -2);
+  e.stpPre(21, 22, 31, -2);
+  e.stpPre(23, 24, 31, -2);
+  e.movReg(19, 0);
+  e.ldrUoff(0, 19, static_cast<std::uint32_t>(kAotMapLengthOffset));
+  e.bl(rt.mapNew);
+  e.movReg(20, 0);
+  e.movz(21, 0);
+  e.bind(loop);
+  e.ldrUoff(22, 19, static_cast<std::uint32_t>(kAotMapLengthOffset));
+  e.cmpReg(21, 22);
+  e.bCond(Encoder::Ge, done);
+  e.movz(9, static_cast<std::uint16_t>(kAotMapEntrySize));
+  e.mul(10, 21, 9);
+  e.ldrUoff(11, 19, static_cast<std::uint32_t>(kAotMapEntriesOffset));
+  e.addReg(10, 11, 10);
+  e.movReg(0, 20);
+  e.ldrUoff(1, 10, static_cast<std::uint32_t>(kAotMapEntryKeyOffset));
+  e.ldrUoff(2, 10, static_cast<std::uint32_t>(kAotMapEntryValueOffset));
+  e.ldrUoff(3, 10, static_cast<std::uint32_t>(kAotMapEntryValuePayloadOffset));
+  e.bl(rt.mapSet);
+  e.addImm(21, 21, 1);
+  e.b(loop);
+  e.bind(done);
+  e.movz(0, static_cast<std::uint16_t>(kTagMap));
+  e.movReg(1, 20);
+  e.ldpPost(23, 24, 31, 2);
+  e.ldpPost(21, 22, 31, 2);
+  e.ldpPost(19, 20, 31, 2);
+  e.ldpPost(29, 30, 31, 2);
+  e.ret();
+}
+
 // void oskel_map_set(AotMap* map, AotString* key, long tag, long payload):
 // update the matching entry or append a new one (growing first when full).
 void emitMapSet(Encoder& e, Encoder::Label label, Encoder::Label strEq, Encoder::Label mapGrow) {
@@ -7308,6 +7562,8 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
       }
       case OpCode::CALL: {
         const Runtime& rt = requireRuntime();
+        Encoder::Label genericCall = e.newLabel();
+        Encoder::Label afterFused = e.newLabel();
         if (callInfo.count(i) != 0) {
           const auto& info = callInfo.at(i);
           const int recvReg = info.first;
@@ -7327,11 +7583,89 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
                 e, *plan.blobs, std::string(method) + "() expects " + expected + ", got '");
             emitTypeFail(e, rt, tagReg, payloadReg, prefix);
           };
-          Encoder::Label unsupported = e.newLabel();
           Encoder::Label done = e.newLabel();
+          if (name == "clone") {
+            // `clone` copies the entries and nothing else, so it answers the
+            // same map for a class instance as for a plain one. The class
+            // desugaring calls it: a child's method table is a clone of the
+            // parent's. No string receiver and no other map member is
+            // lowered, so both fall to the one refusal.
+            Encoder::Label cloneFail = e.newLabel();
+            e.ldrUoff(9, kRegFileBase, slot(recvReg));
+            e.cmpImm(9, static_cast<std::uint32_t>(kTagMap));
+            e.bCond(Encoder::Ne, cloneFail);
+            if (ins.b != 0) failArity("clone", "0 arguments", ins.b);
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.bl(rt.mapClone);
+            emitStore(e, ins.a, 0, 1);
+            e.b(done);
+            e.bind(cloneFail);
+            emitFailCall(e, rt.fail, rt.methodUnsupported);
+            e.bind(done);
+            break;
+          }
+          Encoder::Label unsupported = e.newLabel();
+          Encoder::Label stringReceiver = e.newLabel();
           e.ldrUoff(9, kRegFileBase, slot(recvReg));
           e.cmpImm(9, static_cast<std::uint32_t>(kTagStr));
+          e.bCond(Encoder::Eq, stringReceiver);
+          e.cmpImm(9, static_cast<std::uint32_t>(kTagMap));
           e.bCond(Encoder::Ne, unsupported);
+          if (planHasClasses(plan)) {
+            // A class instance answers its own method: the binder hands back
+            // the body with the receiver captured, and the call is the ordinary
+            // closure call. A name the class does not have leaves nil in the
+            // callee slot, so the generic path reports the VM's sentence. A
+            // plain map keeps its entries as the callee -- `super.m()` reads
+            // the parent's method table, which is one.
+            const Encoder::Label methodName = addString(e, *plan.blobs, name);
+            Encoder::Label classDispatch = e.newLabel();
+            e.ldrUoff(9, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.ldrUoff(9, 9, static_cast<std::uint32_t>(kAotMapClassNameOffset));
+            e.cbnz(9, classDispatch);
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.adr(1, methodName);
+            e.bl(rt.mapGet);
+            e.cmpImm(0, static_cast<std::uint32_t>(kTagNil));
+            e.bCond(Encoder::Eq, unsupported);
+            emitStore(e, ins.a, 0, 1);
+            e.b(genericCall);
+            e.bind(classDispatch);
+            // A field the instance carries -- a reassigned method included --
+            // is the callee, so it is answered before the class table. The
+            // test is presence: a field holding nil is still a field.
+            Encoder::Label notAField = e.newLabel();
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.adr(1, methodName);
+            e.bl(rt.mapHas);
+            e.cbz(0, notAField);
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.adr(1, methodName);
+            e.bl(rt.mapGet);
+            emitStore(e, ins.a, 0, 1);
+            e.b(genericCall);
+            e.bind(notAField);
+            e.ldrUoff(0, kRegFileBase, slot(recvReg) + kSlotPayload);
+            e.adr(1, methodName);
+            e.bl(rt.bindMethod);
+            e.cmpImm(0, static_cast<std::uint32_t>(kTagFunc));
+            Encoder::Label bound = e.newLabel();
+            e.bCond(Encoder::Eq, bound);
+            e.movz(0, static_cast<std::uint16_t>(kTagNil));
+            e.movz(1, 0);
+            emitStore(e, ins.a, 0, 1);
+            e.b(genericCall);
+            e.bind(bound);
+            e.movImm64(2, static_cast<std::uint64_t>(ins.b));
+            e.movImm64(3, static_cast<std::uint64_t>(kSlotSize * (ins.a + 1)));
+            e.addReg(3, kRegFileBase, 3);
+            e.bl(rt.call);
+            emitStore(e, ins.a, 0, 1);
+            e.b(done);
+          } else {
+            e.b(unsupported);
+          }
+          e.bind(stringReceiver);
           if (name == "contains" || name == "startsWith" || name == "endsWith" ||
               name == "indexOf") {
             if (ins.b != 1) failArity(name.c_str(), "1 argument", ins.b);
@@ -7523,8 +7857,9 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
           e.bind(unsupported);
           emitFailCall(e, rt.fail, rt.methodUnsupported);
           e.bind(done);
-          break;
+          e.b(afterFused);
         }
+        e.bind(genericCall);
         e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a));
         e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a + kSlotPayload));
         e.movImm64(2, static_cast<std::uint64_t>(ins.b));
@@ -7532,6 +7867,7 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
         e.addReg(3, kRegFileBase, 3);
         e.bl(rt.call);
         emitStore(e, ins.a, 0, 1);
+        e.bind(afterFused);
         break;
       }
       case OpCode::ARENA_MARK:
@@ -7692,23 +8028,47 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
 
         e.bind(isMap);
         if (ins.c < 0) {
+          // A field wins, then a class method, then `length` -- the order the
+          // VM's `memberGet` answers, so a method named `length` is not
+          // shadowed by the field count.
           const std::string& name = proto.constants[static_cast<std::size_t>(-ins.c - 1)].asStr();
-          if (name == "length") {
-            e.ldrUoff(13, kRegFileBase, recv + kSlotPayload);
-            e.ldrUoff(13, 13, static_cast<std::uint32_t>(kAotMapLengthOffset));
-            e.movz(16, static_cast<std::uint16_t>(kTagInt));
-            e.strUoff(16, kRegFileBase, dest);
-            e.strUoff(13, kRegFileBase, dest + kSlotPayload);
-            e.b(done);
-          } else {
-            const Encoder::Label nameLabel = addString(e, *plan.blobs, name);
+          const Encoder::Label nameLabel = addString(e, *plan.blobs, name);
+          Encoder::Label store = e.newLabel();
+          Encoder::Label noField = e.newLabel();
+          e.ldrUoff(0, kRegFileBase, recv + kSlotPayload);
+          e.adr(1, nameLabel);
+          e.bl(rt.mapGet);
+          e.cmpImm(0, static_cast<std::uint32_t>(kTagNil));
+          e.bCond(Encoder::Ne, store);
+          if (planHasClasses(plan)) {
+            // A field whose value is nil is still a field, and it shadows a
+            // method of the same name; only an absent key reaches the table.
+            e.ldrUoff(9, kRegFileBase, recv + kSlotPayload);
+            e.ldrUoff(9, 9, static_cast<std::uint32_t>(kAotMapClassNameOffset));
+            e.cbz(9, noField);
+            e.ldrUoff(0, kRegFileBase, recv + kSlotPayload);
+            e.adr(1, nameLabel);
+            e.bl(rt.mapHas);
+            e.cbz(0, noField);
             e.ldrUoff(0, kRegFileBase, recv + kSlotPayload);
             e.adr(1, nameLabel);
             e.bl(rt.mapGet);
-            e.strUoff(0, kRegFileBase, dest);
-            e.strUoff(1, kRegFileBase, dest + kSlotPayload);
-            e.b(done);
+            e.b(store);
+            e.bind(noField);
           }
+          if (name == "length") {
+            e.ldrUoff(1, kRegFileBase, recv + kSlotPayload);
+            e.ldrUoff(1, 1, static_cast<std::uint32_t>(kAotMapLengthOffset));
+            e.movz(0, static_cast<std::uint16_t>(kTagInt));
+          } else if (planHasClasses(plan)) {
+            e.ldrUoff(0, kRegFileBase, recv + kSlotPayload);
+            e.adr(1, nameLabel);
+            e.bl(rt.bindMethod);
+          }
+          e.bind(store);
+          e.strUoff(0, kRegFileBase, dest);
+          e.strUoff(1, kRegFileBase, dest + kSlotPayload);
+          e.b(done);
         } else {
           e.ldrUoff(0, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.c));
           e.ldrUoff(1, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.c + kSlotPayload));
@@ -7716,6 +8076,20 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
           e.movReg(1, 0);
           e.ldrUoff(0, kRegFileBase, recv + kSlotPayload);
           e.bl(rt.mapGet);
+          if (planHasClasses(plan)) {
+            // A string key may name a class method; any other key cannot.
+            Encoder::Label store = e.newLabel();
+            e.cmpImm(0, static_cast<std::uint32_t>(kTagNil));
+            e.bCond(Encoder::Ne, store);
+            e.ldrUoff(9, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.c));
+            e.cmpImm(9, static_cast<std::uint32_t>(kTagStr));
+            e.bCond(Encoder::Ne, store);
+            e.ldrUoff(0, kRegFileBase, recv + kSlotPayload);
+            e.ldrUoff(1, kRegFileBase,
+                      static_cast<std::uint32_t>(kSlotSize * ins.c + kSlotPayload));
+            e.bl(rt.bindMethod);
+            e.bind(store);
+          }
           e.strUoff(0, kRegFileBase, dest);
           e.strUoff(1, kRegFileBase, dest + kSlotPayload);
           e.b(done);
@@ -7849,6 +8223,35 @@ void lowerBody(Encoder& e, const Bytecode& proto, const Plan& plan, const Frame&
             e.b(failMember);
           } else {
             const Encoder::Label nameLabel = addString(e, *plan.blobs, name);
+            if (planHasClasses(plan)) {
+              // A class instance has a fixed field set: a name the entries and
+              // the class's method table both lack is the VM's
+              // `class 'X' has no field 'y'`, not a new field. The test is
+              // presence, not the value: a field that holds nil is a field.
+              Encoder::Label store = e.newLabel();
+              Encoder::Label plainMap = e.newLabel();
+              Encoder::Label fail = e.newLabel();
+              e.ldrUoff(9, kRegFileBase, recv + kSlotPayload);
+              e.ldrUoff(9, 9, static_cast<std::uint32_t>(kAotMapClassNameOffset));
+              e.cbz(9, plainMap);
+              e.ldrUoff(0, kRegFileBase, recv + kSlotPayload);
+              e.adr(1, nameLabel);
+              e.bl(rt.mapHas);
+              e.cbnz(0, store);
+              e.ldrUoff(0, kRegFileBase, recv + kSlotPayload);
+              e.ldrUoff(0, 0, static_cast<std::uint32_t>(kAotMapMethodsOffset));
+              e.cbz(0, fail);
+              e.adr(1, nameLabel);
+              e.bl(rt.mapHas);
+              e.cbnz(0, store);
+              e.bind(fail);
+              e.ldrUoff(19, kRegFileBase, recv + kSlotPayload);
+              e.ldrUoff(19, 19, static_cast<std::uint32_t>(kAotMapClassNameOffset));
+              e.adr(20, nameLabel);
+              emitClassFieldFail(e, rt, 19, 20);
+              e.bind(plainMap);
+              e.bind(store);
+            }
             e.ldrUoff(0, kRegFileBase, recv + kSlotPayload);
             e.adr(1, nameLabel);
             e.ldrUoff(2, kRegFileBase, static_cast<std::uint32_t>(kSlotSize * ins.a));
@@ -8720,19 +9123,19 @@ ExternEmit emitExternThunk(Encoder& e, const ExternThunk& thunk, const Runtime& 
 // `AotString` blob, because `oskel_repr` answers a string rather than a
 // `(pointer, length)` pair.
 struct ReprTexts {
-  Encoder::Label open;       // "["
-  Encoder::Label close;      // "]"
-  Encoder::Label mapOpen;    // "{"
-  Encoder::Label mapClose;   // "}"
-  Encoder::Label separator;  // ", "
-  Encoder::Label colon;      // ": "
-  Encoder::Label ellipsis;   // "..."
-  Encoder::Label ptr;        // "<ptr>"
-  Encoder::Label trueText;   // "true"
-  Encoder::Label falseText;  // "false"
-  Encoder::Label nilText;    // "nil"
-  Encoder::Label fnText;     // "<fn>"
-  Encoder::Label errorOpen;  // "error("
+  Encoder::Label open;        // "["
+  Encoder::Label close;       // "]"
+  Encoder::Label mapOpen;     // "{"
+  Encoder::Label mapClose;    // "}"
+  Encoder::Label separator;   // ", "
+  Encoder::Label colon;       // ": "
+  Encoder::Label ellipsis;    // "..."
+  Encoder::Label ptr;         // "<ptr>"
+  Encoder::Label trueText;    // "true"
+  Encoder::Label falseText;   // "false"
+  Encoder::Label nilText;     // "nil"
+  Encoder::Label fnText;      // "<fn>"
+  Encoder::Label errorOpen;   // "error("
   Encoder::Label errorClose;  // ")"
 };
 
@@ -9306,6 +9709,8 @@ void collectGlobalsWalk(const Bytecode& proto, GlobalPlan& plan) {
       plan.arenaMarkSlot = slotFor("arenaMark");
     else if (name == "arenaRelease")
       plan.arenaReleaseSlot = slotFor("arenaRelease");
+    else if (name == "$setClass")
+      plan.setClassSlot = slotFor("$setClass");
 
     else if (name == "int")
       plan.intSlot = slotFor("int");
@@ -9769,6 +10174,7 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
     if (globals.freeSlot >= 0) ++closures;
     if (globals.arenaMarkSlot >= 0) ++closures;
     if (globals.arenaReleaseSlot >= 0) ++closures;
+    if (globals.setClassSlot >= 0) ++closures;
     if (globals.chrSlot >= 0) ++closures;
     if (globals.rangeSlot >= 0) ++closures;
     if (globals.rangeFnSlot >= 0) ++closures;
@@ -9835,6 +10241,7 @@ void emitMain(Encoder& e, const GlobalPlan& globals, Encoder::Label program, con
     if (globals.freeSlot >= 0) seed(globals.freeSlot, rt.freeBody);
     if (globals.arenaMarkSlot >= 0) seed(globals.arenaMarkSlot, rt.arenaMarkBody);
     if (globals.arenaReleaseSlot >= 0) seed(globals.arenaReleaseSlot, rt.arenaReleaseBody);
+    if (globals.setClassSlot >= 0) seed(globals.setClassSlot, rt.setClassBody);
     if (globals.chrSlot >= 0) seed(globals.chrSlot, rt.chrBody);
     if (globals.rangeSlot >= 0) seed(globals.rangeSlot, rt.rangeBody);
     if (globals.rangeFnSlot >= 0) seed(globals.rangeFnSlot, rt.rangeFnBody);
@@ -10042,6 +10449,8 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   rt.freeBody = e.newLabel();
   rt.arenaMarkBody = e.newLabel();
   rt.arenaReleaseBody = e.newLabel();
+  rt.setClassBody = e.newLabel();
+  rt.bindMethod = e.newLabel();
 
   rt.intBody = e.newLabel();
   rt.floatBody = e.newLabel();
@@ -10063,7 +10472,8 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   rt.typeNameOf = e.newLabel();
 
   std::vector<Blob> blobs;
-  rt.notCallable = addMessage(e, blobs, "arm64: cannot call a value that is not a function");
+  rt.notCallable =
+      addStringMessage(e, blobs, std::string(native::messages::kCannotCallAValueOfType) + " '");
   rt.badArith = addMessage(e, blobs, "arm64: unsupported operand types");
   rt.divZero = addMessage(e, blobs, "arm64: division by zero");
   rt.undefinedVar = addMessage(e, blobs, "arm64: undefined variable");
@@ -10194,6 +10604,14 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
     rt.arenaReleaseArity = addMessage(e, blobs, native::messages::kArenaReleaseExpects1Argument);
     rt.arenaReleaseType = typePrefix(native::messages::kArenaReleaseExpectsAnIntegerArgument);
   }
+  if (globals.setClassSlot >= 0) {
+    rt.setClassArity = addMessage(e, blobs, native::messages::kSetClassExpects3Arguments);
+    rt.setClassMapPrefix = typePrefix(native::messages::kSetClassExpectsAMapInstance);
+    rt.setClassNamePrefix = typePrefix(native::messages::kSetClassExpectsAClassNameString);
+    rt.setClassMethodsPrefix = typePrefix(native::messages::kSetClassExpectsAMethodMap);
+    rt.classFieldOpen = addStringMessage(e, blobs, "class '");
+    rt.hasNoField = addStringMessage(e, blobs, native::messages::kHasNoField);
+  }
   if (globals.freeSlot >= 0) {
     rt.freeArity = addMessage(e, blobs, native::messages::kFreeExpects1Argument);
     rt.freeTypePrefix = typePrefix(native::messages::kFreeExpectsAPointer);
@@ -10285,6 +10703,8 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   rt.mapNew = e.newLabel();
   rt.mapGrow = e.newLabel();
   rt.mapGet = e.newLabel();
+  rt.mapHas = e.newLabel();
+  rt.mapClone = e.newLabel();
   rt.mapSet = e.newLabel();
   rt.mapKey = e.newLabel();
   rt.strEq = e.newLabel();
@@ -10427,6 +10847,8 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   const std::size_t mapNewMalloc = emitMapNew(e, rt.mapNew);
   const std::size_t mapGrowMalloc = emitMapGrow(e, rt.mapGrow);
   emitMapGet(e, rt.mapGet, rt.strEq);
+  emitMapHas(e, rt.mapHas, rt.strEq);
+  emitMapClone(e, rt.mapClone, rt);
   emitMapSet(e, rt.mapSet, rt.strEq, rt.mapGrow);
   const Encoder::Label mapKeyEscape = addString(e, blobs, "\x01s");
   emitMapKeyLiteral(e, rt, rt.mapKey, mapKeyEscape);
@@ -10512,38 +10934,24 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
     rt.keyValuePrefix =
         addStringMessage(e, blobs, "key/value iteration ('for k, v in ...') requires a map, got '");
   }
-  const bool usesTypeTail =
-      usesCoreBuiltins || usesMath || usesKeyValueIter || globals.intSlot >= 0 ||
-      globals.floatSlot >= 0 || chunkMentions(proto, "contains") ||
-      chunkMentions(proto, "startsWith") || chunkMentions(proto, "endsWith") ||
-      chunkMentions(proto, "indexOf") || chunkMentions(proto, "repeat") ||
-      chunkMentions(proto, "substr") || chunkMentions(proto, "replace") ||
-      chunkMentions(proto, "replaceFirst") || chunkMentions(proto, "padStart") ||
-      chunkMentions(proto, "padEnd") || chunkMentions(proto, "split") ||
-      chunkMentions(proto, "error") || chunkMentions(proto, "panic") ||
-      chunkMentions(proto, "assert") || chunkMentions(proto, "isError") ||
-      chunkMentions(proto, "$isError") || chunkMentions(proto, "$nonNull") ||
-      globals.doubleBitsSlot >= 0 || globals.bitsDoubleSlot >= 0 || globals.floatBitsSlot >= 0 ||
-      globals.bitsFloatSlot >= 0 || globals.cstringSlot >= 0 || globals.bufferSlot >= 0 ||
-      globals.bufferPtrAtSlot >= 0 || globals.cstrSlot >= 0 || globals.byteLenSlot >= 0 ||
-      globals.loadByteSlot >= 0 || globals.storeByteSlot >= 0 || globals.intToPtrSlot >= 0 ||
-      globals.ptrToIntSlot >= 0 || globals.freeSlot >= 0 || globals.arenaReleaseSlot >= 0;
-  if (usesTypeTail) {
-    TypeNames typeNames;
-    typeNames.table = {
-        {kTagNil, addString(e, blobs, "nil")},       {kTagBool, addString(e, blobs, "bool")},
-        {kTagInt, addString(e, blobs, "int")},       {kTagFloat, addString(e, blobs, "float")},
-        {kTagDouble, addString(e, blobs, "double")}, {kTagStr, addString(e, blobs, "string")},
-        {kTagArray, addString(e, blobs, "array")},   {kTagMap, addString(e, blobs, "map")},
-        {kTagRange, addString(e, blobs, "range")},   {kTagError, addString(e, blobs, "error")},
-        {kTagFunc, addString(e, blobs, "function")},
-    };
-    typeNames.mapName = typeNames.table[7].second;
-    typeNames.unknownName = addString(e, blobs, "unknown");
-    typeNames.cstringName = addString(e, blobs, "cstring");
-    typeNames.ptrName = addString(e, blobs, "ptr");
-    emitTypeNameOf(e, rt.typeNameOf, typeNames);
-  }
+  // `type()` and every runtime failure that quotes a type name read this
+  // table, and `rt.call` -- emitted into every image -- quotes one too, so
+  // the table is unconditional.
+  TypeNames typeNames;
+  typeNames.table = {
+      {kTagNil, addString(e, blobs, "nil")},       {kTagBool, addString(e, blobs, "bool")},
+      {kTagInt, addString(e, blobs, "int")},       {kTagFloat, addString(e, blobs, "float")},
+      {kTagDouble, addString(e, blobs, "double")}, {kTagStr, addString(e, blobs, "string")},
+      {kTagArray, addString(e, blobs, "array")},   {kTagMap, addString(e, blobs, "map")},
+      {kTagRange, addString(e, blobs, "range")},   {kTagError, addString(e, blobs, "error")},
+      {kTagFunc, addString(e, blobs, "function")},
+  };
+  typeNames.mapName = typeNames.table[7].second;
+  typeNames.unknownName = addString(e, blobs, "unknown");
+  typeNames.cstringName = addString(e, blobs, "cstring");
+  typeNames.ptrName = addString(e, blobs, "ptr");
+  emitTypeNameOf(e, rt.typeNameOf, typeNames);
+
   if (usesCoreBuiltins) {
     emitTypeBuiltin(e, rt, rt.typeBody, rt.typeArity);
     emitLenBuiltin(e, rt, rt.lenBody, rt.lenArity);
@@ -10647,6 +11055,14 @@ Arm64Image lowerArm64Program(const Bytecode& proto, const DebugSource& debug) {
   if (globals.reprSlot >= 0) {
     emitReprBuiltin(e, rt, rt.reprBody, rt.reprArity);
   }
+
+  // The class surface: the `$setClass` the desugaring calls and the binder that
+  // turns a stored method into one that knows its receiver.
+  if (globals.setClassSlot >= 0) {
+    emitSetClassBuiltin(e, rt, rt.setClassBody, rt.setClassArity, rt.setClassMapPrefix,
+                        rt.setClassNamePrefix, rt.setClassMethodsPrefix);
+  }
+  if (globals.setClassSlot >= 0) emitBindMethod(e, rt);
 
   const Encoder::Label program = e.newLabel();
   e.bind(program);

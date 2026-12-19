@@ -161,6 +161,16 @@ static void testArm64Executable() {
 
   check(findCommand(image, 0x26) != 0, "arm64 image has LC_FUNCTION_STARTS");
   check(findCommand(image, 0x1D) != 0, "arm64 image has LC_CODE_SIGNATURE");
+  // 11 is the first macOS release that runs arm64, so the loader refuses an
+  // arm64 image whose deployment target is below it: the command names 11.0
+  // and not the 10.15 an x86-64 image keeps.
+  const std::size_t build = findCommand(image, 0x32);
+  check(build != 0, "arm64 image has LC_BUILD_VERSION");
+  if (build != 0) {
+    check(read32(image, build + 8) == 1u, "arm64 build version names platform macOS");
+    check(read32(image, build + 12) == ((11u << 16) | 0u),
+          "arm64 image names macOS 11.0 as its deployment target");
+  }
 }
 
 // `__unwind_info` and `LC_FUNCTION_STARTS`: the linker turns the object's

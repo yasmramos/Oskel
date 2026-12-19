@@ -2079,9 +2079,9 @@ void registerBuiltins(Runtime& in) {
   // `entries`, so iteration, `len` and printing see fields only.
   in.addNative("$setClass", [](Runtime& in, Args args) -> Value {
     need(in, "$setClass", args, 3);
-    if (!args[0].isMap()) in.fail("$setClass() expects a map instance");
-    if (!args[1].isStr()) in.fail("$setClass() expects a class name string");
-    if (!args[2].isMap()) in.fail("$setClass() expects a method map");
+    if (!args[0].isMap()) in.fail(messages::kSetClassExpectsAMapInstance);
+    if (!args[1].isStr()) in.fail(messages::kSetClassExpectsAClassNameString);
+    if (!args[2].isMap()) in.fail(messages::kSetClassExpectsAMethodMap);
     args[0].map().className = args[1].asStr();
     args[0].map().methods = args[2].mapPtr();
     return Value();

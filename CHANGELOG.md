@@ -10,6 +10,19 @@ may change between minor versions.
 ## [Unreleased]
 
 ### Added
+- **arm64: classes, inheritance and `map.clone()`.** The class builder's
+  `$setClass` writes the class name and the method table into the instance
+  header, a member call binds the receiver into the body's `self` cell, and a
+  member read decides a field by *presence*, so a field holding `nil` still
+  shadows a method of the same name (`oskel_map_has`, a `mapGet` value test was
+  not enough). An unknown field write raises the VM's
+  `class 'X' has no field 'y'`, and a callee that is not a function reports the
+  VM's `cannot call a value of type '<t>'` instead of the backend's own
+  sentence. `map.clone()` is lowered because the desugaring needs it: a child's
+  method table is a clone of its parent's, so `extends`, `super(...)` and
+  `super.m()` now run in an arm64 image. `tests/native_build_arm64.oskl` covers
+  the surface, and its arena-mark line no longer prints a mark, which is not
+  comparable across engines.
 - **arm64: the Mach-O relocatable link (`-r`).** `linkRelocatableMachO` takes
   `aarch64-macos-aapcs64`: the merge is arch-agnostic (it copies each object's
   text and rodata, renumbers the symbols and re-emits every relocation with the
@@ -247,6 +260,10 @@ may change between minor versions.
   encoding needs no stack size, so a frame of any size is described exactly. The
   x86-64 object and image stay byte for byte.
 ### Fixed
+- **arm64: the Mach-O deployment target.** The object writer and the linked
+  executable tagged every image `minos 10.15`, and 11 is the first macOS release
+  that runs arm64, so the loader refuses an arm64 image built below it. An
+  arm64 image now names 11.0 and an x86-64 one keeps 10.15.
 - **`extends`/`implements` name the modules the file imports when the parent is
   unknown.** A plain `import modules.animals;` binds `animals.Animal`, so
   `class Dog extends Animal` failed with `class 'Dog' extends unknown class

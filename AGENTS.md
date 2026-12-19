@@ -2082,12 +2082,21 @@ corpus are clean.
   guard prints it too, through the one shared `emitFailPrefix`. The blobs and
   the slots exist only when a path does, so `--no-source-positions` keeps the
   image byte for byte; the snippet and the bounded `stack trace:` are still
-  missing (they need the source text and the function range table). What is
-  still missing is the pointer builtins (`cstring`/`buffer`/`loadByte`/
-  `storeByte`/`intToPtr`/...), which `std.mem`, `std.clib` and `std.ffi` need;
-  the bound-method surface
-  beyond the inlined string fast path (item 56), which is also what the
-  type-tagged map *method* keys need (item 50), the
+  missing (they need the source text and the function range table). Classes are
+  lowered: `$setClass` writes the class name and the method table into the
+  instance header, a member call binds the receiver into the body's `self`
+  cell, and a field is decided by *presence* (a field holding `nil` still
+  shadows a method of the same name, so a `mapGet` value test is not enough).
+  An unknown field write raises the VM's `class 'X' has no field 'y'` and a
+  not-callable callee the VM's `cannot call a value of type '<t>'`. Inheritance
+  works because `map.clone()` is lowered -- it copies the entries and nothing
+  else, so a clone of an instance is a plain map, and the desugaring needs it
+  for `$super$`; a plain map's own entry is a callee, which is how `super.m()`
+  reaches the parent's table. What is still missing is the rest of the
+  collection methods (`xs.push`, `m.keys`, a range's `contains`/`toArray`) and
+  the `in` opcode; the bound-method surface beyond the inlined string fast path
+  (item 56), which is also what the type-tagged map *method* keys need
+  (item 50), the
   struct/callback/variadic half of the extern thunk and the `-r` relocatable
   merge (item 28); the fixture is `tests/native_build_arm64.oskl`, also on the
   x86-64 parity list so its expectations are checked on every runner, and

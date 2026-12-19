@@ -245,10 +245,12 @@ free(cs);
 free(buf);
 print("freed");
 
-// The arena pair: an image allocates from the host, so the mark is 0 and the
-// release is a no-op -- the same observable shape the VM has.
+// The arena pair: a mark is not comparable across engines (the VM answers 0,
+// an image answers its cursor), so the fixture asserts the shape, never the
+// value. `arenaRelease` is a no-op on the VM and a rewind in an image, and
+// both answer nil.
 let mark = arenaMark();
-print(mark, type(arenaRelease(mark)));
+print(type(mark), type(arenaRelease(mark)));
 print(len([1, 2, 3]));
 
 // A C string counts bytes, not code points, and a buffer keeps its NULs.
@@ -260,3 +262,59 @@ storeByte(nuls, 1, 0);
 storeByte(nuls, 2, 105);
 print(byteLen(nuls), cstr(nuls), loadByte(nuls, 1));
 print(ptrToInt(intToPtr(0)), type(intToPtr(0)));
+
+// Classes: the builder's `$setClass` writes the class name and the method
+// table into the instance header, a member call binds the receiver into the
+// body's `self` cell, and a field that holds nil is still a field.
+class Counter {
+  label: string;
+  value: int;
+  fn init(label: string, start: int) {
+    self.label = label;
+    self.value = start;
+  }
+  fn bump(by: int): int {
+    self.value = self.value + by;
+    return self.value;
+  }
+  fn describe(): string { return self.label + "=" + str(self.value); }
+  fn makeBump(): any { return (by: int) => self.bump(by); }
+}
+let counter = Counter("hits", 10);
+print(counter.describe(), counter.bump(5), counter.describe());
+print(counter.label, counter.value, len(counter));
+counter.value = 100;
+print(counter.value, counter.describe());
+let bump = counter.makeBump();
+print(bump(1), bump(2), counter.value);
+let detached = counter.bump;
+print(detached(0));
+print(type(counter), type(counter.bump), type(counter.label));
+let empty = Counter("zero", 0);
+print(empty.describe(), counter.value, empty.value);
+
+// A child class clones its parent's method table (the desugaring calls
+// `clone`) and reaches it through the hidden `$super$` key.
+class Named extends Counter {
+  extra: int;
+  fn init(label: string, start: int, extra: int) {
+    super(label, start);
+    self.extra = extra;
+  }
+  fn describe(): string { return super.describe() + "+" + str(self.extra); }
+}
+let named = Named("both", 1, 2);
+print(named.describe(), named.bump(3), named.extra, named.label);
+print(type(named), named.value);
+
+// `clone` copies the entries and nothing else, so a clone of an instance is a
+// plain map with no class name and no method table.
+let copy = counter.clone();
+print(type(copy), copy.label, copy.value, len(copy));
+copy.label = "copied";
+print(copy.label, counter.label, type(copy));
+
+// A plain map's entry is a callee: the parent method table is one, and so is a
+// map a program builds by hand.
+let handlers = { twice: (n: int) => n * 2, name: "handlers" };
+print(handlers.twice(21), handlers.name, type(handlers.twice));
