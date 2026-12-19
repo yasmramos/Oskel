@@ -274,6 +274,30 @@ static void testUnboundLabel() {
   check(threw, "finalize rejects an unbound label");
 }
 
+// x18 is the platform register on Darwin, where libSystem keeps the thread
+// pointer: an instruction that writes it corrupts every later libc call that
+// needs TLS on macOS and runs correctly on Linux, which is how the formatter's
+// exponent loop shipped garbage doubles on Apple Silicon only. The encoder
+// refuses it so a new emitter cannot reintroduce the shape.
+static void testPlatformRegisterRejected() {
+  bool threw = false;
+  try {
+    arm64::Encoder e;
+    e.movReg(18, 0);
+  } catch (const std::invalid_argument&) {
+    threw = true;
+  }
+  check(threw, "movReg rejects x18");
+  threw = false;
+  try {
+    arm64::Encoder e;
+    e.subImm(18, 15, 1);
+  } catch (const std::invalid_argument&) {
+    threw = true;
+  }
+  check(threw, "subImm rejects x18");
+}
+
 int main() {
   testInstructions();
   testMoreInstructions();
@@ -281,6 +305,7 @@ int main() {
   testMovImm64();
   testBranches();
   testUnboundLabel();
+  testPlatformRegisterRejected();
   if (g_failures != 0) {
     std::printf("%d failure(s)\n", g_failures);
     return 1;

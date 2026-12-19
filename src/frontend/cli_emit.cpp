@@ -123,6 +123,26 @@ std::string hostedLinkerCommand() {
 #endif
 }
 
+// The compiler that closes the object for `target`. `$CC` always wins, because
+// it is how a caller selects a cross toolchain by hand. Without it the host
+// driver is right for a target whose architecture is the host's, and a
+// destination of another architecture needs the cross driver that emits it: an
+// arm64 Linux image is linked by `aarch64-linux-gnu-gcc`, which is what makes
+// the destination testable on an x86-64 machine under `qemu-aarch64`.
+std::string hostedLinkerCommandFor(const Target& target) {
+  if (const char* cc = std::getenv("CC")) {
+    if (*cc != '\0') return cc;
+  }
+  if (target.arch == Arch::Aarch64 && target.os == Os::Linux) {
+    static const char* const candidates[] = {"aarch64-linux-gnu-gcc", "aarch64-linux-gnu-cc"};
+    for (const char* candidate : candidates) {
+      const std::string found = findExecutableInPath(candidate);
+      if (!found.empty()) return found;
+    }
+  }
+  return hostedLinkerCommand();
+}
+
 // Quotes a path for the shell the link command runs under. POSIX gets the
 // single-quote form (the only character a single-quoted string cannot contain
 // is the quote itself, so each one is closed, escaped and reopened); Windows
@@ -402,7 +422,7 @@ int linkHostedObject(const std::string& objectPath, const std::string& output, c
                      const std::vector<std::string>& libraryPaths,
                      const std::vector<std::string>& linkObjects,
                      const std::vector<std::string>& runPaths) {
-  const std::string compiler = hostedLinkerCommand();
+  const std::string compiler = hostedLinkerCommandFor(target);
   auto isPath = [](const std::string& lib) {
     return lib.find('/') != std::string::npos || lib.find('\\') != std::string::npos;
   };
@@ -436,6 +456,10 @@ int linkHostedObject(const std::string& objectPath, const std::string& output, c
     }
     command += " -o " + shellQuote(output);
     if (target.os == Os::Linux) command += " -no-pie";
+    // An arm64 Linux image is executed by `qemu-aarch64` on a machine that is
+    // not arm64, which has no aarch64 loader or shared libc. A static link is
+    // what makes the artifact runnable there without a cross sysroot.
+    if (target.arch == Arch::Aarch64 && target.os == Os::Linux) command += " -static";
     if (target.os == Os::MacOs) command += std::string(" -arch ") + machOArchFlag(target);
     if (target.os == Os::Windows) command += " -lws2_32";
     // `std.thread` (PHASE 15.2a) reaches pthread_create/join through the hosted
@@ -1252,6 +1276,7 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
                   << targetName(Target::winX64()) << " (windows-x64), "
                   << targetName(Target::macX64()) << " (macos-x64), "
                   << targetName(Target::macArm64()) << " (macos-arm64), "
+                  << targetName(Target::linuxArm64()) << " (linux-arm64), "
                   << targetName(Target::bareMetalX64()) << " (baremetal-x64), "
                   << targetName(Target::wasm32()) << " (wasm32))\n";
         return 64;
@@ -1379,10 +1404,13 @@ int runBuildCommand(const std::vector<std::string>& arguments, const std::string
     std::cerr << tool << ": a source file is required\n";
     return 64;
   }
-  // macOS has no freestanding image, so its default is the mode it can close.
-  // An explicit `--mode freestanding` still reaches the support check and is
-  // reported there instead of being silently replaced.
-  if (!buildModeExplicit && buildTarget.os == Os::MacOs && !isWasmTarget(buildTarget)) {
+  // Neither arm64 destination has a freestanding image -- macOS's container is
+  // Mach-O and the arm64 runtime reaches the system through libc on both -- so
+  // their default is the mode they can close. An explicit `--mode freestanding`
+  // still reaches the support check and is reported there instead of being
+  // silently replaced.
+  if (!buildModeExplicit && (buildTarget.os == Os::MacOs || isArm64Target(buildTarget)) &&
+      !isWasmTarget(buildTarget)) {
     buildMode = LinkMode::Hosted;
   }
   // `--link-lib` is a hosted-mode concept: the freestanding image has no host

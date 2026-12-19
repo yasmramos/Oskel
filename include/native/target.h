@@ -102,14 +102,22 @@ struct Target {
     return Target{Arch::X86_64, Os::MacOs, Abi::SysV};
   }
   /**
-   * Apple Silicon (PHASE 10.3f). The target is named so a request is reported
-   * with a dedicated message, but the native backend emits x86-64 only: an
-   * arm64 slice needs its own machine-code backend and container, which is not
-   * implemented yet. It is deliberately absent from `isSupportedTarget`.
+   * Apple Silicon (PHASE 10.3f). The image is a Mach-O object closed by the
+   * host C toolchain or the project's own Mach-O linker; the destination is
+   * hosted-only, because macOS has no freestanding image.
    */
   static constexpr Target macArm64() {
     return Target{Arch::Aarch64, Os::MacOs, Abi::Aapcs64};
   }
+  /**
+   * arm64 Linux (PHASE 10.3f.7). The same lowering and the same AAPCS64
+   * extern boundary as `macArm64`, in an ELF64 object instead of a Mach-O one,
+   * so the image can be closed by a cross C toolchain and executed under
+   * `qemu-aarch64` on a machine that is not Apple Silicon. That is what makes
+   * the arm64 backend testable everywhere instead of only on the one runner
+   * that can run a macOS arm64 image.
+   */
+  static constexpr Target linuxArm64() { return Target{Arch::Aarch64, Os::Linux, Abi::Aapcs64}; }
   /**
    * Freestanding bare metal: the generated image is a multiboot kernel the
    * boot loader (QEMU `-kernel`, GRUB, Limine) loads and enters directly. It
@@ -244,18 +252,20 @@ inline bool isWasmTarget(const Target& target) {
 }
 
 /**
- * Whether this is the arm64 target.
+ * Whether this is an arm64 target.
  *
- * It has its own lowering (`native/arm64_lower.h`) and is kept out of
- * `isSupportedTarget` for the same reason WebAssembly is: that predicate guards
- * the x86-64 emitter. The CLI dispatches on this predicate before choosing the
- * backend.
+ * Both arm64 destinations share one lowering (`native/arm64_lower.h`) and the
+ * AAPCS64 extern boundary; only the container differs, Mach-O for macOS and
+ * ELF64 for Linux. It is kept out of `isSupportedTarget` for the same reason
+ * WebAssembly is: that predicate guards the x86-64 emitter. The CLI dispatches
+ * on this predicate before choosing the backend.
  *
  * @param target the destination to check.
- * @return true for `aarch64-macos-aapcs64` only.
+ * @return true for `aarch64-macos-aapcs64` and `aarch64-linux-aapcs64`.
  */
 inline bool isArm64Target(const Target& target) {
-  return target.arch == Arch::Aarch64 && target.os == Os::MacOs && target.abi == Abi::Aapcs64;
+  return target.arch == Arch::Aarch64 && target.abi == Abi::Aapcs64 &&
+         (target.os == Os::MacOs || target.os == Os::Linux);
 }
 
 /**

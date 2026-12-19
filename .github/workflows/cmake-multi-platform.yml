@@ -105,6 +105,12 @@ jobs:
         if [ "$RUNNER_OS" = "Linux" ]; then
           sudo apt-get update
           sudo apt-get install -y postgresql libpq-dev
+          # The arm64 Linux destination (`oskel.build_arm64_linux`) is closed by
+          # the aarch64 cross toolchain and executed by `qemu-aarch64`, so the
+          # arm64 lowering is tested on this runner instead of only on the one
+          # macOS runner that can execute an arm64 image. Without both the test
+          # is not registered, which would leave the arm64 half unexercised.
+          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-arm64-cross qemu-user
           sudo service postgresql start
           for _ in $(seq 1 30); do
             if sudo -u postgres pg_isready -q; then

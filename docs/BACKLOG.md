@@ -315,7 +315,8 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     prefix, the type name and the closing quote, which is the first arm64
     message that quotes a type. None of it is emitted for a program that does
     not read those names, so an image without them keeps its imports and its
-    bytes. **The target is on the CLI now.** `oskel build --target macos-arm64` (the
+    bytes. **The target is on the CLI now.** `oskel build --target macos-arm64` and
+    `--target linux-arm64` (the
     canonical spelling stays `aarch64-macos-aapcs64`) lowers through
     `arm64::lowerArm64Program`, writes the Mach-O object and closes it with the
     host C compiler (`-arch arm64`) or `--linker own`; the mode is hosted-only,
@@ -404,20 +405,22 @@ closed item and a `§N #M` reference that is not in this file resolves there.
     combines and relinks; the arm64 *library* block (item 28) still needs the
     `export fn` wrapper and the ADRP/PAGEOFF12 pair for the state block.
 
-    **The `macos-latest` execution gate is red, and this tree cannot see it.**
-    Over `tests/native_build_arm64.oskl` the image prints its first nine lines,
-    then diverges from the VM in the four float/double lines (`1.5 + 1.5`,
-    `0.1 + 0.2`, `1.0 / 3.0`, `1 + 1.5` answer 1.0858..., 5.1572..., 6.3841...,
-    9.9653... instead of 3, 0.30000000000000004, 0.3333333333333333, 2.5, and
-    with a non-shortest rendering), and then dies with SIGSEGV at the next
-    statement, `print("abc"[1])` -- string indexing. `arm64_runtime_test` used
-    to abort before its own execution half on an uncaught `CompileError`: it
-    compiled a variadic `extern "C"` fixture with the *host's* capabilities,
-    which on Apple Silicon is AAPCS64. It now compiles with
-    `kAotAbiCapabilities`, the surface every driver uses, so those two runtime
-    failures are what the job reports. Fixing them needs an Apple Silicon host:
-    nothing in the tree executes an arm64 macOS image, and no cross-runner
-    reproduces the AAPCS64 codegen.
+    **The `macos-latest` gate was red for one reason, and it is fixed.** The
+    image printed its first nine lines, then diverged from the VM in the four
+    float/double lines and died with SIGSEGV on the next statement,
+    `print("abc"[1])`. Both were one bug: `emitFormatDouble`'s decimal-exponent
+    loop used **x18** as a scratch register. Darwin reserves x18 as the platform
+    register (libSystem keeps the thread pointer there), so writing it corrupts
+    every later libc call that needs TLS -- `snprintf`/`strtod` answered
+    garbage, which is also why the round-trip search never converged and the
+    rendering was not the shortest, and `malloc` crashed in the string index.
+    Linux leaves x18 free, which is why the same lowering ran correctly there
+    and why the failure only ever showed on one runner. The loop now uses a
+    dead callee-saved register, `Encoder::requireReg` **rejects x18**, and the
+    destination is no longer Apple-Silicon-only: `--target linux-arm64`
+    (`aarch64-linux-aapcs64`) emits an ELF64 object that a cross toolchain
+    closes and `qemu-aarch64` executes, so `oskel.build_arm64_linux` compares
+    the arm64 image with the VM on an x86-64 runner.
 
 32. **[P1]** `async`/`await` has a scheduler (PHASE 11.2.2), a resumable
     state-machine splitter (PHASE 11.2.3a/11.2.3b) and a top-level `await`

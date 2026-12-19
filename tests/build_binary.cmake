@@ -14,6 +14,10 @@
 #     image on an arm64 runner>
 #   -DOSKEL_LINKER=<optional `--linker` value, e.g. `own`>
 #   -DOSKEL_RUN_LIMIT_KB=<optional address-space ceiling for the image>
+#   -DOSKEL_EMULATOR=<optional command (with its flags) that runs the image,
+#     for a destination whose architecture is not the host's: the arm64 Linux
+#     image is executed by `qemu-aarch64`, so its output is compared with the
+#     VM on an x86-64 runner>
 #
 # `OSKEL_RUN_LIMIT_KB` runs the image under `ulimit -v`, which turns a memory
 # regression into a clean failure: the allocator's `mmap`/`malloc` returns
@@ -104,6 +108,14 @@ if(NOT vm_exit EQUAL 0)
   message(FATAL_ERROR "the VM failed to run the fixture (exit ${vm_exit})")
 endif()
 
+# A destination whose architecture is not the host's runs through an emulator
+# (`qemu-aarch64` for the arm64 Linux image), which the caller names as a
+# command plus its flags.
+set(run_prefix)
+if(DEFINED OSKEL_EMULATOR)
+  separate_arguments(run_prefix UNIX_COMMAND "${OSKEL_EMULATOR}")
+endif()
+
 if(DEFINED OSKEL_RUN_LIMIT_KB)
   # The ceiling must actually be in force: a shell that ignores `ulimit -v`, or
   # a script mangled on the way in, would run the image unlimited and turn this
@@ -130,7 +142,7 @@ if(DEFINED OSKEL_RUN_LIMIT_KB)
   )
 else()
   execute_process(
-    COMMAND "${out}" ${OSKEL_ARGS} ${stdin_args}
+    COMMAND ${run_prefix} "${out}" ${OSKEL_ARGS} ${stdin_args}
     RESULT_VARIABLE run_exit
     OUTPUT_VARIABLE run_stdout
     ERROR_VARIABLE run_stderr

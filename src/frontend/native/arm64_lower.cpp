@@ -23,6 +23,14 @@ constexpr int kRegFileBase = 19;         // x19 holds the register-file base
 constexpr int kGlobalsBase = 22;         // x22 holds the globals-table base
 constexpr int kMaxFileRegisters = 2047;  // kSlotSize * (n - 1) + kSlotPayload fits a scaled uoff
 
+// x18 is never a scratch register: Darwin reserves it as the platform register,
+// where libSystem keeps the thread pointer. An image that writes it runs
+// correctly on Linux -- which leaves x18 free -- and corrupts every later libc
+// call that needs TLS on macOS, which is how `emitFormatDouble`'s exponent loop
+// shipped garbage doubles and a `malloc` crash on Apple Silicon only. The
+// scratch registers are x9-x15 (caller-saved), x16/x17 (IP0/IP1) and, inside a
+// helper that saved it, one of the callee-saved x19-x28 that is dead there.
+
 // The boxed value layout (see `native/value.h`): a slot is a tag word then a
 // payload word, and every stride and payload offset below names these instead
 // of repeating the number.
@@ -5837,11 +5845,16 @@ FormatCalls emitFormatDouble(Encoder& e, Encoder::Label label, const Message& fm
   e.bind(sciWidth);
   e.movz(16, 1);
   e.movz(17, 10);
-  e.subImm(18, 15, 1);
+  // x26 (the precision counter) is dead once the text is found, and x18 is not
+  // a scratch register: Darwin keeps the platform register -- the thread
+  // pointer -- there, so writing it corrupts every later libc call that needs
+  // TLS (`snprintf`, `strtod`, `malloc`). The image ran correctly on Linux and
+  // produced garbage doubles and a `malloc` crash on macOS for exactly this.
+  e.subImm(26, 15, 1);
   e.bind(sciPow);
-  e.cbz(18, sciPowDone);
+  e.cbz(26, sciPowDone);
   e.mul(16, 16, 17);
-  e.subImm(18, 18, 1);
+  e.subImm(26, 26, 1);
   e.b(sciPow);
   e.bind(sciPowDone);
   e.bind(sciEmit);

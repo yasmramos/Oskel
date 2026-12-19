@@ -11,7 +11,15 @@ void require(bool condition, const char* what) {
   if (!condition) throw std::invalid_argument(std::string("arm64: ") + what);
 }
 
-void requireReg(int reg) { require(reg >= 0 && reg <= 31, "register out of range"); }
+void requireReg(int reg) {
+  require(reg >= 0 && reg <= 31, "register out of range");
+  // x18 is the platform register on Darwin, where libSystem keeps the thread
+  // pointer: an instruction that writes it corrupts every later libc call that
+  // needs TLS on macOS, while Linux leaves it free and the image still passes.
+  // Rejecting it here makes "x18 is never a scratch register" structural
+  // instead of a rule a new emitter has to remember.
+  require(reg != 18, "x18 is the Darwin platform register, never a scratch");
+}
 
 std::uint32_t read32(const std::vector<std::uint8_t>& code, std::size_t at) {
   return static_cast<std::uint32_t>(code[at]) |

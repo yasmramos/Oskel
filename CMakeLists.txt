@@ -1984,6 +1984,25 @@ if(BUILD_TESTING)
   # `oskel.build_hosted_own_macos` is for the x86-64 image on an Intel one.
   # Both linkers are covered: the host C compiler (the default) and the
   # project's own Mach-O writer, because a user can ask for either.
+  # The arm64 Linux destination is the arm64 half made testable off Apple
+  # Silicon: the same lowering and the same ELF-closing link, but the object is
+  # ELF64 and the image runs under `qemu-aarch64`. It executes on an x86-64
+  # runner, so a break in the arm64 lowering fails the suite in minutes instead
+  # of waiting for the one macOS runner that can execute a macOS image. It is
+  # registered where the cross toolchain and the emulator are both present.
+  find_program(OSKEL_AARCH64_CC NAMES aarch64-linux-gnu-gcc)
+  find_program(OSKEL_QEMU_AARCH64 NAMES qemu-aarch64 qemu-aarch64-static)
+  if(OSKEL_AARCH64_CC AND OSKEL_QEMU_AARCH64)
+    add_test(NAME oskel.build_arm64_linux
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_arm64_linux"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_arm64.oskl"
+        "-DOSKEL_TARGET=aarch64-linux-aapcs64"
+        "-DOSKEL_BUILD_MODE=hosted"
+        "-DOSKEL_EMULATOR=${OSKEL_QEMU_AARCH64}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_binary.cmake")
+  endif()
   if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
     add_test(NAME oskel.build_arm64
       COMMAND ${CMAKE_COMMAND}

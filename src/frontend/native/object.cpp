@@ -13,6 +13,7 @@ namespace {
 // below reads like the specification instead of like magic numbers.
 constexpr std::uint16_t kEtRel = 1;
 constexpr std::uint16_t kEmX86_64 = 0x3E;
+constexpr std::uint16_t kEmAarch64 = 0xB7;
 constexpr std::uint8_t kElfClass64 = 2;
 constexpr std::uint8_t kElfData2Lsb = 1;
 constexpr std::uint8_t kEvCurrent = 1;
@@ -41,6 +42,14 @@ constexpr std::uint16_t kShnUndef = 0;
 constexpr std::uint32_t kR_x86_64Pc32 = 2;
 constexpr std::uint32_t kR_x86_64Plt32 = 4;
 constexpr std::int64_t kPcRelativeAddend = -4;
+
+// AArch64 relocation types (the arm64 psABI). A branch encodes its displacement
+// itself, so its addend is 0 -- unlike the x86-64 pair above, where the addend
+// is what compensates for the instruction's own length.
+constexpr std::uint32_t kR_aarch64Abs64 = 257;
+constexpr std::uint32_t kR_aarch64AdrPrelPgHi21 = 275;
+constexpr std::uint32_t kR_aarch64Ldst64Lo12 = 286;
+constexpr std::uint32_t kR_aarch64Call26 = 283;
 
 // Section indices, fixed because every section is always emitted (an empty
 // `.rodata` is a zero-length section, not an omission), so the section header
@@ -138,7 +147,17 @@ static std::vector<std::uint8_t> buildElfObject(const Target& target,
                                                 const std::vector<ExternalRef>& externals,
                                                 const std::vector<ExportedSymbol>& exports,
                                                 const std::vector<std::uint8_t>& data) {
-  requireSupportedTarget(target);
+  // The container serves the x86-64 targets the x86-64 emitter has and the
+  // arm64 Linux destination, which shares this layout and differs only in the
+  // machine word and the relocation vocabulary.
+  const bool arm64 = target.arch == Arch::Aarch64;
+  if (arm64) {
+    if (target.os != Os::Linux || target.abi != Abi::Aapcs64) {
+      throw std::invalid_argument("native/object: an arm64 ELF object is Linux only");
+    }
+  } else {
+    requireSupportedTarget(target);
+  }
 
   // --- Symbol table ---
   // Layout: the null symbol, then the section symbols (locals), then every
@@ -198,9 +217,32 @@ static std::vector<std::uint8_t> buildElfObject(const Target& target,
   for (const ExternalRef& ref : externals) {
     const std::uint32_t symbol =
         ref.sectionRelative ? dataSectionSymbol : symbolIndex.at(ref.symbol);
-    const std::uint32_t type = ref.call ? kR_x86_64Plt32 : kR_x86_64Pc32;
-    const std::int64_t addend =
-        ref.sectionRelative ? ref.addend + kPcRelativeAddend : kPcRelativeAddend;
+    std::uint32_t type = ref.call ? kR_x86_64Plt32 : kR_x86_64Pc32;
+    std::int64_t addend = ref.sectionRelative ? ref.addend + kPcRelativeAddend : kPcRelativeAddend;
+    if (arm64) {
+      // The arm64 lowering only references externals through a `bl`, whose
+      // displacement the instruction holds; the page-addressed shapes appear
+      // when an object carries writable data, and their offset travels in the
+      // addend.
+      switch (ref.kind) {
+        case RelocKind::Branch26:
+          type = kR_aarch64Call26;
+          break;
+        case RelocKind::Page21:
+          type = kR_aarch64AdrPrelPgHi21;
+          break;
+        case RelocKind::PageOff12:
+          type = kR_aarch64Ldst64Lo12;
+          break;
+        case RelocKind::Unsigned:
+          type = kR_aarch64Abs64;
+          break;
+        case RelocKind::PcRel32:
+          throw std::invalid_argument(
+              "native/object: an x86-64 relocation shape in an arm64 object");
+      }
+      addend = ref.sectionRelative ? ref.addend : 0;
+    }
     write64(rela, ref.patchAt);                                  // r_offset
     write64(rela, (static_cast<std::uint64_t>(symbol) << 32) | type);  // r_info
     write64(rela, static_cast<std::uint64_t>(addend));                 // r_addend
@@ -328,7 +370,7 @@ static std::vector<std::uint8_t> buildElfObject(const Target& target,
   write8(ehdr, 0);  // ELFOSABI_SYSV
   for (int i = 0; i < 8; ++i) write8(ehdr, 0);
   write16(ehdr, kEtRel);        // e_type
-  write16(ehdr, kEmX86_64);     // e_machine
+  write16(ehdr, arm64 ? kEmAarch64 : kEmX86_64);  // e_machine
   write32(ehdr, kEvCurrent);    // e_version
   write64(ehdr, 0);             // e_entry: the linker picks the entry
   write64(ehdr, 0);             // e_phoff: an object has no program headers
@@ -1013,11 +1055,20 @@ std::vector<std::uint8_t> buildRelocatableObject(
     const std::vector<ExportedSymbol>& exports, const std::vector<FunctionUnwind>& functions,
     const std::vector<std::uint8_t>& data, const std::vector<Arm64Function>& arm64Functions) {
   if (target.arch == Arch::Aarch64) {
-    if (target.os != Os::MacOs || target.abi != Abi::Aapcs64) {
-      throw std::invalid_argument("native/object: arm64 objects are Mach-O only");
+    if (target.abi != Abi::Aapcs64) {
+      throw std::invalid_argument("native/object: an arm64 object needs the aapcs64 ABI");
     }
-    return buildMachOObject(target, text, rodata, externals, exports, functions, data,
-                            arm64Functions);
+    // Two containers for one lowering: Mach-O for the macOS image, ELF64 for
+    // the Linux one, which a cross toolchain can close and `qemu-aarch64` can
+    // run anywhere.
+    if (target.os == Os::MacOs) {
+      return buildMachOObject(target, text, rodata, externals, exports, functions, data,
+                              arm64Functions);
+    }
+    if (target.os == Os::Linux) {
+      return buildElfObject(target, text, rodata, externals, exports, data);
+    }
+    throw std::invalid_argument("native/object: an arm64 object is Mach-O or ELF only");
   }
   requireSupportedTarget(target);
   (void)functions;  // only the Mach-O container records function starts

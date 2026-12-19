@@ -2000,7 +2000,24 @@ corpus are clean.
   arm64 emitter writes no wrapper. `oskelc.parity_arm64` and
   `oskel.build_rejects_arm64_freestanding` run on every host (the image builds
   everywhere; only an arm64 runner executes it), and `oskel.build_arm64` /
-  `oskel.build_arm64_own` are the execution gates on `macos-latest`. The whole
+  `oskel.build_arm64_own` are the execution gates on `macos-latest`.
+  **The arm64 half is testable on an x86-64 machine**: `--target linux-arm64`
+  (`aarch64-linux-aapcs64`) runs the same lowering into an **ELF64** object
+  (`e_machine` 183, `R_AARCH64_CALL26` for a `bl` with addend 0 -- the branch
+  encodes its own displacement, unlike the x86-64 pair's `-4`), the link is
+  closed statically by `aarch64-linux-gnu-gcc` (`hostedLinkerCommandFor`
+  prefers it when `$CC` is unset) and the image runs under `qemu-aarch64`, so
+  `oskel.build_arm64_linux` compares it with the VM on every Linux runner
+  (`apt install gcc-aarch64-linux-gnu libc6-arm64-cross qemu-user`, which CI
+  does). That loop is how the one real arm64 codegen bug was found:
+  `emitFormatDouble`'s exponent loop used **x18**, which Darwin reserves as the
+  platform register (libSystem keeps the thread pointer there) -- the image
+  printed garbage doubles and crashed in `malloc` on Apple Silicon while the
+  same lowering was correct on Linux, where x18 is free. **x18 is never a
+  scratch register**: `Encoder::requireReg` rejects it, and the scratch set is
+  x9-x15, x16/x17 (IP0/IP1) and a dead callee-saved x19-x28 inside a helper
+  that saved it. A destination whose architecture is not the host's runs
+  through `-DOSKEL_EMULATOR` in `tests/build_binary.cmake`. The whole
   string-method surface is lowered (`split` with its three shapes, `lines`,
   `replace`/`replaceFirst`, `padStart`/`padEnd`, and `upper`/`lower` over the
   VM's own Unicode case runs), and so are the four `Core` builtins that come

@@ -616,6 +616,10 @@ bool parseTargetName(const std::string &name, Target &out) {
     out = Target::macArm64();
     return true;
   }
+  if (name == targetName(Target::linuxArm64())) {
+    out = Target::linuxArm64();
+    return true;
+  }
   if (name == targetName(Target::bareMetalX64())) {
     out = Target::bareMetalX64();
     return true;
@@ -628,13 +632,22 @@ bool parseTargetName(const std::string &name, Target &out) {
     const char* alias;
     Target target;
   } kAliases[] = {
-      {"linux-x64", Target::linuxX64()},     {"linux", Target::linuxX64()},
-      {"windows-x64", Target::winX64()},     {"windows", Target::winX64()},
-      {"win-x64", Target::winX64()},         {"macos-x64", Target::macX64()},
-      {"macos", Target::macX64()},           {"darwin-x64", Target::macX64()},
-      {"macos-arm64", Target::macArm64()},   {"baremetal-x64", Target::bareMetalX64()},
-      {"baremetal", Target::bareMetalX64()}, {"freestanding-x64", Target::bareMetalX64()},
-      {"wasm32", Target::wasm32()},          {"wasm", Target::wasm32()},
+      {"linux-x64", Target::linuxX64()},
+      {"linux", Target::linuxX64()},
+      {"windows-x64", Target::winX64()},
+      {"windows", Target::winX64()},
+      {"win-x64", Target::winX64()},
+      {"macos-x64", Target::macX64()},
+      {"macos", Target::macX64()},
+      {"darwin-x64", Target::macX64()},
+      {"macos-arm64", Target::macArm64()},
+      {"linux-arm64", Target::linuxArm64()},
+      {"aarch64-linux", Target::linuxArm64()},
+      {"baremetal-x64", Target::bareMetalX64()},
+      {"baremetal", Target::bareMetalX64()},
+      {"freestanding-x64", Target::bareMetalX64()},
+      {"wasm32", Target::wasm32()},
+      {"wasm", Target::wasm32()},
   };
   for (const auto& entry : kAliases) {
     if (name == entry.alias) {
