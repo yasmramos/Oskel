@@ -1472,8 +1472,13 @@ inline void collectNodeChildren(Node& node, std::vector<ExprPtr>& exprs,
     pushChild(exprs, node.fallback);
   } else if constexpr (std::is_same_v<T, LambdaExpr>) {
     // The body is a block, not a statement in a list of its own, so its
-    // statements move out here; the block itself owns nothing else.
-    if (node.body) {
+    // statements move out here -- but only when this lambda owns the block
+    // alone. The parser aliases one block into several owners (a class method's
+    // body, an interface default injected into every implementing class), and
+    // emptying a shared block here would gut the other owner's method. A shared
+    // block is left untouched and is torn down normally when its last owner
+    // goes.
+    if (node.body && node.body.use_count() == 1) {
       for (StmtPtr& statement : node.body->stmts) pushChild(stmts, statement);
     }
   } else if constexpr (std::is_same_v<T, ExprStmt>) {
