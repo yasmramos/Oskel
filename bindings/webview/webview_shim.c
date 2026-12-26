@@ -908,8 +908,7 @@ static ULONG STDMETHODCALLTYPE env_handler_release(EnvHandler* self) {
 
 static HRESULT STDMETHODCALLTYPE env_handler_invoke(EnvHandler* self, HRESULT result,
                                                     ICoreWebView2Environment* environment) {
-  trace("environment callback: result=0x%08lx env=%p", (unsigned long)result,
-        (void*)environment);
+  trace("environment callback: result=0x%08lx env=%p", (unsigned long)result, (void*)environment);
   self->result = result;
   // The argument is borrowed for the call: the runtime releases its reference
   // as soon as `Invoke` returns, so the reference this engine keeps is taken
