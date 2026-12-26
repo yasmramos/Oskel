@@ -101,6 +101,25 @@ fn _discard(path: string): void {
   }
 }
 
+// A temporary directory this process owns. `process.tmpDir()` is shared and the
+// model files used to be named `oskeldoc-<index>-<second>.json`: two `oskeldoc`
+// runs started at the same second by parallel CTest tests picked the same name,
+// and one read the model the other was still writing. The `mkdir` is what makes
+// the choice atomic -- the same loop `std.os.process` uses for a spawn record.
+fn _workDir(): string {
+  let base = process.tmpDir() + "/oskeldoc-" + str(int(time())) + "-"
+  + str(int(clock() * 1000000));
+  var attempt = 0;
+  while (attempt < 10000) {
+    let candidate = base + "-" + str(attempt);
+    if (pcall(() => dir.makeDir(candidate)).ok) {
+      return candidate;
+    }
+    attempt = attempt + 1;
+  }
+  panic("oskeldoc: cannot create a temporary directory");
+}
+
 // The first sentence of the module doc, for the index page. A doc comment is
 // wrapped at the source margin, so the first *line* is a fragment: the summary
 // is the first paragraph with its breaks collapsed, cut at the first sentence
@@ -172,6 +191,10 @@ fn main(): void {
     dir.makePath(outDir);
   }
 
+  let work = _workDir();
+  defer {
+    dir.removeTree(work);
+  }
   let rendered = [];
   let entries = [];
   let extension = format == "json" ? ".json" : (format == "html" ? ".html" : ".md");
@@ -186,7 +209,7 @@ fn main(): void {
     if (verbose) {
       eprint("oskeldoc: rendering ${module}");
     }
-    let target = process.tmpDir() + "/oskeldoc-" + str(index) + "-" + str(int(clock())) + ".json";
+    let target = work + "/model-" + str(index) + ".json";
     let document = model.load(file, target);
     _discard(target);
 
