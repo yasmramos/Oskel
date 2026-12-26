@@ -9,6 +9,8 @@ may change between minor versions.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-26
+
 ### Changed
 - **A `WebView`'s sandbox is enforced instead of recorded.** `withSandbox(true)`
   was a field of the `webview` command that no backend read: the toolkit was
@@ -7360,7 +7362,8 @@ dependencies beyond the C++ standard library.
 - The AOT backend targets `x86_64-linux-sysv`; on any other target `oskel
   build` reports the unsupported target instead of emitting bytes.
 
-[Unreleased]: https://github.com/yasmramos/Oskel/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/yasmramos/Oskel/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/yasmramos/Oskel/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/yasmramos/Oskel/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/yasmramos/Oskel/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/yasmramos/Oskel/compare/v0.4.0...v0.5.0

@@ -4,7 +4,7 @@
 
 cmake_minimum_required(VERSION 3.15)
 
-project(oskel VERSION 0.7.0 LANGUAGES CXX)
+project(oskel VERSION 0.8.0 LANGUAGES CXX)
 
 # `std.thread` uses std::thread in the development VM. CMake adds -pthread where
 # the platform needs it; the AOT images do not link this target.
@@ -8137,7 +8137,7 @@ endif()
 
     # The same application stdlib fixtures on the module: each must agree with
     # the VM, so the three engines share one set of expectations.
-    foreach(std_module cli ctype database glob hash http image ini log net rand regex semver stats terminal typed_map_keys url uuid fmt yaml iter event template time webview_wire)
+    foreach(std_module cli ctype database glob hash http image ini log net rand regex semver stats terminal typed_map_keys url uuid fmt yaml iter event template time)
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_wasm_${std_module}"
@@ -8148,6 +8148,25 @@ endif()
           "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
     endforeach()
+
+    # `std.internal.webview_wire` exercises the whole wire format -- every tag,
+    # hundreds of round trips and the decode errors -- over many small buffers
+    # and strings, so a collection at every safe point makes its VM reference
+    # run about two minutes under `OSKEL_GC_STRESS`. The harness's default
+    # 60-second cap killed the fixture in the stress job (CI run 51967442324)
+    # while the same script finished in 110 s under the AOT harness. A longer
+    # cap keeps the module parity check in the stress and sanitizer jobs instead
+    # of dropping it with a `gc-stress-slow` label.
+    add_test(NAME oskel.build_wasm_webview_wire
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_webview_wire"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_webview_wire.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DWASM_VM_TIMEOUT=180"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
     # The media-type and cookie helpers are portable too, and `CookieJar`
     # uses `time()` for `Max-Age`; the module must agree with the VM.
