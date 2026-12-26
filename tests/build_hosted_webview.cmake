@@ -31,6 +31,12 @@ if(NOT DEFINED OSKEL_EXE OR NOT DEFINED OSKEL_SCRIPT OR NOT DEFINED OSKEL_TEST_N
     "build_hosted_webview.cmake requires OSKEL_EXE, OSKEL_SCRIPT and OSKEL_TEST_NAME")
 endif()
 
+# The bridge names each COM step on stderr when this is set. The harness prints
+# stderr only when a run fails, so a toolkit that faults mid-attach reports the
+# last step it reached instead of a bare "Access violation"; a passing run is
+# unaffected because the trace is discarded with the rest of stderr.
+set(ENV{OSKEL_WEBVIEW_TRACE} "1")
+
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
   set(exe_suffix ".exe")
   set(empty_input "NUL")

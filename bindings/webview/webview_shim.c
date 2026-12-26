@@ -455,6 +455,7 @@ const char* oskel_webview_sandbox_gaps(void) {
 }
 
 int oskel_webview_open(void* native_window, int kind) {
+  trace("open: kind=%d window=%p", kind, native_window);
   if (g_open) return 1;
   if (kind != OSKEL_WEBVIEW_WINDOW_X11) {
     set_text(g_reason, sizeof(g_reason),
@@ -747,6 +748,27 @@ int oskel_webview_loading(void) {
 
 #include <objbase.h>
 
+#include <stdarg.h>
+
+// `OSKEL_WEBVIEW_TRACE=1` names every step on stderr. The window test captures
+// stderr and prints it only when the run fails, so a COM call that faults reads
+// as the step before it instead of "Access violation".
+static int trace_enabled(void) {
+  static int enabled = -1;
+  if (enabled < 0) enabled = getenv("OSKEL_WEBVIEW_TRACE") != NULL ? 1 : 0;
+  return enabled;
+}
+
+static void trace(const char* format, ...) {
+  if (!trace_enabled()) return;
+  va_list args;
+  va_start(args, format);
+  fputs("oskel webview: ", stderr);
+  vfprintf(stderr, format, args);
+  fputc('\n', stderr);
+  va_end(args);
+}
+
 typedef struct ICoreWebView2 ICoreWebView2;
 typedef struct ICoreWebView2Settings ICoreWebView2Settings;
 typedef struct ICoreWebView2Controller ICoreWebView2Controller;
@@ -886,7 +908,14 @@ static ULONG STDMETHODCALLTYPE env_handler_release(EnvHandler* self) {
 
 static HRESULT STDMETHODCALLTYPE env_handler_invoke(EnvHandler* self, HRESULT result,
                                                     ICoreWebView2Environment* environment) {
+  trace("environment callback: result=0x%08lx env=%p", (unsigned long)result,
+        (void*)environment);
   self->result = result;
+  // The argument is borrowed for the call: the runtime releases its reference
+  // as soon as `Invoke` returns, so the reference this engine keeps is taken
+  // here, where the pointer is still alive. Adding it up after the pump
+  // dereferences freed memory -- an access violation before the first view.
+  if (environment != NULL) environment->vtbl->AddRef(environment);
   self->environment = environment;
   if (self->done != NULL) *self->done = 1;
   return S_OK;
@@ -933,7 +962,12 @@ static ULONG STDMETHODCALLTYPE controller_handler_release(ControllerHandler* sel
 
 static HRESULT STDMETHODCALLTYPE controller_handler_invoke(ControllerHandler* self, HRESULT result,
                                                            ICoreWebView2Controller* controller) {
+  trace("controller callback: result=0x%08lx controller=%p", (unsigned long)result,
+        (void*)controller);
   self->result = result;
+  // Same ownership rule as the environment: `AddRef` inside the callback, not
+  // after the wait that lets the runtime release the borrowed argument.
+  if (controller != NULL) controller->vtbl->AddRef(controller);
   self->controller = controller;
   if (self->done != NULL) *self->done = 1;
   return S_OK;
@@ -1105,6 +1139,7 @@ static HMODULE load_loader_from_runtime(void) {
 
 static int load_loader(void) {
   if (g_create_environment != NULL) return 1;
+  trace("loader: not loaded yet");
   HMODULE loader = LoadLibraryW(L"WebView2Loader.dll");
   if (loader == NULL) loader = load_loader_from_runtime();
   if (loader == NULL) {
@@ -1121,6 +1156,7 @@ static int load_loader(void) {
     return 0;
   }
   g_loader = loader;
+  trace("loader: %p", (void*)loader);
   g_reason[0] = '\0';
   return 1;
 }
@@ -1184,22 +1220,21 @@ static int ensure_environment(void) {
   handler.vtbl = &kEnvHandlerVtbl;
   handler.refs = 1;
   handler.done = &done;
+  trace("environment: creating under '%ls'", data);
   HRESULT status = g_create_environment(NULL, data, NULL, &handler);
+  trace("environment: create answered 0x%08lx", (unsigned long)status);
   if (FAILED(status)) {
     snprintf(g_reason, sizeof(g_reason), "the page engine could not start WebView2 (0x%08lx)",
              (unsigned long)status);
     return 0;
   }
+  trace("environment: pump done=%ld result=0x%08lx env=%p", (long)done,
+        (unsigned long)handler.result, (void*)handler.environment);
   if (!pump_until(&done, 20000) || handler.environment == NULL) {
     set_text(g_reason, sizeof(g_reason), "the page engine timed out starting WebView2");
     return 0;
   }
-  // The callback lends the interface for the duration of `Invoke`; the engine
-  // keeps it, so it has to own a reference before the handler returns. Reading
-  // a lent pointer later is a use-after-free that shows up as an access
-  // violation in the frame after the page is created.
   g_environment = handler.environment;
-  g_environment->vtbl->AddRef(g_environment);
   g_reason[0] = '\0';
   return 1;
 }
@@ -1212,6 +1247,7 @@ const char* oskel_webview_reason(void) {
 }
 
 int oskel_webview_open(void* native_window, int kind) {
+  trace("open: kind=%d window=%p", kind, native_window);
   if (g_open) return 1;
   if (kind != OSKEL_WEBVIEW_WINDOW_WIN32) {
     set_text(g_reason, sizeof(g_reason),
@@ -1224,11 +1260,13 @@ int oskel_webview_open(void* native_window, int kind) {
     return 0;
   }
   if (!ensure_environment()) return 0;
+  trace("open: attached to %p", (void*)g_parent);
   g_open = 1;
   return 1;
 }
 
 OskelWebview* oskel_webview_create(int sandbox) {
+  trace("create: sandbox=%d parent=%p", sandbox, (void*)g_parent);
   if (!g_open) return NULL;  // a controller is a child window: there is no view without one
   struct OskelWebview* view = (struct OskelWebview*)calloc(1, sizeof(*view));
   if (view == NULL) return NULL;
@@ -1243,17 +1281,18 @@ OskelWebview* oskel_webview_create(int sandbox) {
   handler.done = &done;
   HRESULT status =
       g_environment->vtbl->CreateCoreWebView2Controller(g_environment, g_parent, &handler);
-  if (FAILED(status) || !pump_until(&done, 20000) || handler.controller == NULL) {
+  trace("create: controller answered 0x%08lx", (unsigned long)status);
+  int pumped = pump_until(&done, 20000);
+  trace("create: pump=%d done=%ld controller=%p", pumped, (long)done, (void*)handler.controller);
+  if (FAILED(status) || !pumped || handler.controller == NULL) {
     snprintf(g_error, sizeof(g_error),
              "the page engine could not create a WebView2 controller (0x%08lx)",
              (unsigned long)status);
     free(view);
     return NULL;
   }
-  // Same ownership rule as the environment: the handler's controller is lent
-  // to the callback, and `destroy` releases the one the view keeps.
   view->controller = handler.controller;
-  view->controller->vtbl->AddRef(view->controller);
+  trace("create: controller=%p", (void*)view->controller);
   if (FAILED(view->controller->vtbl->get_CoreWebView2(view->controller, &view->webview)) ||
       view->webview == NULL) {
     view->controller->vtbl->Close(view->controller);
@@ -1647,6 +1686,7 @@ const char* oskel_webview_reason(void) {
 }
 
 int oskel_webview_open(void* native_window, int kind) {
+  trace("open: kind=%d window=%p", kind, native_window);
   if (g_open) return 1;
   if (kind != OSKEL_WEBVIEW_WINDOW_COCOA) {
     set_text(g_reason, sizeof(g_reason),
