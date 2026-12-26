@@ -2436,6 +2436,23 @@ if(BUILD_TESTING)
       LABELS "asan-slow;gc-stress-slow" TIMEOUT 900)
   endforeach()
 
+  # --- The AST dump is a total, deterministic, hole-free reference ---
+  #
+  # PHASE 17.3's seam: `oskelc --dump-ast` is what the self-hosted parser will
+  # be compared against, so the reference is guarded on its own terms -- every
+  # `.oskl` file in the tree dumps, a file that does not parse carries one error
+  # record and exit 65, no block holds a hole (the defect that emptied
+  # interface defaults), and two runs of the same input are byte-identical.
+  # It reads the whole corpus in one process, so the two jobs that build a
+  # Debug VM skip it through the labels; the Release matrix is the gate.
+  add_test(NAME ast_dump
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+      "-DOSKEL_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/ast-dump"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ast_dump.cmake")
+  set_tests_properties(ast_dump PROPERTIES LABELS "asan-slow;gc-stress-slow" TIMEOUT 900)
+
   # --- The self-hosted token vocabulary is the C++ one ---
   # A kind or a keyword spelled in `compiler/src/oskelc/token.oskl` and not in
   # `src/frontend/lexer.h`/`lexer.cpp` is a gap the parity test would report as

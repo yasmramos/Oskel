@@ -50,6 +50,8 @@ const char* kUsage =
     "  oskel --annotations-json <file.oskl> [-o <out>]  write the annotations model\n"
     "  oskel --dump-tokens <file.oskl>... [-o <out>]  the lexer's token stream, one line\n"
     "                            per token (docs/selfhost.md)\n"
+    "  oskel --dump-ast <file.oskl>... [-o <out>]  the parsed program, one line per\n"
+    "                            node (docs/selfhost.md)\n"
     "  oskel fmt <file.oskl>...    rewrite a file into the canonical layout\n"
     "                            (`--check` reports instead of writing)\n"
     "  oskel build <file.oskl>...  compile to a native binary; the arguments go\n"
@@ -564,6 +566,14 @@ int main(int argc, char **argv) {
   if (!arguments.empty() && arguments[0] == "--dump-tokens") {
     return runDumpTokensCommand(std::vector<std::string>(arguments.begin() + 1, arguments.end()),
                                 "oskel", kUsage);
+  }
+
+  // `oskel --dump-ast <file.oskl>... [-o <out>]`: the program as the parser
+  // produces it, the seam the self-hosted parser is compared against
+  // (docs/selfhost.md). Front-end only, shared with `oskelc`.
+  if (!arguments.empty() && arguments[0] == "--dump-ast") {
+    return runDumpAstCommand(std::vector<std::string>(arguments.begin() + 1, arguments.end()),
+                             argv[0], "oskel", kUsage);
   }
 
   // `oskel --annotations-json <file.oskl> [-o <out>]`: the annotations model of

@@ -30,6 +30,7 @@ implementation already has to be able to print:
 | Slice | C++ command | Self-hosted command | Gate |
 | --- | --- | --- | --- |
 | 17.1 lexer | `oskelc --dump-tokens F...` | `oskel compiler/src/oskelc/main.oskl --dump-tokens F...` | `selfhost_lexer_parity.1..8` |
+| 17.3 parser | `oskelc --dump-ast F...` | (the Oskel parser, not written yet) | `selfhost_ast_parity` |
 
 The dump is the compiler's own stabilised output, not a debugging print, which
 is why it is the contract: `--dump-tokens` prints the token stream the parser
@@ -83,6 +84,56 @@ every value escaped so a field can never carry a tab or a newline:
   one bad file neither hides the rest nor stops the two runs from comparing.
 
 The text is compared with `cmake -E compare_files`, so an extra space fails.
+
+## The canonical AST dump
+
+`--dump-ast` reads each file named on the command line, parses it exactly as the
+compiler does -- the same module probes installed, so an `import` resolves the
+way the build resolves it -- and writes one line per node:
+
+```
+<<< FILE: /tmp/sample.oskl
+-       Program         at=1:1
+-.stmt.0        FnDeclStmt      name=f ret=int native=0 mustUse=0 ...
+-.stmt.0.param.0        Param   name=x type=int variadic=0
+-.stmt.0.body   BlockStmt       at=4:1
+-.stmt.0.body.stmt.0    ReturnStmt      at=5:3
+-.stmt.0.body.stmt.0.value      BinaryExpr      at=5:10 op=Add opAt=5:12
+```
+
+- `<path>`, then the kind, then the fields as `name=value`; children are lines of
+  their own at `<path>.<field>` (or `<path>.<field>.<i>` for a list), so a
+  difference names the exact place it sits without a second tool.
+- **Every field of a node's kind is printed, always** -- empty (`alias=`) and
+  false (`safe=0`) included. An omitted field and a field that fell back to its
+  default would otherwise be indistinguishable, which is exactly the class of
+  difference a port makes.
+- The order is the parser's: pre-order, then declaration order. Nothing is
+  sorted, because sorting would hide the order the two implementations produced.
+- **A type is one string**, `describeType`'s spelling (`int`, `string?`,
+  `int | string`, `Box<int>`, `fn(int): int`), and **a list of names is one
+  comma-joined field** (`names=sqrt,pow`, `interfaces=Shape,Named`).
+- **A literal carries its payload, not its spelling**: `int` as a decimal,
+  `float`/`double` as their bit pattern (binary32 zero-extended for a `float`),
+  a string as its bytes through the same escaping the token dump uses. The two
+  dumps share one `dumpEscape`, so a value can never be escaped two ways.
+- Positions are the parser's. `at=line:col` is the node's own, an operator
+  carries its own `opAt=`, and a `LambdaExpr`'s body block prints the lambda's
+  position because the block has none of its own.
+- A **hole** -- a null statement in a block -- prints `<path><TAB>Null` instead
+  of being skipped, and the process exits 65 like a token error does. The
+  parser is not supposed to leave one; naming it is what makes a port reproduce
+  the list the compiler actually compiles instead of a shorter one that happens
+  to match.
+- `--dump-tokens` and `--dump-ast` accept several inputs per process for the
+  same reason: a CI command line cannot name the whole corpus.
+
+The AST dump is `src/frontend/dump.cpp` -- one branch per node kind, driven by
+`std::visit` over the variant, so a node added to the AST is one branch and the
+list of fields stays in step by construction. It is deliberately the *parser's*
+tree: the passes that follow (`validateInterfaces`, `expandClassDeclarations`,
+`resolveTopLevelConsts`, `validateAnnotations`) have already run, so what the
+dump shows is what the compiler sees, not an intermediate state.
 
 ## The corpus
 
@@ -206,8 +257,9 @@ every later module test fail in 0.01 s.
 The remaining slices add a component at a time to the same command, each with
 its own dump and its own differential gate:
 
-- **17.3 parser/comptime** -- `--dump-ast`, then the checker's diagnostics
-  against `tests/errors/`.
+- **17.3 parser/comptime** -- `--dump-ast` (the C++ side of the seam landed;
+  the Oskel parser is next), then the checker's diagnostics against
+  `tests/errors/`.
 - **17.4 checker/bytecode** -- `--emit` compared image to image, which is the
   point where the self-hosted compiler can compile itself.
 - **17.5 bootstrap** -- the self-hosted compiler builds itself twice and the two
