@@ -35,7 +35,7 @@ import oskeldoc.tags as tags;
 
 // The engine version this program reports. CMake fails configure when this
 // constant and `include/version.h` disagree.
-const VERSION = "0.7.0";
+const VERSION = "0.8.0";
 
 fn _spec(): map {
   return {
