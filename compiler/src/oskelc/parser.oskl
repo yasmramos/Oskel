@@ -1,0 +1,475 @@
+/**
+ * The parser of the self-hosted front end (PHASE 17.3), grown one slice at a
+ * time behind `tests/check_ast_parity.cmake`.
+ *
+ * The grammar is the C++ parser's, not a second one: the precedence chain, the
+ * position each node carries and the field list of every kind come from
+ * `src/frontend/parser.cpp` and `src/frontend/dump.cpp`, and the gate is the
+ * canonical dump (`--dump-ast`) over the corpus, byte for byte.
+ *
+ * A construct this slice does not parse yet is refused by name
+ * (`refuse(...)`), never approximated: a wrong tree that happens to match
+ * nothing is worse than a refusal, because the gate would be comparing a port
+ * against a guess.
+ *
+ * The slice covers a program of expression statements: literals, names,
+ * prefix `-`/`+`/`!`/`~`, the binary chain, the ternary, calls, member access,
+ * indexing and grouping.
+ */
+
+import oskelc.ast as ast;
+import oskelc.token as tok;
+
+/** What a parse produced: the tree, its module doc, or the failure. */
+class ParseResult {
+  ok: bool;
+  line: int;
+  col: int;
+  message: string;
+  program: any;
+  moduleDoc: string;
+  moduleDocLine: int;
+  moduleDocCol: int;
+
+  fn init() {
+    self.ok = false;
+    self.line = 0;
+    self.col = 0;
+    self.message = "";
+    self.program = nil;
+    self.moduleDoc = "";
+    self.moduleDocLine = 0;
+    self.moduleDocCol = 0;
+  }
+}
+
+/** A failure travels as text because `pcall` hands back the message only. */
+fn _failure(token: tok.Token, message: string): string {
+  return "${token.line}:${token.col}: ${message}";
+}
+
+/**
+ * The token stream and a cursor.
+ *
+ * The cursor never runs past the `Eof` token: `peek` clamps to it, so lookahead
+ * is total and a truncated program reports a diagnostic instead of an index
+ * error.
+ */
+class Parser {
+  tokens: array;
+  index: int;
+
+  fn init(tokens: array) {
+    self.tokens = tokens;
+    self.index = 0;
+  }
+
+  fn peek(offset: int): tok.Token {
+    var at = self.index + offset;
+    if (at >= len(self.tokens)) {
+      at = len(self.tokens) - 1;
+    }
+    if (at < 0) {
+      at = 0;
+    }
+    return self.tokens[at];
+  }
+
+  fn ahead(): tok.Token {
+    return self.peek(0);
+  }
+
+  fn previous(): tok.Token {
+    return self.tokens[self.index - 1];
+  }
+
+  fn check(kind: string): bool {
+    return self.ahead().kind == kind;
+  }
+
+  fn accept(kind: string): bool {
+    if (!self.check(kind)) {
+      return false;
+    }
+    self.index = self.index + 1;
+    return true;
+  }
+
+  fn advance(): tok.Token {
+    let token = self.ahead();
+    if (self.index < len(self.tokens) - 1) {
+      self.index = self.index + 1;
+    }
+    return token;
+  }
+
+  /** The token as a diagnostic names it: the C++ `describe`. */
+  fn describe(token: tok.Token): string {
+    if (token.kind == "Eof") {
+      return "end of input";
+    }
+    if (token.kind == "Str") {
+      return "a string literal";
+    }
+    return "'${token.lexeme}'";
+  }
+
+  fn refuse(token: tok.Token, what: string): any {
+    panic(_failure(token, "${what} is not ported yet"));
+  }
+
+  fn fail(token: tok.Token, message: string): any {
+    panic(_failure(token, message));
+  }
+
+  fn consume(kind: string, message: string): tok.Token {
+    if (self.check(kind)) {
+      return self.advance();
+    }
+    let token = self.ahead();
+    return self.fail(token, "${message}, found ${self.describe(token)}");
+  }
+
+  fn pos(token: tok.Token): ast.Pos {
+    return ast.Pos(token.line, token.col);
+  }
+
+  // ---------------------------------------------------------------- program
+
+  fn parseProgram(): ast.Node {
+    let start = self.pos(self.ahead());
+    let block = ast.blockStmt(start);
+    while (!self.check("Eof")) {
+      if (self.accept("Semicolon")) {
+        continue;
+      }
+      self.parseStatement(block);
+    }
+    return block;
+  }
+
+  fn parseStatement(block: ast.Node): void {
+    let start = self.ahead();
+    let expr = self.parseExpression();
+    self.consume("Semicolon", "expected ';' after expression");
+    ast.listChild(block, "stmt", block.children.length, ast.exprStmt(self.pos(start), expr));
+  }
+
+  // ------------------------------------------------------------ expressions
+
+  fn parseExpression(): ast.Node {
+    return self.parseAssignment();
+  }
+
+  fn parseAssignment(): ast.Node {
+    let target = self.parseTernary();
+    return target;
+  }
+
+  fn parseTernary(): ast.Node {
+    let start = self.ahead();
+    let cond = self.parseCatch();
+    if (self.accept("Question")) {
+      let thenBranch = self.parseAssignment();
+      self.consume("Colon", "expected ':' in ternary expression");
+      let elseBranch = self.parseAssignment();
+      return ast.ternaryExpr(self.pos(start), cond, thenBranch, elseBranch);
+    }
+    return cond;
+  }
+
+  fn parseCatch(): ast.Node {
+    var lhs = self.parseNullCoalesce();
+    while (self.accept("Catch")) {
+      let op = self.previous();
+      let rhs = self.parseNullCoalesce();
+      lhs = ast.binaryExpr(self.pos(op), op.kind, lhs, rhs);
+    }
+    return lhs;
+  }
+
+  fn parseNullCoalesce(): ast.Node {
+    var lhs = self.parseOr();
+    while (self.accept("QuestionQuestion")) {
+      let op = self.previous();
+      let rhs = self.parseOr();
+      lhs = ast.binaryExpr(self.pos(op), op.kind, lhs, rhs);
+    }
+    return lhs;
+  }
+
+  fn parseOr(): ast.Node {
+    var lhs = self.parseAnd();
+    while (self.accept("PipePipe")) {
+      let op = self.previous();
+      let rhs = self.parseAnd();
+      lhs = ast.binaryExpr(self.pos(op), op.kind, lhs, rhs);
+    }
+    return lhs;
+  }
+
+  fn parseAnd(): ast.Node {
+    var lhs = self.parseBitOr();
+    while (self.accept("AmpAmp")) {
+      let op = self.previous();
+      let rhs = self.parseBitOr();
+      lhs = ast.binaryExpr(self.pos(op), op.kind, lhs, rhs);
+    }
+    return lhs;
+  }
+
+  fn parseBitOr(): ast.Node {
+    var lhs = self.parseBitXor();
+    while (self.accept("Pipe")) {
+      let op = self.previous();
+      let rhs = self.parseBitXor();
+      lhs = ast.binaryExpr(self.pos(op), op.kind, lhs, rhs);
+    }
+    return lhs;
+  }
+
+  fn parseBitXor(): ast.Node {
+    var lhs = self.parseBitAnd();
+    while (self.accept("Caret")) {
+      let op = self.previous();
+      let rhs = self.parseBitAnd();
+      lhs = ast.binaryExpr(self.pos(op), op.kind, lhs, rhs);
+    }
+    return lhs;
+  }
+
+  fn parseBitAnd(): ast.Node {
+    var lhs = self.parseEquality();
+    while (self.accept("Amp")) {
+      let op = self.previous();
+      let rhs = self.parseEquality();
+      lhs = ast.binaryExpr(self.pos(op), op.kind, lhs, rhs);
+    }
+    return lhs;
+  }
+
+  fn parseEquality(): ast.Node {
+    var lhs = self.parseComparison();
+    while (self.check("EqEq") || self.check("BangEq")) {
+      let op = self.advance();
+      let rhs = self.parseComparison();
+      lhs = ast.binaryExpr(self.pos(op), op.kind, lhs, rhs);
+    }
+    return lhs;
+  }
+
+  fn parseComparison(): ast.Node {
+    var lhs = self.parseShift();
+    while (self.check("Lt") || self.check("LtEq") || self.check("Gt") || self.check("GtEq") ||
+    self.check("In")) {
+      let op = self.advance();
+      let rhs = self.parseShift();
+      lhs = ast.binaryExpr(self.pos(op), op.kind, lhs, rhs);
+    }
+    return lhs;
+  }
+
+  fn parseShift(): ast.Node {
+    var lhs = self.parseRange();
+    while (self.check("Shl") || self.check("Shr")) {
+      let op = self.advance();
+      let rhs = self.parseRange();
+      lhs = ast.binaryExpr(self.pos(op), op.kind, lhs, rhs);
+    }
+    return lhs;
+  }
+
+  fn parseRange(): ast.Node {
+    let start = self.ahead();
+    let lhs = self.parseAdditive();
+    if (self.check("DotDot") || self.check("DotDotEq")) {
+      return self.refuse(start, "a range expression");
+    }
+    return lhs;
+  }
+
+  fn parseAdditive(): ast.Node {
+    var lhs = self.parseMultiplicative();
+    while (self.check("Plus") || self.check("Minus")) {
+      let op = self.advance();
+      let rhs = self.parseMultiplicative();
+      lhs = ast.binaryExpr(self.pos(op), op.kind, lhs, rhs);
+    }
+    return lhs;
+  }
+
+  fn parseMultiplicative(): ast.Node {
+    var lhs = self.parseUnary();
+    while (self.check("Star") || self.check("Slash") || self.check("Percent")) {
+      let op = self.advance();
+      let rhs = self.parseUnary();
+      lhs = ast.binaryExpr(self.pos(op), op.kind, lhs, rhs);
+    }
+    return lhs;
+  }
+
+  fn parsePower(): ast.Node {
+    let lhs = self.parsePostfix();
+    if (self.accept("StarStar")) {
+      let op = self.previous();
+      let rhs = self.parseUnary();
+      return ast.binaryExpr(self.pos(op), op.kind, lhs, rhs);
+    }
+    return lhs;
+  }
+
+  fn parseUnary(): ast.Node {
+    if (self.check("PlusPlus") || self.check("MinusMinus")) {
+      return self.refuse(self.ahead(), "a prefix update");
+    }
+    if (self.check("Await") || self.check("Spawn") || self.check("Yield") || self.check("Try")) {
+      return self.refuse(self.ahead(), "'${self.ahead().lexeme}'");
+    }
+    if (self.check("Bang") || self.check("Minus") || self.check("Plus") || self.check("Tilde")) {
+      let op = self.advance();
+      // The smallest `int` is one token whose payload is already negative; the
+      // minus folds into it here, which is the only place that is valid.
+      if (op.kind == "Minus" && self.check("Int") && self.ahead().neg) {
+        let number = self.advance();
+        return ast.intLiteral(self.pos(op), number.intValue);
+      }
+      let operand = self.parseUnary();
+      return ast.unaryExpr(self.pos(op), op.kind, operand);
+    }
+    return self.parsePower();
+  }
+
+  fn parsePostfix(): ast.Node {
+    var expr = self.parsePrimary();
+    while (true) {
+      if (self.accept("LParen")) {
+        let open = self.previous();
+        let args = [];
+        if (!self.check("RParen")) {
+          while (true) {
+            if (self.check("RParen")) {
+              break;
+            }
+            args.push(self.parseExpression());
+            if (!self.accept("Comma")) {
+              break;
+            }
+          }
+        }
+        self.consume("RParen", "expected ')' after the arguments");
+        expr = ast.callExpr(self.pos(open), expr, args, "");
+      } else if (self.accept("LBracket")) {
+        let open = self.previous();
+        let first = self.parseExpression();
+        self.consume("RBracket", "expected ']' after the index");
+        expr = ast.indexExpr(self.pos(open), expr, first);
+      } else if (self.accept("Dot")) {
+        let dot = self.previous();
+        let name = self.consumeMemberName("expected a member name after '.'");
+        expr = ast.memberExpr(self.pos(dot), expr, name.lexeme, false);
+      } else if (self.accept("QuestionDot")) {
+        let dot = self.previous();
+        let name = self.consumeMemberName("expected a member name after '?.'");
+        expr = ast.memberExpr(self.pos(dot), expr, name.lexeme, true);
+      } else if (self.check("BangBang") || self.check("PlusPlus") || self.check("MinusMinus")) {
+        return self.refuse(self.ahead(), "'${self.ahead().lexeme}'");
+      } else {
+        break;
+      }
+    }
+    return expr;
+  }
+
+  fn consumeMemberName(message: string): tok.Token {
+    if (self.check("Ident") || self.check("Catch")) {
+      return self.advance();
+    }
+    let token = self.ahead();
+    return self.fail(token, "${message}, found ${self.describe(token)}");
+  }
+
+  fn parsePrimary(): ast.Node {
+    let token = self.ahead();
+    if (token.kind == "Int") {
+      self.advance();
+      let value = token.intValue;
+      return ast.intLiteral(self.pos(token), value);
+    }
+    if (token.kind == "Double" || token.kind == "Float") {
+      self.advance();
+      let lit = token.kind == "Double" ? "double" : "float";
+      return ast.bitsLiteral(self.pos(token), lit, token.bits);
+    }
+    if (token.kind == "Str") {
+      self.advance();
+      return self.string(token);
+    }
+    if (token.kind == "True" || token.kind == "False") {
+      self.advance();
+      return ast.boolLiteral(self.pos(token), token.kind == "True");
+    }
+    if (token.kind == "Nil") {
+      self.advance();
+      return ast.nilLiteral(self.pos(token));
+    }
+    if (token.kind == "Ident") {
+      self.advance();
+      return ast.variableExpr(self.pos(token), token.lexeme);
+    }
+    if (self.accept("LParen")) {
+      let inner = self.parseExpression();
+      self.consume("RParen", "expected ')' after the expression");
+      return inner;
+    }
+    return self.fail(token, "expected an expression, found ${self.describe(token)}");
+  }
+
+  /** A string literal, or the refusal an interpolation needs until it is ported. */
+  fn string(token: tok.Token): ast.Node {
+    if (len(token.parts) == 1 && !token.parts[0].isExpr) {
+      return ast.stringLiteral(self.pos(token), token.parts[0].bytes);
+    }
+    return self.refuse(token, "an interpolated string");
+  }
+}
+
+/**
+ * Parses a token stream. The result is the tree, or the failure with the
+ * position the diagnostic names -- never a partial tree.
+ */
+fn parse(tokens: array): ParseResult {
+  let result = ParseResult();
+  let parser = Parser(tokens);
+  if (len(tokens) > 0 && tokens[0].fileDoc != "") {
+    result.moduleDoc = tokens[0].fileDoc;
+    result.moduleDocLine = tokens[0].fileDocLine;
+    result.moduleDocCol = tokens[0].fileDocCol;
+  }
+  let attempt = pcall(() => parser.parseProgram());
+  if (!attempt.ok) {
+    let message = attempt.error.message;
+    let first = message.indexOf(":");
+    if (first < 0) {
+      result.message = message;
+      return result;
+    }
+    let rest = message[first + 1:];
+    let offset = rest.indexOf(":");
+    if (offset < 0) {
+      result.message = message;
+      return result;
+    }
+    let second = first + 1 + offset;
+    if (second < 0) {
+      result.message = message;
+      return result;
+    }
+    result.line = int(message[0: first]);
+    result.col = int(message[first + 1: second]);
+    result.message = message[second + 2:];
+    return result;
+  }
+  result.ok = true;
+  result.program = attempt.value;
+  return result;
+}

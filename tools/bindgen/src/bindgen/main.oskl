@@ -15,7 +15,7 @@ import bindgen.cxxbind as cxxbind;
 
 // The engine version this program reports. CMake fails configure when this
 // constant and `include/version.h` disagree.
-const VERSION = "0.7.0";
+const VERSION = "0.8.0";
 
 /** The help text, without a trailing newline. */
 fn _usage(): string {

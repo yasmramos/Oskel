@@ -1,0 +1,203 @@
+/**
+ * The tree the parser produces, as data (`docs/selfhost.md`, PHASE 17.3).
+ *
+ * A `Node` is a kind, an ordered list of fields and an ordered list of
+ * children. The order is the contract, not a convenience: the canonical AST
+ * dump prints the fields of a kind in the order the C++ walker
+ * (`src/frontend/dump.cpp`) prints them, so the constructors below -- not the
+ * parser -- own that order, and a kind added here is a field list that the
+ * reference can be compared against.
+ *
+ * A field value is one of:
+ *
+ * - `int` -> the decimal spelling;
+ * - `bool` -> `1` or `0`;
+ * - `string` -> escaped per byte, so a field can never carry a tab or newline;
+ * - `array` of byte values -> escaped per byte (a decoded string literal may
+ *   hold a byte a `\xNN` escape named, which is not valid UTF-8 and therefore
+ *   cannot be an Oskel string);
+ * - `Pos` -> `line:col`.
+ */
+
+/** A source position: 1-based line and column, the column counted in bytes. */
+class Pos {
+  line: int;
+  col: int;
+
+  fn init(line: int, col: int) {
+    self.line = line;
+    self.col = col;
+  }
+}
+
+/**
+ * One node of the tree.
+ *
+ * `fields` holds `[name, value]` pairs in print order and `children` holds
+ * `[name, node]` for a single child or `[name, index, node]` for one element of
+ * a list. A child's position in the dump's path follows the same shape, which
+ * is why the index is part of the entry instead of a separate list.
+ */
+class Node {
+  kind: string;
+  fields: array;
+  children: array;
+
+  fn init(kind: string) {
+    self.kind = kind;
+    self.fields = [];
+    self.children = [];
+  }
+}
+
+/** A new node of `kind`, with nothing filled in yet. */
+fn node(kind: string): Node {
+  return Node(kind);
+}
+
+/** Appends one field, in print order. */
+fn field(target: Node, name: string, value: any): Node {
+  target.fields.push([name, value]);
+  return target;
+}
+
+/** Appends the node's own position; every kind prints it, where the reference does. */
+fn at(target: Node, position: Pos): Node {
+  return field(target, "at", position);
+}
+
+/** Appends a single child. */
+fn child(target: Node, name: string, value: any): Node {
+  target.children.push([name, value]);
+  return target;
+}
+
+/** Appends one element of a list child. */
+fn listChild(target: Node, name: string, index: int, value: any): Node {
+  target.children.push([name, index, value]);
+  return target;
+}
+
+// ---------------------------------------------------------------- statements
+
+/** A block: the program itself, or a `{ ... }` body. */
+fn blockStmt(position: Pos): Node {
+  return at(node("BlockStmt"), position);
+}
+
+/** An expression in statement position, semicolon consumed by the parser. */
+fn exprStmt(position: Pos, expression: Node): Node {
+  let created = at(node("ExprStmt"), position);
+  return child(created, "expr", expression);
+}
+
+// --------------------------------------------------------------- expressions
+
+/** A literal, with the payload its type carries (`lit=` always prints). */
+fn literalExpr(position: Pos, lit: string): Node {
+  let created = at(node("LiteralExpr"), position);
+  return field(created, "lit", lit);
+}
+
+fn nilLiteral(position: Pos): Node {
+  return literalExpr(position, "nil");
+}
+
+fn boolLiteral(position: Pos, value: bool): Node {
+  return field(literalExpr(position, "bool"), "b", value);
+}
+
+fn intLiteral(position: Pos, value: int): Node {
+  return field(literalExpr(position, "int"), "i", value);
+}
+
+/** A `double`/`float` literal travels as its bit pattern, never as its spelling. */
+fn bitsLiteral(position: Pos, lit: string, bits: int): Node {
+  return field(literalExpr(position, lit), "bits", bits);
+}
+
+fn stringLiteral(position: Pos, bytes: array): Node {
+  return field(literalExpr(position, "string"), "s", bytes);
+}
+
+fn variableExpr(position: Pos, name: string): Node {
+  let created = at(node("VariableExpr"), position);
+  return field(created, "name", name);
+}
+
+/** A call: `at` is the `(`, and the callee is the first child. */
+fn callExpr(position: Pos, callee: Node, args: array, typeArgs: string): Node {
+  let created = at(node("CallExpr"), position);
+  field(created, "args", len(args));
+  field(created, "typeArgs", typeArgs);
+  child(created, "callee", callee);
+  var index = 0;
+  for item in args {
+    listChild(created, "arg", index, item);
+    index = index + 1;
+  }
+  return created;
+}
+
+/** `object.name`: `at` is the dot; `safe` marks `?.`. */
+fn memberExpr(position: Pos, object: Node, name: string, safe: bool): Node {
+  let created = at(node("MemberExpr"), position);
+  field(created, "name", name);
+  field(created, "safe", safe);
+  return child(created, "object", object);
+}
+
+/** `object[index]`: `at` is the `[`. */
+fn indexExpr(position: Pos, object: Node, index: Node): Node {
+  let created = at(node("IndexExpr"), position);
+  child(created, "object", object);
+  return child(created, "index", index);
+}
+
+/** A prefix operator: `at` is the operator's own position. */
+fn unaryExpr(position: Pos, op: string, operand: Node): Node {
+  let created = at(node("UnaryExpr"), position);
+  field(created, "op", op);
+  field(created, "opAt", position);
+  return child(created, "operand", operand);
+}
+
+/** A binary operator: `at` and `opAt` are the operator's position. */
+fn binaryExpr(position: Pos, op: string, lhs: Node, rhs: Node): Node {
+  let created = at(node("BinaryExpr"), position);
+  field(created, "op", op);
+  field(created, "opAt", position);
+  child(created, "lhs", lhs);
+  return child(created, "rhs", rhs);
+}
+
+/** `cond ? then : else`: `at` is where the condition starts. */
+fn ternaryExpr(position: Pos, cond: Node, thenBranch: Node, elseBranch: Node): Node {
+  let created = at(node("TernaryExpr"), position);
+  child(created, "cond", cond);
+  child(created, "then", thenBranch);
+  return child(created, "else", elseBranch);
+}
+
+/** An interpolated string; one `InterpPart` child per piece the lexer kept. */
+fn interpExpr(position: Pos, parts: array): Node {
+  let created = at(node("InterpExpr"), position);
+  field(created, "parts", len(parts));
+  var index = 0;
+  for piece in parts {
+    listChild(created, "part", index, piece);
+    index = index + 1;
+  }
+  return created;
+}
+
+/** A literal piece prints its text; an expression piece prints its tree. */
+fn interpPart(position: Pos, kind: string, text: array, expression: any): Node {
+  let created = node("InterpPart");
+  field(created, "kind", kind);
+  at(created, position);
+  if (kind == "lit") {
+    return field(created, "text", text);
+  }
+  return child(created, "expr", expression);
+}

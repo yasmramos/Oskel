@@ -28,6 +28,8 @@ const char* kUsage =
     "  oskelc --dump-register-plan <file.oskl> [-o <out>]  the allocation those live sets give\n"
     "  oskelc --dump-tokens <file.oskl>... [-o <out>]  the lexer's token stream, one line\n"
     "                                          per token (docs/selfhost.md)\n"
+    "  oskelc --dump-ast <file.oskl>... [-o <out>]  the parsed program, one line per\n"
+    "                                          node (docs/selfhost.md)\n"
     "  oskelc --emit-ir <file.oskl> [-o <out>] [--promote] [--optimize] [--slots]\n"
     "                                          the AOT IR (docs/aot-ir.md); --promote runs "
     "mem2reg, "
@@ -119,6 +121,19 @@ int main(int argc, char** argv) {
         if (j != i) tokenArguments.push_back(arguments[j]);
       }
       return runDumpTokensCommand(tokenArguments, "oskelc", kUsage);
+    }
+  }
+
+  // `--dump-ast` prints the program the parser produced: the seam the
+  // self-hosted parser is compared against (docs/selfhost.md).
+  for (size_t i = 0; i < arguments.size(); ++i) {
+    if (arguments[i] == "--dump-ast") {
+      std::vector<std::string> astArguments;
+      astArguments.reserve(arguments.size() - 1);
+      for (size_t j = 0; j < arguments.size(); ++j) {
+        if (j != i) astArguments.push_back(arguments[j]);
+      }
+      return runDumpAstCommand(astArguments, argv[0], "oskelc", kUsage);
     }
   }
 

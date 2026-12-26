@@ -208,6 +208,16 @@ int runDumpLivenessCommand(const std::vector<std::string>& arguments, const std:
 // inputs let one process cover a batch, which is what the parity harness drives.
 int runDumpTokensCommand(const std::vector<std::string>& arguments, const std::string& tool,
                          const std::string& usage);
+
+// `oskelc --dump-ast <file.oskl>... [-o <out>]`: front-end-only, writes the
+// parsed program in the canonical text form `docs/selfhost.md` defines (one
+// line per node, `path<TAB>Kind<TAB>field=value`). The module probes are
+// installed first, so the tree is the one the compiler parses. Exit 65 when a
+// file does not parse (the diagnostic travels in the dump as a `<<< ERROR:`
+// record), 66 unreadable, 74 for a write failure. Several inputs let one
+// process cover a batch, which is what the parity harness drives.
+int runDumpAstCommand(const std::vector<std::string>& arguments, const std::string& argv0,
+                      const std::string& tool, const std::string& usage);
 // `oskelc --emit-ir <file.oskl> [-o <out>]`: lifts the chunk to the AOT IR
 // (docs/aot-ir.md), verifies it and writes the dump. It lives in `cli_emit.cpp`
 // with the rest of the AOT half, so `oskel` carries no IR; a program the

@@ -1,0 +1,20 @@
+// PHASE 12.1: an interface with default method bodies beside a class that
+// implements it. A consumer imports the interface and this class: the class is
+// what makes the module probe parse this file, and the defaults it inherits are
+// the same bodies the consumer's own class inherits.
+
+interface Greeter {
+  fn greet(): string;
+  fn shout(): string {
+    return self.greet().upper() + "!";
+  }
+  fn twice(): string {
+    return self.greet() + self.greet();
+  }
+}
+
+class LoudGreeter implements Greeter {
+  who: string;
+  fn init(who: string) { self.who = who; }
+  fn greet(): string { return "hi " + self.who; }
+}

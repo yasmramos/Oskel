@@ -4,7 +4,7 @@
 
 cmake_minimum_required(VERSION 3.15)
 
-project(oskel VERSION 0.7.0 LANGUAGES CXX)
+project(oskel VERSION 0.8.0 LANGUAGES CXX)
 
 # `std.thread` uses std::thread in the development VM. CMake adds -pthread where
 # the platform needs it; the AOT images do not link this target.
@@ -2435,6 +2435,52 @@ if(BUILD_TESTING)
     set_tests_properties("selfhost_lexer_parity.${selfhost_shard}" PROPERTIES
       LABELS "asan-slow;gc-stress-slow" TIMEOUT 900)
   endforeach()
+
+  # --- The AST dump is a total, deterministic, hole-free reference ---
+  #
+  # PHASE 17.3's seam: `oskelc --dump-ast` is what the self-hosted parser will
+  # be compared against, so the reference is guarded on its own terms -- every
+  # `.oskl` file in the tree dumps, a file that does not parse carries one error
+  # record and exit 65, no block holds a hole (the defect that emptied
+  # interface defaults), and two runs of the same input are byte-identical.
+  # It reads the whole corpus in one process, so the two jobs that build a
+  # Debug VM skip it through the labels; the Release matrix is the gate.
+  add_test(NAME ast_dump
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+      "-DOSKEL_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/ast-dump"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ast_dump.cmake")
+  set_tests_properties(ast_dump PROPERTIES LABELS "asan-slow;gc-stress-slow" TIMEOUT 900)
+
+  # --- The self-hosted parser matches the C++ one (docs/selfhost.md) ---
+  #
+  # PHASE 17.3's gate, and it grows with the grammar: every file on
+  # `compiler/tests/ast_corpus.txt` is dumped by both parsers and compared byte
+  # for byte, exit status included. The list is curated rather than derived --
+  # a harness that collected the files both sides happen to agree on would be a
+  # tautology -- and it never shrinks: the slice ported today covers expression
+  # statements, and the constructs it cannot parse are refused by name instead
+  # of approximated.
+  add_test(NAME selfhost_ast_parity
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+      "-DOSKEL_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
+      "-DOSKEL_MAIN=compiler/src/oskelc/main.oskl"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/selfhost-ast"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ast_parity.cmake")
+
+  # --- The self-hosted parser's own suite ---
+  # `compiler/tests/parser.oskl` names each rule the parity list only implies:
+  # the precedence chain, the position every node carries, the payload of a
+  # literal, and the constructs this slice refuses by name.
+  add_test(NAME selfhost_parser_unit
+    COMMAND ${CMAKE_COMMAND} -E env
+      "OSKEL_MODULE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/compiler/src"
+      $<TARGET_FILE:oskel> compiler/tests/parser.oskl)
+  set_tests_properties(selfhost_parser_unit PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
   # --- The self-hosted token vocabulary is the C++ one ---
   # A kind or a keyword spelled in `compiler/src/oskelc/token.oskl` and not in
@@ -5861,7 +5907,7 @@ if(BUILD_TESTING)
       109_annotations_import 110_union_narrowing union_member_common 147_module_public 149_match 150_match_expr
       151_imported_struct 154_unicode_whitespace 158_std_collection_advanced 159_override
       160_std_collection_containers 161_std_collection_aliases member_builtin_surface statement_terminator native_build_memsize
-      163_std_skip_list 164_std_navigable 165_std_tree_multimap 166_std_collection_extras 167_std_table_trie_set native_build_arm64 native_build_upvalue_capture
+      163_std_skip_list 164_std_navigable 165_std_tree_multimap 166_std_collection_extras 167_std_table_trie_set 182_interface_default_module native_build_arm64 native_build_upvalue_capture
       168_builtin_aliases 169_array_reverse_unshift ir_emitter_scalar native_build_webview_wire
       ir_emitter_collections ir_emitter_closures ir_emitter_variadic
       ir_emitter_runtime ir_emitter_registers
@@ -8188,7 +8234,7 @@ endif()
 
     # The same application stdlib fixtures on the module: each must agree with
     # the VM, so the three engines share one set of expectations.
-    foreach(std_module cli ctype database glob hash http image ini log net rand regex semver stats terminal typed_map_keys url uuid fmt yaml iter event template time webview_wire)
+    foreach(std_module cli ctype database glob hash http image ini log net rand regex semver stats terminal typed_map_keys url uuid fmt yaml iter event template time)
       add_test(NAME oskel.build_wasm_${std_module}
         COMMAND ${CMAKE_COMMAND}
           "-DOSKEL_TEST_NAME=oskel.build_wasm_${std_module}"
@@ -8199,6 +8245,25 @@ endif()
           "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
     endforeach()
+
+    # `std.internal.webview_wire` exercises the whole wire format -- every tag,
+    # hundreds of round trips and the decode errors -- over many small buffers
+    # and strings, so a collection at every safe point makes its VM reference
+    # run about two minutes under `OSKEL_GC_STRESS`. The harness's default
+    # 60-second cap killed the fixture in the stress job (CI run 51967442324)
+    # while the same script finished in 110 s under the AOT harness. A longer
+    # cap keeps the module parity check in the stress and sanitizer jobs instead
+    # of dropping it with a `gc-stress-slow` label.
+    add_test(NAME oskel.build_wasm_webview_wire
+      COMMAND ${CMAKE_COMMAND}
+        "-DOSKEL_TEST_NAME=oskel.build_wasm_webview_wire"
+        "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+        "-DOSKEL_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/native_build_webview_wire.oskl"
+        "-DNODE_EXE=${OSKEL_NODE_EXE}"
+        "-DWASM_RUNNER=${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm.cjs"
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DWASM_VM_TIMEOUT=180"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_case.cmake")
 
     # The media-type and cookie helpers are portable too, and `CookieJar`
     # uses `time()` for `Max-Age`; the module must agree with the VM.

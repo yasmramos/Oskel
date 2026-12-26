@@ -30,6 +30,7 @@ implementation already has to be able to print:
 | Slice | C++ command | Self-hosted command | Gate |
 | --- | --- | --- | --- |
 | 17.1 lexer | `oskelc --dump-tokens F...` | `oskel compiler/src/oskelc/main.oskl --dump-tokens F...` | `selfhost_lexer_parity.1..8` |
+| 17.3 parser | `oskelc --dump-ast F...` | `oskel compiler/src/oskelc/main.oskl --dump-ast F...` | `selfhost_ast_parity` |
 
 The dump is the compiler's own stabilised output, not a debugging print, which
 is why it is the contract: `--dump-tokens` prints the token stream the parser
@@ -83,6 +84,56 @@ every value escaped so a field can never carry a tab or a newline:
   one bad file neither hides the rest nor stops the two runs from comparing.
 
 The text is compared with `cmake -E compare_files`, so an extra space fails.
+
+## The canonical AST dump
+
+`--dump-ast` reads each file named on the command line, parses it exactly as the
+compiler does -- the same module probes installed, so an `import` resolves the
+way the build resolves it -- and writes one line per node:
+
+```
+<<< FILE: /tmp/sample.oskl
+-       Program         at=1:1
+-.stmt.0        FnDeclStmt      name=f ret=int native=0 mustUse=0 ...
+-.stmt.0.param.0        Param   name=x type=int variadic=0
+-.stmt.0.body   BlockStmt       at=4:1
+-.stmt.0.body.stmt.0    ReturnStmt      at=5:3
+-.stmt.0.body.stmt.0.value      BinaryExpr      at=5:10 op=Add opAt=5:12
+```
+
+- `<path>`, then the kind, then the fields as `name=value`; children are lines of
+  their own at `<path>.<field>` (or `<path>.<field>.<i>` for a list), so a
+  difference names the exact place it sits without a second tool.
+- **Every field of a node's kind is printed, always** -- empty (`alias=`) and
+  false (`safe=0`) included. An omitted field and a field that fell back to its
+  default would otherwise be indistinguishable, which is exactly the class of
+  difference a port makes.
+- The order is the parser's: pre-order, then declaration order. Nothing is
+  sorted, because sorting would hide the order the two implementations produced.
+- **A type is one string**, `describeType`'s spelling (`int`, `string?`,
+  `int | string`, `Box<int>`, `fn(int): int`), and **a list of names is one
+  comma-joined field** (`names=sqrt,pow`, `interfaces=Shape,Named`).
+- **A literal carries its payload, not its spelling**: `int` as a decimal,
+  `float`/`double` as their bit pattern (binary32 zero-extended for a `float`),
+  a string as its bytes through the same escaping the token dump uses. The two
+  dumps share one `dumpEscape`, so a value can never be escaped two ways.
+- Positions are the parser's. `at=line:col` is the node's own, an operator
+  carries its own `opAt=`, and a `LambdaExpr`'s body block prints the lambda's
+  position because the block has none of its own.
+- A **hole** -- a null statement in a block -- prints `<path><TAB>Null` instead
+  of being skipped, and the process exits 65 like a token error does. The
+  parser is not supposed to leave one; naming it is what makes a port reproduce
+  the list the compiler actually compiles instead of a shorter one that happens
+  to match.
+- `--dump-tokens` and `--dump-ast` accept several inputs per process for the
+  same reason: a CI command line cannot name the whole corpus.
+
+The AST dump is `src/frontend/dump.cpp` -- one branch per node kind, driven by
+`std::visit` over the variant, so a node added to the AST is one branch and the
+list of fields stays in step by construction. It is deliberately the *parser's*
+tree: the passes that follow (`validateInterfaces`, `expandClassDeclarations`,
+`resolveTopLevelConsts`, `validateAnnotations`) have already run, so what the
+dump shows is what the compiler sees, not an intermediate state.
 
 ## The corpus
 
@@ -161,6 +212,49 @@ dump is where the agreement is visible.
   `unterminated block comment`, `unknown escape sequence '\<c>'`,
   `integer literal is out of range`, `float literal is out of range`.
 
+## The self-hosted parser (17.3, in progress)
+
+The port follows the lexer's shape: the parser produces the tree, `dump.astLines`
+writes the canonical text, and `tests/check_ast_parity.cmake` compares it with
+`oskelc --dump-ast`, byte for byte and exit status included.
+
+The gate's corpus is **curated**, in `compiler/tests/ast_corpus.txt`: the files
+the ported grammar covers today. A harness that collected the files the two
+sides happen to agree on would be a tautology, so the list is written down,
+checked to exist, and compared as a whole; it grows with the grammar and never
+shrinks. Sixteen files match today (trees up to 153 lines, doubles by bit
+pattern, Unicode literals by byte) and nothing else is claimed.
+
+A construct the port has not reached is **refused by name**:
+
+```
+<<< ERROR: 1:7: an interpolated string is not ported yet
+```
+
+A refusal is part of the contract. A parser that guessed -- built a plausible
+node for a shape it does not implement -- would be compared against the
+reference and could pass, and the port would carry a wrong tree into the
+checker. The message names the construct that comes next, so a corpus diff is a
+to-do list instead of a puzzle.
+
+Three rules keep the port honest:
+
+- **The field order is the reference's.** `src/oskelc/ast.oskl` builds each kind
+  with the fields `src/frontend/dump.cpp` prints, in that order (`at` first for
+  most kinds, but `InterpPart` prints `kind` before `at`), because the dump is a
+  text form and the order is part of it.
+- **The position is the operator's, not the node's.** A `CallExpr` carries the
+  `(`, a `MemberExpr` the `.`, a `BinaryExpr` the operator, a `TernaryExpr`
+  where the condition starts -- the C++ parser's choices, read off the dump
+  before being written down.
+- **A literal travels as its payload.** An `int` prints its value, a
+  `double`/`float` its bit pattern and a string its decoded bytes, so two
+  spellings of one value produce one dump.
+
+`compiler/tests/parser.oskl` (`selfhost_parser_unit`) names each rule the corpus
+only implies: the precedence chain, the position each node carries, the payload
+of every literal, and every refusal.
+
 ## Layout
 
 `compiler/` is an `oskelp` project (`oskel.toml`, package `oskelc`) with one
@@ -171,9 +265,13 @@ module per job:
 | `src/oskelc/token.oskl` | the token model, `kTokenKinds`, `kKeywords`, `tokenKind` |
 | `src/oskelc/source.oskl` | the source text and the cursor (`peek`, `advance`, `slice`, line/column) |
 | `src/oskelc/lexer.oskl` | the lexer: trivia, docs, numbers, strings, identifiers, operators |
-| `src/oskelc/dump.oskl` | the `--dump-tokens` text |
+| `src/oskelc/ast.oskl` | the tree the parser produces, and the field order each kind prints |
+| `src/oskelc/parser.oskl` | the parser: the precedence chain, statements, and the refusals |
+| `src/oskelc/dump.oskl` | the `--dump-tokens` and `--dump-ast` text |
 | `src/oskelc/main.oskl` | the command line and the file loop |
-| `tests/lexer.oskl` | the suite `oskelp test` runs here: one case per rule |
+| `tests/lexer.oskl` | the lexer's suite: one case per rule |
+| `tests/parser.oskl` | the parser's suite: one case per rule and per refusal |
+| `tests/ast_corpus.txt` | the files `selfhost_ast_parity` holds the parser to |
 
 Three tests guard the slice, and they answer different questions:
 
@@ -182,6 +280,9 @@ Three tests guard the slice, and they answer different questions:
 | `selfhost_lexer_parity.1..8` | do the two lexers agree over the whole corpus, byte for byte? |
 | `selfhost_token_kinds` | is the vocabulary -- kinds and keywords -- spelled the same on both sides? |
 | `selfhost_lexer_unit` | does each rule hold, named one by one? |
+| `selfhost_ast_parity` | do the two parsers agree, byte for byte, on every file the port claims? |
+| `selfhost_parser_unit` | does each grammar rule hold, and is every unported construct refused by name? |
+| `ast_dump` | is the reference itself total, deterministic and hole-free over the corpus? |
 
 The last one is `compiler/tests/lexer.oskl` on `std.test`: a plain program, so
 `oskelp test` runs it from `compiler/` and CTest runs it in every job. Its
@@ -206,8 +307,14 @@ every later module test fail in 0.01 s.
 The remaining slices add a component at a time to the same command, each with
 its own dump and its own differential gate:
 
-- **17.3 parser/comptime** -- `--dump-ast`, then the checker's diagnostics
-  against `tests/errors/`.
+- **17.3 parser/comptime** -- both sides of the seam landed and the port grows
+  one grammar slice at a time. Today it parses a program of expression
+  statements: literals, names, the prefix operators, the binary chain, the
+  ternary, calls, member access, indexing and grouping, over the files listed in
+  `compiler/tests/ast_corpus.txt` (16 today, and the list never shrinks). Next
+  come statements (`let`, `if`, `while`, `for`, `return`, blocks, `fn`,
+  `class`), the interpolated string and the range, then the checker's
+  diagnostics against `tests/errors/`.
 - **17.4 checker/bytecode** -- `--emit` compared image to image, which is the
   point where the self-hosted compiler can compile itself.
 - **17.5 bootstrap** -- the self-hosted compiler builds itself twice and the two

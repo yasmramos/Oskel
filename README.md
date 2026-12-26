@@ -69,7 +69,7 @@ remaining gaps are in [docs/BACKLOG.md](docs/BACKLOG.md) §6).
 ```oskel
 // Variables: var is mutable, let is immutable, const is a compile-time constant
 let name = "world";
-const VERSION = "0.7.0";
+const VERSION = "0.8.0";
 
 // Functions and closures
 fn makeCounter(): fn(): int {
@@ -265,7 +265,7 @@ exceptions, FFI callbacks on arm64 — is in
 
 ## Status
 
-Version **0.7.0**. The language is functional and covered by a test suite (VM
+Version **0.8.0**. The language is functional and covered by a test suite (VM
 scripts, diagnostic fixtures, AOT/WASM parity fixtures, C++ unit tests and
 FileCheck), but it is not yet considered stable or complete: the major version
 is `0`, so the language surface and the bytecode contract may still change

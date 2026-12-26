@@ -14,6 +14,7 @@
 
 import oskelc.dump as dump;
 import oskelc.lexer as lexer;
+import oskelc.parser as parser;
 import std.fs as fs;
 
 const VERSION = "0.1.0";
@@ -23,6 +24,8 @@ fn _usageLines(): array {
   lines.push("usage:");
   lines.push("  oskelc-oskl --dump-tokens <file.oskl>... [-o <out>]");
   lines.push("                     write the lexer's token stream, one line per token");
+  lines.push("  oskelc-oskl --dump-ast <file.oskl>... [-o <out>]");
+  lines.push("                     write the parsed program, one line per node");
   lines.push("  oskelc-oskl -h     show this help");
   lines.push("  oskelc-oskl -v     show the version");
   return lines;
@@ -43,6 +46,7 @@ class CommandLine {
   files: array;
   output: string;
   dump: bool;
+  dumpAst: bool;
   help: bool;
   version: bool;
   error: string;
@@ -51,6 +55,7 @@ class CommandLine {
     self.files = [];
     self.output = "";
     self.dump = false;
+    self.dumpAst = false;
     self.help = false;
     self.version = false;
     self.error = "";
@@ -73,6 +78,11 @@ fn _parse(arguments: array): CommandLine {
     }
     if (arg == "--dump-tokens") {
       parsed.dump = true;
+      i = i + 1;
+      continue;
+    }
+    if (arg == "--dump-ast") {
+      parsed.dumpAst = true;
       i = i + 1;
       continue;
     }
@@ -123,7 +133,7 @@ fn _run(): void {
     _usage("stderr");
     exit(64);
   }
-  if (!parsed.dump) {
+  if (!parsed.dump && !parsed.dumpAst) {
     eprint("oskelc-oskl: no command");
     _usage("stderr");
     exit(64);
@@ -143,13 +153,30 @@ fn _run(): void {
       exit(66);
     }
     lines.push("<<< FILE: " + dump.escapeText(file));
-    let result = lexer.lex(text);
-    if (!result.ok) {
-      lines.push("<<< ERROR: ${result.line}:${result.col}: " + dump.escapeText(result.message));
+    let lexed = lexer.lex(text);
+    if (!lexed.ok) {
+      lines.push("<<< ERROR: ${lexed.line}:${lexed.col}: " + dump.escapeText(lexed.message));
       failed = true;
       continue;
     }
-    for line in dump.tokenLines(result.tokens) {
+    if (parsed.dumpAst) {
+      let parsedAst = parser.parse(lexed.tokens);
+      if (!parsedAst.ok) {
+        lines.push("<<< ERROR: ${parsedAst.line}:${parsedAst.col}: " +
+        dump.escapeText(parsedAst.message));
+        failed = true;
+        continue;
+      }
+      if (parsedAst.moduleDoc != "") {
+        lines.push("<<< MODULE-DOC: ${parsedAst.moduleDocLine}:${parsedAst.moduleDocCol}: " +
+        dump.escapeText(parsedAst.moduleDoc));
+      }
+      for line in dump.astLines(parsedAst.program) {
+        lines.push(line);
+      }
+      continue;
+    }
+    for line in dump.tokenLines(lexed.tokens) {
       lines.push(line);
     }
   }
