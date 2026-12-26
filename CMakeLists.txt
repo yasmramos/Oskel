@@ -5810,7 +5810,7 @@ if(BUILD_TESTING)
       109_annotations_import 110_union_narrowing union_member_common 147_module_public 149_match 150_match_expr
       151_imported_struct 154_unicode_whitespace 158_std_collection_advanced 159_override
       160_std_collection_containers 161_std_collection_aliases member_builtin_surface statement_terminator native_build_memsize
-      163_std_skip_list 164_std_navigable 165_std_tree_multimap 166_std_collection_extras 167_std_table_trie_set native_build_arm64 native_build_upvalue_capture
+      163_std_skip_list 164_std_navigable 165_std_tree_multimap 166_std_collection_extras 167_std_table_trie_set 182_interface_default_module native_build_arm64 native_build_upvalue_capture
       168_builtin_aliases 169_array_reverse_unshift ir_emitter_scalar native_build_webview_wire
       ir_emitter_collections ir_emitter_closures ir_emitter_variadic
       ir_emitter_runtime ir_emitter_registers

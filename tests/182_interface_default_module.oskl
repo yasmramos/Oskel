@@ -1,0 +1,34 @@
+// Importing a module that implements an interface used to empty the
+// interface's default bodies: the module probe parses that file, the parser
+// synthesizes a method lambda over each injected default, and tearing the
+// throwaway program down moved the statements out of the block the interface
+// model still owned. Every class that inherited a default then ran an empty
+// method -- `nil`, not "HEY!". The module is imported *before* the local class
+// relies on the same defaults, which is the order that exposed it.
+
+import { Greeter } from modules.interface_defaults;
+import { LoudGreeter } from modules.interface_defaults;
+
+class QuietGreeter implements Greeter {
+  fn greet(): string { return "hey"; }
+}
+
+let local = QuietGreeter();
+assertEq(local.shout(), "HEY!");
+assertEq(local.twice(), "heyhey");
+
+// The imported class keeps its own copy of the same default bodies.
+let module = LoudGreeter("there");
+assertEq(module.greet(), "hi there");
+assertEq(module.shout(), "HI THERE!");
+assertEq(module.twice(), "hi therehi there");
+
+// A method that is overridden locally still wins over the default.
+class PoliteGreeter implements Greeter {
+  fn greet(): string { return "good day"; }
+  fn shout(): string { return "good day!"; }
+}
+
+let polite = PoliteGreeter();
+assertEq(polite.shout(), "good day!");
+assertEq(polite.twice(), "good daygood day");
