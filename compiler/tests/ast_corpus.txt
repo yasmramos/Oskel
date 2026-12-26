@@ -1,0 +1,16 @@
+tests/41_float_literal_range.oskl
+tests/42_double_format.oskl
+tests/52_unicode_case.oskl
+tests/aot_runtime_error.oskl
+tests/aot_runtime_error_wide.oskl
+tests/assert_eq_custom_message.oskl
+tests/assert_eq_failure.oskl
+tests/native_build_args_error.oskl
+tests/native_build_input.oskl
+tests/native_build_link_windows.oskl
+tests/native_build_panic_message.oskl
+tests/native_build_pow.oskl
+tests/native_build_wasm_input.oskl
+tests/native_build_wasm_math_builtins.oskl
+tests/native_build_wasm_memsize_host.oskl
+tests/native_build_wasm_pcall_fatal.oskl

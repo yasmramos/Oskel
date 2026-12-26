@@ -8,6 +8,7 @@
  * 0x7f prints as that byte instead of as a re-encoded code point.
  */
 
+import oskelc.ast as ast;
 import oskelc.source as source;
 import oskelc.token as tok;
 
@@ -85,5 +86,56 @@ fn tokenLines(tokens: array): array {
   for token in tokens {
     lines.push(tokenLine(token));
   }
+  return lines;
+}
+
+/**
+ * One field value as the AST dump spells it: a number in decimal, a flag as `1`
+ * or `0`, a position as `line:col`, and text escaped per byte -- a decoded
+ * string literal travels as its bytes, because a `\xNN` escape can name a byte
+ * that is not valid UTF-8.
+ */
+fn astValue(value: any): string {
+  let kind = type(value);
+  if (kind == "bool") {
+    return value ? "1" : "0";
+  }
+  if (kind == "int") {
+    return "${value}";
+  }
+  if (kind == "array") {
+    return escapeBytes(value);
+  }
+  if (kind == "Pos") {
+    return "${value.line}:${value.col}";
+  }
+  return escapeText(value);
+}
+
+fn _appendAstLine(node: ast.Node, path: string, lines: array): void {
+  var line = path + "\t" + node.kind;
+  for entry in node.fields {
+    line = line + "\t${entry[0]}=" + astValue(entry[1]);
+  }
+  lines.push(line);
+  for entry in node.children {
+    if (len(entry) == 2) {
+      _appendAstLine(entry[1], path + "." + entry[0], lines);
+    } else {
+      _appendAstLine(entry[2], path + "." + entry[0] + "." + "${entry[1]}", lines);
+    }
+  }
+}
+
+/**
+ * The lines of a parsed program: one line per node, pre-order, the path from
+ * the root first and the kind second. Nothing is sorted and no field is
+ * skipped -- the reference (`src/frontend/dump.cpp`) prints every field of a
+ * kind, empty and false included, because an omitted field and a field that
+ * fell back to its default are exactly the difference a port makes.
+ */
+fn astLines(root: ast.Node): array {
+  let lines = [];
+  _appendAstLine(root, "-", lines);
   return lines;
 }

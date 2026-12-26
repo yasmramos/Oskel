@@ -1,0 +1,217 @@
+/**
+ * The self-hosted parser's own suite (`oskelp test` from this directory).
+ *
+ * The corpus gate (`tests/check_ast_parity.cmake`) says the two parsers agree
+ * over the files the port claims; this file says *what* they agree on, one rule
+ * per case, so a broken rule is named here instead of arriving as a diff line
+ * in a dump. Every expectation below was read off `oskelc --dump-ast` first: a
+ * test that pins a guess is worse than no test.
+ *
+ * It is a normal program over `std.test`, so the engine runs it whole and
+ * `oskelp test` runs it too.
+ */
+
+import oskelc.dump as dump;
+import oskelc.lexer as lexer;
+import oskelc.parser as parser;
+import std.test.*;
+
+let SUITE = "oskelc.parser";
+
+/** The dump lines of `text`, or the failure the parser reported. */
+fn dumped(text: string): array {
+  let lexed = lexer.lex(text);
+  assertTrue(lexed.ok);
+  let parsed = parser.parse(lexed.tokens);
+  assertTrue(parsed.ok);
+  return dump.astLines(parsed.program);
+}
+
+/** The first line of the tree -- the program block. */
+fn rootLine(text: string): string {
+  return dumped(text)[0];
+}
+
+/** The line whose path is `path`. */
+fn lineAt(text: string, path: string): string {
+  for line in dumped(text) {
+    if (line.split("\t")[0] == path) {
+      return line;
+    }
+  }
+  return "";
+}
+
+fn failure(text: string): parser.ParseResult {
+  let lexed = lexer.lex(text);
+  assertTrue(lexed.ok);
+  return parser.parse(lexed.tokens);
+}
+
+run(SUITE, () => {
+  test("an empty program is one block at the first position", () => {
+    assertEqual("-\tBlockStmt\tat=1:1", rootLine(""));
+  });
+
+  test("the block starts where the first token does", () => {
+    assertEqual("-\tBlockStmt\tat=3:1", rootLine("// comment\n\nprint(1);\n"));
+  });
+
+  test("a stray semicolon is an empty statement, not a node", () => {
+    assertEqual("-\tBlockStmt\tat=1:1", rootLine(";print(1);\n"));
+    assertEqual("-.stmt.0\tExprStmt\tat=2:1", lineAt(";\nprint(1);\n", "-.stmt.0"));
+  });
+
+  test("a call carries the '(' position and its argument count", () => {
+    assertEqual("-.stmt.0.expr\tCallExpr\tat=1:6\targs=1\ttypeArgs=",
+    lineAt("print(1);\n", "-.stmt.0.expr"));
+  });
+
+  test("a literal prints its type and its payload", () => {
+    assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=int\ti=1",
+    lineAt("print(1);\n", "-.stmt.0.expr.arg.0"));
+    assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=nil",
+    lineAt("print(nil);\n", "-.stmt.0.expr.arg.0"));
+    assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=bool\tb=1",
+    lineAt("print(true);\n", "-.stmt.0.expr.arg.0"));
+    assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=bool\tb=0",
+    lineAt("print(false);\n", "-.stmt.0.expr.arg.0"));
+  });
+
+  // A `double`/`float` literal travels as its bit pattern, never as the text it
+  // was written as: the spelling is the lexer's business and two spellings of
+  // one value must not produce two trees.
+  test("a floating literal prints its bit pattern", () => {
+    assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=double\tbits=4609434218613702656",
+    lineAt("print(1.5);\n", "-.stmt.0.expr.arg.0"));
+    assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=float\tbits=1069547520",
+    lineAt("print(1.5f);\n", "-.stmt.0.expr.arg.0"));
+  });
+
+  test("a negative floating literal keeps the sign in the operator", () => {
+    assertEqual("-.stmt.0.expr.arg.0\tUnaryExpr\tat=1:7\top=Minus\topAt=1:7",
+    lineAt("print(-1.5);\n", "-.stmt.0.expr.arg.0"));
+  });
+
+  test("a string literal prints its decoded bytes, escaped per byte", () => {
+    assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=string\ts=hi",
+    lineAt("print(\"hi\");\n", "-.stmt.0.expr.arg.0"));
+  });
+
+  test("an integer literal carries its value, not its spelling", () => {
+    assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=int\ti=15",
+    lineAt("print(0o17);\n", "-.stmt.0.expr.arg.0"));
+    assertEqual("-.stmt.0.expr.arg.0\tLiteralExpr\tat=1:7\tlit=int\ti=1000000",
+    lineAt("print(1_000_000);\n", "-.stmt.0.expr.arg.0"));
+  });
+
+  // The precedence chain is the C++ one: `1 + 2 * 3` groups the product first,
+  // and a binary node prints the operator's own position.
+  test("the binary chain groups by precedence", () => {
+    let text = "print(1 + 2 * 3);\n";
+    assertEqual("-.stmt.0.expr.arg.0\tBinaryExpr\tat=1:9\top=Plus\topAt=1:9",
+    lineAt(text, "-.stmt.0.expr.arg.0"));
+    assertEqual("-.stmt.0.expr.arg.0.rhs\tBinaryExpr\tat=1:13\top=Star\topAt=1:13",
+    lineAt(text, "-.stmt.0.expr.arg.0.rhs"));
+  });
+
+  test("a comparison binds tighter than a logical operator", () => {
+    let text = "print(1 < 2 && 3 > 4);\n";
+    assertEqual("-.stmt.0.expr.arg.0\tBinaryExpr\tat=1:13\top=AmpAmp\topAt=1:13",
+    lineAt(text, "-.stmt.0.expr.arg.0"));
+    assertEqual("-.stmt.0.expr.arg.0.lhs\tBinaryExpr\tat=1:9\top=Lt\topAt=1:9",
+    lineAt(text, "-.stmt.0.expr.arg.0.lhs"));
+  });
+
+  test("power is right-associative and binds tighter than a product", () => {
+    let text = "print(2 * 3 ** 2);\n";
+    assertEqual("-.stmt.0.expr.arg.0\tBinaryExpr\tat=1:9\top=Star\topAt=1:9",
+    lineAt(text, "-.stmt.0.expr.arg.0"));
+    assertEqual("-.stmt.0.expr.arg.0.rhs\tBinaryExpr\tat=1:13\top=StarStar\topAt=1:13",
+    lineAt(text, "-.stmt.0.expr.arg.0.rhs"));
+  });
+
+  test("a prefix operator binds tighter than a product", () => {
+    let text = "print(-a * b);\n";
+    assertEqual("-.stmt.0.expr.arg.0\tBinaryExpr\tat=1:10\top=Star\topAt=1:10",
+    lineAt(text, "-.stmt.0.expr.arg.0"));
+    assertEqual("-.stmt.0.expr.arg.0.lhs\tUnaryExpr\tat=1:7\top=Minus\topAt=1:7",
+    lineAt(text, "-.stmt.0.expr.arg.0.lhs"));
+  });
+
+  test("grouping leaves no node of its own", () => {
+    let text = "print((1 + 2) * 3);\n";
+    assertEqual("-.stmt.0.expr.arg.0\tBinaryExpr\tat=1:15\top=Star\topAt=1:15",
+    lineAt(text, "-.stmt.0.expr.arg.0"));
+    assertEqual("-.stmt.0.expr.arg.0.lhs\tBinaryExpr\tat=1:10\top=Plus\topAt=1:10",
+    lineAt(text, "-.stmt.0.expr.arg.0.lhs"));
+  });
+
+  test("the ternary prints its three children in order", () => {
+    let text = "print(1 == 2 ? 3 : 4);\n";
+    assertEqual("-.stmt.0.expr.arg.0\tTernaryExpr\tat=1:7", lineAt(text, "-.stmt.0.expr.arg.0"));
+    assertEqual("-.stmt.0.expr.arg.0.cond\tBinaryExpr\tat=1:9\top=EqEq\topAt=1:9",
+    lineAt(text, "-.stmt.0.expr.arg.0.cond"));
+    assertEqual("-.stmt.0.expr.arg.0.then\tLiteralExpr\tat=1:16\tlit=int\ti=3",
+    lineAt(text, "-.stmt.0.expr.arg.0.then"));
+    assertEqual("-.stmt.0.expr.arg.0.else\tLiteralExpr\tat=1:20\tlit=int\ti=4",
+    lineAt(text, "-.stmt.0.expr.arg.0.else"));
+  });
+
+  test("a member and an index print the operator's position", () => {
+    assertEqual("-.stmt.0.expr.arg.0\tMemberExpr\tat=1:8\tname=b\tsafe=0",
+    lineAt("print(a.b);\n", "-.stmt.0.expr.arg.0"));
+    assertEqual("-.stmt.0.expr.arg.0\tIndexExpr\tat=1:9",
+    lineAt("print(xs[0]);\n", "-.stmt.0.expr.arg.0"));
+  });
+
+  test("a call as the callee of a call nests by path", () => {
+    let text = "print(f(1, 2));\n";
+    assertEqual("-.stmt.0.expr.arg.0\tCallExpr\tat=1:8\targs=2\ttypeArgs=",
+    lineAt(text, "-.stmt.0.expr.arg.0"));
+    assertEqual("-.stmt.0.expr.arg.0.arg.1\tLiteralExpr\tat=1:12\tlit=int\ti=2",
+    lineAt(text, "-.stmt.0.expr.arg.0.arg.1"));
+  });
+
+  test("a method call prints the member as the callee", () => {
+    let text = "xs.push(1);\n";
+    assertEqual("-.stmt.0.expr\tCallExpr\tat=1:8\targs=1\ttypeArgs=",
+    lineAt(text, "-.stmt.0.expr"));
+    assertEqual("-.stmt.0.expr.callee\tMemberExpr\tat=1:3\tname=push\tsafe=0",
+    lineAt(text, "-.stmt.0.expr.callee"));
+  });
+
+  // --- the shapes this slice refuses, by name -------------------------------
+  //
+  // A refusal is part of the contract: the gate would otherwise be comparing a
+  // guess against the reference, and a refusal names the construct that is
+  // next instead of a diff nobody can read.
+
+  test("an interpolated string is refused by name", () => {
+    let parsed = failure("print(\"a\${x}b\");\n");
+    assertFalse(parsed.ok);
+    assertEqual("an interpolated string is not ported yet", parsed.message);
+    assertEqual(1, parsed.line);
+    assertEqual(7, parsed.col);
+  });
+
+  test("a range is refused by name", () => {
+    let parsed = failure("print(0..5);\n");
+    assertFalse(parsed.ok);
+    assertEqual("a range expression is not ported yet", parsed.message);
+  });
+
+  test("a missing semicolon reports the token the reference names", () => {
+    let parsed = failure("print(1)\nprint(2);\n");
+    assertFalse(parsed.ok);
+    assertEqual("expected ';' after expression, found 'print'", parsed.message);
+    assertEqual(2, parsed.line);
+    assertEqual(1, parsed.col);
+  });
+
+  test("an unbalanced parenthesis reports where it ran out", () => {
+    let parsed = failure("print(1;\n");
+    assertFalse(parsed.ok);
+    assertEqual("expected ')' after the arguments, found ';'", parsed.message);
+  });
+});

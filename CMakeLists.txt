@@ -2453,6 +2453,35 @@ if(BUILD_TESTING)
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ast_dump.cmake")
   set_tests_properties(ast_dump PROPERTIES LABELS "asan-slow;gc-stress-slow" TIMEOUT 900)
 
+  # --- The self-hosted parser matches the C++ one (docs/selfhost.md) ---
+  #
+  # PHASE 17.3's gate, and it grows with the grammar: every file on
+  # `compiler/tests/ast_corpus.txt` is dumped by both parsers and compared byte
+  # for byte, exit status included. The list is curated rather than derived --
+  # a harness that collected the files both sides happen to agree on would be a
+  # tautology -- and it never shrinks: the slice ported today covers expression
+  # statements, and the constructs it cannot parse are refused by name instead
+  # of approximated.
+  add_test(NAME selfhost_ast_parity
+    COMMAND ${CMAKE_COMMAND}
+      "-DOSKEL_EXE=$<TARGET_FILE:oskel>"
+      "-DOSKELC_EXE=$<TARGET_FILE:oskelc>"
+      "-DOSKEL_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
+      "-DOSKEL_MAIN=compiler/src/oskelc/main.oskl"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/selfhost-ast"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ast_parity.cmake")
+
+  # --- The self-hosted parser's own suite ---
+  # `compiler/tests/parser.oskl` names each rule the parity list only implies:
+  # the precedence chain, the position every node carries, the payload of a
+  # literal, and the constructs this slice refuses by name.
+  add_test(NAME selfhost_parser_unit
+    COMMAND ${CMAKE_COMMAND} -E env
+      "OSKEL_MODULE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/compiler/src"
+      $<TARGET_FILE:oskel> compiler/tests/parser.oskl)
+  set_tests_properties(selfhost_parser_unit PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
   # --- The self-hosted token vocabulary is the C++ one ---
   # A kind or a keyword spelled in `compiler/src/oskelc/token.oskl` and not in
   # `src/frontend/lexer.h`/`lexer.cpp` is a gap the parity test would report as
