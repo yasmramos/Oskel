@@ -97,9 +97,34 @@ foreach(pass RANGE 1 ${REPEATS})
     file(SHA256 "${REFERENCE}/${page}" expected_hash)
     file(SHA256 "${out_dir}/${page}" produced_hash)
     if(NOT expected_hash STREQUAL produced_hash)
+      # A hash says "different" and nothing else, which left two CI failures
+      # with no way to tell a stale page from a renderer that lost a summary.
+      # The first lines of the difference, and the module the image last named,
+      # turn the report into evidence.
+      set(page_diff "")
+      find_program(DIFF_EXE diff)
+      if(DIFF_EXE)
+        execute_process(
+          COMMAND "${DIFF_EXE}" -u "${REFERENCE}/${page}" "${out_dir}/${page}"
+          OUTPUT_VARIABLE page_diff ERROR_QUIET)
+        string(LENGTH "${page_diff}" diff_length)
+        if(diff_length GREATER 4000)
+          string(SUBSTRING "${page_diff}" 0 4000 page_diff)
+          set(page_diff "${page_diff}\n... (truncated)")
+        endif()
+      endif()
+      string(LENGTH "${err}" err_length)
+      if(err_length GREATER 2000)
+        math(EXPR err_start "${err_length} - 2000")
+        string(SUBSTRING "${err}" ${err_start} -1 err_tail)
+      else()
+        set(err_tail "${err}")
+      endif()
       message(FATAL_ERROR
         "pass ${pass} of ${REPEATS}: the image rendered '${page}' differently "
-        "from the interpreter's ${REFERENCE}/${page}")
+        "from the interpreter's ${REFERENCE}/${page}\n"
+        "--- diff ---\n${page_diff}\n"
+        "--- image stderr (tail) ---\n${err_tail}")
     endif()
   endforeach()
 endforeach()

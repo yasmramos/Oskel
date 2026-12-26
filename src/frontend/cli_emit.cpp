@@ -531,7 +531,11 @@ int linkHostedObject(const std::string& objectPath, const std::string& output, c
     const std::string subsystemFlags = subsystem == PeSubsystem::Windows
                                            ? " /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup"
                                            : " /SUBSYSTEM:CONSOLE";
-    command += " /Fe:" + shellQuote(output) + " /link" + subsystemFlags;
+    // `/Brepro` keeps `TimeDateStamp` a hash of the contents instead of the
+    // wall clock, so two links of the same object are byte-identical -- the
+    // property `oskelc.oskc_ui_requirement` compares, and the one a repeated
+    // build of a hosted image has to keep on every platform.
+    command += " /Fe:" + shellQuote(output) + " /link /Brepro" + subsystemFlags;
     if (staticUi) {
       command += " msvcrt.lib libucrt.lib libvcruntime.lib kernel32.lib ws2_32.lib";
     } else {
