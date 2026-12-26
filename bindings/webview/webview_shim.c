@@ -723,8 +723,8 @@ int oskel_webview_loading(void) {
 //                                7 get_ZoomFactor    8 put_ZoomFactor
 //                               24 Close            25 get_CoreWebView2
 //   ICoreWebView2                3 get_Settings      5 Navigate
-//                                6 NavigateToString 11 add_NavigationCompleted
-//                               12 remove_NavigationCompleted
+//                                6 NavigateToString 15 add_NavigationCompleted
+//                               16 remove_NavigationCompleted
 //   ICoreWebView2Settings        3 get_IsScriptEnabled     4 put_IsScriptEnabled
 //                               10 put_IsStatusBarEnabled  12 put_AreDevToolsEnabled
 //                               14 put_AreDefaultContextMenusEnabled
@@ -767,6 +767,8 @@ typedef struct ICoreWebView2Vtbl {
   HRESULT(STDMETHODCALLTYPE* NavigateToString)(ICoreWebView2*, LPCWSTR);
   void* unused_navigation_starting[2];  // 7, 8
   void* unused_content_loading[2];      // 9, 10
+  void* unused_source_changed[2];       // 11, 12
+  void* unused_history_changed[2];      // 13, 14
   HRESULT(STDMETHODCALLTYPE* add_NavigationCompleted)(ICoreWebView2*, void*,
                                                       EventRegistrationTokenCompat*);
   HRESULT(STDMETHODCALLTYPE* remove_NavigationCompleted)(ICoreWebView2*,
@@ -1192,7 +1194,12 @@ static int ensure_environment(void) {
     set_text(g_reason, sizeof(g_reason), "the page engine timed out starting WebView2");
     return 0;
   }
+  // The callback lends the interface for the duration of `Invoke`; the engine
+  // keeps it, so it has to own a reference before the handler returns. Reading
+  // a lent pointer later is a use-after-free that shows up as an access
+  // violation in the frame after the page is created.
   g_environment = handler.environment;
+  g_environment->vtbl->AddRef(g_environment);
   g_reason[0] = '\0';
   return 1;
 }
@@ -1243,7 +1250,10 @@ OskelWebview* oskel_webview_create(int sandbox) {
     free(view);
     return NULL;
   }
+  // Same ownership rule as the environment: the handler's controller is lent
+  // to the callback, and `destroy` releases the one the view keeps.
   view->controller = handler.controller;
+  view->controller->vtbl->AddRef(view->controller);
   if (FAILED(view->controller->vtbl->get_CoreWebView2(view->controller, &view->webview)) ||
       view->webview == NULL) {
     view->controller->vtbl->Close(view->controller);

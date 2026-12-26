@@ -14,7 +14,7 @@
 #      lets the linker resolve the symbols at all.
 #
 # A machine that cannot open a window prints `video 0`/`window 0`, and one whose
-# toolkit is missing prints `engine 0`; both are the same shape the VM produces,
+# toolkit is missing prints `engine false`; both are the same shape the VM produces,
 # so the parity assertion still holds and a runner without a display is not a
 # failure. Under ASan the fixture is excluded (`asan-slow`): it starts a browser
 # engine as a child process, which the sanitizer cannot see into anyway.
@@ -180,7 +180,7 @@ elseif(APPLE)
 endif()
 
 # A green run used to say nothing about whether a page was actually embedded:
-# a machine without the toolkit prints `engine 0` and the parity assertion still
+# a machine without the toolkit prints `engine false` and the parity assertion still
 # holds, so the job that installs WebKitGTK, the WebView2 runtime or WKWebView
 # was proving only that the bridge loads. `OSKEL_REQUIRE_WEBVIEW_ENGINE` is that
 # job stating its contract, in the shape `OSKEL_REQUIRE_QEMU` already uses: with
@@ -194,12 +194,12 @@ if(DEFINED ENV{OSKEL_REQUIRE_WEBVIEW_ENGINE} AND
   set(expect_engine TRUE)
 endif()
 if(expect_engine)
-  if(NOT vm_stdout MATCHES "engine 1")
+  if(NOT vm_stdout MATCHES "engine true")
     message(FATAL_ERROR
       "OSKEL_REQUIRE_WEBVIEW_ENGINE is set, but the VM found no page engine\n"
       "--- stdout ---\n${vm_stdout}\n--- stderr ---\n${vm_stderr}")
   endif()
-  if(NOT run_stdout MATCHES "engine 1")
+  if(NOT run_stdout MATCHES "engine true")
     message(FATAL_ERROR
       "OSKEL_REQUIRE_WEBVIEW_ENGINE is set, but the hosted binary found no page engine\n"
       "--- stdout ---\n${run_stdout}\n--- stderr ---\n${run_stderr}")

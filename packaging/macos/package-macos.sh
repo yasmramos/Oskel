@@ -122,12 +122,18 @@ completion_tools="oskel oskelp oskel-fmt"
 install_completions() {
   local base="$1"
   local tool
+  # BSD `install` has no `-D`; the directories are made once, then each file is
+  # copied. The Linux script can spell `install -D` because GNU install has it,
+  # and using it here failed the arm64 `.pkg` with `target directory ... does
+  # not exist` before anything was packaged.
+  install -d "$base/bash-completion/completions" "$base/zsh/site-functions" \
+    "$base/fish/vendor_completions.d"
   for tool in $completion_tools; do
-    install -D -m 0644 "$repo_root/packaging/completions/${tool}.bash" \
+    install -m 0644 "$repo_root/packaging/completions/${tool}.bash" \
       "$base/bash-completion/completions/${tool}"
-    install -D -m 0644 "$repo_root/packaging/completions/_${tool}" \
+    install -m 0644 "$repo_root/packaging/completions/_${tool}" \
       "$base/zsh/site-functions/_${tool}"
-    install -D -m 0644 "$repo_root/packaging/completions/${tool}.fish" \
+    install -m 0644 "$repo_root/packaging/completions/${tool}.fish" \
       "$base/fish/vendor_completions.d/${tool}.fish"
   done
 }
